@@ -60,11 +60,12 @@ var (
 // parseBrief reads the brief from a turn's prompt: the /crew-turn command's
 // text with the brief in it (agent.TurnPrompt), or, from a launcher before
 // that change such as the upgrade scenario's previous release, the brief
-// after `/crew-turn `.
+// after `/crew-turn `. prompt is standard input as the client got it: the
+// turn prompt's text ends with a line break, so it is read untrimmed.
 func parseBrief(prompt string) (brief, error) {
 	text, ok := agent.BriefOfTurnPrompt(prompt)
 	if !ok {
-		text, ok = strings.CutPrefix(prompt, "/crew-turn ")
+		text, ok = strings.CutPrefix(strings.TrimSpace(prompt), "/crew-turn ")
 	}
 	if !ok {
 		return brief{}, errors.New("the prompt is not a turn's prompt")
@@ -1843,7 +1844,7 @@ func turnRun(ctx context.Context, dir string, stdin io.Reader, stdout io.Writer,
 	raw, err := io.ReadAll(io.LimitReader(stdin, 4<<20))
 	var b brief
 	if err == nil {
-		b, err = parseBrief(strings.TrimSpace(string(raw)))
+		b, err = parseBrief(string(raw))
 	}
 	if err == nil {
 		err = m.scErr

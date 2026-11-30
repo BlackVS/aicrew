@@ -576,7 +576,8 @@ With a pinned key instead of the system's roots, both take
 `--tls-trust-mode spki_sha256 --tls-trust-value sha256-PIN` <!-- run-alt: architect-init architect-status -->,
 as in step 6.
 
-Check: it ends with "the architect directory is ready". Its `creds/` is
+Check: it prints "the architect directory is ready", then the line that
+names where the architect credential goes. Its `creds/` is
 owner-only: on Linux and macOS mode 700, on Windows a protected access
 list of the user, SYSTEM and Administrators, which the files in it
 inherit.

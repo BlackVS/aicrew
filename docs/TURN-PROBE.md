@@ -414,7 +414,7 @@ followed the brief:
   had no task, handoff or ledger and was about 1,300 bytes.
 - **The coordinator:** its brief carries its whole `docs/HANDOFF.md` up to
   8 KiB (DESIGN-TURNS section 3). That part of the brief grew from 423
-  bytes on the first turn to about 8,400 from the loop on, close to the
+  bytes on the first turn to about 8,400 by the loop, close to the
   bound, nearly all of it under the file's own "Coordinator notes"
   heading.
 - **What the design did not foresee:** it sized a fresh start by the brief's
@@ -441,8 +441,8 @@ apart.
 Thirty-nine of them started at exactly 33,148 tokens. Together they cost
 $10.01, while its other 11 turns cost $3.22; task `01a1fa19-1994` fixed
 the loop. Each turn of the loop stayed under one dollar, at $0.22 to
-$0.41, so the turn budget never applied: only the attempt and daily
-budgets bound such a run (the finding on `--max-budget-usd` above).
+$0.41, so the turn budget never applied. A coordinator has no attempt,
+so only the daily budget, checked before each turn, bounds such a run.
 
 **Against the target.**
 - **Cost:** a routine turn costs under one dollar. Fifty-eight of the 59

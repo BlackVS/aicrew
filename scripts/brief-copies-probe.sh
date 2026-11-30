@@ -44,9 +44,11 @@
 #                 a /crew-turn command file, for the R and A runs; write it
 #                 from a checkout with
 #                 AICREW_TURN_COMMAND_OUT=FILE go test ./internal/agent -run TestWriteTurnCommand
-#   PROBE_DIR     the scratch directory (default: a new one under
-#                 ${TMPDIR:-/tmp}); it is removed at the end unless
-#                 PROBE_KEEP=1
+#   PROBE_DIR     the scratch directory, relative or absolute (default: a
+#                 new one under ${TMPDIR:-/tmp}). The probe owns its home/,
+#                 user/, config/ and out/ and empties them first; at the end
+#                 it removes them, and the directory itself only when it made
+#                 it, unless PROBE_KEEP=1
 #
 # Each run is one model call with no tools; six calls of a few thousand
 # tokens each.
@@ -61,9 +63,25 @@ fi
 command -v "$client" >/dev/null || { echo "brief-copies-probe: no client at $client" >&2; exit 2; }
 command -v python3 >/dev/null || { echo "brief-copies-probe: python3 is required" >&2; exit 2; }
 
-dir=${PROBE_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/brief-copies-probe.XXXXXX")}
-[ "${PROBE_KEEP:-}" = 1 ] || trap 'rm -rf "$dir"' EXIT
+made=
+if [ -n "${PROBE_DIR:-}" ]; then
+  [ -d "$PROBE_DIR" ] || made=1
+  mkdir -p "$PROBE_DIR"
+  dir=$PROBE_DIR
+else
+  dir=$(mktemp -d "${TMPDIR:-/tmp}/brief-copies-probe.XXXXXX")
+  made=1
+fi
+# Absolute, since each run changes into home/.
+dir=$(cd "$dir" && pwd)
 home=$dir/home
+cleanup() {
+  rm -rf "$home" "$dir/user" "$dir/config" "$dir/out"
+  [ -z "$made" ] || rmdir "$dir"
+}
+[ "${PROBE_KEEP:-}" = 1 ] || trap cleanup EXIT
+# Nothing of an earlier run stays to be reported as this one's.
+rm -rf "$home" "$dir/user" "$dir/config" "$dir/out"
 mkdir -p "$home/.claude/commands" "$dir/user" "$dir/config" "$dir/out"
 echo "brief-copies-probe: client $("$client" --version 2>/dev/null | head -n 1), model $model"
 
@@ -134,7 +152,7 @@ fi
 
 # The first model call's usage of each run, and the comparison. Only
 # numbers are printed.
-python3 - "$dir/out" <<'PY'
+python3 - "$dir/out" "${PROBE_TURN_COMMAND:+turn}" <<'PY'
 import json, sys, os
 out = sys.argv[1]
 def first_usage(name):
@@ -151,7 +169,7 @@ def first_usage(name):
                 return parts + [sum(parts)]
     sys.exit("run %s: no assistant event with usage" % name)
 names = ["P0", "P1", "C0", "C1", "B0", "B1"]
-if os.path.exists(os.path.join(out, "R0.jsonl")):
+if sys.argv[2] == "turn":
     names += ["R0", "R1", "A0", "A1"]
 runs = {n: first_usage(n) for n in names}
 print("run  input  cache_creation  cache_read  total")

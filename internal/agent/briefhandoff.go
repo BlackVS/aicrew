@@ -74,7 +74,7 @@ func splitParts(s, prefix string) []handoffPart {
 	cur := handoffPart{}
 	var body []string
 	flush := func() {
-		cur.body = strings.Trim(strings.Join(body, "\n"), "\n")
+		cur.body = joinTrimmed(body)
 		if cur.head != "" || cur.body != "" {
 			parts = append(parts, cur)
 		}
@@ -97,14 +97,14 @@ func handoffEntries(body string) []string {
 	var out []string
 	var cur []string
 	flush := func() {
-		if e := strings.Trim(strings.Join(cur, "\n"), "\n"); e != "" {
+		if e := joinTrimmed(cur); e != "" {
 			out = append(out, e)
 		}
 		cur = nil
 	}
 	for _, ln := range strings.Split(body, "\n") {
 		switch {
-		case strings.TrimSpace(ln) == "":
+		case blankLine(ln):
 			// A blank line ends a paragraph; a list item goes on after one
 			// only when the next line is indented.
 			if len(cur) > 0 && !listItem(cur[0]) {
@@ -115,7 +115,7 @@ func handoffEntries(body string) []string {
 		case listItem(ln):
 			flush()
 			cur = append(cur, ln)
-		case len(cur) > 0 && listItem(cur[0]) && strings.TrimSpace(cur[len(cur)-1]) == "" && !indentedLine(ln):
+		case len(cur) > 0 && listItem(cur[0]) && blankLine(cur[len(cur)-1]) && !indentedLine(ln):
 			flush()
 			cur = append(cur, ln)
 		default:
@@ -124,6 +124,32 @@ func handoffEntries(body string) []string {
 	}
 	flush()
 	return out
+}
+
+// blankLine says ln holds nothing but white space, a CR of a CRLF file
+// included.
+func blankLine(ln string) bool { return strings.TrimSpace(ln) == "" }
+
+// joinTrimmed joins lines without their leading and trailing blank lines.
+func joinTrimmed(lines []string) string {
+	for len(lines) > 0 && blankLine(lines[0]) {
+		lines = lines[1:]
+	}
+	for len(lines) > 0 && blankLine(lines[len(lines)-1]) {
+		lines = lines[:len(lines)-1]
+	}
+	return strings.Join(lines, "\n")
+}
+
+// firstParagraph cuts s at its first blank line.
+func firstParagraph(s string) (head, rest string) {
+	lines := strings.Split(s, "\n")
+	for i, ln := range lines {
+		if blankLine(ln) {
+			return joinTrimmed(lines[:i]), joinTrimmed(lines[i+1:])
+		}
+	}
+	return joinTrimmed(lines), ""
 }
 
 func indentedLine(ln string) bool { return strings.HasPrefix(ln, " ") || strings.HasPrefix(ln, "\t") }
@@ -152,23 +178,24 @@ func countLine(left int, cutNewest bool, unit, where string) string {
 	return fmt.Sprintf("(%d earlier %s left out%s: read them in `docs/HANDOFF.md`, %s.)", left, unit, cut, where)
 }
 
-// newestWithin is the newest entries that fit in n bytes, joined as the
-// body held them, how many it left out, and whether it kept only the end
-// of the newest one, which happens when even that one does not fit.
-func newestWithin(entries []string, n int) (body string, left int, cutNewest bool) {
+// newestWithin is the newest entries that fit, joined as the body held
+// them, how many it left out, and whether it kept only the end of the
+// newest one, which happens when even that one does not fit. room says how
+// many bytes the entries may take with left of them left out.
+func newestWithin(entries []string, room func(left int, cutNewest bool) int) (body string, left int, cutNewest bool) {
 	kept, size := 0, 0
 	for i := len(entries) - 1; i >= 0; i-- {
 		add := len(entries[i])
 		if kept > 0 {
 			add += 2
 		}
-		if size+add > n {
+		if size+add > room(i, false) {
 			break
 		}
 		kept, size = kept+1, size+add
 	}
 	if kept == 0 && len(entries) > 0 {
-		if c := cutStart(entries[len(entries)-1], n); c != "" {
+		if c := cutStart(entries[len(entries)-1], room(len(entries)-1, true)); c != "" {
 			return c, len(entries) - 1, true
 		}
 		return "", len(entries), false
@@ -215,13 +242,14 @@ func shareGrowing(parts []handoffPart, budget int, unit string, where func(hando
 		}
 		p := parts[i]
 		entries := handoffEntries(p.body)
-		line := countLine(len(entries), true, unit, where(p))
-		fixed := len(line) + 2
+		fixed := 2 + 2 // before the count line, and after the part
 		if p.head != "" {
 			fixed += len(p.head) + 2
 		}
-		body, cut, cutNewest := newestWithin(entries, share-fixed-2)
-		line = countLine(cut, cutNewest, unit, where(p))
+		body, cut, cutNewest := newestWithin(entries, func(left int, cutNewest bool) int {
+			return share - fixed - len(countLine(left, cutNewest, unit, where(p)))
+		})
+		line := countLine(cut, cutNewest, unit, where(p))
 		if body == "" {
 			out[i] = handoffPart{head: p.head, body: line}.text()
 		} else {
@@ -310,9 +338,9 @@ func coordinatorHandoffInBrief(doc string) string {
 	}
 	if len(parts) == 1 && parts[0].whole {
 		// No "## " heading: the first paragraph is the header.
-		head, rest, _ := strings.Cut(parts[0].body, "\n\n")
+		head, rest := firstParagraph(parts[0].body)
 		parts = []handoffPart{{body: head, whole: true}}
-		if rest = strings.Trim(rest, "\n"); rest != "" {
+		if rest != "" {
 			parts = append(parts, handoffPart{body: rest})
 		}
 	}

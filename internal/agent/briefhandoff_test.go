@@ -202,3 +202,55 @@ func TestHandoffEntries(t *testing.T) {
 		t.Fatalf("entries:\n%q\nwant\n%q", got, want)
 	}
 }
+
+// A blank line of white space, a CR of a CRLF file included, separates
+// like an empty one: the coordinator's header stays its first paragraph,
+// and a worker's part that holds only white space is empty.
+func TestHandoffBlankLines(t *testing.T) {
+	notes := paragraphs("N", 8<<10)
+	for name, doc := range map[string]string{
+		"CRLF":     strings.ReplaceAll("Header line.\n\n"+notes, "\n", "\r\n"),
+		"spaces":   "Header line.\n   \n" + strings.ReplaceAll(notes, "\n\n", "\n \t\n"),
+		"one note": "Header line.\n \n" + strings.Repeat("n", 8<<10),
+	} {
+		got := coordinatorHandoffInBrief(doc)
+		head, rest, _ := strings.Cut(got, "\n\n")
+		if strings.TrimSpace(head) != "Header line." {
+			t.Errorf("%s: header %q", name, head)
+		}
+		if len(rest) > maxBriefHandoffGrowing || !strings.Contains(rest, "left out") {
+			t.Errorf("%s: %d bytes after the header, cut=%v", name, len(rest), strings.Contains(rest, "left out"))
+		}
+	}
+	section := "## CURRENT ATTEMPT att-1\r\n\r\n### Done\r\n \t\r\n\r\n### Next\r\n   \r\n"
+	if got := workerSectionInBrief(section); !strings.HasSuffix(got, strings.TrimSuffix(sectionEmpty, "\n")) {
+		t.Errorf("a white-space worker section: %q", got)
+	}
+}
+
+// The newest entries are carried whole while they fit with the count line
+// they need; only when not even the newest fits is its start cut.
+func TestHandoffNewestWhole(t *testing.T) {
+	newest := "Z" + strings.Repeat("z", 3999)
+	got := coordinatorHandoffInBrief("# H\n\n## Notes\n\n" + strings.Repeat("o", 1<<10) + "\n\n" + newest)
+	if !strings.Contains(got, "\n\n"+newest+"\n\n(1 earlier paragraphs left out:") {
+		t.Errorf("the newest entry, which fits, was not carried whole:\n%.300s", got)
+	}
+	// At the edge: the heading, the newest, the count line and the joiners
+	// take the share to its last byte, and one byte more cuts it.
+	for n, whole := range map[int]bool{4005: true, 4006: false} {
+		newest := "Z" + strings.Repeat("z", n-1)
+		got := coordinatorHandoffInBrief("# H\n\n## Notes\n\n" + strings.Repeat("o", 1<<10) + "\n\n" + newest)
+		if strings.Contains(got, "\n\n"+newest+"\n\n") != whole {
+			t.Errorf("a newest entry of %d bytes: whole=%v, want %v", n, !whole, whole)
+		}
+		if !whole && (!strings.Contains(got, "and the start of the newest") || strings.Contains(got, "more sections left out")) {
+			t.Errorf("a newest entry of %d bytes is not cut at its start:\n%.300s", n, got)
+		}
+	}
+	huge := "Y" + strings.Repeat("y", 8<<10)
+	got = coordinatorHandoffInBrief("# H\n\n## Notes\n\n" + huge)
+	if !strings.Contains(got, "…") || !strings.Contains(got, "and the start of the newest") {
+		t.Errorf("an entry over the bound was not cut at its start:\n%.300s", got)
+	}
+}

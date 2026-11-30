@@ -254,3 +254,52 @@ func TestHandoffNewestWhole(t *testing.T) {
 		t.Errorf("an entry over the bound was not cut at its start:\n%.300s", got)
 	}
 }
+
+// A handoff saved with CRLF line ends gives the brief an LF one gives,
+// through the real paths: the worker's section as parseHandoff reads it,
+// the coordinator's file as the turn reads it. The worker's mark line stays
+// its whole first line.
+func TestHandoffCRLF(t *testing.T) {
+	crlf := func(s string) string { return strings.ReplaceAll(s, "\n", "\r\n") }
+	a := &memberAttempt{ID: "att-1", Task: TaskRef{TaskID: "task-1"}}
+	mark := sectionMarkLine(a)
+	for name, section := range map[string]string{
+		"fresh":      newSection(a),
+		"8 KiB note": mark + "\n\n" + strings.Repeat("p", 8<<10) + "\n\n### Done\n\n### Decisions\n\n### Next\n\n### Open questions",
+		"filled":     mark + "\n\n### Done\n\n" + fill("D", 8<<10) + "\n\n### Decisions\n\n- kept\n\n### Next\n\n- go on\n\n### Open questions",
+		"text last":  mark + "\n\n### Done\n\n- a step\n\n### Next\n\n- the last line is text, not a heading",
+	} {
+		doc := handoffDoc{Header: "# Handoff\n", HasSection: true, Section: section}.render()
+		want := workerSectionInBrief(parseHandoff(doc).Section)
+		got := workerSectionInBrief(parseHandoff(crlf(doc)).Section)
+		if got != want {
+			t.Errorf("%s: CRLF gives\n%.300q\nLF gives\n%.300q", name, got, want)
+		}
+		if first, _, _ := strings.Cut(got, "\n"); first != mark {
+			t.Errorf("%s: first line %.80q", name, first)
+		}
+		if empty := strings.Contains(got, strings.TrimSuffix(sectionEmpty, "\n")); empty != (name == "fresh") {
+			t.Errorf("%s: empty sentence %v", name, empty)
+		}
+	}
+	e := newLoopEnv(t)
+	path := handoffPath(e.home)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, doc := range map[string]string{
+		"sections":   "# Coordinator\n\nHeader paragraph.\n\n## Notes\n\n" + paragraphs("N", 8<<10) + "\n\n## Log\n\n" + fill("L", 2<<10) + "\n",
+		"no heading": "Header paragraph.\n\n" + paragraphs("N", 8<<10) + "\n",
+	} {
+		var out [2]string
+		for i, text := range []string{doc, crlf(doc)} {
+			if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			out[i] = e.loop.coordinatorHandoff(same, maxBriefBytes)
+		}
+		if out[0] != out[1] {
+			t.Errorf("%s: CRLF gives\n%.300q\nLF gives\n%.300q", name, out[1], out[0])
+		}
+	}
+}

@@ -126,6 +126,11 @@ func handoffEntries(body string) []string {
 	return out
 }
 
+// lf is s with its CRLF line ends as LF: a member's editor may save the
+// handoff either way, and the brief reads both alike. A CR at the very end
+// is a CRLF whose LF a reader trimmed, as parseHandoff does to the section.
+func lf(s string) string { return strings.TrimSuffix(strings.ReplaceAll(s, "\r\n", "\n"), "\r") }
+
 // blankLine says ln holds nothing but white space, a CR of a CRLF file
 // included.
 func blankLine(ln string) bool { return strings.TrimSpace(ln) == "" }
@@ -305,6 +310,7 @@ func dropOver(out []string, parts []handoffPart, budget int) []string {
 // it: its first line and its whole parts as they are, and the rest within
 // maxBriefHandoffGrowing.
 func workerSectionInBrief(section string) string {
+	section = joinTrimmed(strings.Split(lf(section), "\n"))
 	first, rest, _ := strings.Cut(section, "\n")
 	parts := splitParts(strings.Trim(rest, "\n"), "### ")
 	empty := true
@@ -332,7 +338,7 @@ func workerSectionInBrief(section string) string {
 // brief carries it: its header whole, its sections within
 // maxBriefHandoffGrowing.
 func coordinatorHandoffInBrief(doc string) string {
-	parts := splitParts(strings.Trim(doc, "\n"), "## ")
+	parts := splitParts(strings.Trim(lf(doc), "\n"), "## ")
 	if len(parts) > 0 && parts[0].head == "" {
 		parts[0].whole = true
 	}

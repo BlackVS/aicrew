@@ -482,7 +482,7 @@ so only the daily budget, checked before each turn, bounds such a run.
 | Claude Code and Codex wait on an open stdin | §1.4; A3, A7 | The runner starts each turn with stdin closed. |
 | A fresh turn's first model call holds about 34 thousand tokens before any read, in both roles | DESIGN-TURNS §3, the target | The 25 thousand tokens of the target are the brief and the role rules on top of the client's floor: a fresh start writes about 59 thousand at today's floor ($0.47), not 25. The floor's composition is measured by increment 3b when it sizes the brief, with one bare client run; the per-turn tool set is the lever if the tool schemas are its bulk. |
 | The hold's rewrite was eight turns, 908 thousand tokens and $7.27, 44 % of the pilot's spend | DESIGN-TURNS §2.4 point 2 | 2.4 counted four turns and $3.86 from the records of 2026-10-15 up to 10:44 UTC; the overnight gap before the worker's first turn of that day and the day's later turns raise it. The fresh turn (increment 3b) removes it, and its test is a hold longer than an hour followed by a turn that writes no conversation. |
-| A member's handoff is carried whole into every brief and grows through a day; the first call grew by 7 to 8 thousand tokens within a day ("after") | DESIGN-TURNS §3, the brief and its bounds | No change is proposed with this measurement: the finding is the owner's to take up, and a change of the launcher is a separate task on the owner's word. |
+| A member's handoff is carried whole into every brief and grows through a day; the first call grew by 7 to 8 thousand tokens within a day ("after") | DESIGN-TURNS §3, the brief and its bounds | Changed by task 01a22ccd-43c4: the brief reaches the model once ("The brief's copies"), and the handoff's growing parts share 4 KiB (DESIGN-TURNS §3, "The handoff in the brief"). The starting context after it is computed above; the measured figure follows from the first turns on its release. |
 
 ## The brief's copies (2026-11-30)
 
@@ -510,7 +510,56 @@ K tokens to the text.
   context.
 
 So the launcher now sends the command's text with the brief in it as a
-plain prompt (DESIGN-TURNS section 3, "The prompt").
+plain prompt (DESIGN-TURNS section 3, "The prompt"). The same host, with
+the managed `/crew-turn` file of that change (4,171 bytes), measured it
+before and after; the six runs above repeated their figures exactly:
+
+| Run | What it sends | Total input |
+| --- | --- | --- |
+| R0 / R1 | `/crew-turn <text>` with the real command file, without and with the filler (before) | 8,172 / 18,572 |
+| A0 / A1 | the command's text with the text in place of `$ARGUMENTS`, as a plain prompt (after) | 7,862 / 13,062 |
+
+- R1 − R0 = 10,400 = 2.00 K: before, twice.
+- A1 − A0 = 5,200 = 1.00 K: **after, once.**
+
+### The starting context after this change (computed)
+
+Computed, not measured: no member's turn has run on a release with this
+change yet. The measured figure is read from the turn records of the
+team's first turns on that release and added here then.
+
+The inputs:
+- the first team's late-day turns ("after", above): the worker's brief
+  14,304 bytes with the context at its first call up to 35,514 tokens; the
+  coordinator's first user entry 10,892 bytes with the context up to 33,154;
+- the fit over those 62 turns: about 23,900 tokens at an empty entry, plus
+  0.77 tokens per byte of brief for the worker and 0.88 for the
+  coordinator. Each byte was in the context twice, so one copy is about
+  0.385 and 0.44 tokens per byte;
+- part 2's bound (DESIGN-TURNS section 3, "The handoff in the brief"): the
+  growing parts of the handoff take at most 4,096 bytes, as its test holds.
+
+How the parts of the late-day handoff split between the whole parts and
+the growing ones was not recorded. So the worker's figure is a range: no
+cut of the handoff at all, and a cut down to whole parts as small as the
+day's first section (570 bytes):
+
+| Member | Before (measured) | Part 1 only: once | Parts 1 and 2 |
+| --- | --- | --- | --- |
+| Worker | 35,514 | 23,900 + 0.385 × 14,304 ≈ 29,400 | 23,900 + 0.385 × 11,631 ≈ 28,400 |
+| Coordinator | 33,154 | 23,900 + 0.44 × 10,892 ≈ 28,700 | 23,900 + 0.44 × 7,011 ≈ 27,000 |
+
+- **The worker's brief with part 2:** 14,304 − 7,339 + (570 + 4,096) =
+  11,631 bytes. If none of the growth was in the growing parts, it stays
+  14,304, which is the "part 1 only" column.
+- **The coordinator's brief with part 2:** its handoff of about 8,400 bytes
+  becomes the header plus at most 4,096. Taking the header as at most the
+  first turn's whole file, 423 bytes, gives 10,892 − 8,400 + (423 + 4,096)
+  = 7,011 bytes.
+- So a late-day turn would start at about 27 to 29.4 thousand tokens,
+  against 33 to 35.5 thousand measured. That is near the 25 thousand of an
+  early-day turn, and no longer growing with the handoff beyond the
+  bound.
 
 ## Not measured
 

@@ -282,8 +282,8 @@ DESIGN-CONTROL-PLANE 1.7). The rotation point of D4 goes away.
 
 **The handoff in the brief** (task 01a22ccd-43c4, 2026-11-30). The first
 team's records showed the handoff growing inside its current part through a
-day: the worker's CURRENT ATTEMPT section from 570 to 7,339 bytes, nearly
-all of it Done; the coordinator's file to about 8.4 KB, nearly all under one
+day: the worker's CURRENT ATTEMPT section from 570 to 7,339 bytes; the
+coordinator's file to about 8.4 KB, nearly all under one
 heading (TURN-PROBE, "The starting context after the fresh turn"). So the
 brief carries whole only the parts that say where the member stands, and
 the parts that grow share one bound, B = 4 KiB, headings and count lines

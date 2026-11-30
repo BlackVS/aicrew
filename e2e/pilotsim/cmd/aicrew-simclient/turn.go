@@ -2,7 +2,8 @@ package main
 
 // The turn mode (docs/DESIGN-PILOT-SIMULATION.md, sections 2.2 to 2.4): the
 // launcher runs `claude -p --output-format stream-json ... --session-id ID`
-// in the home with `/crew-turn <brief>` on standard input. The scripted
+// in the home with the /crew-turn command's text and the brief on standard
+// input (agent.TurnPrompt; `/crew-turn <brief>` before 01a22ccd). The scripted
 // member reads its role and attempt from the brief and its messages from
 // `aicrew-agent inbox --json`, acts only through the product's surfaces
 // (aicrew-agent's steps, clone and forge commands, git in its worktree, the
@@ -56,11 +57,17 @@ var (
 	briefCont   = regexp.MustCompile(`(?m)^## Why this turn\n\na continuation of attempt `)
 )
 
-// parseBrief reads the brief after the /crew-turn command.
+// parseBrief reads the brief from a turn's prompt: the /crew-turn command's
+// text with the brief in it (agent.TurnPrompt), or, from a launcher before
+// that change such as the upgrade scenario's previous release, the brief
+// after `/crew-turn `.
 func parseBrief(prompt string) (brief, error) {
-	text, ok := strings.CutPrefix(prompt, "/crew-turn ")
+	text, ok := agent.BriefOfTurnPrompt(prompt)
 	if !ok {
-		return brief{}, errors.New("the prompt is not /crew-turn")
+		text, ok = strings.CutPrefix(prompt, "/crew-turn ")
+	}
+	if !ok {
+		return brief{}, errors.New("the prompt is not a turn's prompt")
 	}
 	first, _, _ := strings.Cut(text, "\n")
 	var b brief

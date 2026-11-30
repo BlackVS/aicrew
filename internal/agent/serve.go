@@ -430,7 +430,7 @@ func (l *TurnLoop) turn(ctx context.Context, st *turnState, status memberStatus,
 	l.Log.Info("turn started", "turn", rec.ID, "trigger", trigger, "conversation", rec.Conversation,
 		"brief_bytes", len(brief))
 	transcript, closeTranscript := openTranscript(l.Home, rec.ID)
-	res := l.Run(ctx, TurnSpec{Client: l.Client, Home: l.Home, Env: l.Env, Prompt: "/crew-turn " + brief,
+	res := l.Run(ctx, TurnSpec{Client: l.Client, Home: l.Home, Env: l.Env, Prompt: TurnPrompt(brief),
 		Settings: l.settingsFile(status.Session.Role), Conversation: rec.Conversation, Model: limits.Model,
 		BudgetUSD: limits.TurnBudgetUSD, Timeout: limits.TurnTimeout, Transcript: transcript})
 	closeTranscript()

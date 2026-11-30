@@ -18,6 +18,16 @@
 # means the context holds the arguments once, near 2K twice. B1-B0 says
 # what the body without the placeholder does.
 #
+# With PROBE_TURN_COMMAND, the managed /crew-turn command file of the tree
+# under test, it makes four more runs, before and after the launcher's
+# change of 01a22ccd:
+#
+#   R0, R1  `/crew-turn <text>` with that file: what the launcher sent
+#   A0, A1  the file's text after its frontmatter with the text in place of
+#           $ARGUMENTS, as a plain prompt: what the launcher sends now
+#
+# A1-A0 near K means a turn's brief is in its first call once.
+#
 # Environment:
 #   PROBE_CLIENT  the client's executable (default: claude on PATH); use
 #                 the version the team runs
@@ -25,6 +35,15 @@
 #   CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY
 #                 the login, passed to the client in its environment and
 #                 never printed (one of the two is required)
+#   PROBE_HOST_LOGIN=1
+#                 use the client's own stored login instead of the two
+#                 variables above, and the host's own HOME and client
+#                 configuration: only for a clean host whose only user state
+#                 is the client's login
+#   PROBE_TURN_COMMAND
+#                 a /crew-turn command file, for the R and A runs; write it
+#                 from a checkout with
+#                 AICREW_TURN_COMMAND_OUT=FILE go test ./internal/agent -run TestWriteTurnCommand
 #   PROBE_DIR     the scratch directory (default: a new one under
 #                 ${TMPDIR:-/tmp}); it is removed at the end unless
 #                 PROBE_KEEP=1
@@ -35,7 +54,7 @@ set -euo pipefail
 
 client=${PROBE_CLIENT:-claude}
 model=${PROBE_MODEL:?set PROBE_MODEL to the model of the team turns}
-if [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && [ -z "${ANTHROPIC_API_KEY:-}" ]; then
+if [ "${PROBE_HOST_LOGIN:-}" != 1 ] && [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && [ -z "${ANTHROPIC_API_KEY:-}" ]; then
   echo "brief-copies-probe: set CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY for the client's login" >&2
   exit 2
 fi
@@ -66,11 +85,16 @@ filler=$(for i in $(seq 1 200); do
   printf 'Filler line %03d: a known block that only makes the brief longer, with nothing to act on in it.\n' "$i"
 done)
 
+# The client's environment: its own HOME and configuration directory, or
+# the host's own with PROBE_HOST_LOGIN=1.
+iso=(HOME="$dir/user" CLAUDE_CONFIG_DIR="$dir/config")
+[ "${PROBE_HOST_LOGIN:-}" != 1 ] || iso=(PROBE_HOST_LOGIN=1)
+
 # run NAME PROMPT: one fresh conversation, its stream to out/NAME.jsonl.
 run() {
   local id
   id=$(python3 -c 'import uuid; print(uuid.uuid4())')
-  (cd "$home" && printf '%s' "$2" | HOME="$dir/user" CLAUDE_CONFIG_DIR="$dir/config" \
+  (cd "$home" && printf '%s' "$2" | env "${iso[@]}" \
     "$client" -p --output-format stream-json --verbose --model "$model" --max-turns 1 --tools "" \
     --strict-mcp-config --permission-mode dontAsk --session-id "$id" > "$dir/out/$1.jsonl" 2> "$dir/out/$1.err") ||
     { echo "brief-copies-probe: run $1 failed (exit $?); its stderr is in $dir/out/$1.err" >&2; PROBE_KEEP=1; trap - EXIT; exit 1; }
@@ -83,6 +107,30 @@ run C0 "/probe-turn $base"
 run C1 "/probe-turn $base$nl$filler"
 run B0 "/probe-bare $base"
 run B1 "/probe-bare $base$nl$filler"
+
+if [ -n "${PROBE_TURN_COMMAND:-}" ]; then
+  cp "$PROBE_TURN_COMMAND" "$home/.claude/commands/crew-turn.md"
+  # The launcher's prompt: the file's text after its frontmatter, with the
+  # text in place of $ARGUMENTS (internal/agent, TurnPrompt).
+  turn_prompt() {
+    python3 - "$PROBE_TURN_COMMAND" "$1" <<'PY'
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+if not text.startswith("---\n") or "\n---\n\n" not in text[4:]:
+    sys.exit("PROBE_TURN_COMMAND has no frontmatter")
+body = text[4:].split("\n---\n\n", 1)[1]
+if body.count("$ARGUMENTS") != 1:
+    sys.exit("PROBE_TURN_COMMAND does not hold $ARGUMENTS once")
+sys.stdout.write(body.replace("$ARGUMENTS", sys.argv[2], 1))
+PY
+  }
+  run R0 "/crew-turn $base"
+  run R1 "/crew-turn $base$nl$filler"
+  a0=$(turn_prompt "$base")
+  a1=$(turn_prompt "$base$nl$filler")
+  run A0 "$a0"
+  run A1 "$a1"
+fi
 
 # The first model call's usage of each run, and the comparison. Only
 # numbers are printed.
@@ -102,7 +150,10 @@ def first_usage(name):
                          u.get("cache_read_input_tokens", 0)]
                 return parts + [sum(parts)]
     sys.exit("run %s: no assistant event with usage" % name)
-runs = {n: first_usage(n) for n in ("P0", "P1", "C0", "C1", "B0", "B1")}
+names = ["P0", "P1", "C0", "C1", "B0", "B1"]
+if os.path.exists(os.path.join(out, "R0.jsonl")):
+    names += ["R0", "R1", "A0", "A1"]
+runs = {n: first_usage(n) for n in names}
 print("run  input  cache_creation  cache_read  total")
 for n, (i, cc, cr, t) in runs.items():
     print("%-3s  %6d  %14d  %10d  %6d" % (n, i, cc, cr, t))
@@ -112,4 +163,8 @@ db = runs["B1"][3] - runs["B0"][3]
 print("K (P1-P0) = %d" % k)
 print("C1-C0 = %d (%.2f K)" % (dc, dc / k if k else float("nan")))
 print("B1-B0 = %d (%.2f K)" % (db, db / k if k else float("nan")))
+for a, b in (("R1", "R0"), ("A1", "A0")):
+    if a in runs:
+        d = runs[a][3] - runs[b][3]
+        print("%s-%s = %d (%.2f K)" % (a, b, d, d / k if k else float("nan")))
 PY

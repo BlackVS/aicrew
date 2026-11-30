@@ -433,7 +433,7 @@ followed the brief:
     than the brief).
 
   Whether the model's context holds it once or twice, these records do not
-  show ("Not measured", below).
+  show; "The brief's copies", below, measured it: twice.
 
 **The coordinator's loop.** From 17:42 to 17:53 UTC on 2026-11-20, the
 coordinator ran 41 fresh turns in a row, most of them 15 to 20 seconds
@@ -484,6 +484,34 @@ so only the daily budget, checked before each turn, bounds such a run.
 | The hold's rewrite was eight turns, 908 thousand tokens and $7.27, 44 % of the pilot's spend | DESIGN-TURNS §2.4 point 2 | 2.4 counted four turns and $3.86 from the records of 2026-10-15 up to 10:44 UTC; the overnight gap before the worker's first turn of that day and the day's later turns raise it. The fresh turn (increment 3b) removes it, and its test is a hold longer than an hour followed by a turn that writes no conversation. |
 | A member's handoff is carried whole into every brief and grows through a day; the first call grew by 7 to 8 thousand tokens within a day ("after") | DESIGN-TURNS §3, the brief and its bounds | No change is proposed with this measurement: the finding is the owner's to take up, and a change of the launcher is a separate task on the owner's word. |
 
+## The brief's copies (2026-11-30)
+
+Whether the model's context holds a `/crew-turn` brief once or twice
+(task 01a22ccd-43c4). `scripts/brief-copies-probe.sh` ran on a clean test
+host with the team's client, 2.1.286, and the model `haiku`: no
+instructions, skills, MCP servers or settings beyond the client's login.
+Each run is one fresh conversation of one model call, and the figures are
+that call's total input, cache reads and writes included. The filler adds
+K tokens to the text.
+
+| Run | What it sends | Total input |
+| --- | --- | --- |
+| P0 / P1 | a plain prompt, without and with the filler | 6,915 / 12,115 |
+| C0 / C1 | `/probe-turn <text>`, a command whose body holds `$ARGUMENTS` | 7,225 / 17,625 |
+| B0 / B1 | `/probe-bare <text>`, the same body without the placeholder | 7,228 / 17,628 |
+
+- K = P1 − P0 = 5,200 tokens.
+- C1 − C0 = 10,400 = 2.00 K: **the command path holds its arguments
+  twice.**
+- B1 − B0 = 10,400 = 2.00 K: a body without `$ARGUMENTS` does too, since
+  the client then adds the arguments to it.
+- These figures answer once or twice only: the host had no member home, so
+  its floor of about 6.2 thousand tokens is not a member's starting
+  context.
+
+So the launcher now sends the command's text with the brief in it as a
+plain prompt (DESIGN-TURNS section 3, "The prompt").
+
 ## Not measured
 
 - What the 34 thousand tokens of a fresh turn's first model call consist
@@ -493,12 +521,6 @@ so only the daily budget, checked before each turn, bounds such a run.
   in the floor), the home's instruction files and the command's text. One
   bare run with an empty prompt, with and without the MCP configuration,
   separates them; increment 3b does it when it sizes the brief.
-- Whether the model's context holds the `/crew-turn` brief once or twice.
-  The client's transcript holds it twice ("after", above). Two otherwise
-  identical fresh starts of the same command, one with an insertion of a
-  known K tokens in the brief, separate the two: the change in the first
-  call's total input, cache reads and writes included, is K for one copy
-  and 2K for two.
 - A provider's limit in its rejected state, for any client (not provoked).
 - Codex and OpenCode authentication failure; Codex's limit events; Codex's
   sandbox and OpenCode's `permission` rules under a headless turn.

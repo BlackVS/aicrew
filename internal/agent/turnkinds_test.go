@@ -160,7 +160,7 @@ func TestCoordinatorBrief(t *testing.T) {
 	e.host.pending = []PendingMessage{msg("m3", "message")}
 	e.host.inbox = []inboxMessage{{ID: "m3", Kind: "message"}}
 	e.tick(t)
-	p = strings.TrimPrefix(e.specs[2].Prompt, "/crew-turn ")
+	p = promptBrief(t, e.specs[2].Prompt)
 	if len(p) > maxBriefBytes || !strings.Contains(p, "were cut at the brief's bound") ||
 		!strings.Contains(p, "this is a coordinator turn, whose sections are") ||
 		strings.Contains(p, "(The brief was cut at its bound") {
@@ -184,7 +184,7 @@ func TestCoordinatorBrief(t *testing.T) {
 	e.host.pending = []PendingMessage{msg("m4", "message")}
 	e.host.inbox = []inboxMessage{{ID: "m4", Kind: "message"}}
 	e.tick(t)
-	p = strings.TrimPrefix(e.specs[3].Prompt, "/crew-turn ")
+	p = promptBrief(t, e.specs[3].Prompt)
 	from, to := strings.Index(p, "## The team"), strings.Index(p, "## Pull requests")
 	if from < 0 || to < from {
 		t.Fatalf("the brief with 200 open attempts has no team part before the pull requests:\n%s", p)

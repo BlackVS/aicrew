@@ -359,6 +359,15 @@ func TestParseBrief(t *testing.T) {
 			t.Fatalf("parseBrief with %q: continuation %v, %v; want %v", why, b.Continuation, err, cont)
 		}
 	}
+	// The launcher's prompt since 01a22ccd, the command's text with the
+	// brief in it, reads the same as the older `/crew-turn <brief>`.
+	for _, old := range []string{workerBrief("running", "working") + continuationWhy, coordinatorBrief} {
+		want, werr := parseBrief(old)
+		got, err := parseBrief(agent.TurnPrompt(strings.TrimPrefix(old, "/crew-turn ")))
+		if werr != nil || err != nil || got != want {
+			t.Fatalf("the turn prompt reads %+v, %v; the older form %+v, %v", got, err, want, werr)
+		}
+	}
 	for name, in := range map[string]string{
 		"not a turn":      "hello",
 		"no role":         "/crew-turn No open attempt.\n\n## Who and where\n",

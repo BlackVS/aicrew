@@ -182,6 +182,23 @@ This amends 1.7 (D4) and 1.8.
 
 **What the turn starts with.** The launcher writes a **turn brief** into the
 prompt itself, so the model does not spend tool calls to find its bearings.
+
+**The prompt** (task 01a22ccd-43c4, 2026-11-30) is the managed `/crew-turn`
+command's text with the brief in place of `$ARGUMENTS`, sent as a plain
+prompt. One function renders both the command file and the prompt, and a
+test holds that they cannot drift (`internal/agent/turnprompt_test.go`).
+Sent as `/crew-turn <brief>`, the client put the brief into the model's
+context twice, once as the command's arguments and once in its expanded
+text, and a body without the placeholder did the same (TURN-PROBE, "The
+brief's copies"). The change is in the text only:
+- the command file grants nothing: its frontmatter has a description and
+  an argument hint, no `allowed-tools` (`commandMD`,
+  `internal/agent/commands.go`);
+- the turn's settings file, permission mode and allow list are unchanged
+  (`ClaudeTurnArgs`, `internal/agent/turnclaude.go`; `turnSettings`,
+  `internal/agent/homeaimem.go`);
+- no guard or hook reads the prompt.
+The home keeps its `/crew-turn` file.
 The brief holds:
 - **Who and where:** role, team, the attempt ID and its phase, the
   repository, the branch, the worktree path and the base commit.

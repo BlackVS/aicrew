@@ -385,7 +385,7 @@ func (d *Doc) Line(id string, o Options) (string, error) {
 		}
 		re := regexp.MustCompile(`\b` + regexp.QuoteMeta(s.Per) + `\b`)
 		for i, w := range words {
-			words[i] = w.filled(re.ReplaceAllString(w.text, o.Per))
+			words[i] = w.filled(re.ReplaceAllLiteralString(w.text, o.Per))
 		}
 	}
 	var missing []string
@@ -410,7 +410,8 @@ func (d *Doc) Line(id string, o Options) (string, error) {
 // replaced by its value and nothing else changed: the form for a shell
 // other than sh, such as the document's PowerShell lines, which Line's
 // quoting for sh would change. A value is put in unquoted, so each must be
-// plain (letters, digits and -_./:=@,+%).
+// plain (letters, digits and -_./:=@+%), with no leading @, which
+// PowerShell reads as splatting.
 func (d *Doc) Text(id string, values map[string]string) (string, error) {
 	s := d.Steps[id]
 	if s == nil {
@@ -419,7 +420,7 @@ func (d *Doc) Text(id string, values map[string]string) (string, error) {
 	var bad []string
 	line := fill(s.Line, func(p string) string {
 		v, ok := values[p]
-		if !ok || v == "" || strings.Trim(v, safeChars) != "" {
+		if !ok || v == "" || strings.Trim(v, safeChars) != "" || strings.HasPrefix(v, "@") || strings.Contains(v, ",") {
 			bad = append(bad, p)
 			return p
 		}

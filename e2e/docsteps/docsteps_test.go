@@ -531,6 +531,15 @@ func TestLineKeepsQuotes(t *testing.T) {
 	if err != nil || got != want {
 		t.Errorf("Line:\n got %s, %v\nwant %s", got, err, want)
 	}
+	// A per-member value is a literal too, not a regexp replacement's $name.
+	d, err = Parse([]byte("<!-- run: add per=worker -->\n```sh\naicrew user add crew-worker\n```\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = d.Line("add", Options{Per: "$USER"})
+	if want := `aicrew user add 'crew-$USER'`; err != nil || got != want {
+		t.Errorf("Line with per $USER:\n got %s, %v\nwant %s", got, err, want)
+	}
 }
 
 // Text is the line as written with its placeholders filled, for the
@@ -548,7 +557,7 @@ func TestText(t *testing.T) {
 	if err != nil || got != want {
 		t.Errorf("Text:\n got %s, %v\nwant %s", got, err, want)
 	}
-	for _, bad := range []string{"", "a b", "$x", "a;b", "~/x"} {
+	for _, bad := range []string{"", "a b", "$x", "a;b", "~/x", "@demo", "a,b"} {
 		v["PROJECT"] = bad
 		if _, err := d.Text("w", v); err == nil || !strings.Contains(err.Error(), "PROJECT") {
 			t.Errorf("value %q: %v", bad, err)

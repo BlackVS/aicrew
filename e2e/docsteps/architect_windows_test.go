@@ -41,8 +41,12 @@ func TestWindowsArchitectInit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%s: %v\n%s", line, err, out)
 	}
-	if want := "the architect directory is ready"; !strings.Contains(out, want) {
-		t.Fatalf("%s: the output does not end with %q:\n%s", line, want, out)
+	// The document's check: the ready line, then the line naming where the
+	// architect credential goes, which --url adds; they end the output.
+	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(out, "\r", "")), "\n")
+	if n := len(lines); n < 2 || !strings.HasPrefix(lines[n-2], "aicrew: the architect directory is ready") ||
+		!strings.HasPrefix(lines[n-1], "aicrew: put the architect credential in ") {
+		t.Fatalf("%s: the output does not end with the ready line and then the credential's line:\n%s", line, out)
 	}
 	creds := filepath.Join(home, "aicrew", "architect", "creds")
 	user := whoami(t)
@@ -53,7 +57,10 @@ func TestWindowsArchitectInit(t *testing.T) {
 	if !slices.Equal(acl, want) {
 		t.Errorf("icacls %s: %q, want %q (none inherited)", creds, acl, want)
 	}
-	if got, err := powershell(t, home, bins, "(Get-Acl -LiteralPath '"+creds+"').AreAccessRulesProtected"); err != nil || strings.TrimSpace(got) != "True" {
+	// The path goes in as data, so a temporary directory with a quote in
+	// its name reads the same.
+	t.Setenv("AICREW_TEST_CREDS", creds)
+	if got, err := powershell(t, home, bins, "(Get-Acl -LiteralPath $env:AICREW_TEST_CREDS).AreAccessRulesProtected"); err != nil || strings.TrimSpace(got) != "True" {
 		t.Errorf("%s's access list is not protected: %q, %v", creds, got, err)
 	}
 }

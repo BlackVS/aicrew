@@ -540,17 +540,19 @@ func (l *TurnLoop) briefPulls(b *strings.Builder) {
 }
 
 // briefMemory is a worker's handoff and ledger within room bytes: the
-// CURRENT ATTEMPT section, at most maxHandoffSection, and the attempt's
-// ledger. When they do not fit, the ledger's oldest lines go first, then
-// the section is cut; each cut is logged.
+// CURRENT ATTEMPT section as workerSectionInBrief bounds it, and the
+// attempt's ledger. When they do not fit, the ledger's oldest lines go
+// first, then the section is cut, the brief's last resort; each cut is
+// logged. A handoff the launcher could not ready is named by a fixed
+// sentence.
 func (l *TurnLoop) briefMemory(in briefInput, room int, redact func(string) string) string {
-	if in.handoff == nil || in.attempt == nil || !in.handoff.HasSection {
+	if in.attempt == nil {
 		return ""
 	}
-	section := redact(in.handoff.Section)
-	if len(section) > maxHandoffSection {
-		section = cutText(section, maxHandoffSection)
+	if in.handoff == nil || !in.handoff.HasSection {
+		return "\n## The handoff\n\n" + handoffUnread
 	}
+	section := workerSectionInBrief(redact(in.handoff.Section))
 	var lines []string
 	for _, e := range readLedger(l.Home, in.attempt.ID) {
 		lines = append(lines, redact(ledgerLine(e))+"\n")

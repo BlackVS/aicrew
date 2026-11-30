@@ -271,7 +271,7 @@ func TestHandoffPullWhenMissing(t *testing.T) {
 	e.host.pending = []PendingMessage{msg("m1", "message")}
 	e.tick(t)
 	ledger := readLedger(e.home, "att-1")
-	if p := e.specs[0].Prompt; strings.Contains(p, "## The handoff") || e.host.pushes != 0 ||
+	if p := e.specs[0].Prompt; !strings.Contains(p, "## The handoff\n\n"+handoffUnread) || e.host.pushes != 0 ||
 		e.host.handoffs["att-1"] != hub || len(ledger) != 1 || ledger[0].HandoffNotUpdated {
 		t.Fatalf("a failed read: %d pushes, ledger %+v, brief:\n%s", e.host.pushes, ledger, p)
 	}
@@ -407,16 +407,18 @@ func TestHandoffBriefBounds(t *testing.T) {
 	if n := len(readLedger(e.home, "att-1")); n != maxLedgerLines {
 		t.Fatalf("the ledger keeps %d lines", n)
 	}
-	doc := &handoffDoc{HasSection: true, Section: strings.Repeat("Q", maxHandoffSection+100)}
+	doc := &handoffDoc{HasSection: true, Section: sectionMarkLine(a) + "\n\n" + strings.Repeat("Q", maxHandoffSection+100)}
 	same := func(s string) string { return s }
 	in := briefInput{attempt: a, handoff: doc}
 	got := e.loop.briefMemory(in, maxBriefBytes, same)
-	if strings.Count(got, "Q") > maxHandoffSection || !strings.Contains(got, "turn turn-05: finished") ||
-		strings.Contains(got, "turn turn-04:") || logs.Len() != 0 {
+	// The section's text without a heading is a growing part: its newest
+	// end within the bound, with the count line.
+	if strings.Count(got, "Q") > maxBriefHandoffGrowing || !strings.Contains(got, "and the start of the newest") ||
+		!strings.Contains(got, "turn turn-05: finished") || strings.Contains(got, "turn turn-04:") || logs.Len() != 0 {
 		t.Fatalf("with room: %d bytes, log %q", len(got), logs.String())
 	}
-	got = e.loop.briefMemory(in, maxHandoffSection+2<<10, same)
-	if len(got) > maxHandoffSection+2<<10 || strings.Contains(got, "turn-05:") || !strings.Contains(got, "turn-54:") ||
+	got = e.loop.briefMemory(in, maxBriefHandoffGrowing+2<<10, same)
+	if len(got) > maxBriefHandoffGrowing+2<<10 || strings.Contains(got, "turn-05:") || !strings.Contains(got, "turn-54:") ||
 		!strings.Contains(got, "(Older turns were left out at the brief's bound; the ledger has them.)") ||
 		!strings.Contains(logs.String(), "the brief left out the ledger's oldest turns") {
 		t.Fatalf("short of room: %d bytes, log %q", len(got), logs.String())

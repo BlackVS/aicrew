@@ -115,7 +115,9 @@ func TestCoordinatorBrief(t *testing.T) {
 		t.Fatalf("the coordinator's brief:\n%s", p)
 	}
 
-	// Over the bound: the start is kept and the end cut, with a line.
+	// Over the bound, a file without "## " headings: its first paragraph is
+	// the header, whole, and the rest one growing part, whose newest end
+	// is kept within the bound with the count line.
 	long := "# Handoff\n\n" + strings.Repeat("a line of the coordinator's notes\n", 400) + "THE END\n"
 	if err := os.WriteFile(handoffPath(e.home), []byte(long), 0o600); err != nil {
 		t.Fatal(err)
@@ -128,15 +130,15 @@ func TestCoordinatorBrief(t *testing.T) {
 		t.Fatal("no second turn")
 	}
 	p = e.specs[1].Prompt
-	if !strings.Contains(p, "# Handoff\n\na line of the coordinator's notes\n") || strings.Contains(p, "THE END") ||
-		!strings.Contains(p, "bytes of `docs/HANDOFF.md` were cut at the brief's bound; the file in the home has them.)") ||
+	if !strings.Contains(p, "# Handoff\n\n…") || !strings.Contains(p, "THE END\n\n(0 earlier paragraphs left out, "+
+		"and the start of the newest: read them in `docs/HANDOFF.md`, after its first paragraph.)") ||
 		!strings.Contains(p, "The team's open attempts could not be read for the brief (aicrewd is not reached): "+
 			"run `aicrew-agent attempts`.") {
 		t.Fatalf("the cut brief:\n%s", p)
 	}
 	start := strings.Index(p, "## The handoff")
-	end := strings.Index(p, "(The last ")
-	if start < 0 || end < start || end-start > maxCoordinatorHandoff+200 {
+	end := strings.Index(p, "(0 earlier paragraphs")
+	if start < 0 || end < start || end-start > maxBriefHandoffGrowing+200 {
 		t.Fatalf("the handoff part is %d bytes", end-start)
 	}
 	if got, _ := os.ReadFile(handoffPath(e.home)); string(got) != long {
@@ -144,7 +146,12 @@ func TestCoordinatorBrief(t *testing.T) {
 	}
 
 	// A crowded brief: the handoff takes only the room the other parts
-	// leave, so the brief keeps its last part with the sections.
+	// leave, so the brief keeps its last part with the sections. The
+	// header is whole by the rule, so a long one meets the last resort.
+	crowded := strings.Repeat("a line of the coordinator's header\n", 500) + "\n## Notes\n\nA note.\n"
+	if err := os.WriteFile(handoffPath(e.home), []byte(crowded), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	e.host.openErr = nil
 	for i := range 20 {
 		e.host.open.Attempts = append(e.host.open.Attempts, OpenAttempt{ID: fmt.Sprintf("att-%d", i), State: "running",
@@ -153,7 +160,7 @@ func TestCoordinatorBrief(t *testing.T) {
 	e.host.pending = []PendingMessage{msg("m3", "message")}
 	e.host.inbox = []inboxMessage{{ID: "m3", Kind: "message"}}
 	e.tick(t)
-	p = strings.TrimPrefix(e.specs[2].Prompt, "/crew-turn ")
+	p = promptBrief(t, e.specs[2].Prompt)
 	if len(p) > maxBriefBytes || !strings.Contains(p, "were cut at the brief's bound") ||
 		!strings.Contains(p, "this is a coordinator turn, whose sections are") ||
 		strings.Contains(p, "(The brief was cut at its bound") {
@@ -164,6 +171,9 @@ func TestCoordinatorBrief(t *testing.T) {
 	// without a limit): the part stops at its bound and counts the rest,
 	// the handoff keeps room, and the brief keeps its last part without
 	// the last-resort cut (hands review of #193).
+	if err := os.WriteFile(handoffPath(e.home), []byte(long), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	e.host.open.Attempts = nil
 	for i := range 200 {
 		e.host.open.Attempts = append(e.host.open.Attempts, OpenAttempt{
@@ -174,7 +184,7 @@ func TestCoordinatorBrief(t *testing.T) {
 	e.host.pending = []PendingMessage{msg("m4", "message")}
 	e.host.inbox = []inboxMessage{{ID: "m4", Kind: "message"}}
 	e.tick(t)
-	p = strings.TrimPrefix(e.specs[3].Prompt, "/crew-turn ")
+	p = promptBrief(t, e.specs[3].Prompt)
 	from, to := strings.Index(p, "## The team"), strings.Index(p, "## Pull requests")
 	if from < 0 || to < from {
 		t.Fatalf("the brief with 200 open attempts has no team part before the pull requests:\n%s", p)
@@ -182,7 +192,7 @@ func TestCoordinatorBrief(t *testing.T) {
 	team := p[from:to]
 	if len(p) > maxBriefBytes || len(team) > maxBriefTeam+512 ||
 		!strings.Contains(team, "more open attempt(s) were left out at the brief's bound: `aicrew-agent attempts` lists them all.") ||
-		!strings.Contains(p, "# Handoff\n\na line of the coordinator's notes\n") ||
+		!strings.Contains(p, "# Handoff\n\n…") || !strings.Contains(p, "THE END\n") ||
 		!strings.HasSuffix(p, briefFetch("coordinator", kindCoordinator)) ||
 		strings.Contains(p, "(The brief was cut at its bound") {
 		t.Fatalf("the brief with 200 open attempts (%d bytes, team part %d):\n%s", len(p), len(team), p)

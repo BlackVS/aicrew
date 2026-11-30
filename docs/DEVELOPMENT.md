@@ -2827,9 +2827,12 @@ managed files from it:
   `turns.allow` rule written with `/` is rewritten to `./`, and so are the
   copied deny rules. The commands the client judges read-only run without a
   rule, and a deny rule beats every allow.
-- **`/crew-turn`**, a managed command, is the prompt each turn starts with.
-  Its argument is the turn brief the launcher writes ("The turn loop"
-  below), and it teaches the turn's order: the handoff, the work within the
+- **`/crew-turn`**, a managed command, is the text each turn starts with.
+  The launcher sends its text, rendered by the same function as the file,
+  with the turn brief ("The turn loop" below) in place of `$ARGUMENTS`, as
+  a plain prompt: sent as `/crew-turn <brief>`, the client put the brief
+  in the model's context twice (TURN-PROBE, "The brief's copies"). It
+  teaches the turn's order: the handoff, the work within the
   role from the brief and the ROLES.md sections it names (no managed doc is
   read in full), the acknowledgement, the handoff, and the end of the turn,
   without ever waiting inside it. It also carries the repetition rule: a
@@ -2887,7 +2890,7 @@ Messages that arrive during a turn wait for the next one.
   --permission-mode dontAsk --permission-prompts none --settings
   .claude/turn-settings.json` (the coordinator's file for a coordinator),
   with `--session-id`, `--model` and `--max-budget-usd`. The prompt,
-  `/crew-turn` followed by the brief, goes on standard input, which is then
+  `/crew-turn`'s text with the brief in it, goes on standard input, which is then
   closed (the brief runs to many lines, beyond a command line's length), and
   the turn runs in the home with the environment `run` gives its client.
   No dangerous flag, permission bypass or fallback model is ever passed.
@@ -3102,7 +3105,8 @@ aicrewd.
   section of an
   attempt that is no longer open moves to the `## Archive`, newest first,
   its headings a level down; the archive keeps the last 10 attempts, at
-  most 16 KiB. A section over 8 KiB is logged and cut in the brief.
+  most 16 KiB. A section over 8 KiB is logged; the brief carries the
+  section as DESIGN-TURNS section 3, "The handoff in the brief", bounds it.
 - **The ledger**, `state/attempts/<attempt>/ledger.jsonl`, is launcher
   data: one JSON line per turn of the attempt with the turn ID, start,
   outcome, cost, head before and after, steps, the summary's first

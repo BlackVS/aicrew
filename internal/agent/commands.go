@@ -205,7 +205,8 @@ func guideStepByOp(op string) (guideStep, bool) {
 	return guideStep{}, false
 }
 
-// commandMD renders c as a Claude Code command file.
+// commandMD renders c as a Claude Code command file: its frontmatter, then
+// commandBody.
 func commandMD(c crewCommand) string {
 	var b strings.Builder
 	b.WriteString("---\ndescription: " + c.Desc + "\n")
@@ -213,6 +214,49 @@ func commandMD(c crewCommand) string {
 		b.WriteString("argument-hint: " + c.Hint + "\n")
 	}
 	b.WriteString("---\n\n")
+	return b.String() + commandBody(c)
+}
+
+// turnPromptHead and turnPromptTail are the turn command's text before and
+// after its $ARGUMENTS, as commandBody renders it.
+var turnPromptHead, turnPromptTail = turnPromptParts()
+
+func turnPromptParts() (string, string) {
+	for _, c := range crewCommands {
+		if c.Name == "crew-turn" {
+			body := commandBody(c)
+			if strings.Count(body, "$ARGUMENTS") != 1 {
+				panic("the crew-turn command's text must hold $ARGUMENTS exactly once")
+			}
+			head, tail, _ := strings.Cut(body, "$ARGUMENTS")
+			return head, tail
+		}
+	}
+	panic("no crew-turn command")
+}
+
+// TurnPrompt is a headless turn's prompt (DESIGN-TURNS section 3, "The
+// prompt"): the managed /crew-turn command's text, rendered by the same
+// function as its file, with the brief in place of $ARGUMENTS. The
+// launcher sends this text rather than `/crew-turn <brief>`, which the
+// client puts in the model's context twice: once as the command's
+// arguments and once in its expanded text.
+func TurnPrompt(brief string) string { return turnPromptHead + brief + turnPromptTail }
+
+// BriefOfTurnPrompt is the brief a turn's prompt carries, and whether p is
+// a turn's prompt.
+func BriefOfTurnPrompt(p string) (string, bool) {
+	if len(p) < len(turnPromptHead)+len(turnPromptTail) || !strings.HasPrefix(p, turnPromptHead) ||
+		!strings.HasSuffix(p, turnPromptTail) {
+		return "", false
+	}
+	return p[len(turnPromptHead) : len(p)-len(turnPromptTail)], true
+}
+
+// commandBody is c's text after its frontmatter: what the client expands
+// the command to.
+func commandBody(c crewCommand) string {
+	var b strings.Builder
 	if c.Role != "" {
 		fmt.Fprintf(&b, "This command is for the %s role. First run `aicrew-agent session status` and read `role`; "+
 			"if it is not %s, stop and say so.\n\n", c.Role, c.Role)

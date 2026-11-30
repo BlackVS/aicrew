@@ -359,6 +359,15 @@ func TestParseBrief(t *testing.T) {
 			t.Fatalf("parseBrief with %q: continuation %v, %v; want %v", why, b.Continuation, err, cont)
 		}
 	}
+	// The launcher's prompt since 01a22ccd, the command's text with the
+	// brief in it, reads the same as the older `/crew-turn <brief>`.
+	for _, old := range []string{workerBrief("running", "working") + continuationWhy, coordinatorBrief} {
+		want, werr := parseBrief(old)
+		got, err := parseBrief(agent.TurnPrompt(strings.TrimPrefix(old, "/crew-turn ")))
+		if werr != nil || err != nil || got != want {
+			t.Fatalf("the turn prompt reads %+v, %v; the older form %+v, %v", got, err, want, werr)
+		}
+	}
 	for name, in := range map[string]string{
 		"not a turn":      "hello",
 		"no role":         "/crew-turn No open attempt.\n\n## Who and where\n",
@@ -374,8 +383,13 @@ func TestParseBrief(t *testing.T) {
 func TestTurnResultLine(t *testing.T) {
 	f := newFake(t)
 	var out bytes.Buffer
-	if code := turnRun(context.Background(), f.home, strings.NewReader(coordinatorBrief), &out, f.member()); code != 0 {
-		t.Fatalf("turnRun = %d: %s", code, out.String())
+	// The launcher's prompt as standard input carries it, its last line
+	// break included, and the older form of a previous release.
+	for _, in := range []string{agent.TurnPrompt(strings.TrimPrefix(coordinatorBrief, "/crew-turn ")), coordinatorBrief} {
+		out.Reset()
+		if code := turnRun(context.Background(), f.home, strings.NewReader(in), &out, f.member()); code != 0 {
+			t.Fatalf("turnRun = %d: %s", code, out.String())
+		}
 	}
 	ev := lastResult(t, out.String())
 	if ev["subtype"] != "success" || ev["is_error"] != false || ev["total_cost_usd"] != float64(0) ||

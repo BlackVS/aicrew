@@ -38,8 +38,8 @@ import (
 const (
 	// HandoffFile is the session doc, relative to the home.
 	HandoffFile = "docs/HANDOFF.md"
-	// maxHandoffSection is what the brief carries of the CURRENT ATTEMPT
-	// section; a longer section is reported.
+	// maxHandoffSection is the CURRENT ATTEMPT section's size above which
+	// it is reported; the brief carries it as briefhandoff.go bounds it.
 	maxHandoffSection = 8 << 10
 	// maxArchiveAttempts and maxArchiveBytes bound the archive.
 	maxArchiveAttempts = 10
@@ -300,7 +300,7 @@ func (l *TurnLoop) prepareHandoff(ctx context.Context, st *turnState, attempt *m
 		}
 	}
 	if len(d.Section) > maxHandoffSection {
-		l.Log.Warn("the handoff's CURRENT ATTEMPT section is over its bound: the brief carries its start",
+		l.Log.Warn("the handoff's CURRENT ATTEMPT section is large: the brief carries its whole parts and the newest of the rest",
 			"bytes", len(d.Section), "bound", maxHandoffSection)
 	}
 	return d, true

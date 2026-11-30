@@ -125,7 +125,7 @@ func TestRunClaudeTurn(t *testing.T) {
 	os.WriteFile(streamf, []byte(stream(streamInit, streamCall, streamSuccess)), 0o600)
 	self, _ := os.Executable()
 	env := append(os.Environ(), fakeTurnEnv+"="+logf, fakeTurnStreamEnv+"="+streamf)
-	prompt := "/crew-turn Attempt att-1: running/working.\n\n## Who and where\n\n- Role: worker.\n"
+	prompt := TurnPrompt("Attempt att-1: running/working.\n\n## Who and where\n\n- Role: worker.\n")
 	spec := TurnSpec{Client: self, Home: home, Env: env, Prompt: prompt,
 		Conversation: "11111111-2222-4333-8444-555555555555", Model: "haiku", BudgetUSD: 2, Timeout: time.Minute}
 	var transcript strings.Builder

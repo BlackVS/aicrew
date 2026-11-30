@@ -355,7 +355,7 @@ func TestTurnLoopMessages(t *testing.T) {
 		return TurnResult{Outcome: TurnFinished, CostUSD: 0.5, Summary: "done; the token was ghp_0123456789abcdef"}
 	}
 	e.tick(t)
-	if len(e.specs) != 1 || !strings.HasPrefix(e.specs[0].Prompt, "/crew-turn No open attempt.\n") ||
+	if len(e.specs) != 1 || !strings.HasPrefix(promptBrief(t, e.specs[0].Prompt), "No open attempt.\n") ||
 		!strings.Contains(e.specs[0].Prompt, "\n## Why this turn\n\n2 new message(s) in your inbox (1 lifecycle, 1 message; ids m1, m2).\n") {
 		t.Fatalf("the first turn: %+v", e.specs)
 	}
@@ -1198,7 +1198,7 @@ func TestTurnLoopBrief(t *testing.T) {
 		t.Fatal("no turn")
 	}
 	p := e.specs[0].Prompt
-	if !strings.HasPrefix(p, "/crew-turn Attempt att-1: running/working.\n\n## Who and where\n\n- Role: worker; team team-1; agent agent-1.\n- Home: "+e.home+".\n") {
+	if !strings.HasPrefix(promptBrief(t, p), "Attempt att-1: running/working.\n\n## Who and where\n\n- Role: worker; team team-1; agent agent-1.\n- Home: "+e.home+".\n") {
 		t.Fatalf("the brief's head:\n%s", p)
 	}
 	at := first.UTC().Format(time.RFC3339)
@@ -1309,7 +1309,7 @@ func TestTurnLoopBrief(t *testing.T) {
 		Forge: &briefPull{Pull: 3, URL: "https://forge.example/p/repo/pull/3", State: "merged", HeadCommit: "def", Checks: "success", Changes: []string{"state"}}}}
 	e.tick(t)
 	p = e.specs[0].Prompt
-	if !strings.HasPrefix(p, "/crew-turn No open attempt.\n\n## Who and where\n\n- Role: coordinator; team team-1; agent agent-1.\n") ||
+	if !strings.HasPrefix(promptBrief(t, p), "No open attempt.\n\n## Who and where\n\n- Role: coordinator; team team-1; agent agent-1.\n") ||
 		!strings.Contains(p, "## The task\n\nNo task: no open attempt.\n") ||
 		!strings.Contains(p, "- Message m1 (seq 1, lifecycle, attempt att-5, task task-5)\n  - Pull request #3 https://forge.example/p/repo/pull/3: merged, head def, labels [], checks success, 0 comment(s); changed: state.\n") {
 		t.Fatalf("the coordinator's brief:\n%s", p)
@@ -1319,7 +1319,7 @@ func TestTurnLoopBrief(t *testing.T) {
 	e.host.attempt = &memberAttempt{ID: "att-6", State: "closed", Phase: "accepted", Task: TaskRef{TaskID: "task-6"}}
 	e.host.pending = []PendingMessage{msg("m2", "lifecycle")}
 	e.tick(t)
-	if p = e.specs[1].Prompt; !strings.HasPrefix(p, "/crew-turn Attempt att-6: closed/accepted.\n") ||
+	if p = e.specs[1].Prompt; !strings.HasPrefix(promptBrief(t, p), "Attempt att-6: closed/accepted.\n") ||
 		!strings.Contains(p, "No task: no open attempt.\n") {
 		t.Fatalf("a closed attempt's brief:\n%s", p)
 	}
@@ -1347,7 +1347,7 @@ func TestTurnBriefBounds(t *testing.T) {
 		e.host.inbox = append(e.host.inbox, m)
 	}
 	e.tick(t)
-	p := strings.TrimPrefix(e.specs[0].Prompt, "/crew-turn ")
+	p := promptBrief(t, e.specs[0].Prompt)
 	if len(p) > maxBriefBytes || !strings.Contains(p, "(The brief was cut at its bound; `aicrew-agent inbox` has the rest.)") {
 		t.Fatalf("the brief is %d bytes and ends %q", len(p), p[len(p)-120:])
 	}

@@ -70,7 +70,9 @@ answers each the way the real client does:
   by default, or the outcome the scenario sets (`model_unavailable` as an
   `api_error_status` of 404).
 - **A turn** (`turnclaude.go`): `-p --output-format stream-json …` in the
-  home, with `/crew-turn <brief>` on standard input. It acts, then prints
+  home, with the `/crew-turn` command's text and the brief on standard
+  input (`/crew-turn <brief>` from a launcher before 01a22ccd, which it
+  still reads). It acts, then prints
   the stream-json events the launcher reads and ends with one `result`
   line.
 

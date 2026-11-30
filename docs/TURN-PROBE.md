@@ -19,7 +19,10 @@ Measurement only:
 
 The section "The starting context of a turn" was added on 2026-10-20 for
 task `01a157c9-5ed1`, increment 3a of [DESIGN-TURNS.md](DESIGN-TURNS.md).
-It reads the pilot's records and ran no client.
+It reads the pilot's records and ran no client. The section "The
+starting context after the fresh turn" was added on 2026-11-30 for task
+`01a157ca-8206`, increment 3e. It reads the first team's records and
+ran no client.
 
 ## Setup
 
@@ -252,8 +255,8 @@ belongs to A5, which needs one anyway.
 
 The "before" of the stateless turn (DESIGN-TURNS section 3): what a turn
 starts from today, when every turn resumes the conversation. Measured from
-the pilot's records only, with no new client run; the "after" is measured
-by increment 3e on the pilot's resume.
+the pilot's records only, with no new client run; the "after" is the next
+section.
 
 **The records.** The pilot's worker and coordinator homes, members at the
 0.5.7 to 0.5.9 releases of the pilot's second cycle (the record carries no
@@ -344,6 +347,127 @@ table's shape: the context at the first call, the calls, the reads and the
 cost of a routine turn. What the floor consists of is not measured here
 (below).
 
+### The starting context after the fresh turn (the first team's records)
+
+The "after" of the stateless turn, for increment 3e, read on 2026-11-30.
+As with the "before", it comes from records only, with no new client run.
+
+**The records.** The worker and coordinator homes of the first team, the
+team of the goal's feature 5: the pilot's homes were uninstalled on
+2026-10-29, and the owner decided on 2026-11-30 that this team's first
+cycle is the measurement.
+- **Releases:** the members ran aicrew 0.11.2 on 2026-11-20 until 16:57
+  UTC and 0.11.3 from then on. On 2026-11-25 the binary was replaced by
+  0.11.5 at 11:44:43 UTC on the coordinator's host and at 11:45:02 on the
+  worker's. Each of these releases carries increments 3b to 3d, so every
+  turn started fresh from the launcher's brief.
+- **Client and model:** Claude Code 2.1.286 and Claude Opus 5.5, at list
+  prices.
+- **Method:** the same as the "before" ("Reproduce", below). Each record
+  now carries the turn's own cost (`cost_usd` with `cost_source:
+  price_list`), so no difference between records is taken. The brief's
+  size is the launcher's `brief_bytes` (its "turn started" log line, read
+  for the worker) and the first user entry of the turn's transcript, which
+  holds the `/crew-turn` prompt; the entry is 113 bytes longer, the
+  command's tags, on every worker turn.
+- **The cross-check** holds: the transcript's cache reads and writes sum to
+  the record's on all 59 finished turns.
+- **Turns without usage:** three turns stopped around the replacement carry
+  none in their records: the worker's of 11:44:54 and 11:45:08 and the
+  coordinator's of 11:42:02. They count as turns and for the starting
+  context, but not for calls, reads or cost.
+- **What the first call now holds:** the brief is part of the first call's
+  prompt, so the context at the first call is the client's floor and the
+  brief together. The "before" counted the floor alone there.
+
+| | Worker | Coordinator |
+| --- | --- | --- |
+| Turns (conversations) | 10 (10) | 52 (52) |
+| Fresh turns | 10 | 52 |
+| Context at the first model call of a fresh turn, the brief included | 25,026 to 35,514 | 25,442 to 33,154 |
+| Context after the start reads, before any work | no separate step: the brief replaces the start reads | the same |
+| Resumed turns | none | none |
+| Model calls per finished turn, median (min to max) | 7.5 (3 to 38) | 5 (3 to 15) |
+| Cache reads per finished turn, median (min to max) | 0.24 M (0.08 to 2.10 M) | 0.15 M (0.07 to 0.57 M) |
+| Cost of a finished turn, median (min to max) | $0.33 ($0.17 to $1.29) | $0.24 ($0.17 to $0.48) |
+| Recorded cost of finished turns | $3.84 | $13.22, of which $10.01 is the loop below |
+
+The worker's $1.29 turn did the task's work: 38 model calls in 529
+seconds. Its other seven finished turns cost $0.17 to $0.61.
+
+**Through a day.** The context at the first call grew within a day and
+followed the brief:
+
+| Turns (UTC) | Worker: context at the first call | Worker: first user entry, bytes | Coordinator: context at the first call | Coordinator: first user entry, bytes |
+| --- | --- | --- | --- | --- |
+| 2026-11-20 before 16:57 | 28,090 and 29,246 | 5,344 and 7,035 | 25,442 to 28,136 | 1,969 to 4,992 |
+| 2026-11-20 from 16:57 | 31,138 to 35,514 | 9,353 to 14,417 | 28,821 to 33,154 | 6,526 to 10,892 |
+| 2026-11-25 before the replacement | 33,656 | 14,233 | 33,153 (2 turns) | 10,892 |
+| 2026-11-25 after the replacement | 25,026 and 25,042 | 1,398 and 1,417 | 32,154 | 9,846 |
+
+**What grew.** The member's own handoff, carried whole into every brief.
+- **The worker:** its brief grew from 5,231 to 14,304 bytes on
+  2026-11-20. Of that, "The handoff" (the CURRENT ATTEMPT section of its
+  `docs/HANDOFF.md`) grew from 570 to 7,339 bytes and "The ledger" from 139
+  to 1,438; "The task" stayed near 2,800 and the rest was flat. After the
+  replacement on 2026-11-25 the worker had no open attempt, so its brief
+  had no task, handoff or ledger and was about 1,300 bytes.
+- **The coordinator:** its brief carries its whole `docs/HANDOFF.md` up to
+  8 KiB (DESIGN-TURNS section 3). That part of the brief grew from 423
+  bytes on the first turn to about 8,400 by the loop, close to the
+  bound, nearly all of it under the file's own "Coordinator notes"
+  heading.
+- **What the design did not foresee:** it sized a fresh start by the brief's
+  parts and bounded each, but did not count on the member's handoff growing
+  through every turn of a day and being carried whole each time.
+- **The rest of the rise.** The brief's growth of about 9 KB does not by
+  itself account for a rise of 7 to 8 thousand tokens. Over all 62 turns, the
+  context at the first call is close to a straight line in the size of the
+  first user entry (correlation 0.98): about 0.83 tokens per byte, on top of
+  about 23,900 tokens for an empty entry (0.77 per byte for the worker,
+  0.88 for the coordinator). The transcript of every one of the 62 turns
+  holds the brief twice:
+  - once as the command's arguments in the first user entry;
+  - once more in the second user entry, the command's text with the brief
+    substituted for `$ARGUMENTS` (marked `isMeta`, about 3,900 bytes longer
+    than the brief).
+
+  Whether the model's context holds it once or twice, these records do not
+  show ("Not measured", below).
+
+**The coordinator's loop.** From 17:42 to 17:53 UTC on 2026-11-20, the
+coordinator ran 41 fresh turns in a row, most of them 15 to 20 seconds
+apart.
+Thirty-nine of them started at exactly 33,148 tokens. Together they cost
+$10.01, while the recorded cost of its other 11 turns, the 10 finished
+ones, is $3.22; task `01a1fa19-1994` fixed
+the loop. Each turn of the loop stayed under one dollar, at $0.22 to
+$0.41, so the turn budget never applied. A coordinator has no attempt,
+so only the daily budget, checked before each turn, bounds such a run.
+
+**Against the target.**
+- **Cost:** a routine turn costs under one dollar. Fifty-eight of the 59
+  finished turns did; the one above is the writing turn, at $1.29 against
+  the "before"'s $1.20.
+  - No turn paid for an earlier turn's conversation, and none rewrote a
+    held cache, so the hold's $7.27 of the "before" is gone.
+  - The worker's median, $0.51 for a resumed turn, is $0.33 for a fresh
+    one; the coordinator's went from $0.26 to $0.24. The coordinator's was
+    low before as well; for it, the change is that the cost no longer
+    grows with the conversation.
+- **Context:** the design's target is about 25 thousand tokens of new
+  context, the brief and the role rules. The "before" restated it on top
+  of the client's floor, as about 59 thousand at the first call. The two
+  readings give different answers:
+  - **On top of the floor:** met with room to spare. The whole first call
+    is 25 to 35.5 thousand tokens, the floor and the brief together.
+  - **As the whole start:** met only by the turns with a small brief
+    (25,026, 25,042 and 25,442 tokens), and missed by up to 10.5 thousand
+    later in a day, as the handoff grew.
+- **Reads:** every call still reads the whole context, but that context
+  is now the turn's own. The worker's median reads per turn went from 0.72
+  to 0.24 million tokens, and the coordinator's from 0.36 to 0.15 million.
+
 ## Where the design must change
 
 | Finding | Section to amend | Proposed change |
@@ -358,6 +482,7 @@ cost of a routine turn. What the floor consists of is not measured here
 | Claude Code and Codex wait on an open stdin | §1.4; A3, A7 | The runner starts each turn with stdin closed. |
 | A fresh turn's first model call holds about 34 thousand tokens before any read, in both roles | DESIGN-TURNS §3, the target | The 25 thousand tokens of the target are the brief and the role rules on top of the client's floor: a fresh start writes about 59 thousand at today's floor ($0.47), not 25. The floor's composition is measured by increment 3b when it sizes the brief, with one bare client run; the per-turn tool set is the lever if the tool schemas are its bulk. |
 | The hold's rewrite was eight turns, 908 thousand tokens and $7.27, 44 % of the pilot's spend | DESIGN-TURNS §2.4 point 2 | 2.4 counted four turns and $3.86 from the records of 2026-10-15 up to 10:44 UTC; the overnight gap before the worker's first turn of that day and the day's later turns raise it. The fresh turn (increment 3b) removes it, and its test is a hold longer than an hour followed by a turn that writes no conversation. |
+| A member's handoff is carried whole into every brief and grows through a day; the first call grew by 7 to 8 thousand tokens within a day ("after") | DESIGN-TURNS §3, the brief and its bounds | No change is proposed with this measurement: the finding is the owner's to take up, and a change of the launcher is a separate task on the owner's word. |
 
 ## Not measured
 
@@ -368,6 +493,12 @@ cost of a routine turn. What the floor consists of is not measured here
   in the floor), the home's instruction files and the command's text. One
   bare run with an empty prompt, with and without the MCP configuration,
   separates them; increment 3b does it when it sizes the brief.
+- Whether the model's context holds the `/crew-turn` brief once or twice.
+  The client's transcript holds it twice ("after", above). Two otherwise
+  identical fresh starts of the same command, one with an insertion of a
+  known K tokens in the brief, separate the two: the change in the first
+  call's total input, cache reads and writes included, is K for one copy
+  and 2K for two.
 - A provider's limit in its rejected state, for any client (not provoked).
 - Codex and OpenCode authentication failure; Codex's limit events; Codex's
   sandbox and OpenCode's `permission` rules under a headless turn.

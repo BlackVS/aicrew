@@ -61,6 +61,13 @@ if [ "${PROBE_HOST_LOGIN:-}" != 1 ] && [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && 
   exit 2
 fi
 command -v "$client" >/dev/null || { echo "brief-copies-probe: no client at $client" >&2; exit 2; }
+# Absolute, since each run changes into home/: a relative path, or a name
+# found through a relative PATH entry, would not resolve there.
+client=$(command -v "$client")
+case $client in
+  /*) ;;
+  */*) client=$(cd "$(dirname "$client")" && pwd)/$(basename "$client") ;;
+esac
 command -v python3 >/dev/null || { echo "brief-copies-probe: python3 is required" >&2; exit 2; }
 
 made=

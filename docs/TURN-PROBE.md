@@ -390,7 +390,7 @@ cycle is the measurement.
 | Model calls per finished turn, median (min to max) | 7.5 (3 to 38) | 5 (3 to 15) |
 | Cache reads per finished turn, median (min to max) | 0.24 M (0.08 to 2.10 M) | 0.15 M (0.07 to 0.57 M) |
 | Cost of a finished turn, median (min to max) | $0.33 ($0.17 to $1.29) | $0.24 ($0.17 to $0.48) |
-| All turns | $3.84 | $13.22, of which $10.01 is the loop below |
+| Recorded cost of finished turns | $3.84 | $13.22, of which $10.01 is the loop below |
 
 The worker's $1.29 turn did the task's work: 38 model calls in 529
 seconds. Its other seven finished turns cost $0.17 to $0.61.
@@ -439,7 +439,8 @@ followed the brief:
 coordinator ran 41 fresh turns in a row, most of them 15 to 20 seconds
 apart.
 Thirty-nine of them started at exactly 33,148 tokens. Together they cost
-$10.01, while its other 11 turns cost $3.22; task `01a1fa19-1994` fixed
+$10.01, while the recorded cost of its other 11 turns, the 10 finished
+ones, is $3.22; task `01a1fa19-1994` fixed
 the loop. Each turn of the loop stayed under one dollar, at $0.22 to
 $0.41, so the turn budget never applied. A coordinator has no attempt,
 so only the daily budget, checked before each turn, bounds such a run.
@@ -493,9 +494,11 @@ so only the daily budget, checked before each turn, bounds such a run.
   bare run with an empty prompt, with and without the MCP configuration,
   separates them; increment 3b does it when it sizes the brief.
 - Whether the model's context holds the `/crew-turn` brief once or twice.
-  The client's transcript holds it twice ("after", above). One run of the
-  same command with two briefs that differ by N bytes, compared at the
-  first call's input tokens, separates the two.
+  The client's transcript holds it twice ("after", above). Two otherwise
+  identical fresh starts of the same command, one with an insertion of a
+  known K tokens in the brief, separate the two: the change in the first
+  call's total input, cache reads and writes included, is K for one copy
+  and 2K for two.
 - A provider's limit in its rejected state, for any client (not provoked).
 - Codex and OpenCode authentication failure; Codex's limit events; Codex's
   sandbox and OpenCode's `permission` rules under a headless turn.

@@ -193,7 +193,8 @@ The brief holds:
 - **The pull request:** number, head, labels, draft state, and the review
   verdicts and CI conclusion at the head, from the launcher's last read.
 - **The handoff:** the CURRENT ATTEMPT section of the session doc (below),
-  at most 8 KiB.
+  its parts that say where the member stands whole and the parts that grow
+  within 4 KiB ("The handoff in the brief", below).
 - **The ledger:** one line per earlier turn of the attempt (below).
 - **Where to fetch more:**
   - `aicrew-agent inbox`;
@@ -227,8 +228,8 @@ cache: the member's canonical copy is on aicrewd.
     no longer open, newest first, and keeps the last 10 attempts, at most
     16 KiB. The full history is on the board and in the pull requests.
   - Everything before the two sections is the agent's own header.
-- **The bound.** The brief carries at most 8 KiB of the section; a longer
-  section is logged and cut there.
+- **The bound** is the one of "The handoff in the brief", below. A
+  section over 8 KiB is logged.
 - **The ledger** is launcher data, `state/attempts/<attempt>/ledger.jsonl`:
   one line per turn of the attempt with the turn ID, start, outcome, real
   cost, head commit before and after, the steps taken, and the first
@@ -258,10 +259,46 @@ cache: the member's canonical copy is on aicrewd.
 
 **The coordinator** starts every turn fresh in the same way. Its brief
 carries the team state, the action-needed content and its own
-`docs/HANDOFF.md`: the whole file, its start kept and its end cut at 8 KiB,
-since a coordinator has no attempt and so no CURRENT ATTEMPT section
-(increment 3d; DESIGN-CONTROL-PLANE 1.7). The rotation point of D4 goes
-away.
+`docs/HANDOFF.md` as "The handoff in the brief" bounds it, since a
+coordinator has no attempt and so no CURRENT ATTEMPT section (increment 3d;
+DESIGN-CONTROL-PLANE 1.7). The rotation point of D4 goes away.
+
+**The handoff in the brief** (task 01a22ccd-43c4, 2026-11-30). The first
+team's records showed the handoff growing inside its current part through a
+day: the worker's CURRENT ATTEMPT section from 570 to 7,339 bytes, nearly
+all of it Done; the coordinator's file to about 8.4 KB, nearly all under one
+heading (TURN-PROBE, "The starting context after the fresh turn"). So the
+brief carries whole only the parts that say where the member stands, and
+the parts that grow share one bound, B = 4 KiB, headings and count lines
+included:
+- **A worker:** the section's first line and its Decisions, Next and Open
+  questions are whole. Its Done, and any other text in the section, share
+  B.
+- **A coordinator:** the file's header, everything before its first `## `
+  heading, is whole. Its `## ` sections share B. A file without such a
+  heading has its first paragraph as the header and the rest as one
+  section.
+- **How B is shared:** a growing part that fits an equal share of what is
+  left is carried whole, the smaller ones first; a larger one carries its
+  newest entries within its share. An entry is a top-level list item or a
+  paragraph outside a list, and the newest are the last, since a member
+  appends. A part that was cut ends with one line that counts what it left
+  out and names where to read it, such as `(12 earlier items left out: read
+  them in docs/HANDOFF.md, CURRENT ATTEMPT, Done.)`. When even the newest
+  entry does not fit, its end is kept after an ellipsis and the line says
+  so. When the headings and count lines of very many sections exceed B, the
+  last sections are counted in one line.
+- **What it holds:** with the whole parts fixed, a handoff filled to 1 KiB
+  and one filled to 32 KiB give briefs that differ by at most B; a test
+  holds it (`internal/agent/briefhandoff_test.go`), and another shows that
+  the whole parts are never cut. The brief's own bound of 24 KiB stays the
+  last resort, as before.
+- **A handoff that cannot be carried** gives a fixed sentence and the turn
+  starts: a missing file, an empty one, a coordinator's file over 256 KiB
+  (named, not read), or a worker's doc the launcher could not ready.
+- The file is never changed by the brief, and the member still reads it
+  whole when it needs to. The launcher keeps no copy of an earlier turn's
+  file to tell what changed.
 
 **The target.** A routine turn costs under one dollar at list prices.
 - A fresh start at about 25 thousand tokens of new context (the brief and

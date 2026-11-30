@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 )
@@ -34,14 +33,9 @@ const (
 	sectionIndependent   = "Independent"
 )
 
-// maxCoordinatorHandoff bounds what a coordinator's brief carries of its
-// docs/HANDOFF.md, as maxHandoffSection bounds a worker's section, and
-// maxBriefTeam its team's open attempts, which aicrewd lists without a
-// limit.
-const (
-	maxCoordinatorHandoff = maxHandoffSection
-	maxBriefTeam          = 8 << 10
-)
+// maxBriefTeam bounds the team's open attempts in a coordinator's brief,
+// which aicrewd lists without a limit.
+const maxBriefTeam = 8 << 10
 
 // turnKindOf is the turn's kind: a coordinator's; a member's without a
 // running attempt (an offer for a worker, a claim for an independent
@@ -157,17 +151,17 @@ const (
 // cut. A coordinator has no attempt, so the launcher keeps no section of its
 // file; the file in the home stays whole.
 func (l *TurnLoop) coordinatorHandoff(redact func(string) string, room int) string {
-	raw, err := os.ReadFile(filepath.Join(l.Home, filepath.FromSlash(HandoffFile)))
-	if err != nil {
-		if !os.IsNotExist(err) {
-			l.Log.Warn("the handoff was not read for the brief", "error", err.Error())
-		}
-		return ""
-	}
-	doc := redact(string(raw))
 	head, cutLine := coordinatorHandoffHead, coordinatorHandoffCut
+	raw, sentence, err := readHandoffForBrief(filepath.Join(l.Home, filepath.FromSlash(HandoffFile)))
+	if err != nil {
+		l.Log.Warn("the handoff was not read for the brief", "error", err.Error())
+	}
+	if sentence != "" {
+		return head + sentence
+	}
+	doc := coordinatorHandoffInBrief(redact(raw))
 	// The cut line's number takes at most 10 digits.
-	bound := min(maxCoordinatorHandoff, room-len(head)-len(cutLine)-10)
+	bound := room - len(head) - len(cutLine) - 10
 	if len(doc) <= bound {
 		return head + doc + "\n"
 	}

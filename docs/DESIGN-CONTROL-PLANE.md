@@ -238,8 +238,9 @@ point. Increment 3b built the fresh turn, 3c the worker's session doc, and
 - **A coordinator's brief** carries the team state (the team's open
   attempts as aicrewd lists them), the content of its action-needed
   messages, and its own `docs/HANDOFF.md`. A coordinator has no attempt,
-  so its brief carries the whole file, its start kept and its end cut at
-  8 KiB with a line naming the cut, rather than a CURRENT ATTEMPT section,
+  so its brief carries the file, its header whole and its sections within
+  4 KiB (DESIGN-TURNS section 3, "The handoff in the brief"), rather than a
+  CURRENT ATTEMPT section,
   which the launcher keeps only for a worker; the file in the home stays
   whole, and it has no stall rule and no sync.
 - **The lean start.** The model does not read START.md and ROLES.md in full

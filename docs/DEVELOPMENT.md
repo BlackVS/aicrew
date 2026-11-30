@@ -3102,7 +3102,8 @@ aicrewd.
   section of an
   attempt that is no longer open moves to the `## Archive`, newest first,
   its headings a level down; the archive keeps the last 10 attempts, at
-  most 16 KiB. A section over 8 KiB is logged and cut in the brief.
+  most 16 KiB. A section over 8 KiB is logged; the brief carries the
+  section as DESIGN-TURNS section 3, "The handoff in the brief", bounds it.
 - **The ledger**, `state/attempts/<attempt>/ledger.jsonl`, is launcher
   data: one JSON line per turn of the attempt with the turn ID, start,
   outcome, cost, head before and after, steps, the summary's first

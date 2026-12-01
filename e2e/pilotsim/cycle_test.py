@@ -95,6 +95,23 @@ class LauncherSubmits(unittest.TestCase):
         self.check(done, "", True)
 
 
+class HandoffGrowing(unittest.TestCase):
+    """The parts of the coordinator's handoff that the brief bounds."""
+
+    def test_without_a_heading_the_first_paragraph_is_the_header(self):
+        doc = "# Handoff\n\nThe intro.\n- a line\n"
+        self.assertEqual(cycle.handoff_growing(doc), len("The intro.\n- a line"))
+
+    def test_from_the_first_section_on(self):
+        doc = "# Handoff\n\nThe intro.\n\n## Decisions\n\n- one\n"
+        self.assertEqual(cycle.handoff_growing(doc), len("## Decisions\n\n- one"))
+
+    def test_the_bound(self):
+        doc = "# Handoff\n\n" + "- é\n" * 2000
+        self.assertGreater(cycle.handoff_growing(doc), cycle.HANDOFF_GROWING)
+        self.assertEqual(cycle.handoff_growing("# Handoff"), 0)
+
+
 class TurnRecords(unittest.TestCase):
     """The coordinator's turn records of this build (task 01a22f17-4756)."""
 

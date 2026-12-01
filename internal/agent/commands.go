@@ -43,8 +43,8 @@ var crewCommands = []crewCommand{
 		Desc: "One headless turn of your aicrew session: read the brief and your notes, act within your role, update your handoff, end",
 		Body: "The turn loop (`aicrew-agent serve`) started this turn, a fresh conversation, with the brief below: " +
 			"your attempt's state on its first line, who and where you are, the frozen task, what started the turn " +
-			"with the messages' content, the pull requests as last observed, a worker's handoff and the attempt's " +
-			"ledger, and where to fetch more. Nobody answers a question during a turn, and nothing reaches you " +
+			"with the messages' content, a coordinator's team, open escalations and what the launcher handled, the " +
+			"pull requests as last observed, a worker's handoff and the attempt's ledger, and where to fetch more. Nobody answers a question during a turn, and nothing reaches you " +
 			"until it ends.\n\n" +
 			"$ARGUMENTS\n\n" +
 			"1. Read `docs/HANDOFF.md` and your own notes. Read no managed doc in full: the brief names the " +
@@ -60,7 +60,7 @@ var crewCommands = []crewCommand{
 			"a new brief, with nothing of this conversation. A worker with an attempt keeps the four parts of its " +
 			"CURRENT ATTEMPT section current (Done, Decisions, Next, Open questions); two turns in a row that " +
 			"make no step and leave them unchanged stall the attempt. The section's heading and first line and " +
-			"the Archive are the turn loop's.\n" +
+			"the Archive are the turn loop's. A coordinator: " + handoffNotBrief + "\n" +
 			"5. End the turn. Never wait inside it: no sleep, no polling, no background watch. The next " +
 			"message starts the next turn.\n\n" +
 			"A procedure you work out again is not automated in the turn: propose it as `docs/ROLES.md` says " +

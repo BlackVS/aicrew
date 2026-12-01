@@ -326,6 +326,12 @@ def check(step, d, case=""):
         for e in turn_record_errors(turns):
             expect(False, e)
     coordinator = load(d, "homes/coordinator/HANDOFF.md", "") or ""
+    # The coordinator's handoff keeps only its own notes, so over a cycle the
+    # parts the brief bounds stay within that bound (DESIGN-TURNS section 3;
+    # DESIGN-COORDINATOR-TURNS section 4).
+    grown = handoff_growing(coordinator)
+    expect(grown <= HANDOFF_GROWING, "coordinator: the handoff's sections are %d bytes, past the brief's %d" %
+           (grown, HANDOFF_GROWING))
     for s, text in (("review", "Accepted result 1 of attempt " + a["id"]),
                     ("done", "Attempt %s was finalized" % a["id"])):
         # A home of an earlier release (the upgrade scenario's first cycle)
@@ -357,6 +363,22 @@ def worker_report(d):
     if not isinstance(rep, dict) or not isinstance(rep.get("aicrew_agent"), dict):
         return None, "no readable check report of the worker in %s" % src
     return rep, src
+
+
+# The brief's bound on the parts of a handoff that grow
+# (internal/agent/briefhandoff.go, maxBriefHandoffGrowing).
+HANDOFF_GROWING = 4 << 10
+
+
+def handoff_growing(doc):
+    """The bytes of doc's parts that grow, as a coordinator's brief splits
+    them (internal/agent, coordinatorHandoffInBrief): the text from the first
+    "## " heading on; without one, the text after the first paragraph."""
+    lines = doc.replace("\r\n", "\n").strip("\n").split("\n")
+    at = next((i for i, ln in enumerate(lines) if ln.startswith("## ")), None)
+    if at is None:
+        at = next((i + 1 for i, ln in enumerate(lines) if not ln.strip()), len(lines))
+    return len("\n".join(lines[at:]).strip("\n").encode("utf-8"))
 
 
 def turn_record_errors(turns):

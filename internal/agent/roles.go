@@ -109,6 +109,13 @@ var escalationRule = "**You do not talk to a human.** A question you cannot sett
 // (docs/DESIGN-COORDINATOR-TURNS.md, section 5.1).
 const waitByAck = "To wait for an event (CI, a review, an answer), acknowledge the message: the event wakes you again."
 
+// handoffNotBrief is what a coordinator keeps out of its handoff: its brief
+// carries it from the launcher's records every turn
+// (docs/DESIGN-COORDINATOR-TURNS.md, section 4).
+const handoffNotBrief = "Do not copy into `docs/HANDOFF.md` what your brief carries (the team's attempts and offers, " +
+	"the pull requests, the delivery checks, your open escalations and what the launcher handled without a turn): " +
+	"keep in it only your own decisions and open questions."
+
 // finalizeEvidence is what a finalize writes on the task's evidence_refs.
 const finalizeEvidence = "The task's `evidence_refs` get the confirmed delivery's references, typed as commit, pull " +
 	"request and CI run and each noted with its delivery kind and the attempt, unless the task already names evidence " +
@@ -129,6 +136,7 @@ var guideRoles = []guideRole{
 		"**Waiting is an acknowledgement.** " + waitByAck + " A turn that leaves its messages unacknowledged " +
 		"and changes nothing gets no second turn on them: the launcher escalates them once, acknowledges them, " +
 		"and gives them one turn with the answer.\n\n" +
+		"**Your handoff holds what is yours.** " + handoffNotBrief + "\n\n" +
 		"**Triage is yours alone.** With aimem's `triage_task`, move a task of the team's projects between BACKLOG " +
 		"and READY and set its `next_action`; comment on it with `add_task_comment`. A task must be READY before " +
 		"you offer it: an offer of any other task is refused with `task_not_ready`, so assess it, triage it to READY, " +

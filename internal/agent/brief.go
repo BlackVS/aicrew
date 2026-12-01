@@ -176,6 +176,9 @@ type briefInput struct {
 	// message's entry starts and ends.
 	stuck []*stuckSet
 	marks *[]entryMark
+	// escalations is the first page of the open escalations the tick read
+	// for the stuck sets, nil when it read none (briefcoord.go).
+	escalations *escalationPage
 	// stuckEnd and stuckShown, set by the brief, are where its section of
 	// answered stuck sets ends and the sets it holds.
 	stuckEnd   *int
@@ -219,6 +222,8 @@ func (l *TurnLoop) brief(ctx context.Context, in briefInput) briefOut {
 	kind := turnKindOf(role, in.attempt, msgs)
 	if kind == kindCoordinator {
 		out.open = l.briefTeam(ctx, &b)
+		l.briefEscalations(ctx, &b, in.escalations)
+		l.briefHandled(&b)
 	}
 	l.briefPulls(&b)
 	redact := func(s string) string { return tokenShapes.ReplaceAllString(RedactForgeTokens(l.Home, s), "[redacted]") }
@@ -421,10 +426,13 @@ func (l *TurnLoop) briefTrigger(ctx context.Context, b *strings.Builder, in brie
 		return nil
 	}
 	// The messages are read first, so an answer among them names its stuck
-	// set in the section below.
-	msgs, err := l.Host.Inbox(ctx, maxBriefMessages)
+	// set in the section below. The page has room for the held messages
+	// too, which are dropped before the brief's ten are counted, so the
+	// turn's own are carried (task comment 872).
+	msgs, err := l.Host.Inbox(ctx, min(maxBriefMessages+len(in.held), maxInboxRead))
 	if err == nil {
 		msgs = slices.DeleteFunc(msgs, func(m inboxMessage) bool { return in.held[m.ID] })
+		msgs = msgs[:min(len(msgs), maxBriefMessages)]
 		for _, m := range msgs {
 			matchAnswer(in.stuck, m)
 		}

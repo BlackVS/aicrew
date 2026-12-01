@@ -10,9 +10,14 @@ import (
 
 const testService = "aicrew-test"
 
-// clock sets the store's clock to a movable time.
+// testEpoch is where the store tests' clock starts: a fixed instant at
+// noon UTC, so a test that steps the clock never crosses a day's edge,
+// which the rules keyed by the UTC day (holds, turn totals) would see.
+var testEpoch = time.Date(2026, time.June, 15, 12, 0, 0, 0, time.UTC)
+
+// clock sets the store's clock to a movable time, starting at testEpoch.
 func clock(s *Store) *time.Time {
-	now := time.Now().UTC().Truncate(time.Second)
+	now := testEpoch
 	s.now = func() time.Time { return now }
 	return &now
 }

@@ -199,6 +199,7 @@ func (l *TurnLoop) Tick(ctx context.Context) {
 			if pending, paused, err := l.Host.PendingNow(ctx); err == nil {
 				if paused != nil {
 					l.clearUnacked(&st, "the member or its team was paused")
+					l.clearStuck(&st)
 				} else {
 					l.noteGone(&st, pending)
 				}
@@ -213,6 +214,7 @@ func (l *TurnLoop) Tick(ctx context.Context) {
 	}
 	if paused != nil {
 		l.clearUnacked(&st, "the member or its team was paused")
+		l.clearStuck(&st)
 		l.syncHold(ctx, &st)
 		return
 	}
@@ -223,6 +225,7 @@ func (l *TurnLoop) Tick(ctx context.Context) {
 	}
 	if status.Paused != nil {
 		l.clearUnacked(&st, "the member or its team was paused")
+		l.clearStuck(&st)
 		l.syncHold(ctx, &st)
 		return
 	}
@@ -239,6 +242,18 @@ func (l *TurnLoop) Tick(ctx context.Context) {
 		before := deliveryState(st)
 		pending, held, deliveryLines, handed = l.deliveries(ctx, &st, pending)
 		l.uncountHeld(&st, held)
+		// A stuck set's messages wait for its raise and acknowledgement,
+		// and start no turn (stuck.go).
+		l.advanceStuck(ctx, &st, pending)
+		if ids := stuckHeld(st); len(ids) > 0 {
+			if held == nil {
+				held = heldMessages{}
+			}
+			for _, id := range ids {
+				held[id] = true
+			}
+			pending = slices.DeleteFunc(pending, func(m PendingMessage) bool { return held[m.ID] })
+		}
 		if !bytes.Equal(before, deliveryState(st)) {
 			if err := writeTurnState(l.Home, st); err != nil {
 				l.Log.Warn("record the turn state", "error", err.Error())
@@ -418,8 +433,13 @@ func (l *TurnLoop) turn(ctx context.Context, st *turnState, status memberStatus,
 	if countable {
 		unacked = st.Unacked
 	}
-	brief, carried, delivered := l.brief(ctx, briefInput{status: status, attempt: attempt, trigger: trigger, pending: pending,
-		continuation: continuation, handoff: doc, unacked: unacked, held: held, deliveries: deliveryLines})
+	var stuck []*stuckSet
+	if status.Session.Role == "coordinator" {
+		stuck = st.Stuck
+	}
+	brief, carried, whole, delivered := l.brief(ctx, briefInput{status: status, attempt: attempt, trigger: trigger,
+		pending: pending, continuation: continuation, handoff: doc, unacked: unacked, held: held, deliveries: deliveryLines,
+		stuck: stuck})
 	// The running turn names the brief's messages before the brief is
 	// handed over, so a turn found running at a restart names them too.
 	if rec.BriefMessages = carried; len(carried) > 0 {
@@ -498,8 +518,12 @@ func (l *TurnLoop) turn(ctx context.Context, st *turnState, status memberStatus,
 			l.countUnacked(st, rec, pending, nil, false, res.LoopStopping)
 		case paused != nil:
 			l.clearUnacked(st, "the member or its team was paused")
+			l.clearStuck(st)
 		default:
 			l.countUnacked(st, rec, pending, again, true, res.LoopStopping)
+			if status.Session.Role == "coordinator" {
+				l.stopRepeated(ctx, st, rec, pending, again, whole)
+			}
 		}
 	}
 	setHold(st, firstHold(outcomeHold(*st, res, attemptID), unackedHold(*st)))

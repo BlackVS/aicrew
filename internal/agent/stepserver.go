@@ -399,7 +399,13 @@ func (s *StepServer) handle(ctx context.Context, call StepCall) StepAnswer {
 		if json.Unmarshal(call.Body, &obj) != nil || obj == nil {
 			return refuse("invalid_request", "An escalation's body is a JSON object.", "Pass the escalation's body with --body.")
 		}
-		out, err := s.local.LocalStep(ctx, newKey("escalate"), s.driver.Session.stepToken(), escalationsPath, call.Body)
+		// The launcher's own raise of a stuck set sends its recorded key
+		// (stuck.go); a turn's raise has a fresh one.
+		key := call.Key
+		if key == "" {
+			key = newKey("escalate")
+		}
+		out, err := s.local.LocalStep(ctx, key, s.driver.Session.stepToken(), escalationsPath, call.Body)
 		if err != nil {
 			return answerErr(err)
 		}

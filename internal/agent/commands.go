@@ -55,7 +55,7 @@ var crewCommands = []crewCommand{
 			"says to. If you are the coordinator, read the board for the tasks the messages name. A worker with " +
 			"a running attempt goes on with its work: the loop gives it another turn after this one, until it " +
 			"submits or blocks.\n" +
-			"3. Acknowledge what you handled.\n" +
+			"3. Acknowledge what you handled. " + waitByAck + "\n" +
 			"4. Update `docs/HANDOFF.md` with what you did and what comes next: the next turn starts from it and " +
 			"a new brief, with nothing of this conversation. A worker with an attempt keeps the four parts of its " +
 			"CURRENT ATTEMPT section current (Done, Decisions, Next, Open questions); two turns in a row that " +

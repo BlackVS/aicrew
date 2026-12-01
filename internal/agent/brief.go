@@ -170,19 +170,28 @@ type briefInput struct {
 	// deliveries its lines on a coordinator's delivery checks (delivery.go).
 	held       heldMessages
 	deliveries []string
+	// stuck are the coordinator's stuck sets (stuck.go): the brief names
+	// the waiting ones, carries an answered one's messages, and matches an
+	// answer it reads to its set. marks, set by the brief, are where each
+	// message's entry starts and ends.
+	stuck []*stuckSet
+	marks *[]entryMark
 }
 
 // brief writes the turn's brief, and returns the ids of the messages it
-// carried.
+// carried, and the entries among them that the bound left whole.
 //
 // delivered says whether the launcher's delivery lines were handed over
 // whole: written (not a continuation), and ending within the bound's cut.
 // It is the brief's own record of where it wrote them, never a search of
 // its text.
-func (l *TurnLoop) brief(ctx context.Context, in briefInput) (brief string, ids []string, delivered bool) {
+func (l *TurnLoop) brief(ctx context.Context, in briefInput) (brief string, ids []string, whole []briefEntry,
+	delivered bool) {
 	var b strings.Builder
 	deliveryEnd := -1
 	in.deliveryEnd = &deliveryEnd
+	var marks []entryMark
+	in.marks = &marks
 	l.briefHead(&b, in)
 	l.briefTask(ctx, &b, in.attempt)
 	msgs := l.briefTrigger(ctx, &b, in)
@@ -226,7 +235,14 @@ func (l *TurnLoop) brief(ctx context.Context, in briefInput) (brief string, ids 
 	// The section ends with a line break and the redaction rewrites no line
 	// break, so the redacted text up to its end is the body's prefix.
 	delivered = len(in.deliveries) > 0 && deliveryEnd >= 0 && len(redact(redact(rest0[:deliveryEnd]))) <= kept
-	return body + fetch, ids, delivered
+	// A message's entry ends with a line break too: one the cut left whole
+	// was carried in full (stuck.go).
+	for _, mk := range marks {
+		if len(redact(redact(rest0[:mk.end]))) <= kept {
+			whole = append(whole, entryOf(mk.msg, redact(redact(rest0[mk.start:mk.end]))))
+		}
+	}
+	return body + fetch, ids, whole, delivered
 }
 
 // briefHead is the first line, the attempt's state as aicrewd's status
@@ -396,8 +412,14 @@ func (l *TurnLoop) briefTrigger(ctx context.Context, b *strings.Builder, in brie
 	msgs = slices.DeleteFunc(msgs, func(m inboxMessage) bool { return in.held[m.ID] })
 	b.WriteString("\n")
 	for _, m := range msgs {
+		start := b.Len()
 		l.briefMessage(b, m)
+		if in.marks != nil {
+			*in.marks = append(*in.marks, entryMark{msg: m, start: start, end: b.Len()})
+		}
+		matchAnswer(in.stuck, m)
 	}
+	briefStuck(b, in.stuck)
 	if more := len(in.pending) - len(msgs); more > 0 {
 		fmt.Fprintf(b, "\n%d more message(s) are pending: `aicrew-agent inbox`.\n", more)
 	}

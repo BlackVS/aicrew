@@ -375,7 +375,7 @@ In order:
      (`Message.Task`, set by `postLifecycle`, `messages.go:256-259`). The
      first task found among the set's messages is the escalation's, with
      the others named in the context;
-   - **category:** `process` (see below);
+   - **category:** `retry` (see below);
    - **urgency:** `today`;
    - **question:** its first line is the set's identity, `stuck set
      <member id> <since>`. Then a sentence built from the condition of
@@ -387,8 +387,9 @@ In order:
    - **options:** "give them one more turn after the cause is repaired"
      and "they need nothing";
    - **recommendation:** the first;
-   - **context:** the set's message ids, then the turns' ids, outcomes,
-     step counts, denials and summaries, bounded. The launcher's own state
+   - **context:** the set's message ids, the other tasks they name, then
+     the counted turns' ids, ends, outcomes and summaries, bounded (the
+     last turn's steps and denials are in the question). The launcher's own state
      keeps the full set, so a context that is cut loses nothing the
      release needs.
 3. It **acknowledges** the stuck messages (`POST /v1/crew/inbox/ack`,
@@ -399,12 +400,13 @@ In order:
 4. It moves the record to the stage `waiting`, with the escalation's id
    when it is known.
 
-After each stage is saved in the turn state, the launcher appends a line
-to its mechanics log (section 7): `recorded`, `raised`, `acknowledged`
-("acknowledged by the launcher for the escalation of stuck set
-<identity>, not by a turn"), `answered` and `removed`. The record in the
-turn state is what recovery reads, and the log reports it. A line can be
-lost: see the limit in section 7.
+After each stage is saved in the turn state, the launcher writes a line
+for it: `recorded`, `raised`, `acknowledged` ("acknowledged by the
+launcher for its escalation, not by a turn"), `answered` and `removed`.
+Increment 1a writes them to the launcher's log; the mechanics log
+(section 7) takes them with increment 2. The record in the turn state is
+what recovery reads, and the line reports it. A line can be lost: see the
+limit in section 7.
 
 The set's identity, not the escalation's id, keys the launcher's state, the
 brief's line and the log. The identity is on disk from step 1, and
@@ -441,12 +443,14 @@ For the acknowledgement to carry it in aicrewd, the acknowledgement must
 record its actor and reason. That is increment 1b, on the store schema and
 the acknowledgement route, a **sensitive** surface (section 6).
 
-The category is `process` because the team's process did not move. The
-coordinator settles `process` questions itself (ROLES.md, the
-escalation rule), but this one is raised by the launcher because the
-coordinator could not settle it, so it goes to the architect. If the
-architect prefers another category, it is a one-word change of the
-increment.
+The category is `retry`. No code routes an escalation by its category:
+`aicrew escalations wait` and the operator's list show every category
+alike, and the answer's message only names it, so the word speaks to its
+readers alone. `retry` says what the launcher observed, a turn that would
+be repeated without progress, and the coordinator's rules already forbid
+`retry` as a loop (ROLES.md, the escalation rule); the launcher
+classifies no cause, which goes in the question's sentence and the
+context.
 
 **The fallback: today's waits and hold.** A set is not escalated, and
 keeps today's behaviour, in two cases: the waits of five and 20 minutes,
@@ -489,9 +493,11 @@ read once the seat exists.
   If that turn too changes nothing, the answer message is stuck in its
   turn, and the fallback above applies to it.
 - **By the operator's pause and resume**, which clears the launcher's
-  waiting sets as it clears today's count. A set's messages are already
+  sets as it clears today's count. A waiting set's messages are already
   acknowledged, so the escalation is the only thing left open; the
-  architect or the operator answers it or leaves it.
+  architect or the operator answers it or leaves it. A set cleared before
+  its acknowledgement leaves its messages pending, and they get a turn
+  after the resume.
 
 **When the record is removed.** When the answer arrives, the record moves
 to the stage `answered`, with the answer message's id. It is removed once
@@ -538,8 +544,7 @@ is `state/turns.json`, and "pending" is aicrewd's pending read.
 
 | The launcher stops | The next start reads | And does |
 | --- | --- | --- |
-| after the turn, before the count is saved | the state: no count for these messages; pending: the messages | runs a turn on them again, as today; that turn is counted, so the stop costs at most one turn |
-| after the count, before step 1 | the state: a count that says "changed nothing", and no record | step 1 |
+| after the turn, before the count and step 1 are saved (they are one write of the turn state) | the state: no count and no record for these messages; pending: the messages | runs a turn on them again, as today; that turn is counted, so the stop costs at most one turn |
 | after step 1 (`recorded`), before the raise, or after the raise and before `raised` is saved | the state: the record at `recorded` | raises with the set's key; a success or `idempotency_conflict` means raised, and anything else is retried later; then `raised`, then step 3 |
 | after `raised`, before the acknowledgement commits | the state: the record at `raised`; pending: the messages | step 3. The `raised` line may be missing (section 7, the limit) |
 | after the acknowledgement commits, before `waiting` is saved | the state: the record at `raised`, with the messages' content; pending: nothing of them | step 3 again, which returns them as `Already` (`messages.go:748`); then `waiting`. The content comes from the record, not from aicrewd |
@@ -565,7 +570,7 @@ nothing. Its record: outcome finished, steps 0, denials `Bash`.
   2026-11-25.
 - **Under 5.1:** conditions 1 to 4 hold after the first turn, so no
   second turn starts. The launcher raises one escalation, on the pull
-  subject's task, `process`, "the coordinator's turn T on these messages
+  subject's task, `retry`, "the coordinator's turn T on these messages
   acknowledged none of them and took no step; the shell was denied once".
   It then acknowledges the message. The architect answers, for example
   "the delivery check needs the launcher; it needs nothing". The answer's

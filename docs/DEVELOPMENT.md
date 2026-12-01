@@ -3046,6 +3046,32 @@ Messages that arrive during a turn wait for the next one.
     on the first day and 2 USD on each later one. At the 0.24 USD a turn
     seen on 2026-11-20, that is 0.72 USD, against 10.01 USD spent in
     twelve minutes before the hold existed.
+- **The stop of a repeated coordinator turn** (task 01a22f17;
+  DESIGN-COORDINATOR-TURNS.md, section 5). A coordinator's counted turn
+  changed nothing when it acknowledged none of the messages it was
+  started for and either took no step or followed another such turn on
+  them. Then no second turn starts for those messages. The launcher:
+  - records them as one stuck set in `state/turns.json` (`stuck`),
+    identified as `stuck set <agent> <the count's start>`, with each
+    message's entry as the brief carried it, redacted. Only the entries
+    the brief's bound left whole are in the set; any other message stays
+    pending and gets its own turn;
+  - raises one escalation, category `retry`, urgency `today`, on the
+    first task the set's messages name (an `action.needed` message's
+    subjects first, else its envelope), with the identity on the
+    question's first line. The key is derived from the identity, so a
+    retry after a restart sends the same key; `idempotency_conflict` is
+    read as raised, and any other refusal is tried again at a later tick;
+  - acknowledges the set's messages. The brief names a waiting set in one
+    line, and when it reads the escalation's answer it carries the set's
+    messages from the record with it: one turn. The record goes once the
+    answer has left the pending read, or at a pause.
+
+  A set whose messages name no task, or that holds the answer to such an
+  escalation, keeps the waits and the hold above. Each stage is logged
+  in the launcher's log; the mechanics log comes with increment 2. A
+  worker's and an independent member's turns keep the waits and the hold
+  above.
 - **A coordinator's delivery check** (task 01a1fa19-19a4). After a
   merge the coordinator's launcher checks the delivery itself and
   confirms it with the check's evidence (CREW-CONTRACT.md, "A

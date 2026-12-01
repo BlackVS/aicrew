@@ -63,6 +63,14 @@ type fakeHost struct {
 	totals      turnTotals
 	totalsErr   error
 	totalsReads int
+	// escalations counts the escalations raised; openEsc are the open
+	// ones, which an answer given to the member closes, read a page of
+	// escPage at a time (0: one page).
+	escalations int
+	openEsc     []fakeEsc
+	escPage     int
+	// paged makes the inbox read return at most its limit, as aicrewd's.
+	paged bool
 	// The team's open attempts a coordinator's brief reads.
 	open    OpenAttempts
 	openErr error
@@ -132,19 +140,25 @@ func (h *fakeHost) ReadHandoff(_ context.Context, attemptID string) (string, err
 	return h.handoffs[attemptID], h.readErr
 }
 
-func (h *fakeHost) Inbox(context.Context, int) ([]inboxMessage, error) {
+func (h *fakeHost) Inbox(_ context.Context, limit int) ([]inboxMessage, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.inboxReads++
+	page := func(out []inboxMessage) []inboxMessage {
+		if h.paged && len(out) > limit {
+			return out[:limit]
+		}
+		return out
+	}
 	if h.inbox == nil && h.inboxErr == nil {
 		// Without a given inbox, the pending messages as the read lists them.
 		var out []inboxMessage
 		for _, p := range h.pending {
 			out = append(out, inboxMessage{ID: p.ID, Seq: p.Seq, Kind: p.Kind, AttemptID: p.AttemptID})
 		}
-		return out, nil
+		return page(out), nil
 	}
-	return append([]inboxMessage(nil), h.inbox...), h.inboxErr
+	return page(append([]inboxMessage(nil), h.inbox...)), h.inboxErr
 }
 
 func (h *fakeHost) ReadTask(_ context.Context, id string) (TaskDoc, error) {
@@ -220,8 +234,47 @@ func (h *fakeHost) Do(_ context.Context, call StepCall) StepAnswer {
 		h.inbox = slices.DeleteFunc(h.inbox, func(m inboxMessage) bool { return slices.Contains(in.IDs, m.ID) })
 	case "members":
 		return StepAnswer{OK: true, Status: StepDone, Result: h.members}
+	case "escalate":
+		h.escalations++
+		var in struct {
+			Question string `json:"question"`
+		}
+		_ = json.Unmarshal(call.Body, &in)
+		id := fmt.Sprintf("esc-%d", h.escalations)
+		h.openEsc = append(h.openEsc, fakeEsc{ID: id, Question: in.Question})
+		return StepAnswer{OK: true, Status: StepDone, Result: json.RawMessage(fmt.Sprintf(`{"id":%q}`, id))}
+	case "escalations":
+		return h.escalationsPage(call.Body)
 	}
 	return StepAnswer{OK: true, Status: StepDone}
+}
+
+// fakeEsc is an open escalation as the member's list shows it.
+type fakeEsc struct {
+	ID       string `json:"id"`
+	Question string `json:"question"`
+}
+
+// escalationsPage answers as aicrewd's list does: oldest first, a page at a
+// time after the escalation the body names, with next only on a full page
+// that has more after it.
+func (h *fakeHost) escalationsPage(body json.RawMessage) StepAnswer {
+	var in struct {
+		After string `json:"after"`
+	}
+	_ = json.Unmarshal(body, &in)
+	start := 0
+	if in.After != "" {
+		start = slices.IndexFunc(h.openEsc, func(e fakeEsc) bool { return e.ID == in.After }) + 1
+	}
+	page := slices.Clone(h.openEsc[start:])
+	next := ""
+	if h.escPage > 0 && len(page) > h.escPage {
+		page = page[:h.escPage]
+		next = page[len(page)-1].ID
+	}
+	out, _ := json.Marshal(map[string]any{"escalations": append([]fakeEsc{}, page...), "next": next})
+	return StepAnswer{OK: true, Status: StepDone, Result: out}
 }
 
 func (h *fakeHost) PollPulls(context.Context) {

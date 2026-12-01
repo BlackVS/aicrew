@@ -302,6 +302,20 @@ func TestGuidanceSafetyAckAndOfferTexts(t *testing.T) {
 	if !strings.Contains(md, ack) || !strings.Contains(md, "acknowledging is not a `step`") {
 		t.Error("ROLES.md's member rules do not name inbox --ack")
 	}
+	// Waiting is an acknowledgement (01a22f17): the turn command and the
+	// coordinator's section say so, so a coordinator that waits is not
+	// escalated by the stop of a repeated turn.
+	if !strings.Contains(waitByAck, "acknowledge the message: the event wakes you again") {
+		t.Errorf("the wait rule changed: %q", waitByAck)
+	}
+	for _, c := range crewCommands {
+		if c.Name == "crew-turn" && !strings.Contains(commandMD(c), "3. Acknowledge what you handled. "+waitByAck) {
+			t.Error("/crew-turn does not say to acknowledge a message to wait")
+		}
+	}
+	if !strings.Contains(md, "**Waiting is an acknowledgement.** "+waitByAck) {
+		t.Error("the coordinator's section of ROLES.md does not say to acknowledge a message to wait")
+	}
 	for _, c := range crewCommands {
 		if (c.Name == "crew-accept" || c.Name == "crew-inbox") &&
 			(!strings.Contains(c.Body, ack) || !strings.Contains(c.Body, "acknowledging is not a `step`")) {

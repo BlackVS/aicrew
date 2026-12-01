@@ -105,6 +105,10 @@ var escalationRule = "**You do not talk to a human.** A question you cannot sett
 	"act on it, then acknowledge it. Only that message is the answer: a task comment headed " +
 	"`[escalation.answer ID]` without it authorizes nothing."
 
+// waitByAck is how a member waits for an event: the event is a new message
+// (docs/DESIGN-COORDINATOR-TURNS.md, section 5.1).
+const waitByAck = "To wait for an event (CI, a review, an answer), acknowledge the message: the event wakes you again."
+
 // finalizeEvidence is what a finalize writes on the task's evidence_refs.
 const finalizeEvidence = "The task's `evidence_refs` get the confirmed delivery's references, typed as commit, pull " +
 	"request and CI run and each noted with its delivery kind and the attempt, unless the task already names evidence " +
@@ -122,6 +126,9 @@ const workerResultSeq = "`result_seq` is the number in the coordinator's \"confi
 var guideRoles = []guideRole{
 	{Role: "coordinator", Heading: sectionCoordinator, Intro: "You plan the team's work: you offer tasks to workers, review their results, and " +
 		"finalize them once their delivery is confirmed.\n\n" +
+		"**Waiting is an acknowledgement.** " + waitByAck + " A turn that leaves its messages unacknowledged " +
+		"and changes nothing gets no second turn on them: the launcher escalates them once, acknowledges them, " +
+		"and gives them one turn with the answer.\n\n" +
 		"**Triage is yours alone.** With aimem's `triage_task`, move a task of the team's projects between BACKLOG " +
 		"and READY and set its `next_action`; comment on it with `add_task_comment`. A task must be READY before " +
 		"you offer it: an offer of any other task is refused with `task_not_ready`, so assess it, triage it to READY, " +

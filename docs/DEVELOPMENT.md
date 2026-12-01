@@ -3046,6 +3046,39 @@ Messages that arrive during a turn wait for the next one.
     on the first day and 2 USD on each later one. At the 0.24 USD a turn
     seen on 2026-11-20, that is 0.72 USD, against 10.01 USD spent in
     twelve minutes before the hold existed.
+- **The stop of a repeated coordinator turn** (task 01a22f17;
+  DESIGN-COORDINATOR-TURNS.md, section 5). A coordinator's counted turn
+  changed nothing when it acknowledged none of the messages it was
+  started for and either took no step or followed another such turn on
+  them. Then no second turn starts for those messages. The launcher:
+  - records them as one stuck set in `state/turns.json` (`stuck`),
+    identified as `stuck set <agent> <the count's start>`, with each
+    message's entry as the brief carried it, redacted. Only the entries
+    the brief's bound left whole are in the set; any other message stays
+    pending and gets its own turn. Nothing goes to aicrewd before this
+    write succeeds; a record that was not written keeps the count;
+  - raises one escalation, category `retry`, urgency `today`, on the
+    first task the set's messages name (an `action.needed` message's
+    subjects first, else its envelope), with the identity on the
+    question's first line. The key is derived from the identity, so a
+    retry after a restart sends the same key; `idempotency_conflict` is
+    read as raised, and any other refusal is tried again at a later tick;
+  - acknowledges the set's messages. The brief names a waiting set in one
+    line. While a set waits, each tick reads every page of the open
+    escalations once; a complete read in which the set's identity opens
+    no question marks it answered, and so does the answer's message when
+    a brief reads it. An incomplete read proves nothing. The next turn (a pending message's, or
+    one the launcher starts for the set) carries the set's messages from
+    the record, and where the answer is, in a section before the delivery
+    lines that the brief's bound never cuts (12 KiB; the rest by id). The
+    record goes once a turn that ran had that section whole, or at a
+    pause, also during a hold. The launcher keeps no decision.
+
+  A set whose messages name no task, or that holds the answer to such an
+  escalation, keeps the waits and the hold above. Each stage is logged
+  in the launcher's log; the mechanics log comes with increment 2. A
+  worker's and an independent member's turns keep the waits and the hold
+  above.
 - **A coordinator's delivery check** (task 01a1fa19-19a4). After a
   merge the coordinator's launcher checks the delivery itself and
   confirms it with the check's evidence (CREW-CONTRACT.md, "A

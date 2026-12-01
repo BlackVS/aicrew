@@ -163,6 +163,8 @@ type turnState struct {
 	// Unacked is the count of turns that left the member's messages
 	// unacknowledged (unacked.go).
 	Unacked *unackedState `json:"unacked,omitempty"`
+	// Stuck are a coordinator's stuck sets (stuck.go).
+	Stuck []*stuckSet `json:"stuck,omitempty"`
 	// Deliveries are a coordinator's delivery checks by attempt,
 	// DeliverySeen the newest message seq looked at for them, and
 	// DeliveryReadFails the ticks in a row whose read of a new message

@@ -326,12 +326,8 @@ def check(step, d, case=""):
         for e in turn_record_errors(turns):
             expect(False, e)
     coordinator = load(d, "homes/coordinator/HANDOFF.md", "") or ""
-    # The coordinator's handoff keeps only its own notes, so over a cycle the
-    # parts the brief bounds stay within that bound (DESIGN-TURNS section 3;
-    # DESIGN-COORDINATOR-TURNS section 4).
-    grown = handoff_growing(coordinator)
-    expect(grown <= HANDOFF_GROWING, "coordinator: the handoff's sections are %d bytes, past the brief's %d" %
-           (grown, HANDOFF_GROWING))
+    for e in handoff_bound_errors(coordinator, case):
+        expect(False, e)
     for s, text in (("review", "Accepted result 1 of attempt " + a["id"]),
                     ("done", "Attempt %s was finalized" % a["id"])):
         # A home of an earlier release (the upgrade scenario's first cycle)
@@ -379,6 +375,21 @@ def handoff_growing(doc):
     if at is None:
         at = next((i + 1 for i, ln in enumerate(lines) if not ln.strip()), len(lines))
     return len("\n".join(lines[at:]).strip("\n").encode("utf-8"))
+
+
+def handoff_bound_errors(coordinator, case):
+    """Whether the coordinator's handoff keeps within the brief's bound: it
+    holds only its own notes, so over a regular cycle the parts that grow
+    stay within HANDOFF_GROWING (DESIGN-TURNS section 3;
+    DESIGN-COORDINATOR-TURNS section 4). A named case runs on the home the
+    regular cycles left, whose stand-in appends a line per action, so the
+    check is the regular cycles' alone."""
+    if case:
+        return []
+    grown = handoff_growing(coordinator)
+    if grown <= HANDOFF_GROWING:
+        return []
+    return ["coordinator: the handoff's sections are %d bytes, past the brief's %d" % (grown, HANDOFF_GROWING)]
 
 
 def turn_record_errors(turns):

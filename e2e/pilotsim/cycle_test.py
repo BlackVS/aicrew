@@ -111,6 +111,12 @@ class HandoffGrowing(unittest.TestCase):
         self.assertGreater(cycle.handoff_growing(doc), cycle.HANDOFF_GROWING)
         self.assertEqual(cycle.handoff_growing("# Handoff"), 0)
 
+    def test_the_check_is_the_regular_cycles(self):
+        doc = "# Handoff\n\n" + "- a note\n" * 1000
+        self.assertEqual(len(cycle.handoff_bound_errors(doc, "")), 1)
+        self.assertEqual(cycle.handoff_bound_errors(doc, "P1"), [])
+        self.assertEqual(cycle.handoff_bound_errors("# Handoff\n\n- a note\n", ""), [])
+
 
 class TurnRecords(unittest.TestCase):
     """The coordinator's turn records of this build (task 01a22f17-4756)."""

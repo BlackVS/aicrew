@@ -68,9 +68,11 @@ func (l *TurnLoop) escalationPage(ctx context.Context, after string) (escalation
 // briefEscalations is the coordinator's open escalations, oldest first: the
 // first page the tick read for its stuck sets, or, when it read none, one
 // read of that page. A page that could not be read is named as such, never
-// as none.
+// as none. The part, its heading and its closing lines included, holds at
+// most maxBriefTeam bytes.
 func (l *TurnLoop) briefEscalations(ctx context.Context, b *strings.Builder, first *escalationPage) {
-	b.WriteString("\n## Your open escalations\n\n")
+	const head = "\n## Your open escalations\n\n"
+	b.WriteString(head)
 	var page escalationPage
 	if first != nil {
 		page = *first
@@ -86,22 +88,43 @@ func (l *TurnLoop) briefEscalations(ctx context.Context, b *strings.Builder, fir
 		b.WriteString("None are open.\n")
 		return
 	}
-	b.WriteString("Unanswered, oldest first; an answer reaches you as a message:\n\n")
+	const intro = "Unanswered, oldest first; an answer reaches you as a message:\n\n"
+	const leftOut = "\n%d more were left out at the brief's bound: `aicrew-agent escalations` lists them.\n"
+	const more = "\nMore are open: `aicrew-agent escalations` lists them all.\n"
+	b.WriteString(intro)
 	now := l.Now()
-	size := 0
+	lines := make([]string, len(page.Escalations))
+	total := 0
 	for i, e := range page.Escalations {
-		line := redactBrief(l.Home, fmt.Sprintf("- Escalation %s (%s, %s, open for %s, task %s): %s", e.ID,
+		// Each text is redacted before it is cut, so a cut never leaves part
+		// of a token the redaction no longer recognises.
+		lines[i] = redactBrief(l.Home, fmt.Sprintf("- Escalation %s (%s, %s, open for %s, task %s): %s", e.ID,
 			orUnknown(e.Category), orUnknown(e.Urgency), age(now, e.CreatedAt), orUnknown(e.Task.TaskID),
-			cutText(firstLine(e.Question), maxEscalationLine)), maxBriefText) + "\n"
-		if size += len(line); size > maxBriefTeam {
-			fmt.Fprintf(b, "\n%d more were left out at the brief's bound: `aicrew-agent escalations` lists them.\n",
-				len(page.Escalations)-i)
-			return
+			redactBrief(l.Home, firstLine(e.Question), maxEscalationLine)), maxBriefText) + "\n"
+		total += len(lines[i])
+	}
+	room := maxBriefTeam - len(head) - len(intro)
+	if page.Next != "" {
+		room -= len(more)
+	}
+	n := len(lines)
+	if total > room {
+		// The count takes at most 10 digits.
+		room -= len(leftOut) - len("%d") + 10
+		n, total = 0, 0
+		for n < len(lines) && total+len(lines[n]) <= room {
+			total += len(lines[n])
+			n++
 		}
-		b.WriteString(line)
+	}
+	for _, ln := range lines[:n] {
+		b.WriteString(ln)
+	}
+	if n < len(lines) {
+		fmt.Fprintf(b, leftOut, len(lines)-n)
 	}
 	if page.Next != "" {
-		b.WriteString("\nMore are open: `aicrew-agent escalations` lists them all.\n")
+		b.WriteString(more)
 	}
 }
 
@@ -122,44 +145,63 @@ func age(now, created time.Time) string {
 
 // briefHandled is what the launcher did on messages without a turn since
 // the last turn started, from the mechanics log: one line per action, the
-// newest kept at the bound. The last turn's start is the last record of the
-// turn log; when it is not known, the part says it lists the log's tail.
+// newest kept at the bound with a line counting the rest. The last turn's
+// start is the last record of the turn log; when it is not known, the part
+// says it lists the log's tail. The part, its heading and its notice
+// included, holds at most maxBriefTeam bytes.
 func (l *TurnLoop) briefHandled(b *strings.Builder) {
-	b.WriteString("\n## Handled by the launcher without a turn\n\n")
+	const head = "\n## Handled by the launcher without a turn\n\n"
+	b.WriteString(head)
 	since, known := lastTurnStart(l.Home)
 	lines, reached, err := handledLines(l.Home, since, known)
+	var intro string
 	switch {
 	case err != nil:
 		fmt.Fprintf(b, "The launcher's mechanics log could not be read for the brief (%s): it is `%s`.\n",
 			redactBrief(l.Home, err.Error(), maxBriefText), MechanicsLogFile)
 		return
 	case !known:
-		fmt.Fprintf(b, "The start of the last turn is not known, so these are the last actions in `%s`, oldest "+
+		intro = fmt.Sprintf("The start of the last turn is not known, so these are the last actions in `%s`, oldest "+
 			"first:\n\n", MechanicsLogFile)
-	case len(lines) == 0:
+	case len(lines) == 0 && reached:
 		b.WriteString("Nothing since the last turn started.\n")
 		return
 	default:
-		fmt.Fprintf(b, "Since the last turn started (%s), oldest first:\n\n", since.UTC().Format(time.RFC3339))
+		intro = fmt.Sprintf("Since the last turn started (%s), oldest first:\n\n", since.UTC().Format(time.RFC3339))
 	}
-	if len(lines) == 0 {
-		b.WriteString("None.\n")
-		return
-	}
+	b.WriteString(intro)
 	for i := range lines {
 		lines[i] = redactBrief(l.Home, lines[i], maxBriefText) + "\n"
 	}
+	// The notice takes at most its longest form, with a 10-digit count.
+	room := maxBriefTeam - len(head) - len(intro) - len(handledNotice(1<<31, false))
 	size, from := 0, len(lines)
-	for from > 0 && size+len(lines[from-1]) <= maxBriefTeam {
+	for from > 0 && size+len(lines[from-1]) <= room {
 		from--
 		size += len(lines[from])
 	}
 	if from > 0 || !reached {
-		fmt.Fprintf(b, "(Older actions were left out at the brief's bound: `%s` has them.)\n", MechanicsLogFile)
+		b.WriteString(handledNotice(from, reached))
+	} else if len(lines) == 0 {
+		b.WriteString("None.\n")
 	}
 	for _, ln := range lines[from:] {
 		b.WriteString(ln)
 	}
+}
+
+// handledNotice says how many older actions the bound left out, and
+// whether actions before the log's tail were not read at all.
+func handledNotice(dropped int, reached bool) string {
+	unread := fmt.Sprintf("any actions before the last %d KiB of `%s` were not read", maxLogTail>>10, MechanicsLogFile)
+	switch {
+	case dropped > 0 && reached:
+		return fmt.Sprintf("(%d older action(s) were left out at the brief's bound: `%s` has them.)\n", dropped,
+			MechanicsLogFile)
+	case dropped > 0:
+		return fmt.Sprintf("(%d older action(s) were left out at the brief's bound, and %s.)\n", dropped, unread)
+	}
+	return "(" + strings.ToUpper(unread[:1]) + unread[1:] + ".)\n"
 }
 
 // lastTurnStart is the start of the turn log's last record.
@@ -215,7 +257,8 @@ func handledLines(home string, since time.Time, known bool) (lines []string, rea
 	return lines, reached, nil
 }
 
-// handledLine is one action of the mechanics log in a sentence.
+// handledLine is one action of the mechanics log in a sentence: its time
+// and result first, so the bound on a line cuts its message ids, not them.
 func handledLine(e mechanicsEntry) string {
 	ids := make([]string, len(e.Messages))
 	for i, m := range e.Messages {
@@ -225,23 +268,24 @@ func handledLine(e mechanicsEntry) string {
 	if len(ids) == 0 {
 		msgs = "no message"
 	}
+	set := orUnknown(e.Set)
 	var what string
 	switch {
 	case e.Action == "confirm-delivery":
-		what = fmt.Sprintf("confirmed the delivery of attempt %s (%s)", orUnknown(e.Attempt), msgs)
+		what = "confirmed the delivery of attempt " + orUnknown(e.Attempt)
 	case e.Action == "acknowledge" && e.Acknowledgement == ackDelivery:
-		what = fmt.Sprintf("acknowledged %s as a confirmed delivery of attempt %s", msgs, orUnknown(e.Attempt))
+		what = "acknowledged a confirmed delivery of attempt " + orUnknown(e.Attempt)
 	case e.Action == "escalate":
-		what = fmt.Sprintf("raised the escalation of stuck set %q for %s", orUnknown(e.Set), msgs)
+		what = fmt.Sprintf("raised the escalation of stuck set %q", set)
 	case e.Action == "acknowledge" && e.Acknowledgement == ackStuckSet:
-		what = fmt.Sprintf("acknowledged %s, which wait for the escalation of stuck set %q", msgs, orUnknown(e.Set))
+		what = fmt.Sprintf("acknowledged stuck set %q, whose messages wait for its escalation", set)
 	default:
-		what = fmt.Sprintf("%s (%s)", orUnknown(e.Action), msgs)
+		what = orUnknown(e.Action)
 	}
 	if e.Escalation != "" {
-		what += ", escalation " + e.Escalation
+		what += " (escalation " + e.Escalation + ")"
 	}
-	result := "not completed: the launcher stopped before its answer"
+	result := "not completed, the launcher stopped before its answer"
 	if e.Phase == mechanicsCompleted {
 		result = orUnknown(e.Result)
 	}
@@ -249,7 +293,7 @@ func handledLine(e mechanicsEntry) string {
 	if !e.At.IsZero() {
 		at = e.At.UTC().Format(time.RFC3339)
 	}
-	return fmt.Sprintf("- %s: %s; %s.", at, what, result)
+	return fmt.Sprintf("- %s, %s: %s; %s.", at, result, what, msgs)
 }
 
 // readTail is the last maxLogTail bytes of the file at path, from the first

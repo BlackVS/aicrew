@@ -115,10 +115,13 @@ func TestBriefOpenEscalations(t *testing.T) {
 			t.Fatalf("%d reads; the part:\n%s", len(e.callsOf("escalations")), got)
 		}
 	})
-	// The part holds at most maxBriefTeam bytes of lines and counts the rest.
+	// The whole part, its heading and closing lines included, holds at most
+	// maxBriefTeam bytes; it counts the lines left out and, for a page with
+	// a cursor, still says more are open.
 	t.Run("at its bound", func(t *testing.T) {
 		e := coordinatorEnv(t)
-		for i := range 20 {
+		e.host.escPage = 20
+		for i := range 21 {
 			e.host.openEsc = append(e.host.openEsc, fakeEsc{ID: fmt.Sprintf("esc-%02d", i),
 				Question: strings.Repeat("q", 2*maxBriefText), Category: strings.Repeat("c", 600), CreatedAt: e.clock})
 		}
@@ -126,8 +129,37 @@ func TestBriefOpenEscalations(t *testing.T) {
 		got := briefPart(t, promptBrief(t, lastPrompt(e)), "Your open escalations")
 		n := strings.Count(got, "- Escalation ")
 		if n == 0 || n == 20 || !strings.Contains(got, fmt.Sprintf("%d more were left out", 20-n)) ||
-			len(got) > maxBriefTeam+512 {
+			!strings.Contains(got, "More are open") || len("\n"+got) > maxBriefTeam {
 			t.Fatalf("%d lines in %d bytes:\n%s", n, len(got), got)
+		}
+	})
+	// Lines that fit within the room the closing line would take need no
+	// count: twenty lines just under the bound are all carried.
+	t.Run("all fit", func(t *testing.T) {
+		e := coordinatorEnv(t)
+		for i := range 20 {
+			e.host.openEsc = append(e.host.openEsc, fakeEsc{ID: fmt.Sprintf("esc-%02d", i), Question: "Q?",
+				Category: strings.Repeat("c", 300), CreatedAt: e.clock})
+		}
+		e.tick(t)
+		got := briefPart(t, promptBrief(t, lastPrompt(e)), "Your open escalations")
+		if strings.Count(got, "- Escalation ") != 20 || strings.Contains(got, "left out") || len("\n"+got) > maxBriefTeam {
+			t.Fatalf("%d bytes:\n%s", len(got), got)
+		}
+	})
+	// A home's opaque forge token that straddles the question's cut is
+	// redacted before the cut, so no part of it reaches the brief.
+	t.Run("a token at the cut", func(t *testing.T) {
+		e := coordinatorEnv(t)
+		const token = "zq9opaquevalue7k3m2x8w"
+		provisionTestForge(t, e.home, "forge.example.test", token)
+		e.host.openEsc = []fakeEsc{{ID: "esc-1", Question: strings.Repeat("a", maxEscalationLine-10) + token,
+			CreatedAt: e.clock}}
+		e.tick(t)
+		p := lastPrompt(e)
+		if strings.Contains(p, token[:4]) || !strings.Contains(briefPart(t, promptBrief(t, p), "Your open escalations"),
+			redacted[:4]) {
+			t.Fatalf("the brief:\n%s", p)
 		}
 	})
 }
@@ -204,11 +236,11 @@ func TestBriefHandled(t *testing.T) {
 	got := handledOf(home)
 	inOrder(t, got,
 		"Since the last turn started (2026-12-01T09:00:00Z)",
-		"- 2026-12-01T09:01:00Z: acknowledged messages m1, m2 as a confirmed delivery of attempt att-1; done.\n",
-		"- 2026-12-01T09:02:00Z: raised the escalation of stuck set \""+set+"\" for messages m3, escalation esc-1; done.\n",
-		"- 2026-12-01T09:03:00Z: acknowledged messages m3, which wait for the escalation of stuck set \""+set+
-			"\", escalation esc-1; not completed: the launcher stopped before its answer.\n")
-	if strings.Contains(got, "m0") || strings.Contains(got, "left out") {
+		"- 2026-12-01T09:01:00Z, done: acknowledged a confirmed delivery of attempt att-1; messages m1, m2.\n",
+		"- 2026-12-01T09:02:00Z, done: raised the escalation of stuck set \""+set+"\" (escalation esc-1); messages m3.\n",
+		"- 2026-12-01T09:03:00Z, not completed, the launcher stopped before its answer: acknowledged stuck set \""+set+
+			"\", whose messages wait for its escalation (escalation esc-1); messages m3.\n")
+	if strings.Contains(got, "m0") || strings.Contains(got, "left out") || strings.Contains(got, "not read") {
 		t.Fatalf("the part:\n%s", got)
 	}
 
@@ -228,12 +260,14 @@ func TestBriefHandled(t *testing.T) {
 			mechanicsEntry{Phase: mechanicsCompleted, ID: "y", Action: "acknowledge", Acknowledgement: ackDelivery})
 		got := handledOf(home)
 		if !strings.Contains(got, "The start of the last turn is not known") || strings.Contains(got, "Since the last") ||
-			!strings.Contains(got, "for no message; refused: invalid_request.") ||
-			!strings.Contains(got, "- at an unknown time: acknowledged no message as a confirmed delivery of attempt unknown; unknown.") {
+			!strings.Contains(got, ", refused: invalid_request: raised the escalation") ||
+			!strings.Contains(got, "- at an unknown time, unknown: acknowledged a confirmed delivery of attempt unknown; "+
+				"no message.") {
 			t.Fatalf("the part:\n%s", got)
 		}
 	})
-	// The newest are kept at the bound, and a line names the rest.
+	// The newest are kept at the bound, the whole part within it, and a line
+	// counts the rest.
 	t.Run("at its bound", func(t *testing.T) {
 		home := t.TempDir()
 		writeLines(t, home, TurnLogFile, TurnRecord{ID: "r1", StartedAt: t0})
@@ -245,8 +279,27 @@ func TestBriefHandled(t *testing.T) {
 		}
 		writeLines(t, home, MechanicsLogFile, es...)
 		got := handledOf(home)
-		if !strings.Contains(got, "Older actions were left out") || !strings.Contains(got, "for messages m99;") ||
-			strings.Contains(got, "for messages m0;") || len(got) > maxBriefTeam+512 {
+		kept := strings.Count(got, "\n- ")
+		if kept == 0 || kept == 100 || !strings.Contains(got, fmt.Sprintf("(%d older action(s) were left out at the "+
+			"brief's bound: `%s` has them.)", 100-kept, MechanicsLogFile)) || !strings.Contains(got, "; messages m99.") ||
+			strings.Contains(got, "; messages m0.") || len(got) > maxBriefTeam {
+			t.Fatalf("%d bytes:\n%s", len(got), got)
+		}
+	})
+	// A log longer than the tail read: the actions before it are named as
+	// not read, never counted.
+	t.Run("past the tail", func(t *testing.T) {
+		home := t.TempDir()
+		writeLines(t, home, TurnLogFile, TurnRecord{ID: "r1", StartedAt: t0})
+		var es []any
+		for i := range 300 {
+			es = append(es, mechanicsEntry{At: at(i + 1), Phase: mechanicsCompleted, ID: fmt.Sprintf("e%d", i),
+				Action: "escalate", Set: strings.Repeat("s", 300), Result: "done"})
+		}
+		writeLines(t, home, MechanicsLogFile, es...)
+		got := handledOf(home)
+		if !strings.Contains(got, "older action(s) were left out at the brief's bound, and any actions before the last "+
+			"64 KiB of `logs/mechanics.jsonl` were not read.)") || len(got) > maxBriefTeam {
 			t.Fatalf("%d bytes:\n%s", len(got), got)
 		}
 	})

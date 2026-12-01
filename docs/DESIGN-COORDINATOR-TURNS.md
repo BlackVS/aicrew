@@ -209,9 +209,9 @@ between tasks or members stays the model's.
 
 The coordinator's `docs/HANDOFF.md` stays wholly the model's. The launcher
 writes no part of it. A launcher-written part of a member's file would be
-a second parser and a second owner, the class that #295 paid for. In the
-brief, the file is carried as DESIGN-TURNS section 3, "The handoff in the
-brief", bounds it: the header whole, and the sections within 4 KiB.
+a second parser and a second owner, the class that #295 paid for. The
+brief carries the file within the bound of DESIGN-TURNS section 3, "The
+handoff in the brief": the header whole, and the sections within 4 KiB.
 
 A turn does not pay to write down what the launcher knows, because the
 brief carries those facts from the launcher's own records.
@@ -260,7 +260,8 @@ from what the launcher records of the turn:
 2. it ended (finished, or cut by its own budget or time);
 3. it acknowledged none of the messages it was started for (aicrewd's
    pending read after the turn still lists every one of them);
-4. it took no step (the turn record's `steps` is 0).
+4. it took no step (the turn record's `steps` is 0), **or** the turn
+   before it on the same messages also acknowledged none of them.
 
 The turn's denials do not decide it. They are recorded as the reason
 ("the shell was denied 1 time"), since a turn can change nothing without a
@@ -269,16 +270,24 @@ denial.
 A turn that waits on purpose is not counted. Waiting for CI, a review or
 an answer is acknowledging the message, as section 4 tells the
 coordinator: the event that ends the wait is a new message. A turn that
-takes a step and leaves the message for later is not counted either:
-condition 4 fails.
+takes a step and leaves the message for later is not counted the first
+time. A second turn on the same messages that again acknowledges none of
+them is counted, whatever steps it took, so a turn repeating a step cannot
+loop either.
 
-This is `unacked.go`'s "turn without progress", with condition 4 added.
+This is `unacked.go`'s "turn without progress" with condition 4 added. It
+stops after the first turn when nothing moved at all, and after the
+second when steps were taken but the messages stayed.
 
 ### 5.2 What happens instead of a second turn
 
 After the **first** turn that changed nothing, the launcher does not start
 another turn for the same messages. Today it waits five minutes, then 20,
-and holds the member after the third such turn. Instead, the launcher:
+and holds the member after the third such turn. Instead, the stuck
+messages are kept from the turn gate and from later briefs, as the
+delivery check keeps its deferred messages (`delivery.go`), and the brief
+names them in one line each ("message M waits for escalation E"). The
+coordinator keeps its turns for every other message. The launcher:
 1. raises **one escalation** through today's path, as the coordinator's
    session: `POST /v1/crew/escalations` (`RaiseEscalationWithToken`). No
    route is new:
@@ -293,7 +302,9 @@ and holds the member after the third such turn. Instead, the launcher:
    - recommendation: the first;
    - context: the turn's id, outcome, denials and summary, bounded.
 2. reports the hold to aicrewd, as today (`ReportHoldWithToken`, kind
-   `unacknowledged`), so the team state and `aicrew status` show it.
+   `unacknowledged`, which names the stuck messages), so the team state
+   and `aicrew status` show it. The hold is of those messages, not of the
+   member's other turns.
 3. writes both to its mechanics log.
 
 The category is `process` because the team's process did not move. The
@@ -328,8 +339,8 @@ once the seat exists.
 - **By the escalation's answer.** The answer's lifecycle message
   (`escalations.go:304`) reaches the coordinator. It releases the stuck
   messages for **one** more turn, carrying the answer. If that turn too
-  changes nothing, the member stays held and no second escalation is
-  raised for the same messages.
+  changes nothing, the messages stay held and no second escalation is
+  raised for them.
 - **By an acknowledgement** of the messages from anywhere, as today.
 - **By the operator's pause and resume**, as today.
 
@@ -376,7 +387,7 @@ task and one pull request.
 
 | # | Increment | Size | Surface | Check |
 | --- | --- | --- | --- | --- |
-| 1 | **The stop of a repeated turn** (section 5): condition 4 added to "without progress"; after the first such turn, one escalation on the existing route and the hold, with no second turn; release by the answer, once; the idempotency key from the stuck set | M | ordinary: the launcher only, as a client of an existing route; no route, guard or wire change | a simulation scenario: a coordinator's turn that cannot act on a message gets one turn, one escalation and a hold; an answer releases one turn; a turn that acknowledges to wait is not counted; a restart between the raise and its record raises nothing twice |
+| 1 | **The stop of a repeated turn** (section 5): condition 4 added to "without progress"; after the first such turn, the stuck messages kept from the gate and the brief, one escalation on the existing route and the hold, with no second turn on them; release by the answer, once; the idempotency key from the stuck set | M | ordinary: the launcher only, as a client of an existing route; no route, guard or wire change | a simulation scenario: a coordinator's turn that cannot act on a message gets one turn, one escalation and a hold, while another message still gets its turn; an answer releases one turn; a turn that acknowledges to wait is not counted; two turns that take steps but acknowledge nothing stop after the second; a restart between the raise and its record raises nothing twice |
 | 2 | **The turn record for feature 7** (section 7) | S | ordinary: the launcher's turn log | unit tests of the record's fields; the simulation's turn records carry them |
 | 3 | **The brief carries what the handoff need not** (section 4): the open escalations and the launcher's handled messages in the brief; the turn command and ROLES.md say not to copy them, and to acknowledge to wait | S | ordinary: the brief and managed guidance; the command guard is not touched | brief tests within the bounds; a simulation coordinator's handoff stays within 4 KiB of sections over a cycle |
 | 4 | **Information-only lifecycle messages without a turn** (row L4): aicrewd's lifecycle message names its transition in a structured field; the launcher acknowledges the L4 transitions, writes its mechanics log, and starts no turn | M, split into two S | 4a: aicrewd's message and its JSON, **sensitive** (wire protocol); 4b: the launcher, ordinary | 4a: store and route tests that each producer names its transition; 4b: a simulation cycle in which accepts, resumes and finalizes start no coordinator turn |

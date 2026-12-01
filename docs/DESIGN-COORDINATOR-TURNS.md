@@ -142,15 +142,15 @@ handler), one row per subject:
 | Row | Transition | Produced by | Model? | Instead | Record | Turns |
 | --- | --- | --- | --- | --- | --- | --- |
 | L1 | a worker submitted a result | `work.go:522` (`IntentSubmit`, the step's checked message) | yes: the review | — | — | 1 |
-| L2 | an escalation was answered, naming a blocked member **and** its attempt (to the coordinators and that member) | `escalations.go:304` | no: section 6, increment 5 | aicrewd records the answer on the attempt's blocked report in the answer's transaction, as `step answer` does | the answer's lifecycle message and the answer record in aicrewd | 1 |
-| L3 | an escalation was answered, naming no blocked member, or a blocked member without an attempt (`EscalationRequest` has both fields, and only `Blocked` may be given, `escalations.go:69-79`) | `escalations.go:304` | yes: act on the decision; without an attempt there is no blocked report to record the answer on | — | — | 0 |
-| L4 | information only: a worker accepted an offer and started work; a worker claimed a task and started work; a worker resumed work; a stop requested; a stop confirmed; a result finalized; a repository's project granted again (no longer blocked) | `attempts.go:1037`; `claim.go:151`; `work.go:522` (`IntentResume`, "resumed work on task"); `stop.go:158, 210`; `work.go:482`; `repository.go:123` (the unblocked text) | no: each text reports a transition someone else made, and none asks the coordinator to act (section 6, increment 4) | the launcher acknowledges them; the facts they carry are in the next brief (section 4) | the launcher's mechanics log; aicrewd's acknowledgement time | 0 to 4 (section 3) |
+| L2 | an escalation was answered, naming a blocked member **and** its attempt, and that attempt is **still running and blocked** when the answer commits (to the coordinators and that member) | `escalations.go:304` | no: section 6, increment 5 | aicrewd records the answer on the attempt's blocked report in the answer's transaction, as `step answer` does; `step answer`'s own guard (`answer.go:95-97`: running, phase blocked) decides it in that transaction | the answer's lifecycle message and the answer record in aicrewd | 1 |
+| L3 | an escalation was answered, naming no blocked member; or a blocked member without an attempt (`EscalationRequest` has both fields, and only `Blocked` may be given, `escalations.go:69-79`); or an attempt that is no longer running and blocked when the answer commits (the worker resumed, stopped or released it) | `escalations.go:304` | yes: act on the decision. The answer commits as today in every case; only the relay of L2 is skipped, so a valid decision is never refused because the report moved on | — | — | 0 |
+| L4 | information only: a worker accepted an offer and started work; a worker claimed a task and started work; a worker resumed work; a stop requested by the operator; a stop confirmed; a result finalized; a repository's project granted again (no longer blocked) | `attempts.go:1037`; `claim.go:151`; `work.go:522` (`IntentResume`, "resumed work on task"); `stop.go:158` (the operator as actor), `stop.go:210`; `work.go:482`; `repository.go:123` (the unblocked text) | no: each text reports a transition a worker, the operator or aicrewd made, and none asks the coordinator to act (section 6, increment 4) | the launcher acknowledges them; the facts they carry are in the next brief (section 4) | the launcher's mechanics log; aicrewd's acknowledgement time | 0 to 4 (section 3) |
 | L5 | the offer declined, released or stale; a stopped task released to READY | `attempts.go:531` (the decline is local: the reservation stays until the coordinator withdraws the offer, `attempts.go:495`, and ROLES.md tells it to withdraw a declined offer); `attempts.go:1053`; `staleoffers.go:44`; `stop.go:299` (the READY text) | yes: withdraw where needed, and whether to offer again, and to whom; a stop's release does not wake the board, since the change is aicrew's own (`board-wake`'s `not-own-change`) | — | — | 0 |
 | L6 | a note from the operator | `control.go:139` | yes: a person's words | — | — | 0 |
 | L7 | the team's READY tasks in a project | `readytasks.go:92` | as A7 and A8 | as A7 and A8 | as A7 and A8 | 0 |
 | L8 | a worker released its stopped task as BLOCKED, with a blocker | the text built at `stop.go:274`, posted by `stop.go:299` | yes: what the blocker means for the task | — | — | 0 |
 | L9 | aimem refused a worker's claim because the task is not READY | `attempts.go:1001-1003` | yes: the text asks the coordinator to triage the task to READY | — | — | 0 |
-| L10 | another coordinator's offer | `attempts.go:1137`, sent to every active member but the sender (`messages.go:338-341`); a second coordinator membership can receive it, since only one coordinator *session* is active at a time (`store.go:983-984`) | yes, by the rule for a doubt: a coordinator that takes over must reconcile an offer it did not make, and whether to follow it or withdraw it as stale (ROLES.md, "Reconcile first") is a judgement | — | — | 0 |
+| L10 | any lifecycle message whose **sender is another coordinator**: its offer, its acceptance of a result, its return for rework, its delivery confirm, its stop request | `attempts.go:1137`; `work.go:232, 242`; `confirm.go:111`; `stop.go:158` (a coordinator as actor). Each is sent to every active member but the sender (`attempts.go:1158-1159`, `messages.go:338-341`), and the sender is recorded (`SenderAgentID`, `messages.go:258`). A second coordinator membership can receive them, since only one coordinator *session* is active at a time (`store.go:983-984`) | yes, by the rule for a doubt: a coordinator that takes over reconciles a peer's acts (ROLES.md, "Reconcile first"), and whether to follow or undo them is a judgement. The launcher tells the row from the sender's role in the team's membership | — | — | 0 |
 | L11 | information that may need a judgement: a repository blocked (the text says "the hub's operator grants it again, or the attempt is closed", without saying who closes it); another member's hold (whether to move the work of a held worker); events parked (wakes are lost until a release, and only the coordinators are told) | `repository.go:115-119`; `holds.go:359`; `events.go:493-496` | yes, by the rule for a doubt: each reports a fault the coordinator may have to act on or escalate | — | — | 0 to 4 (section 3) |
 
 **Message** (`messages.go:243`): a member's own text. Yes, always: it is a
@@ -170,7 +170,12 @@ named). The decline, the refused claim, the release to READY, the
 repository block, the hold and the parked events failed that test and
 are rows for the model. Every rule in this document that the code applies
 per subject (the delivery deferral, the task of a batched message) is
-stated per subject.
+stated per subject. Every lifecycle row was read for its sender: any row a
+coordinator can send is L10 when the sender is another coordinator. Every
+mechanical action was read for a state the code checks at the moment of
+the action (an attempt's phase, a task's READY state, a worker being
+free), and the row says what happens when that check refuses: L2 falls to
+L3, and A7's offer falls to a turn (increment 6).
 
 ### 2.2 Code against records (criterion 1)
 
@@ -199,7 +204,8 @@ stated per subject.
   L7;
 - what a pull request's close, reopen, failing check or unexpected merge
   means for the attempt: A2, A5, A6, A10, A12 and A13;
-- withdrawing an offer and whether to offer again: L5, L8 and L10;
+- withdrawing an offer and whether to offer again: L5 and L8;
+- a peer coordinator's acts, which one taking over reconciles: L10;
 - triage of a task a claim found not READY: L9;
 - a fault reported to the team: L11;
 - a person's words, and a member's: L6 and `message`;
@@ -337,8 +343,12 @@ messages the set holds. In order:
 2. It raises **one escalation** through today's path, as the
    coordinator's session: `POST /v1/crew/escalations`
    (`RaiseEscalationWithToken`). No route is new. The escalation carries:
-   - **task:** taken from the stuck messages' subjects (section 2.1), the
-     first task among them, with the others named in the context;
+   - **task:** for an `action.needed` message, taken from its subjects
+     (section 2.1), since a batched message has no task in its envelope;
+     for a lifecycle or member message, the task in its envelope
+     (`Message.Task`, set by `postLifecycle`, `messages.go:256-259`). The
+     first task found among the set's messages is the escalation's, with
+     the others named in the context;
    - **category:** `process` (see below);
    - **urgency:** `today`;
    - **question:** its first line is the set's identity, `stuck set
@@ -379,7 +389,11 @@ records its time only (`acknowledged_at` on the recipient's row,
 `messages.go:753`). It does not record who acknowledged, or why, whether a
 turn did it or the launcher. So today the acknowledgement itself cannot
 say that the launcher did it for escalation E. What says so is:
-- the escalation, in aicrewd, whose question names the messages;
+- the escalation, in aicrewd: its question's first line is the set's
+  identity, and its context lists the message ids, as far as its bound
+  allows;
+- the launcher's turn state, which keeps the full set under the
+  escalation's id;
 - the launcher's mechanics log;
 - the turn records, where no turn acknowledged them.
 
@@ -398,7 +412,8 @@ increment.
 keeps today's behaviour, in two cases: the waits of five and 20 minutes,
 the member held after the third turn, and the hold's text, which is true
 there. The cases are:
-- **None of the stuck messages names a task in any subject** (an operator
+- **None of the stuck messages names a task**, in its envelope or in any
+  subject (an operator
   note, a project's READY list, parked events). An escalation names its
   task (`EscalationRequest.validate`), so it cannot be raised. This is a
   gap of today's path, named rather than designed around. Those messages
@@ -441,29 +456,44 @@ gets its own turn and cannot restart the set's count.
 
 ### 5.4 Faults
 
-The escalation's idempotency key cannot recover a raise across a restart.
-The raise's input digest includes the session's generation
-(`escalations.go:175-178`), and a restarted launcher resumes its session
-with a new generation. So the same key with the new digest is refused as
-an idempotency conflict (`command.go:91`), and it returns no receipt. The
-launcher therefore recovers by **reading** what is there, not by
-replaying:
+The raise uses an idempotency key derived from the set's identity, so
+every attempt at raising one set sends the same key. What the store
+answers to that key is the proof of a raise. The launcher already reads it
+this way for `step confirm-delivery` after a restart (`delivery.go:625`).
+
+- **A success** returns the escalation, new or replayed within the same
+  session generation.
+- **The refusal code `idempotency_conflict`**
+  (`store.ErrIdempotencyConflict`, `server/session.go:250`) means the set
+  was raised already. The store keeps a receipt only for a committed
+  command, and it finds one for this caller, session and key
+  (`command.go:82-91`). The digest differs only because a restarted
+  launcher resumes its session with a new generation, which is part of
+  the raise's input (`escalations.go:175-178`). So the raise committed
+  before the restart.
+- **Any other error** is a failure to raise, never a proof. This includes
+  `request_in_progress`, an unreachable aicrewd, `project_not_granted` and
+  `invalid_request`. The started entry stays open and the raise is tried
+  again on a later tick, with the same key.
+
+Success and `idempotency_conflict` are treated alike. The launcher goes on
+to the acknowledgement (step 3), whether or not it knows the escalation's
+id. It matches the answer by the identity line in the answer's question,
+whenever the answer reaches its pending read. So recovery depends neither
+on the open list nor on the page.
 
 - **The launcher stops after the started entry, before or after the
   raise.** On the next tick it finds the started entry without a
-  completion. Before raising, it reads the team's open escalations, every
-  page (`GET /v1/crew/escalations`, which lists the team's to a
-  coordinator, `OpenEscalationsWithToken`), and its pending messages for
-  an escalation answer. It looks for a question whose first line is the
-  set's identity. If it finds one, that is the set's escalation, and the
-  launcher goes on from step 3. Only if it finds none does it raise. The
-  identity is in the question, not the context, because the list's
-  summary and the answer's message carry the question and not the
-  context.
-- **The launcher stops after the raise, before the acknowledgement.** It
-  is the same case: the read finds the escalation, and steps 3 and 4 run.
-  An acknowledgement repeated after a restart is harmless, since a
-  message already acknowledged stays so.
+  completion and raises again with the set's key. A conflict says it was
+  raised; a success says it was not, or that the earlier raise is
+  replayed. Either way it goes on from step 3. This also holds when the
+  escalation was answered while the launcher was down: the answer
+  removes it from the open list, and it may sit beyond the first page of
+  pending messages, but the key still finds the receipt.
+- **The launcher stops after the acknowledgement, before the
+  completion.** The same raise answers with success or a conflict.
+  Acknowledging again is harmless: a message already acknowledged is
+  returned as `Already` (`messages.go:748`).
 - **The launcher stops before the started entry.** The count is in the
   turn state on disk (`unackedState`), so the next tick sees a turn that
   changed nothing and no entry, and starts at step 1.
@@ -501,13 +531,17 @@ task and one pull request.
 
 | # | Increment | Size | Surface | Check |
 | --- | --- | --- | --- | --- |
-| 1a | **The stop of a repeated turn** (section 5): condition 4 added to "without progress"; after the first such turn, one escalation on the existing route, with the set's identity in its question and its sentence built from the condition that fired, then the set acknowledged and kept under the escalation; release by the answer, once; recovery by reading the open escalations and pending answers, never by replaying the key; today's waits and hold kept for the two fallbacks | M | ordinary: the launcher only, as a client of the existing escalation and acknowledgement routes; no route, guard, wire or store change | a simulation scenario: a coordinator's turn that cannot act on a message gets one turn and one escalation, and another message still gets its turn; held messages never fill the pending page (more than 100 of them, then an answer, which is read); an answer releases one turn; a turn that acknowledges to wait is not counted; two turns that take steps but acknowledge nothing stop after the second; a real launcher restart, which resumes the session with a new generation, between the raise and the acknowledgement finds the escalation and raises nothing twice; a message with no task falls back to today's hold |
+| 1a | **The stop of a repeated turn** (section 5): condition 4 added to "without progress"; after the first such turn, one escalation on the existing route, with the set's identity in its question and its sentence built from the condition that fired, then the set acknowledged and kept under the escalation; release by the answer, once; recovery by raising again with the set's key, where `idempotency_conflict` alone means raised already; today's waits and hold kept for the two fallbacks | M | ordinary: the launcher only, as a client of the existing escalation and acknowledgement routes; no route, guard, wire or store change | a simulation scenario: a coordinator's turn that cannot act on a message gets one turn and one escalation, and another message still gets its turn; held messages never fill the pending page (more than 100 of them, then an answer, which is read); an answer releases one turn; a turn that acknowledges to wait is not counted; two turns that take steps but acknowledge nothing stop after the second; a real launcher restart, which resumes the session with a new generation, between the raise and the acknowledgement, while more than 100 older messages are pending and the escalation is answered during the downtime: the conflict is read as raised, nothing is raised twice, and the answer is matched when it is read; any other refusal leaves the set to be raised again; a stuck lifecycle message (a submitted result, L1) is escalated on its envelope's task; a message with no task falls back to today's hold |
 | 1b | **The acknowledgement records who made it** (section 5.2): an acknowledgement records its actor (a turn, or the launcher) and, for a stuck set, the escalation | S | **sensitive**: the store schema and the acknowledgement route | store and route tests that a launcher's acknowledgement for an escalation reads back as that, and a turn's as a turn's; an acknowledgement without the fields keeps today's meaning |
 | 2 | **The turn record for feature 7** (section 7): causes per subject, the board counts, `acknowledged`, `changed_nothing`, and the mechanics log | S | ordinary: the launcher's turn log | unit tests of the record's fields, a batched message among them; the simulation's turn records carry them |
 | 3 | **The brief carries what the handoff need not** (section 4): the open escalations and the launcher's handled messages in the brief; the turn command and ROLES.md say not to copy them, and to acknowledge to wait | S | ordinary: the brief and managed guidance; the command guard is not touched | brief tests within the bounds; a simulation coordinator's handoff stays within 4 KiB of sections over a cycle |
-| 4 | **Information-only lifecycle messages without a turn** (row L4 only): aicrewd's lifecycle message names its transition in a structured field; the launcher acknowledges the L4 transitions, writes its mechanics log, and starts no turn | M, split into two S | 4a: aicrewd's message and its JSON, **sensitive** (wire protocol); 4b: the launcher, ordinary | 4a: store and route tests that each producer names its transition; 4b: a simulation cycle in which accepts, resumes and finalizes start no coordinator turn, while a decline, a refused claim, a release to READY, another coordinator's offer, a repository block, a hold and parked events each still start one |
-| 5 | **The answer relayed by aicrewd** (row L2): when an escalation names a blocked member and its attempt, its answer is recorded as the answer to the blocked report, in the answer's transaction | S | **sensitive**: aicrewd's escalation answer route and its store transaction | store tests: the answer reaches the worker as `step answer` does, once; a coordinator answer recorded before it is not overwritten; an escalation naming a blocked member without an attempt records nothing and stays L3 |
-| 6 | **The offer with one task and one worker** (row A7): the launcher takes `step offer` on a board subject when exactly one READY task and one free worker meet T6's conditions (size XS to M, the project granted, the capability), and every other subject of the message is mechanical; otherwise the turn runs | M | ordinary: the launcher, as a client of the existing offer step | a simulation: one task and one worker are offered without a turn; two tasks, two workers, or the board subject batched with a blocked report start the turn |
+| 4 | **Information-only lifecycle messages without a turn** (row L4 only): aicrewd's lifecycle message names its transition in a structured field; the launcher acknowledges the L4 transitions, writes its mechanics log, and starts no turn | M, split into two S | 4a: aicrewd's message and its JSON, **sensitive** (wire protocol); 4b: the launcher, ordinary | 4a: store and route tests that each producer names its transition; 4b: a simulation cycle in which accepts, resumes and finalizes start no coordinator turn, while a decline, a refused claim, a release to READY, any message sent by another coordinator (an offer, an acceptance, a stop request among them), a repository block, a hold and parked events each still start one |
+| 5 | **The answer relayed by aicrewd** (row L2): when an escalation names a blocked member and its attempt, its answer is recorded as the answer to the blocked report, in the answer's transaction | S | **sensitive**: aicrewd's escalation answer route and its store transaction | store tests: the answer reaches the worker as `step answer` does, once; a coordinator answer recorded before it is not overwritten; an escalation naming a blocked member without an attempt records nothing and stays L3; when the worker resumed before the answer, the answer commits, nothing is relayed and the notice is L3 |
+| 6 | **The offer with one task and one worker** (row A7): the launcher takes `step offer` on a board subject when exactly one READY task and one free worker meet T6's conditions (size XS to M, the project granted, the capability), and every other subject of the message is mechanical; otherwise the turn runs | M | ordinary: the launcher, as a client of the existing offer step | a simulation: one task and one worker are offered without a turn; two tasks, two workers, or the board subject batched with a blocked report start the turn; an offer the step refuses (the task no longer READY, the worker no longer free) starts the turn |
+
+**A review does not prove this design complete.** Each increment's pull
+request traces its own rows against the code at that time again, and a
+difference corrects the row in that pull request.
 
 None is finer than S. Increment 1a comes first: it bounds what any message
 a turn cannot act on can cost, whichever kind it is. Increment 2 must land

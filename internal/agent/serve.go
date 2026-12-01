@@ -249,13 +249,14 @@ func (l *TurnLoop) Tick(ctx context.Context) {
 	// unacknowledged turns and the brief while it runs (delivery.go).
 	var held heldMessages
 	var deliveryLines, handed []string
+	var escalations *escalationPage
 	if status.Session.Role == "coordinator" {
 		before := deliveryState(st)
 		pending, held, deliveryLines, handed = l.deliveries(ctx, &st, pending)
 		l.uncountHeld(&st, held)
 		// A stuck set's messages wait for its raise and acknowledgement,
 		// and start no turn (stuck.go).
-		l.advanceStuck(ctx, &st, pending)
+		escalations = l.advanceStuck(ctx, &st, pending)
 		if ids := stuckHeld(st); len(ids) > 0 {
 			if held == nil {
 				held = heldMessages{}
@@ -335,7 +336,7 @@ func (l *TurnLoop) Tick(ctx context.Context) {
 	setHold(&st, unackedHold(st))
 	l.syncHold(ctx, &st)
 	l.lastStart = now
-	l.turn(ctx, &st, status, attempt, trigger, pending, continuation, limits, held, deliveryLines, handed)
+	l.turn(ctx, &st, status, attempt, trigger, pending, continuation, limits, held, deliveryLines, handed, escalations)
 }
 
 // settingsFile is the per-turn settings of a member in role. A coordinator's
@@ -401,7 +402,8 @@ func (l *TurnLoop) hold(st *turnState, until time.Time, why string) {
 // turn runs one turn and records it. Every turn is a fresh conversation
 // (docs/DESIGN-TURNS.md, T1) whose prompt is the brief written now.
 func (l *TurnLoop) turn(ctx context.Context, st *turnState, status memberStatus, attempt *memberAttempt, trigger string,
-	pending []PendingMessage, continuation bool, limits TurnLimits, held heldMessages, deliveryLines, handed []string) {
+	pending []PendingMessage, continuation bool, limits TurnLimits, held heldMessages, deliveryLines, handed []string,
+	escalations *escalationPage) {
 	now := l.Now()
 	var a *attemptTurns
 	if attempt != nil {
@@ -453,7 +455,7 @@ func (l *TurnLoop) turn(ctx context.Context, st *turnState, status memberStatus,
 	}
 	out := l.brief(ctx, briefInput{status: status, attempt: attempt, trigger: trigger,
 		pending: pending, continuation: continuation, handoff: doc, unacked: unacked, held: held, deliveries: deliveryLines,
-		stuck: stuck})
+		stuck: stuck, escalations: escalations})
 	brief, carried, whole, delivered, stuckShown := out.text, out.ids, out.whole, out.delivered, out.stuckCarried
 	coordinator := status.Session.Role == "coordinator"
 	if coordinator {

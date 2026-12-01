@@ -609,14 +609,16 @@ func TestStuckOpenReadComplete(t *testing.T) {
 		e.host.mu.Unlock()
 		waiting(t, e)
 	})
+	// The sets read nothing; the brief's part of open escalations reads
+	// the first page once a turn (briefcoord.go).
 	t.Run("no set waits: no read", func(t *testing.T) {
 		e := newLoopEnv(t)
 		e.host.role = "coordinator"
 		e.give(lifecycleMsg("n1", nil, "A note."))
 		e.next = func(_ TurnSpec, h *fakeHost) TurnResult { h.ack("n1"); return TurnResult{Outcome: TurnFinished} }
 		e.ticksTo(t, e.clock.Add(time.Hour))
-		if n := len(e.callsOf("escalations")); n != 0 {
-			t.Fatalf("%d reads", n)
+		if n := len(e.callsOf("escalations")); len(e.specs) != 1 || n != 1 {
+			t.Fatalf("%d reads in %d turns", n, len(e.specs))
 		}
 	})
 }

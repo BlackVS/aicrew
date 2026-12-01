@@ -1076,9 +1076,18 @@ func TestDeliveryHandedCutStaysForAMessageTurn(t *testing.T) {
 func TestDeliveryCutAfterTheLines(t *testing.T) {
 	e := deliveryEnv(t)
 	e.host.inbox = nil
+	// The brief carries ten messages; an answered escalation's three texts
+	// make each one long enough for ten to pass the bound.
+	long := strings.Repeat("x", 1500)
 	for i := 0; i < 60; i++ {
-		e.host.inbox = append(e.host.inbox, inboxMessage{ID: fmt.Sprintf("n%d", i), Seq: msgSeq.Add(1), Kind: "message",
-			Text: strings.Repeat("x", 1500)})
+		var m inboxMessage
+		raw, _ := json.Marshal(map[string]any{"id": fmt.Sprintf("n%d", i), "seq": msgSeq.Add(1), "kind": "message",
+			"text": long, "escalation": map[string]string{"id": "esc", "category": "scope", "question": long,
+				"decision": long, "rationale": long}})
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatal(err)
+		}
+		e.host.inbox = append(e.host.inbox, m)
 	}
 	e.host.pending = nil
 	for _, n := range e.host.inbox {

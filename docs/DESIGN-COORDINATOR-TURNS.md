@@ -273,15 +273,23 @@ brief carries those facts from the launcher's own records.
   the failed checks;
 - the delivery checks in progress (`Delivery checks:`).
 
-**What is missing**, and goes into the brief within its existing bounds
-(`maxBriefTeam` and the brief's bound):
+**What was missing**, and goes into the brief within its existing bounds
+(`maxBriefTeam` and the brief's bound), since increment 3
+(`internal/agent/briefcoord.go`):
 - the coordinator's open escalations, with their category and age, from
   the escalation list (`GET /v1/crew/escalations` for the session,
   `OpenEscalationsWithToken`);
-- the messages the launcher handled without a turn since the last turn,
-  one line each, from its mechanics log (section 7): "acknowledged as
-  information: <transition> on task X", or "messages M1, M2 wait for
-  the escalation of stuck set <identity>" for a stuck set (section 5.2).
+- the messages the launcher handled without a turn since the last turn
+  started, one line per action of its mechanics log (section 7) with the
+  action's messages and result: a delivery confirmed or acknowledged, or
+  for a stuck set (section 5.2) its escalation raised and its messages
+  acknowledged, "which wait for the escalation of stuck set <identity>".
+  Increment 4b adds the line for an information-only lifecycle message
+  ("acknowledged as information: <transition> on task X") when it writes
+  that action to the log. The brief's page of open escalations is the
+  first page the tick read for its stuck sets; only a tick that read none
+  (no set waits, or the first page's read failed) reads one for the
+  brief.
 
 Held members are not added. Another member's hold reaches the coordinator
 as a message of its own (row L11), which starts a turn. The team state

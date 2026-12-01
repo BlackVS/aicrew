@@ -251,8 +251,12 @@ func (h *fakeHost) Do(_ context.Context, call StepCall) StepAnswer {
 
 // fakeEsc is an open escalation as the member's list shows it.
 type fakeEsc struct {
-	ID       string `json:"id"`
-	Question string `json:"question"`
+	ID        string    `json:"id"`
+	Question  string    `json:"question"`
+	Category  string    `json:"category,omitempty"`
+	Urgency   string    `json:"urgency,omitempty"`
+	CreatedAt time.Time `json:"created_at,omitzero"`
+	Task      *TaskRef  `json:"task,omitempty"`
 }
 
 // escalationsPage answers as aicrewd's list does: oldest first, a page at a
@@ -1474,7 +1478,8 @@ func TestTurnLoopRefusedWriteIsNoFailure(t *testing.T) {
 	if recs := e.records(t); len(recs) != 1 || recs[0].Outcome != TurnFinished || recs[0].Error != "" {
 		t.Errorf("records %+v", recs)
 	}
-	if len(e.host.calls) != 0 || len(e.host.holds) != 0 {
+	// The brief's read of the open escalations is the one call.
+	if len(e.host.calls) != 1 || e.host.calls[0].Op != "escalations" || len(e.host.holds) != 0 {
 		t.Errorf("steps %+v and holds %+v after a corrected write", e.host.calls, e.host.holds)
 	}
 	e.host.pending = []PendingMessage{msg("m2", "message")}

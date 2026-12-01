@@ -316,6 +316,19 @@ func TestGuidanceSafetyAckAndOfferTexts(t *testing.T) {
 	if !strings.Contains(md, "**Waiting is an acknowledgement.** "+waitByAck) {
 		t.Error("the coordinator's section of ROLES.md does not say to acknowledge a message to wait")
 	}
+	// A coordinator keeps only its own decisions and open questions in its
+	// handoff (increment 3): the turn command and its section say so.
+	if !strings.Contains(handoffNotBrief, "keep in it only your own decisions and open questions") {
+		t.Errorf("the handoff rule changed: %q", handoffNotBrief)
+	}
+	for _, c := range crewCommands {
+		if c.Name == "crew-turn" && !strings.Contains(commandMD(c), "A coordinator: "+handoffNotBrief) {
+			t.Error("/crew-turn does not say what a coordinator keeps out of its handoff")
+		}
+	}
+	if !strings.Contains(md, "**Your handoff holds what is yours.** "+handoffNotBrief) {
+		t.Error("the coordinator's section of ROLES.md does not say what to keep out of the handoff")
+	}
 	for _, c := range crewCommands {
 		if (c.Name == "crew-accept" || c.Name == "crew-inbox") &&
 			(!strings.Contains(c.Body, ack) || !strings.Contains(c.Body, "acknowledging is not a `step`")) {

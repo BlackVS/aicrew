@@ -295,10 +295,12 @@ func stuckRequest(s *stuckSet, task TaskRef, set []briefEntry, rec TurnRecord, u
 // advanceStuck takes each set to its next stage as far as it can (sections
 // 5.2 and 5.3) and removes a set a turn has carried. While a set waits, it
 // reads the open escalations: a waiting set whose escalation is not among them
-// is answered. pending is the member's pending read.
-func (l *TurnLoop) advanceStuck(ctx context.Context, st *turnState, pending []PendingMessage) {
+// is answered. pending is the member's pending read. It returns the first
+// page of that read, nil when it read none, so the brief does not read it
+// again in the same tick.
+func (l *TurnLoop) advanceStuck(ctx context.Context, st *turnState, pending []PendingMessage) (first *escalationPage) {
 	if len(st.Stuck) == 0 {
-		return
+		return nil
 	}
 	changed := false
 	note := func(s *stuckSet, before stuckSet) {
@@ -310,7 +312,9 @@ func (l *TurnLoop) advanceStuck(ctx context.Context, st *turnState, pending []Pe
 		note(s, before)
 	}
 	if waiting := slices.ContainsFunc(st.Stuck, func(s *stuckSet) bool { return s.Stage == stuckWaiting }); waiting {
-		if open, ok := l.openEscalations(ctx); ok {
+		var open map[string]string
+		var ok bool
+		if open, first, ok = l.openEscalations(ctx); ok {
 			for _, s := range st.Stuck {
 				if s.Stage != stuckWaiting {
 					continue
@@ -340,6 +344,7 @@ func (l *TurnLoop) advanceStuck(ctx context.Context, st *turnState, pending []Pe
 			l.Log.Warn("record the turn state", "error", err.Error())
 		}
 	}
+	return first
 }
 
 // openEscalations reads every page of the open escalations the coordinator
@@ -349,42 +354,31 @@ func (l *TurnLoop) advanceStuck(ctx context.Context, st *turnState, pending []Pe
 // page has none, which aicrewd sets only when its page is full. The cursor is
 // the last escalation's creation time and id, so a page cannot skip an
 // escalation opened before the read began. An error, a refusal, an
-// unreadable page or more than maxOpenPages pages prove nothing.
-func (l *TurnLoop) openEscalations(ctx context.Context) (map[string]string, bool) {
-	open := map[string]string{}
+// unreadable page or more than maxOpenPages pages prove nothing. first is
+// the first page whenever it was read, also when a later one was not.
+func (l *TurnLoop) openEscalations(ctx context.Context) (open map[string]string, first *escalationPage, ok bool) {
+	open = map[string]string{}
 	after := ""
 	for range maxOpenPages {
-		var body []byte
-		if after != "" {
-			body, _ = json.Marshal(map[string]string{"after": after})
+		page, err := l.escalationPage(ctx, after)
+		if err != nil {
+			l.Log.Warn("the open escalations were not read: the waiting stuck sets stay waiting", "error", err.Error())
+			return nil, first, false
 		}
-		ans := l.Host.Do(ctx, StepCall{Version: 1, Op: "escalations", Body: body})
-		if !ans.OK {
-			l.Log.Warn("the open escalations were not read: the waiting stuck sets stay waiting", "error", stepRefusal(ans))
-			return nil, false
+		if first == nil {
+			first = &page
 		}
-		var page struct {
-			Escalations *[]struct {
-				ID       string `json:"id"`
-				Question string `json:"question"`
-			} `json:"escalations"`
-			Next string `json:"next"`
-		}
-		if json.Unmarshal(ans.Result, &page) != nil || page.Escalations == nil {
-			l.Log.Warn("the open escalations' page was not read: the waiting stuck sets stay waiting")
-			return nil, false
-		}
-		for _, e := range *page.Escalations {
+		for _, e := range page.Escalations {
 			open[firstLine(e.Question)] = e.ID
 		}
 		if page.Next == "" {
-			return open, true
+			return open, first, true
 		}
 		after = page.Next
 	}
 	l.Log.Warn("the open escalations run past the pages one read follows: the waiting stuck sets stay waiting",
 		"pages", maxOpenPages)
-	return nil, false
+	return nil, first, false
 }
 
 // raiseStuck raises the set's escalation under its key. A success or the

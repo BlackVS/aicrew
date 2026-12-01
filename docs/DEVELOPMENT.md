@@ -2926,12 +2926,30 @@ Messages that arrive during a turn wait for the next one.
      passed checks, a block, a conflict, a pre-push failure; a forge
      subject's pull request; an answered escalation; the operator's note;
      a board change. At most 10 messages; the rest are counted and left to
-     `aicrew-agent inbox`;
+     `aicrew-agent inbox`. The messages the launcher holds from the turn
+     (a coordinator's delivery checks and stuck sets) are dropped before
+     the ten are counted: the read takes 10 plus their number, at most 100,
+     so a turn carries the messages it was started for unless more than 90
+     held ones are pending ahead of them;
   5. a coordinator's team state: the team's open attempts as aicrewd lists
      them now (`GET /v1/crew/attempts`), each with its next action and,
      for a running one, when its handoff was last pushed or that none was, at
      most 8 KiB of them, with a line counting those left out and naming
-     `aicrew-agent attempts`;
+     `aicrew-agent attempts`; then its open escalations, oldest first, each
+     with its category, urgency, age, task and the question's first line
+     (cut to 200 bytes), from the first page of the open escalations: the
+     page the tick read for the stuck sets, or one read when it read none.
+     At most 8 KiB, with a line counting those left out; a further page is
+     named by a line, not read; a read that failed is a sentence, never
+     "none". Then what the launcher handled without a turn since the last
+     turn started: one line per action of `logs/mechanics.jsonl` (a
+     delivery confirmed or acknowledged, a stuck set's escalation raised or
+     its messages acknowledged), with its messages, set, escalation and
+     result, and an action without a completion named as not completed.
+     The last turn's start is the last record of `logs/turns.jsonl`; each
+     log is read from its last 64 KiB. At most 8 KiB, the newest kept,
+     with a line naming the log when older ones were left out; without a
+     readable turn record, the part says it lists the log's last actions;
   6. the pull requests as the launcher's forge watch last observed them:
      state, head, labels, checks, comments, the review at the head, the
      failed checks; or that none was observed yet;

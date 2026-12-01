@@ -171,6 +171,72 @@ func TestTurnRecordChangedNothing(t *testing.T) {
 			t.Fatalf("%+v %+v", r.Acknowledged, r.ChangedNothing)
 		}
 	})
+	// A step on A, then B arrives and the next turn takes a step on A and
+	// B: B has had one turn, so that turn is no repeat and nothing is
+	// escalated (hands review of #299; the rule before counted any earlier
+	// turn).
+	t.Run("a new message gets its own first turn", func(t *testing.T) {
+		e := stuckEnv(t)
+		e.next = func(_ TurnSpec, h *fakeHost) TurnResult {
+			h.mu.Lock()
+			h.steps++
+			h.mu.Unlock()
+			return TurnResult{Outcome: TurnFinished}
+		}
+		e.tick(t)
+		e.give(actionMsg("m2", TaskRef{HubID: "hub-1", ProjectID: "project-1", TaskID: "task-2"}))
+		for i := 0; i < 100 && len(e.specs) < 2; i++ {
+			e.tick(t)
+		}
+		recs := e.records(t)
+		if len(recs) != 2 {
+			t.Fatalf("%d turns", len(recs))
+		}
+		second := recs[1].ChangedNothing
+		if second.Result || second.Why != whyFirstStep || second.StepsBefore != nil ||
+			len(e.callsOf("escalate")) != 0 || len(readTurnState(e.home).Stuck) != 0 {
+			t.Fatalf("the second turn: %+v; %d escalations", second, len(e.callsOf("escalate")))
+		}
+	})
+	t.Run("a step, then no step", func(t *testing.T) {
+		e := stuckEnv(t)
+		steps := []int64{2, 0}
+		e.next = func(_ TurnSpec, h *fakeHost) TurnResult {
+			h.mu.Lock()
+			h.steps += steps[0]
+			steps = steps[1:]
+			h.mu.Unlock()
+			return TurnResult{Outcome: TurnFinished}
+		}
+		e.ticksTo(t, e.clock.Add(time.Hour))
+		recs := e.records(t)
+		if len(recs) != 2 {
+			t.Fatalf("%d turns", len(recs))
+		}
+		second := recs[1].ChangedNothing
+		if !second.Result || second.Why != whyNoStep || second.StepsBefore == nil || *second.StepsBefore != 2 {
+			t.Fatalf("the second turn: %+v", second)
+		}
+	})
+	t.Run("interrupted by a restart", func(t *testing.T) {
+		e := newLoopEnv(t)
+		st := readTurnState(e.home)
+		st.Running = &TurnRecord{ID: "turn-r", Role: "coordinator", Trigger: "message(s) action.needed m1",
+			Causes: []turnCause{{Message: "m1", Kind: "action.needed"}}, Denials: []string{}}
+		if err := writeTurnState(e.home, st); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if err := e.loop.Loop(ctx); !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+		r := e.records(t)[0]
+		if r.Outcome != TurnInterrupted || r.ChangedNothing == nil || r.ChangedNothing.Result ||
+			r.ChangedNothing.Why != whyNotEnded || len(r.Causes) != 1 {
+			t.Fatalf("%+v %+v", r, r.ChangedNothing)
+		}
+	})
 	t.Run("a worker", func(t *testing.T) {
 		e := newLoopEnv(t)
 		e.give(lifecycleMsg("n1", nil, "A note."))
@@ -224,7 +290,7 @@ func TestMechanicsLogStuckSet(t *testing.T) {
 		got[1].Key != stuckKey(set.ID) {
 		t.Errorf("the raise: %+v", got[1])
 	}
-	if got[2].ID != got[3].ID || got[3].Acknowledgement != ackStuckSet || got[3].Result != "done" {
+	if got[2].ID != got[3].ID || got[3].Acknowledgement != ackStuckSet || got[3].Result != "done" || got[3].Key != "" {
 		t.Errorf("the acknowledgement: %+v", got[3])
 	}
 }
@@ -237,8 +303,39 @@ func TestMechanicsLogDelivery(t *testing.T) {
 	got := readMechanics(t, e.home)
 	if len(got) != 4 || got[1].Action != "confirm-delivery" || got[1].Result != "done" ||
 		got[1].Key != "aicrew-agent-delivery-"+testAttempt+"-2" || got[1].Attempt != testAttempt ||
-		got[3].Action != "acknowledge" || got[3].Acknowledgement != ackDelivery || got[3].Result != "done" ||
+		got[3].Action != "acknowledge" || got[3].Acknowledgement != ackDelivery || got[3].Result != "done" || got[3].Key != "" ||
 		len(got[3].Messages) != 1 || got[3].Messages[0].ID != "m1" || !slices.Equal(got[3].Messages[0].Rows, []string{"A1"}) {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// A call that was not answered may have committed: it is not a refusal
+// (hands review of #299).
+func TestAnswerResult(t *testing.T) {
+	for _, c := range []struct {
+		ans  StepAnswer
+		want string
+	}{
+		{StepAnswer{OK: true, Status: StepDone}, "done"},
+		{answerErr(errors.New("connection reset")), "not answered"},
+		{answerErr(&Refusal{Code: "not_found"}), "refused: not_found"},
+		{StepAnswer{Status: StepRefused, Error: &StepError{Code: "idempotency_conflict"}}, "done already"},
+		{StepAnswer{}, "not answered"},
+	} {
+		if got := answerResult(c.ans); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.ans, got, c.want)
+		}
+	}
+}
+
+// A counted turn from a release that did not record its steps gives no
+// steps_before, never 0.
+func TestNoChangeStepsUnknown(t *testing.T) {
+	admitted := []PendingMessage{{ID: "m1"}}
+	u := &unackedState{Stuck: []string{"m1"}, Messages: []string{"m1"}, Turns: 1,
+		Outcomes: []unackedTurn{{Turn: "old", Outcome: TurnFinished}}}
+	r := noChange(u, TurnRecord{Outcome: TurnFinished, Steps: 1}, admitted, admitted, true, true, false)
+	if !r.Result || r.Why != whySecond || r.StepsBefore != nil {
+		t.Fatalf("%+v", r)
 	}
 }

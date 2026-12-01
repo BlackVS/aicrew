@@ -361,8 +361,9 @@ def worker_report(d):
 
 def turn_record_errors(turns):
     """What the coordinator's turn records of this build lack: from the
-    first record with changed_nothing on, each has it, and each message a
-    turn read among its causes has a row."""
+    first record with changed_nothing on, each has it, each message its
+    brief carried is among its causes, and each message a turn read among
+    its causes has a row."""
     since = next((i for i, tr in enumerate(turns) if "changed_nothing" in tr), None)
     if since is None:
         return ["coordinator: no turn record of this build has changed_nothing"]
@@ -370,6 +371,10 @@ def turn_record_errors(turns):
     for tr in turns[since:]:
         if "changed_nothing" not in tr:
             errs.append("coordinator: turn %s has no changed_nothing" % tr.get("id"))
+        named = [c.get("message") for c in tr.get("causes") or []]
+        for m in tr.get("brief_messages") or []:
+            if m not in named:
+                errs.append("coordinator: turn %s: message %s of its brief is not among its causes" % (tr.get("id"), m))
         for c in tr.get("causes") or []:
             if c.get("unread"):
                 continue

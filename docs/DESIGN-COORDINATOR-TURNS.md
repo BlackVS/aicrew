@@ -740,8 +740,13 @@ the turn state (section 5.4). Any other action (a confirm, an offer, an
 acknowledgement) is repeated under its own idempotency rules, which the
 existing steps keep. An entry has:
 - the message ids, their rows by subject, the action (`confirm-delivery`,
-  `acknowledge`, `offer`, `escalate`), its result, and aicrewd's receipt or
-  the escalation's id when known;
+  `acknowledge`, `offer`, `escalate`) and its result (`done`, `done
+  already`, `refused: CODE`, or `not answered` when the call may have
+  committed); the step's key, under which aicrewd keeps its receipt, for
+  the calls whose key the launcher chooses (the delivery confirmation and
+  the stuck set's raise), and the escalation's id when known. An
+  acknowledgement's line carries its message ids and no key: the step
+  makes its own;
 - for an acknowledgement, whether it was information only (L4) or a stuck
   set, under the set's identity.
 

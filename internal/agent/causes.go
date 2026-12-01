@@ -252,18 +252,22 @@ func noChange(u *unackedState, rec TurnRecord, admitted, after []PendingMessage,
 		r.Why = whyNotEnded
 		return r
 	}
-	if rec.Steps == 0 {
+	// The turn before it was on the same messages when that counted turn
+	// was admitted with every message this one was: a message that arrived
+	// since gets its own first turn (hands review of #299).
+	same := u != nil && u.Turns > 0 && !anyMissing(pendingIDs(admitted), u.Messages)
+	if same {
+		if n := len(u.Outcomes); n > 0 {
+			r.StepsBefore = u.Outcomes[n-1].Steps
+		}
+	}
+	switch {
+	case rec.Steps == 0:
 		r.Result, r.Why = true, whyNoStep
-		return r
-	}
-	if u == nil || u.Turns == 0 {
+	case same:
+		r.Result, r.Why = true, whySecond
+	default:
 		r.Why = whyFirstStep
-		return r
-	}
-	r.Result, r.Why = true, whySecond
-	if n := len(u.Outcomes); n > 0 {
-		before := u.Outcomes[n-1].Steps
-		r.StepsBefore = &before
 	}
 	return r
 }

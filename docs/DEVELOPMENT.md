@@ -3187,9 +3187,12 @@ aicrewd.
   launcher takes on messages without a turn: the delivery check's
   `confirm-delivery` and acknowledgement, and a stuck set's `escalate` and
   acknowledgement. Each action is a `started` line before it and a
-  `completed` line after it with the same `id` and its `result`, with the
-  messages and their rows, the attempt or the set, the step's key and the
-  escalation's id when known. It is a diagnostic record, not a ledger:
+  `completed` line after it with the same `id` and its `result` (`not
+  answered` when the call may have committed), with the messages and their
+  rows, the attempt or the set, and the escalation's id when known. The
+  step's key is logged for the calls whose key the launcher chooses (the
+  delivery confirmation and the stuck set's raise); an acknowledgement's
+  line carries its message ids and no key. It is a diagnostic record, not a ledger:
   nothing reads it to decide an action, a launcher stopped between an
   action and its line loses that line, and aicrewd's records decide where
   they differ.

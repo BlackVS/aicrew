@@ -101,7 +101,7 @@ class TurnRecords(unittest.TestCase):
     NOTHING = {"result": False, "why": "a message it was started for was acknowledged", "steps": 1}
 
     def test_an_earlier_release_then_this_build(self):
-        turns = [{"id": "old"}, {"id": "t1", "changed_nothing": self.NOTHING, "causes": [
+        turns = [{"id": "old"}, {"id": "t1", "changed_nothing": self.NOTHING, "brief_messages": ["m1", "m2"], "causes": [
             {"message": "m1", "kind": "action.needed", "subjects": [{"kind": "pull", "row": "A4"}]},
             {"message": "m2", "kind": "lifecycle", "row": "lifecycle"},
             {"message": "m3", "kind": "lifecycle", "unread": True}]}]
@@ -118,6 +118,15 @@ class TurnRecords(unittest.TestCase):
         self.assertEqual(len(errs), 2, errs)
         self.assertIn("turn t2 has no changed_nothing", errs[0])
         self.assertIn("message m1 has no row", errs[1])
+
+    def test_a_brief_message_missing_from_the_causes(self):
+        turns = [{"id": "t1", "changed_nothing": self.NOTHING, "brief_messages": ["m1", "m2"], "causes": [
+            {"message": "m1", "kind": "message", "row": "message"}]},
+                 {"id": "t2", "changed_nothing": self.NOTHING, "brief_messages": ["m3"]}]
+        errs = cycle.turn_record_errors(turns)
+        self.assertEqual(len(errs), 2, errs)
+        self.assertIn("turn t1: message m2 of its brief", errs[0])
+        self.assertIn("turn t2: message m3 of its brief", errs[1])
 
 
 if __name__ == "__main__":

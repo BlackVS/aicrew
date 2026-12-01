@@ -160,6 +160,10 @@ func (l *TurnLoop) Loop(ctx context.Context) error {
 		r := *st.Running
 		r.EndedAt, r.Error = l.Now(), "the turn loop restarted while the turn ran"
 		r.end(TurnInterrupted)
+		if r.Role == "coordinator" && r.ChangedNothing == nil {
+			// Section 5.1's condition 2: the turn did not end.
+			r.ChangedNothing = &changedNothing{Why: whyNotEnded}
+		}
 		if err := appendTurnRecord(l.Home, r); err != nil {
 			l.Log.Warn("record the interrupted turn", "error", err.Error())
 		}

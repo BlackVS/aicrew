@@ -42,7 +42,10 @@ type mechanicsEntry struct {
 	// answered with aicrewd's code.
 	Result string `json:"result,omitempty"`
 	// Key is the step's idempotency key, under which aicrewd keeps its
-	// receipt; Escalation the escalation's id when known.
+	// receipt, for the calls whose key the launcher chooses (the delivery
+	// confirmation and the stuck set's raise); an acknowledgement's line
+	// carries its message ids and no key. Escalation is the escalation's
+	// id when known.
 	Key        string `json:"key,omitempty"`
 	Escalation string `json:"escalation,omitempty"`
 }
@@ -78,6 +81,9 @@ func answerResult(ans StepAnswer) string {
 		return "done"
 	case ans.Error != nil && ans.Error.Code == "idempotency_conflict":
 		return "done already"
+	case ans.Status == StepFailed:
+		// Not answered: the call may have committed.
+		return "not answered"
 	case ans.Error != nil:
 		return "refused: " + ans.Error.Code
 	}

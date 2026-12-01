@@ -156,9 +156,10 @@ ai-skills 1.43.0 and Claude Code 2.1.286, as 0.11.5 was.
   questions whole, and its Done and any other text within 4 KiB, newest
   first. A coordinator's brief carries its handoff's header whole and its
   sections within the same 4 KiB, newest paragraphs first. "Whole" is
-  within the brief's own bound of 24 KiB, which can still cut them. A cut part ends
-  with a line that counts what it left out and says where to read it. A
-  missing, empty or oversized handoff (a coordinator's file over 256 KiB)
+  within the brief's own bound of 24 KiB, which can still cut them. A
+  part cut at the 4 KiB bound ends with a line that counts what it left
+  out and says where to read it; a cut at the brief's 24 KiB bound ends
+  the text with an ellipsis. A missing, empty or oversized handoff (a coordinator's file over 256 KiB)
   gives the brief a fixed sentence, and the turn starts.
 
 ### Known limits

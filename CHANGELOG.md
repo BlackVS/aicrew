@@ -83,8 +83,10 @@ ai-skills 1.43.0 and Claude Code 2.1.286, as 0.11.5 was.
       instruction "managed guidance changed: restart any client already
       open in this home". Its `changes` list `update` for `docs/ROLES.md`
       and `.claude/commands/crew-turn.md`, for every role, as the upgrade
-      run from 0.11.5 shows. Without the rerun, a coordinator lacks the two
-      sentences below, and keeps copying its brief into its handoff.
+      run from 0.11.5 shows. The rerun brings those files on disk to this
+      release. A headless turn already gets the two sentences below from
+      the new launcher, which sends `/crew-turn`'s text from its binary as
+      the turn's prompt.
    3. Restart the service: `aicrew-agent service restart --home HOME`. The
       rerun does not restart a service that is already running.
 
@@ -116,7 +118,8 @@ ai-skills 1.43.0 and Claude Code 2.1.286, as 0.11.5 was.
   heading and closing lines:
   - its open escalations, oldest first, one line each with the category,
     urgency, age, task and the question's first line. The first page the
-    launcher read for its stuck sets is reused, so the brief adds no read.
+    launcher read for its stuck sets is reused; with no stuck set, the
+    brief reads that first page itself.
     Past the bound, a line counts the ones left out, and
     `aicrew-agent escalations` lists them all;
   - what the launcher handled without a turn since the last turn started,
@@ -152,7 +155,8 @@ ai-skills 1.43.0 and Claude Code 2.1.286, as 0.11.5 was.
   its CURRENT ATTEMPT section's first line, Decisions, Next and Open
   questions whole, and its Done and any other text within 4 KiB, newest
   first. A coordinator's brief carries its handoff's header whole and its
-  sections within the same 4 KiB, newest paragraphs first. A cut part ends
+  sections within the same 4 KiB, newest paragraphs first. "Whole" is
+  within the brief's own bound of 24 KiB, which can still cut them. A cut part ends
   with a line that counts what it left out and says where to read it. A
   missing, empty or oversized handoff (a coordinator's file over 256 KiB)
   gives the brief a fixed sentence, and the turn starts.

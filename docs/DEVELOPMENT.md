@@ -3055,7 +3055,8 @@ Messages that arrive during a turn wait for the next one.
     identified as `stuck set <agent> <the count's start>`, with each
     message's entry as the brief carried it, redacted. Only the entries
     the brief's bound left whole are in the set; any other message stays
-    pending and gets its own turn;
+    pending and gets its own turn. Nothing goes to aicrewd before this
+    write succeeds; a record that was not written keeps the count;
   - raises one escalation, category `retry`, urgency `today`, on the
     first task the set's messages name (an `action.needed` message's
     subjects first, else its envelope), with the identity on the
@@ -3063,9 +3064,14 @@ Messages that arrive during a turn wait for the next one.
     retry after a restart sends the same key; `idempotency_conflict` is
     read as raised, and any other refusal is tried again at a later tick;
   - acknowledges the set's messages. The brief names a waiting set in one
-    line, and when it reads the escalation's answer it carries the set's
-    messages from the record with it: one turn. The record goes once the
-    answer has left the pending read, or at a pause.
+    line. While a set waits, each tick reads every page of the open
+    escalations; only a complete read in which the set's identity opens
+    no question marks it answered. The next turn (a pending message's, or
+    one the launcher starts for the set) carries the set's messages from
+    the record, and where the answer is, in a section before the delivery
+    lines that the brief's bound never cuts (12 KiB; the rest by id). The
+    record goes once a turn that ran had that section whole, or at a
+    pause, also during a hold. The launcher keeps no decision.
 
   A set whose messages name no task, or that holds the answer to such an
   escalation, keeps the waits and the hold above. Each stage is logged

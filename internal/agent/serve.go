@@ -195,7 +195,7 @@ func (l *TurnLoop) Tick(ctx context.Context) {
 		// leaves no trace to read later.
 		// So does a read that no longer lists a message the count
 		// began with. The backoff stands either way.
-		if st.Unacked != nil {
+		if st.Unacked != nil || len(st.Stuck) > 0 {
 			if pending, paused, err := l.Host.PendingNow(ctx); err == nil {
 				if paused != nil {
 					l.clearUnacked(&st, "the member or its team was paused")
@@ -268,6 +268,8 @@ func (l *TurnLoop) Tick(ctx context.Context) {
 	switch {
 	case len(pending) > 0:
 		trigger = pendingSummary(pending)
+	case len(stuckDue(st)) > 0:
+		trigger = "the escalation of stuck set(s) " + strings.Join(stuckDue(st), "; ") + " is answered"
 	case len(wakers(&st, handed)) > 0:
 		trigger = "the launcher's delivery checks need you"
 		if ids := slices.DeleteFunc(wakers(&st, handed), func(s string) bool { return s == "" }); len(ids) > 0 {
@@ -437,7 +439,7 @@ func (l *TurnLoop) turn(ctx context.Context, st *turnState, status memberStatus,
 	if status.Session.Role == "coordinator" {
 		stuck = st.Stuck
 	}
-	brief, carried, whole, delivered := l.brief(ctx, briefInput{status: status, attempt: attempt, trigger: trigger,
+	brief, carried, whole, delivered, stuckShown := l.brief(ctx, briefInput{status: status, attempt: attempt, trigger: trigger,
 		pending: pending, continuation: continuation, handoff: doc, unacked: unacked, held: held, deliveries: deliveryLines,
 		stuck: stuck})
 	// The running turn names the brief's messages before the brief is
@@ -458,6 +460,13 @@ func (l *TurnLoop) turn(ctx context.Context, st *turnState, status memberStatus,
 	// One that ran on the launcher's own wake (nothing pending) without
 	// them used the wake: the lines wait for a turn a message starts.
 	if turnRan(res.Outcome, res.LimitKind, res.LoopStopping) {
+		// A turn that ran with an answered stuck set's section whole had
+		// its messages and where its answer is (stuck.go).
+		for _, s := range st.Stuck {
+			if slices.Contains(stuckShown, s.ID) {
+				s.Carried = true
+			}
+		}
 		switch {
 		case delivered:
 			toldDeliveries(st, handed, l.Now())

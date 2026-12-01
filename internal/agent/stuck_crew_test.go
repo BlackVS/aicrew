@@ -43,7 +43,8 @@ var briefMessageID = regexp.MustCompile(`(?m)^- Message (\S+) \(`)
 // reads as raised; nothing is raised twice; the record reaches waiting under
 // the set's identity before any answer; more than 100 older messages are
 // pending while the escalation is answered during the downtime, and the
-// answer is matched when the brief reads it.
+// launcher learns of the answer from the open escalations, not from the
+// brief's read.
 func TestStuckRestartAgainstAicrewd(t *testing.T) {
 	ctx := context.Background()
 	s := setupStepsWith(t, crewOptions{role: store.RoleCoordinator, steps: true, shortHome: true})
@@ -60,9 +61,11 @@ func TestStuckRestartAgainstAicrewd(t *testing.T) {
 
 	clock := time.Now()
 	turns := 0
+	var prompts []string
 	run := func(acks func() turnHost) func(context.Context, TurnSpec) TurnResult {
 		return func(ctx context.Context, spec TurnSpec) TurnResult {
 			turns++
+			prompts = append(prompts, spec.Prompt)
 			if turns == 1 {
 				return TurnResult{Outcome: TurnFinished, Denials: []string{"Bash"}, Summary: "The check was denied."}
 			}
@@ -134,19 +137,35 @@ func TestStuckRestartAgainstAicrewd(t *testing.T) {
 	if len(host.raises) != 1 || host.raises[0].Error == nil || host.raises[0].Error.Code != "idempotency_conflict" {
 		t.Fatalf("the restarted launcher's raise: %+v", host.raises)
 	}
+	// The open escalations no longer list the set's: answered, and the
+	// tick's turn, on the older messages, carries the set from the record
+	// before them.
 	st = readTurnState(s.cfg.Home)
-	if len(st.Stuck) != 1 || st.Stuck[0].ID != id || st.Stuck[0].Stage != stuckWaiting || st.Stuck[0].Answer != "" {
+	if len(st.Stuck) != 1 || st.Stuck[0].ID != id || st.Stuck[0].Stage != stuckAnswered || st.Stuck[0].Answer != "" ||
+		!st.Stuck[0].Carried {
 		t.Fatalf("after the restart's first tick: %+v", st.Stuck)
+	}
+	p := prompts[len(prompts)-1]
+	sec := strings.Index(p, "## Escalations of stuck messages, answered")
+	if sec < 0 || !strings.Contains(p[sec:], "Please merge the pull request of task-1.") ||
+		sec > strings.Index(p, "An older note 0.") || !strings.Contains(p, "`docs/HANDOFF.md`") {
+		t.Fatalf("the brief after the restart:\n%s", p)
 	}
 	all, err := s.store.ListEscalations(ctx, s.operator, s.teamID, false)
 	if err != nil || len(all) != 1 {
 		t.Fatalf("raised %d escalations: %v", len(all), err)
 	}
 
-	// The older messages get their turns, ten at a time; the answer is
-	// read and matched, its turn carries the set's message, and the record
-	// goes once the answer is acknowledged.
-	for i := 0; i < 30 && len(readTurnState(s.cfg.Home).Stuck) > 0; i++ {
+	// The record goes at the next tick; the older messages and the answer
+	// get their turns, ten at a time.
+	tick(l)
+	if st := readTurnState(s.cfg.Home); len(st.Stuck) != 0 {
+		t.Fatalf("the carried set was not removed: %+v", st.Stuck)
+	}
+	for range 30 {
+		if p, err := s.store.PendingInboxWithToken(ctx, e2.stepToken()); err != nil || len(p) == 0 {
+			break
+		}
 		tick(l)
 	}
 	if st := readTurnState(s.cfg.Home); len(st.Stuck) != 0 {

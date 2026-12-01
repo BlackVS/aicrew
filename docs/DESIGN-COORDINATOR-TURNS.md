@@ -365,7 +365,10 @@ In order:
    (`internal/agent/brief.go:195`: forge tokens and token shapes) before
    it is written, since the file is in the member's home. The record is
    bounded by what the brief carries. From this step on, the messages'
-   content no longer depends on aicrewd's pending read.
+   content no longer depends on aicrewd's pending read. Nothing is sent
+   to aicrewd before this write succeeds: a record that was not written
+   (a full disk, say) raises nothing and acknowledges nothing, and the
+   messages keep today's count and waits.
 2. It raises **one escalation** through today's path, as the
    coordinator's session: `POST /v1/crew/escalations`
    (`RaiseEscalationWithToken`). No route is new. The escalation carries:
@@ -401,8 +404,11 @@ In order:
    when it is known.
 
 After each stage is saved in the turn state, the launcher writes a line
-for it: `recorded`, `raised`, `acknowledged` ("acknowledged by the
-launcher for its escalation, not by a turn"), `answered` and `removed`.
+for it, each saying what that stage is: `recorded` ("its escalation is
+raised next"), `raised` ("its messages are acknowledged next"),
+`acknowledged` ("acknowledged by the launcher for its escalation, not by a
+turn"), `answered` (with how the launcher learnt it) and `removed` (with
+why).
 Increment 1a writes them to the launcher's log; the mechanics log
 (section 7) takes them with increment 2. The record in the turn state is
 what recovery reads, and the line reports it. A line can be lost: see the
@@ -412,9 +418,10 @@ The set's identity, not the escalation's id, keys the launcher's state, the
 brief's line and the log. The identity is on disk from step 1, and
 the id may not be: a raise recovered after a restart learns that it
 committed, but not its id (section 5.4). The id is recorded when the
-raise's reply gives it, or when the answer arrives, since the answer's
-message carries the escalation's id and its question carries the
-identity.
+raise's reply gives it, when the open escalations list it (their
+questions carry the identity), or when a brief reads the answer, since
+the answer's message carries the escalation's id and its question carries
+the identity.
 
 The coordinator keeps its turns for every other message: no member hold is
 reported for an escalated set. The member is not held, and its stuck
@@ -483,29 +490,81 @@ read once the seat exists.
 
 ### 5.3 How the set is released
 
-- **By the escalation's answer.** The answer's lifecycle message names the
-  escalation (`escalations.go:304`, `Message.Escalation`) and reaches the
-  coordinator. The launcher matches it to the waiting set by the identity
-  line in its question, records the escalation's id if it did not have
-  it, and the
-  answer's turn is an ordinary turn on that message. Its brief carries the
-  set's messages, which the launcher kept, with the answer: **one** turn.
-  If that turn too changes nothing, the answer message is stuck in its
-  turn, and the fallback above applies to it.
-- **By the operator's pause and resume**, which clears the launcher's
-  sets as it clears today's count. A waiting set's messages are already
-  acknowledged, so the escalation is the only thing left open; the
-  architect or the operator answers it or leaves it. A set cleared before
-  its acknowledgement leaves its messages pending, and they get a turn
-  after the resume.
+The release does not rest on what a turn happens to read. The launcher
+learns of the answer itself, and hands the set to the next turn in a part
+of the brief the bound never cuts.
 
-**When the record is removed.** When the answer arrives, the record moves
-to the stage `answered`, with the answer message's id. It is removed once
-that message has left aicrewd's pending read: after the answer's turn
-acknowledged it, or after anyone else did. It is also removed by the
-operator's pause and resume. So a record lives from the first turn that
-changed nothing until its answer is handled. While the answer is stuck in
-the fallback, the record stays, and the brief keeps carrying the set.
+- **By the escalation's answer.** While a set waits, each tick of the
+  launcher reads the open escalations the coordinator sees, every page
+  (`GET /v1/crew/escalations`, the `escalations` step the coordinator's
+  own `aicrew-agent escalations` uses; the team's, for its coordinator).
+  A waiting set whose identity line is the first line of no open
+  escalation's question is answered: the store lists an escalation until
+  it is answered (`answered_at = ''`). Only a **complete, successful**
+  read proves it: every page read without an error, following each
+  page's `next` until a page has none, and aicrewd sets `next` only on a
+  full page. The cursor is the last escalation's creation time and id,
+  so an escalation opened before the read is never skipped. An error, a
+  refusal, a page that is not one, or more pages than one read follows
+  (100 pages of 20) prove nothing: the set stays waiting and the next
+  tick reads again. The read runs only while a set waits, once a tick,
+  on no timer of its own. A brief that reads the answer's message among
+  its ten records the answer's message id too.
+- **The answer's turn.** An answered set gives the coordinator one turn:
+  the turn a pending message starts anyway, or, with nothing pending, a
+  turn the launcher starts for the set, as it does for its delivery
+  checks. That turn's brief carries a section, **Escalations of stuck
+  messages, answered**, written before the delivery lines and the
+  messages. It says where the answer is, by means that exist today:
+  - the answer still unacknowledged, and read by the brief: "the answer
+    is message A: read its decision with `aicrew-agent inbox --json`";
+  - otherwise: the lifecycle message whose `escalation.id` is the
+    escalation's, in `aicrew-agent inbox --json` while it is
+    unacknowledged. If a turn of the coordinator already acknowledged it,
+    the decision is where that turn recorded it, in `docs/HANDOFF.md`, or
+    in the task's `[escalation.answer <id>]` comment. When neither gives
+    it, the coordinator escalates once, naming the escalation, and does
+    not guess.
+
+  Then the set's messages, from the record. The launcher stores no
+  decision and no rationale; the answer stays aicrewd's.
+- **By the operator's pause and resume**, which clears the launcher's
+  sets as it clears today's count, also while the member is held. A
+  waiting set's messages are already acknowledged, so the escalation is
+  the only thing left open; the architect or the operator answers it or
+  leaves it. A set cleared before its acknowledgement leaves its messages
+  pending, and they get a turn after the resume.
+
+**A named limit: an answer a turn already acknowledged.** A turn can read
+the answer with `aicrew-agent inbox` and acknowledge it before the
+launcher's section reaches a turn. No route of a member reads an answered
+escalation (the inbox lists unacknowledged messages, and the escalation
+read lists open ones), so the section can point only at the handoff and
+the task's comment, with the escalation as the last resort. The path loses
+convenience, not the decision: the turn that acknowledged the answer had
+the question, with the set's identity, and the decision in front of it.
+
+**The section's bound.** The section holds the answered sets, each with
+its pointer and its messages, within 12 KiB. A message past that is
+named by id, with the record (`state/turns.json`, `stuck`) as where its
+text is; a later set past it waits for the next turn, which the launcher
+starts for it. Before the section come only the brief's first line, who
+and where (well under 1 KiB), the task (at most 8 KiB, and none for a
+coordinator without an attempt) and the line of what started the turn.
+So the section ends within about 22 KiB of the brief's 24 KiB, and the
+last resort, which cuts the body and never the last part with where to
+fetch more, cannot reach it. A test holds the task and the section at
+their bounds and checks both.
+
+**When the record is removed.** Once a turn that ran (one that finished,
+or stopped or reached its budget without the loop stopping, the same rule
+as a delivery check's) had the section whole, the record goes at the next
+tick. A turn that failed, or a section the cut reached, leaves the record,
+and the next turn carries it. So a record lives from the first turn that
+changed nothing until a turn had its messages with the pointer to the
+answer. If that turn changes nothing on the answer, the answer stays
+pending under the fallback above. It is also removed by the operator's
+pause and resume.
 
 A new message does not release a set: a member writing to the coordinator
 gets its own turn and cannot restart the set's count.
@@ -534,9 +593,9 @@ this way for `step confirm-delivery` after a restart (`delivery.go:625`).
 
 Success and `idempotency_conflict` are treated alike. The launcher goes on
 to the acknowledgement (step 3), whether or not it knows the escalation's
-id. It matches the answer by the identity line in the answer's question,
-whenever the answer reaches its pending read. So recovery depends neither
-on the open list nor on the page.
+id. It learns of the answer from the open escalations, by the identity
+line in their questions (section 5.3), so recovery depends neither on the
+escalation's id nor on where the answer sits in the pending page.
 
 **Every boundary, walked in order.** For each point where the launcher can
 stop, the table says what the next start reads, and from where. "State"
@@ -544,18 +603,19 @@ is `state/turns.json`, and "pending" is aicrewd's pending read.
 
 | The launcher stops | The next start reads | And does |
 | --- | --- | --- |
-| after the turn, before the count and step 1 are saved (they are one write of the turn state) | the state: no count and no record for these messages; pending: the messages | runs a turn on them again, as today; that turn is counted, so the stop costs at most one turn |
+| after the turn, before the count and step 1 are saved (they are one write of the turn state) | the state: the turn running, no count and no record for these messages; pending: the messages | records the turn as interrupted and runs a turn on them again, as today; that turn is counted, so the stop costs at most one turn |
 | after step 1 (`recorded`), before the raise, or after the raise and before `raised` is saved | the state: the record at `recorded` | raises with the set's key; a success or `idempotency_conflict` means raised, and anything else is retried later; then `raised`, then step 3 |
 | after `raised`, before the acknowledgement commits | the state: the record at `raised`; pending: the messages | step 3. The `raised` line may be missing (section 7, the limit) |
 | after the acknowledgement commits, before `waiting` is saved | the state: the record at `raised`, with the messages' content; pending: nothing of them | step 3 again, which returns them as `Already` (`messages.go:748`); then `waiting`. The content comes from the record, not from aicrewd |
-| at `waiting`, before the answer | the state: the record | nothing; the brief names the set. The `acknowledged` line may be missing (section 7, the limit) |
-| after the answer arrives, before `answered` is saved | the state: the record at `waiting`; pending: the answer, at whatever position | matches the answer by the identity line in its question when it reads it, then `answered` |
-| at `answered`, before or during the answer's turn | the state: the record at `answered`; pending: the answer | the `answered` line may be missing; the answer's turn, with the set's content from the record, as any turn; a turn that changes nothing on it falls to the fallback |
-| after the answer left pending, before the removal | the state: the record at `answered`; pending: no answer | removes the record |
+| at `waiting`, before the answer | the state: the record; the open escalations: the set's | nothing; the brief names the set. The `acknowledged` line may be missing (section 7, the limit) |
+| after the answer arrives, before `answered` is saved | the state: the record at `waiting`; the open escalations: not the set's; pending: the answer, at whatever position, or nothing if a turn acknowledged it | a complete read of the open escalations finds the set's gone: `answered`; the next turn carries the section |
+| at `answered`, before or during the turn that carries it | the state: the record at `answered`, not carried | the `answered` line may be missing; a turn, started by a pending message or for the set, with the section from the record; a turn that failed carries nothing and the next one does |
+| after that turn ran, before the removal | the state: the record, carried | removes the record |
 | after the removal, before its log line | the state: no record | nothing: the set is done. The `removed` line may be missing (section 7, the limit) |
 
 Every row reads only the state and aicrewd. None depends on a message
-still being in the pending page, and none depends on the escalation's id.
+still being in the pending page, none depends on the escalation's id, and
+none depends on what a turn read or acknowledged.
 A message delivered again after a restart has the same id, already in a
 set or already acknowledged, so it is not a new message.
 
@@ -589,7 +649,7 @@ task and one pull request.
 
 | # | Increment | Size | Surface | Check |
 | --- | --- | --- | --- | --- |
-| 1a | **The stop of a repeated turn** (section 5): condition 4 added to "without progress"; after the first such turn, one escalation on the existing route, with the set's identity in its question and its sentence built from the condition that fired, then the set acknowledged and kept under the escalation; release by the answer, once; the set's record, with the messages' redacted content, in the turn state before the raise; recovery by raising again with the set's key, where `idempotency_conflict` alone means raised already; the record removed once the answer left the pending read; today's waits and hold kept for the two fallbacks | M | ordinary: the launcher only, as a client of the existing escalation and acknowledgement routes; no route, guard, wire or store change | a simulation scenario: a coordinator's turn that cannot act on a message gets one turn and one escalation, and another message still gets its turn; held messages never fill the pending page (more than 100 of them, then an answer, which is read); an answer releases one turn; a turn that acknowledges to wait is not counted; two turns that take steps but acknowledge nothing stop after the second; a real launcher restart, which resumes the session with a new generation, between the raise and the acknowledgement, while more than 100 older messages are pending and the escalation is answered during the downtime: the conflict is read as raised, nothing is raised twice, the record reaches `waiting` under the set's identity before any answer, and the answer is matched when it is read; a stop right after the acknowledgement commits, and the answer's turn still carries the messages' original content from the record; each row of section 5.4's boundary table, stopped there once; any other refusal leaves the set to be raised again; a stuck lifecycle message (a submitted result, L1) is escalated on its envelope's task; eleven fresh, short lifecycle notices: the ten the brief carried form the set and are acknowledged, and the eleventh stays pending and gets its own turn; a message with no task falls back to today's hold |
+| 1a | **The stop of a repeated turn** (section 5): condition 4 added to "without progress"; after the first such turn, one escalation on the existing route, with the set's identity in its question and its sentence built from the condition that fired, then the set acknowledged and kept under the escalation; release by the answer, which the launcher learns from a complete read of the open escalations, with one turn whose brief carries the set in a section the bound never cuts; the set's record, with the messages' redacted content, in the turn state before the raise, and nothing raised when that write fails; recovery by raising again with the set's key, where `idempotency_conflict` alone means raised already; the record removed once a turn that ran had the section whole; today's waits and hold kept for the two fallbacks | M | ordinary: the launcher only, as a client of the existing escalation and acknowledgement routes; no route, guard, wire or store change | a simulation scenario: a coordinator's turn that cannot act on a message gets one turn and one escalation, and another message still gets its turn; held messages never fill the pending page (more than 100 of them, then an answer, which is read); an answer releases one turn, whose brief carries the set before the messages, also when the answer sits behind more than ten older messages or a turn acknowledged it through `aicrew-agent inbox`; an incomplete read of the open escalations (a refusal, a page that is not one, more pages than one read follows) leaves the set waiting, and several full pages are followed; the section at its bound with the task at its own leaves the brief's last part; a record that is not written raises and acknowledges nothing; a pause during a hold clears the sets; a turn that acknowledges to wait is not counted; two turns that take steps but acknowledge nothing stop after the second; a real launcher restart, which resumes the session with a new generation, between the raise and the acknowledgement, while more than 100 older messages are pending and the escalation is answered during the downtime: the conflict is read as raised, nothing is raised twice, and the launcher learns of the answer from the open escalations, not from the brief; a stop right after the acknowledgement commits, and the answer's turn still carries the messages' original content from the record; each row of section 5.4's boundary table, stopped there once (a fresh loop on the state that row leaves); any other refusal leaves the set to be raised again; a stuck lifecycle message (a submitted result, L1) is escalated on its envelope's task; eleven fresh, short lifecycle notices: the ten the brief carried form the set and are acknowledged, and the eleventh stays pending and gets its own turn; a message with no task falls back to today's hold |
 | 1b | **The acknowledgement records who made it** (section 5.2): an acknowledgement records its actor (a turn, or the launcher) and, for a stuck set, the escalation | S | **sensitive**: the store schema and the acknowledgement route | store and route tests that a launcher's acknowledgement for an escalation reads back as that, and a turn's as a turn's; an acknowledgement without the fields keeps today's meaning |
 | 2 | **The turn record for feature 7** (section 7): causes per subject, the board counts, `acknowledged`, `changed_nothing`, and the mechanics log | S | ordinary: the launcher's turn log | unit tests of the record's fields, a batched message among them; the simulation's turn records carry them |
 | 3 | **The brief carries what the handoff need not** (section 4): the open escalations and the launcher's handled messages in the brief; the turn command and ROLES.md say not to copy them, and to acknowledge to wait | S | ordinary: the brief and managed guidance; the command guard is not touched | brief tests within the bounds; a simulation coordinator's handoff stays within 4 KiB of sections over a cycle |

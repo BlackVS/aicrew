@@ -15,9 +15,12 @@ import (
 // section 5). After the first coordinator turn that changed nothing on its
 // messages, the launcher starts no second turn for them: it records them as
 // one stuck set in its turn state, raises one escalation for the set, then
-// acknowledges the set's messages and keeps their content, and gives them one
-// turn with the escalation's answer. A set no escalation can carry (no message
-// names a task) and a set that holds the answer to one keep today's count
+// acknowledges the set's messages and keeps their content. The launcher
+// itself learns that the escalation is answered, from a complete read of the
+// open escalations, and hands the set's messages to the next turn in a
+// section of its brief the bound never cuts; the record goes once a turn that
+// ran had that section whole. A set no escalation can carry (no message names
+// a task) and a set that holds the answer to one keep today's count
 // (unacked.go).
 
 // The stages of a stuck set, in order (section 5.2).
@@ -38,10 +41,13 @@ const stuckCategory = "retry"
 const stuckPrefix = "stuck set "
 
 // The escalation's bounds, aicrewd's (store, maxEscalationQuestion and
-// maxEscalationContext).
+// maxEscalationContext); maxStuckSection bounds the brief's section of answered
+// sets, and maxOpenPages the pages of open escalations one read follows.
 const (
 	maxStuckQuestion = 1 << 10
 	maxStuckContext  = 8 << 10
+	maxStuckSection  = 12 << 10
+	maxOpenPages     = 100
 )
 
 // stuckSet is one stuck set in the turn state.
@@ -55,9 +61,12 @@ type stuckSet struct {
 	// raising it sends the same bytes under the same key.
 	Body string `json:"body"`
 	// Escalation is the escalation's id once known; Answer the id of the
-	// answer's message once read.
+	// answer's message once a brief read it. The launcher keeps no decision.
 	Escalation string `json:"escalation,omitempty"`
 	Answer     string `json:"answer,omitempty"`
+	// Carried says a turn that ran had the set's section whole: the record
+	// goes at the next tick.
+	Carried bool `json:"carried,omitempty"`
 	// Fails counts the attempts at the stage's action that failed, for the
 	// log.
 	Fails int `json:"fails,omitempty"`
@@ -80,21 +89,27 @@ type briefEntry struct {
 	ID   string
 	Text string
 	// Task is the first task the message names: an action.needed message's
-	// subjects', else its envelope's.
-	Task *TaskRef
+	// subjects', else its envelope's; Tasks are every task it names.
+	Task  *TaskRef
+	Tasks []TaskRef
 	// Answer says the message answers a stuck set's escalation.
 	Answer bool
 }
 
 func entryOf(m inboxMessage, text string) briefEntry {
-	e := briefEntry{ID: m.ID, Text: text, Task: m.Task}
+	e := briefEntry{ID: m.ID, Text: text}
 	if m.Action != nil {
 		for _, s := range m.Action.Subjects {
-			if s.Task != nil {
-				e.Task = s.Task
-				break
+			if s.Task != nil && !slices.Contains(e.Tasks, *s.Task) {
+				e.Tasks = append(e.Tasks, *s.Task)
 			}
 		}
+	}
+	if m.Task != nil && !slices.Contains(e.Tasks, *m.Task) {
+		e.Tasks = append(e.Tasks, *m.Task)
+	}
+	if len(e.Tasks) > 0 {
+		e.Task = &e.Tasks[0]
 	}
 	e.Answer = m.Escalation != nil && strings.HasPrefix(firstLine(m.Escalation.Question), stuckPrefix)
 	return e
@@ -175,14 +190,22 @@ func (l *TurnLoop) stopRepeated(ctx context.Context, st *turnState, rec TurnReco
 		s.Messages = append(s.Messages, stuckMessage{ID: e.ID, Text: e.Text})
 	}
 	s.Body = stuckRequest(s, *task, set, rec, u)
-	st.Stuck = append(st.Stuck, s)
 	// The set takes the count's place for its messages: the others, if any,
-	// get their own turn.
-	l.clearUnacked(st, "the turn's messages are a stuck set: "+s.ID)
-	l.stuckLog(s, "recorded", "messages", strings.Join(entryIDs(set), ","))
-	if err := writeTurnState(l.Home, *st); err != nil {
-		l.Log.Warn("record the turn state", "error", err.Error())
+	// get their own turn. Nothing goes to aicrewd before the record is on
+	// disk: a record that was not written leaves the count as it was.
+	hold, holdPending := st.HoldReport, st.HoldPending
+	st.Stuck, st.Unacked = append(st.Stuck, s), nil
+	if hold != nil && hold.Kind == holdUnacknowledged {
+		setHold(st, nil)
 	}
+	if err := recordStuck(l.Home, *st); err != nil {
+		st.Stuck, st.Unacked = st.Stuck[:len(st.Stuck)-1], u
+		st.HoldReport, st.HoldPending = hold, holdPending
+		l.Log.Warn("the stuck set was not recorded: today's waits apply, and nothing is raised", "error", err.Error())
+		return false
+	}
+	l.Log.Info("the turns without progress are cleared: the turn's messages are a stuck set: "+s.ID, "turns", u.Turns)
+	l.stuckLog(s, "recorded: its escalation is raised next", "messages", strings.Join(entryIDs(set), ","))
 	l.advanceStuck(ctx, st, after)
 	return true
 }
@@ -217,8 +240,10 @@ func stuckRequest(s *stuckSet, task TaskRef, set []briefEntry, rec TurnRecord, u
 	var c strings.Builder
 	fmt.Fprintf(&c, "Messages: %s.\n", ids)
 	for _, e := range set {
-		if e.Task != nil && *e.Task != task {
-			fmt.Fprintf(&c, "Message %s names task %s.\n", e.ID, e.Task.TaskID)
+		for _, t := range e.Tasks {
+			if t != task {
+				fmt.Fprintf(&c, "Message %s names task %s (project %s).\n", e.ID, t.TaskID, t.ProjectID)
+			}
 		}
 	}
 	for _, o := range u.Outcomes {
@@ -242,14 +267,18 @@ func stuckRequest(s *stuckSet, task TaskRef, set []briefEntry, rec TurnRecord, u
 	return string(body)
 }
 
-// advanceStuck takes each set to its next stage as far as it can (section
-// 5.2), and removes a set whose answer has left the pending read. pending is
-// the member's pending read.
+// advanceStuck takes each set to its next stage as far as it can (sections
+// 5.2 and 5.3) and removes a set a turn has carried. While a set waits, it
+// reads the open escalations: a waiting set whose escalation is not among them
+// is answered. pending is the member's pending read.
 func (l *TurnLoop) advanceStuck(ctx context.Context, st *turnState, pending []PendingMessage) {
 	if len(st.Stuck) == 0 {
 		return
 	}
 	changed := false
+	note := func(s *stuckSet, before stuckSet) {
+		changed = changed || s.Stage != before.Stage || s.Escalation != before.Escalation || s.Fails != before.Fails
+	}
 	for _, s := range st.Stuck {
 		before := *s
 		if s.Stage == stuckRecorded {
@@ -260,17 +289,33 @@ func (l *TurnLoop) advanceStuck(ctx context.Context, st *turnState, pending []Pe
 		}
 		if s.Stage == stuckWaiting && s.Answer != "" {
 			s.Stage = stuckAnswered
-			l.stuckLog(s, "answered", "answer", s.Answer, "escalation", s.Escalation)
+			l.stuckLog(s, "answered: a brief read the answer", "answer", s.Answer, "escalation", s.Escalation)
 		}
-		changed = changed || s.Stage != before.Stage || s.Escalation != before.Escalation || s.Fails != before.Fails
+		note(s, before)
 	}
-	ids := pendingIDs(pending)
-	kept := slices.DeleteFunc(slices.Clone(st.Stuck), func(s *stuckSet) bool {
-		return s.Stage == stuckAnswered && !slices.Contains(ids, s.Answer)
-	})
+	if waiting := slices.ContainsFunc(st.Stuck, func(s *stuckSet) bool { return s.Stage == stuckWaiting }); waiting {
+		if open, ok := l.openEscalations(ctx); ok {
+			for _, s := range st.Stuck {
+				if s.Stage != stuckWaiting {
+					continue
+				}
+				before := *s
+				if id, found := open[s.ID]; found {
+					if s.Escalation == "" {
+						s.Escalation = id
+					}
+				} else {
+					s.Stage = stuckAnswered
+					l.stuckLog(s, "answered: its escalation is no longer open", "escalation", s.Escalation)
+				}
+				note(s, before)
+			}
+		}
+	}
+	kept := slices.DeleteFunc(slices.Clone(st.Stuck), func(s *stuckSet) bool { return s.Carried })
 	for _, s := range st.Stuck {
-		if !slices.Contains(kept, s) {
-			l.stuckLog(s, "removed", "answer", s.Answer)
+		if s.Carried {
+			l.stuckLog(s, "removed: a turn had its messages and where its answer is")
 		}
 	}
 	if changed || len(kept) != len(st.Stuck) {
@@ -279,6 +324,51 @@ func (l *TurnLoop) advanceStuck(ctx context.Context, st *turnState, pending []Pe
 			l.Log.Warn("record the turn state", "error", err.Error())
 		}
 	}
+}
+
+// openEscalations reads every page of the open escalations the coordinator
+// sees, the team's (store.OpenEscalationsWithToken), and returns them by the
+// first line of their question, with their ids. ok says the read is complete:
+// every page read without an error, following each page's next cursor until a
+// page has none, which aicrewd sets only when its page is full. The cursor is
+// the last escalation's creation time and id, so a page cannot skip an
+// escalation opened before the read began. An error, a refusal, an
+// unreadable page or more than maxOpenPages pages prove nothing.
+func (l *TurnLoop) openEscalations(ctx context.Context) (map[string]string, bool) {
+	open := map[string]string{}
+	after := ""
+	for range maxOpenPages {
+		var body []byte
+		if after != "" {
+			body, _ = json.Marshal(map[string]string{"after": after})
+		}
+		ans := l.Host.Do(ctx, StepCall{Version: 1, Op: "escalations", Body: body})
+		if !ans.OK {
+			l.Log.Warn("the open escalations were not read: the waiting stuck sets stay waiting", "error", stepRefusal(ans))
+			return nil, false
+		}
+		var page struct {
+			Escalations *[]struct {
+				ID       string `json:"id"`
+				Question string `json:"question"`
+			} `json:"escalations"`
+			Next string `json:"next"`
+		}
+		if json.Unmarshal(ans.Result, &page) != nil || page.Escalations == nil {
+			l.Log.Warn("the open escalations' page was not read: the waiting stuck sets stay waiting")
+			return nil, false
+		}
+		for _, e := range *page.Escalations {
+			open[firstLine(e.Question)] = e.ID
+		}
+		if page.Next == "" {
+			return open, true
+		}
+		after = page.Next
+	}
+	l.Log.Warn("the open escalations run past the pages one read follows: the waiting stuck sets stay waiting",
+		"pages", maxOpenPages)
+	return nil, false
 }
 
 // raiseStuck raises the set's escalation under its key. A success or the
@@ -303,7 +393,7 @@ func (l *TurnLoop) raiseStuck(ctx context.Context, s *stuckSet) {
 		return
 	}
 	s.Stage, s.Fails = stuckRaised, 0
-	l.stuckLog(s, "raised", "escalation", s.Escalation)
+	l.stuckLog(s, "raised: its messages are acknowledged next", "escalation", s.Escalation)
 }
 
 // ackStuck acknowledges the set's messages for its escalation; aicrewd
@@ -321,13 +411,16 @@ func (l *TurnLoop) ackStuck(ctx context.Context, s *stuckSet) {
 		return
 	}
 	s.Stage, s.Fails = stuckWaiting, 0
-	l.stuckLog(s, "acknowledged", "messages", strings.Join(ids, ","))
+	l.stuckLog(s, "acknowledged by the launcher for its escalation, not by a turn", "messages", strings.Join(ids, ","))
 }
+
+// recordStuck writes the turn state with a new set; a test replaces it to
+// fail that one write.
+var recordStuck = writeTurnState
 
 // stuckLog reports a set's stage in the launcher's log.
 func (l *TurnLoop) stuckLog(s *stuckSet, stage string, args ...any) {
-	l.Log.Info("stuck set "+stage+": acknowledged by the launcher for its escalation, not by a turn",
-		append([]any{"set", s.ID}, args...)...)
+	l.Log.Info("stuck set "+stage, append([]any{"set", s.ID}, args...)...)
 }
 
 // clearStuck ends every set: the operator's pause and resume releases them;
@@ -337,7 +430,7 @@ func (l *TurnLoop) clearStuck(st *turnState) {
 		return
 	}
 	for _, s := range st.Stuck {
-		l.stuckLog(s, "removed", "why", "the member or its team was paused")
+		l.stuckLog(s, "removed: the member or its team was paused")
 	}
 	st.Stuck = nil
 	if err := writeTurnState(l.Home, *st); err != nil {
@@ -345,8 +438,22 @@ func (l *TurnLoop) clearStuck(st *turnState) {
 	}
 }
 
+// stuckDue are the answered sets no turn has carried yet: each gives the
+// coordinator a turn, as a delivery check does.
+func stuckDue(st turnState) []string {
+	var ids []string
+	for _, s := range st.Stuck {
+		if s.Stage == stuckAnswered && !s.Carried {
+			ids = append(ids, s.ID)
+		}
+	}
+	return ids
+}
+
 // matchAnswer records an answer the brief read against its set, by the
-// identity line of the escalation's question.
+// identity line of the escalation's question: the answer's message id, which
+// the section names. The launcher keeps no decision. A set not yet
+// acknowledged reaches answered after its acknowledgement (advanceStuck).
 func matchAnswer(sets []*stuckSet, m inboxMessage) {
 	if m.Escalation == nil {
 		return
@@ -355,8 +462,6 @@ func matchAnswer(sets []*stuckSet, m inboxMessage) {
 	for _, s := range sets {
 		if s.ID == id && s.Answer == "" {
 			s.Answer, s.Escalation = m.ID, m.Escalation.ID
-			// A set not yet acknowledged reaches answered after its
-			// acknowledgement (advanceStuck).
 			if s.Stage == stuckWaiting {
 				s.Stage = stuckAnswered
 			}
@@ -364,26 +469,77 @@ func matchAnswer(sets []*stuckSet, m inboxMessage) {
 	}
 }
 
-// briefStuck names the waiting sets in one line each, and carries the
-// messages of a set whose answer has been read.
-func briefStuck(b *strings.Builder, sets []*stuckSet) {
+// stuckSection is the brief's section of answered sets, written before the
+// delivery lines and the messages so the bound never cuts it: where each
+// answer is, and the set's messages from the record, within maxStuckSection;
+// entries past it are named by id. It returns the ids of the sets it holds.
+// pending are the member's pending message ids.
+func stuckSection(sets []*stuckSet, pending []string) (string, []string) {
+	var b strings.Builder
+	var ids []string
 	for _, s := range sets {
+		if s.Stage != stuckAnswered || s.Carried {
+			continue
+		}
+		var h strings.Builder
+		if b.Len() == 0 {
+			h.WriteString("\n## Escalations of stuck messages, answered\n")
+		}
+		esc := "the escalation whose question begins `" + s.ID + "`"
+		ref := "the lifecycle message that carries it, by its question's first line"
+		if s.Escalation != "" {
+			esc = "escalation " + s.Escalation
+			ref = "the lifecycle message whose `escalation.id` is " + s.Escalation
+		}
+		fmt.Fprintf(&h, "\nThe launcher acknowledged these messages after a turn that changed nothing, and raised %s "+
+			"for them (%s); it is answered. ", esc, s.ID)
+		if s.Answer != "" && slices.Contains(pending, s.Answer) {
+			fmt.Fprintf(&h, "The answer is message %s: read its decision with `aicrew-agent inbox --json`.", s.Answer)
+		} else {
+			comment := "the task's `[escalation.answer ID]` comment on that question"
+			if s.Escalation != "" {
+				comment = "the task's `[escalation.answer " + s.Escalation + "]` comment"
+			}
+			fmt.Fprintf(&h, "The answer is %s, in `aicrew-agent inbox --json` while it is unacknowledged. If a turn of "+
+				"yours already acknowledged it, act on the decision as that turn recorded it in `docs/HANDOFF.md`, or as "+
+				"%s gives it; when neither gives it, escalate once, naming %s, and do not guess.", ref, comment, esc)
+		}
+		h.WriteString(" The messages, as an earlier brief carried them:\n")
+		// The section holds the first set whatever its size; a later set
+		// that would pass the bound waits for the next turn, which the
+		// launcher starts for it (stuckDue).
+		if len(ids) > 0 && b.Len()+h.Len() > maxStuckSection {
+			break
+		}
+		b.WriteString(h.String())
+		ids = append(ids, s.ID)
+		var rest []string
+		for _, m := range s.Messages {
+			if len(rest) == 0 && b.Len()+len(m.Text) <= maxStuckSection {
+				b.WriteString(m.Text)
+			} else {
+				rest = append(rest, m.ID)
+			}
+		}
+		if len(rest) > 0 {
+			fmt.Fprintf(&b, "- Message(s) %s: past this section's bound; the launcher keeps their text in `%s` "+
+				"(`stuck`).\n", strings.Join(rest, ", "), TurnStateFile)
+		}
+	}
+	return b.String(), ids
+}
+
+// briefWaiting names each waiting set in one line.
+func briefWaiting(b *strings.Builder, sets []*stuckSet) {
+	for _, s := range sets {
+		if s.Stage != stuckWaiting {
+			continue
+		}
 		ids := make([]string, len(s.Messages))
 		for i, m := range s.Messages {
 			ids[i] = m.ID
 		}
-		if s.Answer == "" {
-			if s.Stage != stuckWaiting {
-				continue // not acknowledged yet: its messages are held from the turn
-			}
-			fmt.Fprintf(b, "\nMessage(s) %s wait for the escalation of %s: the launcher acknowledged them after a turn "+
-				"that changed nothing, and gives them one turn with the answer.\n", strings.Join(ids, ", "), s.ID)
-			continue
-		}
-		fmt.Fprintf(b, "\nMessage %s answers the escalation of %s. The messages it was raised for, which the launcher "+
-			"acknowledged and kept, as an earlier brief carried them:\n", s.Answer, s.ID)
-		for _, m := range s.Messages {
-			b.WriteString(m.Text)
-		}
+		fmt.Fprintf(b, "\nMessage(s) %s wait for the escalation of %s: the launcher acknowledged them after a turn "+
+			"that changed nothing, and gives them one turn with the answer.\n", strings.Join(ids, ", "), s.ID)
 	}
 }

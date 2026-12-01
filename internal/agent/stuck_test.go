@@ -1,8 +1,12 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -42,6 +46,10 @@ func (e *loopEnv) give(m inboxMessage) {
 	}
 	e.host.inbox = append(e.host.inbox, m)
 	e.host.pending = append(e.host.pending, PendingMessage{ID: m.ID, Seq: m.Seq, Kind: m.Kind})
+	if m.Escalation != nil {
+		// The answer closes its escalation, as aicrewd's answer does.
+		e.host.openEsc = slices.DeleteFunc(e.host.openEsc, func(x fakeEsc) bool { return x.ID == m.Escalation.ID })
+	}
 }
 
 // actionMsg is an action.needed message whose pull subject needs merged.
@@ -176,12 +184,15 @@ func TestStuckReleasedByAnswer(t *testing.T) {
 	e.give(answerMsg("a1", "esc-1", id))
 	e.next = func(_ TurnSpec, h *fakeHost) TurnResult { h.ack("a1"); return TurnResult{Outcome: TurnFinished} }
 	e.tick(t)
-	if len(e.specs) != 3 || !strings.Contains(e.specs[2].Prompt, "Message a1 answers the escalation of "+id) ||
-		!strings.Contains(e.specs[2].Prompt, "Action needed on task-1.") {
-		t.Fatalf("%d turns; the answer's brief:\n%s", len(e.specs), lastPrompt(e))
+	p := lastPrompt(e)
+	sec := strings.Index(p, "## Escalations of stuck messages, answered")
+	if len(e.specs) != 3 || sec < 0 || !strings.Contains(p, "raised escalation esc-1 for them ("+id+")") ||
+		!strings.Contains(p, "The answer is message a1") || !strings.Contains(p[sec:], "Action needed on task-1.") ||
+		sec > strings.Index(p, "- Message a1 ") {
+		t.Fatalf("%d turns; the answer's brief:\n%s", len(e.specs), p)
 	}
 	st := readTurnState(e.home)
-	if len(st.Stuck) != 1 || st.Stuck[0].Stage != stuckAnswered || st.Stuck[0].Answer != "a1" {
+	if len(st.Stuck) != 1 || st.Stuck[0].Stage != stuckAnswered || st.Stuck[0].Answer != "a1" || !st.Stuck[0].Carried {
 		t.Fatalf("after the answer's turn: %+v", st.Stuck)
 	}
 	e.tick(t)
@@ -257,6 +268,8 @@ func TestStuckRaiseRetried(t *testing.T) {
 	}
 	e.host.mu.Lock()
 	e.host.refuse = map[string]*StepError{"escalate": {Code: "idempotency_conflict"}}
+	// The conflict says an earlier raise committed: aicrewd lists it open.
+	e.host.openEsc = []fakeEsc{{ID: "esc-9", Question: st.Stuck[0].ID + "\nThe turn changed nothing."}}
 	e.host.mu.Unlock()
 	e.tick(t)
 	st = readTurnState(e.home)
@@ -266,7 +279,7 @@ func TestStuckRaiseRetried(t *testing.T) {
 			t.Fatal("a later raise sent another key or body")
 		}
 	}
-	if st.Stuck[0].Stage != stuckWaiting || st.Stuck[0].Escalation != "" || len(e.callsOf("ack")) != 1 ||
+	if st.Stuck[0].Stage != stuckWaiting || st.Stuck[0].Escalation != "esc-9" || len(e.callsOf("ack")) != 1 ||
 		len(e.specs) != 1 {
 		t.Fatalf("after idempotency_conflict: %+v, %d turns", st.Stuck, len(e.specs))
 	}
@@ -320,12 +333,42 @@ func TestStuckBoundaryRows(t *testing.T) {
 	}
 
 	t.Run("after the turn, before the count is saved", func(t *testing.T) {
-		// No count and no record: the message gets a turn again, as today,
-		// and that turn is the one the stop counts.
+		// The state as the first turn left it: the turn running, no count
+		// and no record. The next start records the turn as interrupted,
+		// the message gets a turn again, as today, and that turn is the one
+		// the stop counts.
 		e := stuckEnv(t)
+		var during []byte
+		e.next = func(TurnSpec, *fakeHost) TurnResult {
+			b, err := os.ReadFile(filepath.Join(e.home, TurnStateFile))
+			if err != nil {
+				t.Error(err)
+			}
+			during = b
+			return TurnResult{Outcome: TurnFinished, Summary: "verify-delivery was denied.", Denials: []string{"Bash"}}
+		}
 		e.tick(t)
-		if len(e.specs) != 1 || len(e.callsOf("escalate")) != 1 {
-			t.Fatalf("%d turns, %d escalations", len(e.specs), len(e.callsOf("escalate")))
+		if len(e.callsOf("escalate")) != 1 {
+			t.Fatalf("the first turn: %d escalations", len(e.callsOf("escalate")))
+		}
+		// Stopped before the count: back to the state the turn started
+		// from, aicrewd as it was (the raise and acknowledgement undone).
+		if err := os.WriteFile(filepath.Join(e.home, TurnStateFile), during, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if st := readTurnState(e.home); st.Running == nil || st.Unacked != nil || len(st.Stuck) != 0 {
+			t.Fatalf("the state during the turn: %+v", st)
+		}
+		e.host.mu.Lock()
+		e.host.calls, e.host.escalations, e.host.openEsc = nil, 0, nil
+		e.host.mu.Unlock()
+		e.give(actionMsg("m1", stuckTask))
+		restart(e)
+		e.ticksTo(t, e.clock.Add(time.Hour))
+		st := readTurnState(e.home)
+		if len(e.specs) != 2 || len(e.callsOf("escalate")) != 1 || len(st.Stuck) != 1 ||
+			st.Stuck[0].Stage != stuckWaiting || st.Running != nil {
+			t.Fatalf("%d turns, %d escalations; %+v", len(e.specs), len(e.callsOf("escalate")), st.Stuck)
 		}
 	})
 	t.Run("recorded, before or after the raise", func(t *testing.T) {
@@ -338,19 +381,27 @@ func TestStuckBoundaryRows(t *testing.T) {
 			t.Fatalf("raised %d; %+v", len(raised), st.Stuck)
 		}
 	})
+	// A raised escalation is open in aicrewd until it is answered.
+	opened := func(e *loopEnv, id, set string) {
+		e.host.mu.Lock()
+		defer e.host.mu.Unlock()
+		e.host.openEsc = append(e.host.openEsc, fakeEsc{ID: id, Question: set + "\nThe turn changed nothing."})
+	}
 	t.Run("raised, before the acknowledgement commits", func(t *testing.T) {
-		e, _ := recorded(t)
+		e, s := recorded(t)
 		setStage(t, e, func(s *stuckSet) { s.Stage = stuckRaised })
+		opened(e, "esc-9", s.ID)
 		restart(e)
 		e.tick(t)
 		if st := readTurnState(e.home); len(e.callsOf("escalate")) != 1 || st.Stuck[0].Stage != stuckWaiting ||
-			len(e.callsOf("ack")) != 1 {
+			len(e.callsOf("ack")) != 1 || st.Stuck[0].Escalation != "esc-9" {
 			t.Fatalf("%+v", st.Stuck)
 		}
 	})
 	t.Run("acknowledged, before waiting is saved", func(t *testing.T) {
 		e, s := recorded(t)
 		setStage(t, e, func(s *stuckSet) { s.Stage = stuckRaised })
+		opened(e, "esc-9", s.ID)
 		e.host.mu.Lock()
 		e.host.ack("m1")
 		e.host.inbox = nil
@@ -364,11 +415,9 @@ func TestStuckBoundaryRows(t *testing.T) {
 		e.give(answerMsg("a1", "esc-9", s.ID))
 		e.next = func(_ TurnSpec, h *fakeHost) TurnResult { h.ack("a1"); return TurnResult{Outcome: TurnFinished} }
 		e.tick(t)
-		if len(e.specs) != 2 || !strings.Contains(lastPrompt(e), "Action needed on task-1.") {
+		if len(e.specs) != 2 || !strings.Contains(lastPrompt(e), "Action needed on task-1.") ||
+			!strings.Contains(lastPrompt(e), "raised escalation esc-9 for them") {
 			t.Fatalf("%d turns; %s", len(e.specs), lastPrompt(e))
-		}
-		if st := readTurnState(e.home); st.Stuck[0].Escalation != "esc-9" {
-			t.Fatalf("the answer did not name the escalation: %+v", st.Stuck[0])
 		}
 	})
 	t.Run("waiting, before the answer", func(t *testing.T) {
@@ -381,6 +430,9 @@ func TestStuckBoundaryRows(t *testing.T) {
 		}
 	})
 	t.Run("the answer arrived, before answered is saved", func(t *testing.T) {
+		// The answer sits behind twelve older notices, past the brief's
+		// read: the launcher learns it from the open escalations, and the
+		// first turn after the restart carries the set.
 		e := stuckEnv(t)
 		e.tick(t)
 		id := readTurnState(e.home).Stuck[0].ID
@@ -389,18 +441,20 @@ func TestStuckBoundaryRows(t *testing.T) {
 		}
 		e.give(answerMsg("a1", "esc-1", id))
 		restart(e)
-		// The older notices are handled first; the answer is matched when
-		// the brief reads it.
 		e.next = func(_ TurnSpec, h *fakeHost) TurnResult {
-			n := min(len(h.pending), maxBriefMessages)
-			h.ack(pendingIDs(h.pending[:n])...)
-			h.inbox = slices.DeleteFunc(h.inbox, func(m inboxMessage) bool { return !slices.Contains(pendingIDs(h.pending), m.ID) })
+			h.ack(pendingIDs(h.pending)...)
+			h.inbox = nil
 			return TurnResult{Outcome: TurnFinished}
 		}
-		e.ticksTo(t, e.clock.Add(10*time.Minute))
-		st := readTurnState(e.home)
-		if len(st.Stuck) != 0 || !strings.Contains(lastPrompt(e), "Message a1 answers the escalation of "+id) {
-			t.Fatalf("%+v; %s", st.Stuck, lastPrompt(e))
+		e.tick(t)
+		p := lastPrompt(e)
+		if len(e.specs) != 2 || !strings.Contains(p, "raised escalation esc-1 for them ("+id+")") ||
+			!strings.Contains(p, "Action needed on task-1.") || strings.Contains(p, "- Message a1 ") {
+			t.Fatalf("%d turns; %s", len(e.specs), p)
+		}
+		e.tick(t)
+		if st := readTurnState(e.home); len(st.Stuck) != 0 || len(e.callsOf("escalate")) != 1 {
+			t.Fatalf("%+v", st.Stuck)
 		}
 	})
 	t.Run("answered, before or during the answer's turn", func(t *testing.T) {
@@ -416,20 +470,20 @@ func TestStuckBoundaryRows(t *testing.T) {
 			t.Fatalf("%d turns; %s", len(e.specs), lastPrompt(e))
 		}
 	})
-	t.Run("the answer left pending, before the removal", func(t *testing.T) {
+	t.Run("carried, before the removal", func(t *testing.T) {
 		e := stuckEnv(t)
 		e.tick(t)
-		setStage(t, e, func(s *stuckSet) { s.Stage, s.Answer = stuckAnswered, "a1" })
+		setStage(t, e, func(s *stuckSet) { s.Stage, s.Carried = stuckAnswered, true })
 		restart(e)
 		e.tick(t)
-		if st := readTurnState(e.home); len(st.Stuck) != 0 {
-			t.Fatalf("%+v", st.Stuck)
+		if st := readTurnState(e.home); len(st.Stuck) != 0 || len(e.specs) != 1 {
+			t.Fatalf("%+v; %d turns", st.Stuck, len(e.specs))
 		}
 	})
 	t.Run("after the removal", func(t *testing.T) {
 		e := stuckEnv(t)
 		e.tick(t)
-		setStage(t, e, func(s *stuckSet) { s.Stage, s.Answer = stuckAnswered, "a1" })
+		setStage(t, e, func(s *stuckSet) { s.Stage, s.Carried = stuckAnswered, true })
 		e.tick(t)
 		restart(e)
 		e.ticksTo(t, e.clock.Add(time.Hour))
@@ -437,6 +491,162 @@ func TestStuckBoundaryRows(t *testing.T) {
 			t.Fatalf("%d turns", len(e.specs))
 		}
 	})
+}
+
+// The answer read and acknowledged by a turn through `aicrew-agent inbox`
+// (hands review of #298): the launcher learns from the open escalations that
+// it is answered, and starts a turn whose brief carries the set and says
+// where the decision is now.
+func TestStuckAnswerAckedByATurn(t *testing.T) {
+	e := stuckEnv(t)
+	e.tick(t)
+	id := readTurnState(e.home).Stuck[0].ID
+	for i := range 10 {
+		e.give(lifecycleMsg(fmt.Sprintf("old%d", i), nil, "An older notice."))
+	}
+	e.give(answerMsg("a1", "esc-1", id))
+	// The turn reads past the brief and acknowledges everything, the answer
+	// included; the open escalations are not read before it (the answer
+	// came while it ran).
+	e.host.mu.Lock()
+	e.host.openEsc = append(e.host.openEsc, fakeEsc{ID: "esc-1", Question: id})
+	e.host.mu.Unlock()
+	e.next = func(_ TurnSpec, h *fakeHost) TurnResult {
+		h.ack(pendingIDs(h.pending)...)
+		h.inbox = nil
+		h.openEsc = nil
+		return TurnResult{Outcome: TurnFinished}
+	}
+	e.tick(t)
+	if len(e.specs) != 2 || strings.Contains(lastPrompt(e), "## Escalations of stuck messages, answered") {
+		t.Fatalf("%d turns; %s", len(e.specs), lastPrompt(e))
+	}
+	e.next = func(TurnSpec, *fakeHost) TurnResult { return TurnResult{Outcome: TurnFinished} }
+	e.ticksTo(t, e.clock.Add(time.Minute))
+	p := lastPrompt(e)
+	if len(e.specs) != 3 || !strings.Contains(p, "the escalation of stuck set(s) "+id+" is answered") ||
+		!strings.Contains(p, "docs/HANDOFF.md") || !strings.Contains(p, "[escalation.answer esc-1]") ||
+		!strings.Contains(p, "escalate once, naming escalation esc-1, and do not guess") ||
+		!strings.Contains(p, "Action needed on task-1.") || strings.Contains(p, "they need nothing") {
+		t.Fatalf("%d turns; %s", len(e.specs), p)
+	}
+	e.ticksTo(t, e.clock.Add(time.Hour))
+	if st := readTurnState(e.home); len(st.Stuck) != 0 || len(e.specs) != 3 || len(e.callsOf("escalate")) != 1 {
+		t.Fatalf("%+v; %d turns", st.Stuck, len(e.specs))
+	}
+}
+
+// "No longer open" only from a complete read: a refused read, a page cut
+// short of its next, and a read past the pages one read follows leave the
+// set waiting; a read over several full pages finds it.
+func TestStuckOpenReadComplete(t *testing.T) {
+	waiting := func(t *testing.T, e *loopEnv) {
+		t.Helper()
+		e.ticksTo(t, e.clock.Add(time.Hour))
+		if st := readTurnState(e.home); len(st.Stuck) != 1 || st.Stuck[0].Stage != stuckWaiting || len(e.specs) != 1 {
+			t.Fatalf("%+v; %d turns", st.Stuck, len(e.specs))
+		}
+	}
+	t.Run("refused", func(t *testing.T) {
+		e := stuckEnv(t)
+		e.tick(t)
+		e.host.mu.Lock()
+		e.host.openEsc = nil
+		e.host.refuse = map[string]*StepError{"escalations": {Code: "unavailable", Retryable: true}}
+		e.host.mu.Unlock()
+		waiting(t, e)
+	})
+	t.Run("several pages", func(t *testing.T) {
+		e := stuckEnv(t)
+		e.host.escPage = 2
+		for i := range 5 {
+			e.host.openEsc = append(e.host.openEsc, fakeEsc{ID: fmt.Sprintf("other-%d", i), Question: "Another."})
+		}
+		e.tick(t)
+		waiting(t, e)
+		if n := len(e.callsOf("escalations")); n < 3 {
+			t.Fatalf("%d reads", n)
+		}
+	})
+	t.Run("unreadable page", func(t *testing.T) {
+		e := stuckEnv(t)
+		e.tick(t)
+		e.host.mu.Lock()
+		e.host.openEsc = nil
+		e.host.refuse = nil
+		e.host.mu.Unlock()
+		e.loop.Host = garbledEscalations{e.host}
+		waiting(t, e)
+	})
+	t.Run("past the pages one read follows", func(t *testing.T) {
+		e := stuckEnv(t)
+		e.tick(t)
+		e.host.mu.Lock()
+		e.host.escPage = 1
+		e.host.openEsc = nil
+		for i := range maxOpenPages + 1 {
+			e.host.openEsc = append(e.host.openEsc, fakeEsc{ID: fmt.Sprintf("other-%d", i), Question: "Another."})
+		}
+		e.host.mu.Unlock()
+		waiting(t, e)
+	})
+	t.Run("no set waits: no read", func(t *testing.T) {
+		e := newLoopEnv(t)
+		e.host.role = "coordinator"
+		e.give(lifecycleMsg("n1", nil, "A note."))
+		e.next = func(_ TurnSpec, h *fakeHost) TurnResult { h.ack("n1"); return TurnResult{Outcome: TurnFinished} }
+		e.ticksTo(t, e.clock.Add(time.Hour))
+		if n := len(e.callsOf("escalations")); n != 0 {
+			t.Fatalf("%d reads", n)
+		}
+	})
+}
+
+// garbledEscalations answers the open escalations with a body that is no
+// page.
+type garbledEscalations struct{ *fakeHost }
+
+func (g garbledEscalations) Do(ctx context.Context, call StepCall) StepAnswer {
+	if call.Op == "escalations" {
+		return StepAnswer{OK: true, Status: StepDone, Result: json.RawMessage(`{"next":""}`)}
+	}
+	return g.fakeHost.Do(ctx, call)
+}
+
+// The section is written before the delivery lines and the messages: with
+// the task at its bound and the set's section at its own, the section is
+// whole and the brief keeps its last part.
+func TestStuckSectionWithinTheBrief(t *testing.T) {
+	e := stuckEnv(t)
+	e.tick(t)
+	st := readTurnState(e.home)
+	long := "  - " + strings.Repeat("w", maxBriefText) + "\n"
+	for i := range 20 {
+		st.Stuck[0].Messages = append(st.Stuck[0].Messages, stuckMessage{ID: fmt.Sprintf("x%d", i), Text: long})
+	}
+	if err := writeTurnState(e.home, st); err != nil {
+		t.Fatal(err)
+	}
+	e.host.attempt = &memberAttempt{ID: "att-1", State: "running", Phase: "working", Task: stuckTask}
+	e.host.tasks = map[string]TaskDoc{"task-1": {Revision: 1, Fields: map[string]json.RawMessage{
+		"title": json.RawMessage(`"T"`), "objective": json.RawMessage(`"` + strings.Repeat("o", maxBriefTaskBytes) + `"`)}}}
+	for i := range 10 {
+		e.give(lifecycleMsg(fmt.Sprintf("n%d", i), nil, strings.Repeat("n", 4*maxBriefText)))
+	}
+	e.host.mu.Lock()
+	e.host.openEsc = nil
+	e.host.mu.Unlock()
+	e.next = func(TurnSpec, *fakeHost) TurnResult { return TurnResult{Outcome: TurnFinished} }
+	e.tick(t)
+	p := promptBrief(t, lastPrompt(e))
+	sec := strings.Index(p, "## Escalations of stuck messages, answered")
+	if len(p) > maxBriefBytes || sec < 0 || !strings.HasSuffix(p, briefFetch("coordinator", kindCoordinator)) ||
+		!strings.Contains(p, "past this section's bound") {
+		t.Fatalf("the brief is %d bytes:\n%s", len(p), p)
+	}
+	if st := readTurnState(e.home); !st.Stuck[0].Carried {
+		t.Fatalf("the section was not whole: %+v", st.Stuck[0])
+	}
 }
 
 // Eleven fresh, short lifecycle notices: the ten the brief carried form the
@@ -519,8 +729,9 @@ func TestStuckNoTaskFallsBack(t *testing.T) {
 }
 
 // A turn that changes nothing on the answer to a stuck set's escalation
-// falls back too: no second escalation, so the stop cannot loop; the record
-// stays, and the brief keeps carrying the set.
+// falls back too: no second escalation, so the stop cannot loop. The turn had
+// the set's section whole, so the record goes; the answer stays pending under
+// today's count.
 func TestStuckAnswerFallsBack(t *testing.T) {
 	e := stuckEnv(t)
 	e.tick(t)
@@ -529,7 +740,8 @@ func TestStuckAnswerFallsBack(t *testing.T) {
 	e.tick(t)
 	e.tick(t)
 	st := readTurnState(e.home)
-	if len(e.callsOf("escalate")) != 1 || st.Unacked == nil || len(st.Stuck) != 1 || st.Stuck[0].Stage != stuckAnswered {
+	if len(e.callsOf("escalate")) != 1 || st.Unacked == nil || len(st.Stuck) != 0 ||
+		!slices.Contains(st.Unacked.Messages, "a1") {
 		t.Fatalf("%d escalations; count %+v; stuck %+v", len(e.callsOf("escalate")), st.Unacked, st.Stuck)
 	}
 	if len(e.specs) != 2 || !strings.Contains(lastPrompt(e), "Action needed on task-1.") {
@@ -574,5 +786,70 @@ func TestStuckOnlyCoordinators(t *testing.T) {
 	e.tick(t)
 	if st := readTurnState(e.home); len(e.callsOf("escalate")) != 0 || len(st.Stuck) != 0 || st.Unacked == nil {
 		t.Fatalf("a worker's turn: stuck %+v", st.Stuck)
+	}
+}
+
+// A set whose record was not written raises nothing and acknowledges
+// nothing: the count stays as it was, with today's waits (hands review of
+// #298).
+func TestStuckRecordNotWritten(t *testing.T) {
+	e := stuckEnv(t)
+	defer func(f func(string, turnState) error) { recordStuck = f }(recordStuck)
+	recordStuck = func(string, turnState) error { return errors.New("no space left on the device") }
+	e.tick(t)
+	st := readTurnState(e.home)
+	if len(e.callsOf("escalate")) != 0 || len(e.callsOf("ack")) != 0 || len(st.Stuck) != 0 || st.Unacked == nil ||
+		!slices.Contains(st.Unacked.Messages, "m1") {
+		t.Fatalf("stuck %+v; count %+v", st.Stuck, st.Unacked)
+	}
+	if p := e.pendingNow(); len(p) != 1 {
+		t.Fatalf("pending %v", p)
+	}
+}
+
+// A pause during a hold clears the sets though no count is left (hands
+// review of #298).
+func TestStuckClearedByPauseDuringHold(t *testing.T) {
+	e := stuckEnv(t)
+	e.tick(t)
+	st := readTurnState(e.home)
+	if st.Unacked != nil || len(st.Stuck) != 1 {
+		t.Fatalf("before the hold: %+v %+v", st.Unacked, st.Stuck)
+	}
+	st.HoldUntil = e.clock.Add(24 * time.Hour)
+	if err := writeTurnState(e.home, st); err != nil {
+		t.Fatal(err)
+	}
+	e.host.mu.Lock()
+	e.host.paused = &PauseNote{}
+	e.host.mu.Unlock()
+	e.tick(t)
+	if st := readTurnState(e.home); len(st.Stuck) != 0 {
+		t.Fatalf("after the pause: %+v", st.Stuck)
+	}
+}
+
+// A batched action message names every task it carries in the escalation's
+// context, the first one carrying the escalation.
+func TestStuckContextNamesEveryTask(t *testing.T) {
+	e := newLoopEnv(t)
+	e.host.role, e.host.paged = "coordinator", true
+	other := TaskRef{HubID: "hub-1", ProjectID: "project-2", TaskID: "task-2"}
+	m := actionMsg("m1", stuckTask)
+	m.Action.Subjects = append(m.Action.Subjects, actionSubject{Kind: "pull", Task: &other})
+	e.give(m)
+	e.next = func(TurnSpec, *fakeHost) TurnResult { return TurnResult{Outcome: TurnFinished} }
+	e.tick(t)
+	raised := e.callsOf("escalate")
+	if len(raised) != 1 {
+		t.Fatalf("%d escalations", len(raised))
+	}
+	var body struct {
+		Task    TaskRef `json:"task"`
+		Context string  `json:"context"`
+	}
+	if err := json.Unmarshal(raised[0].Body, &body); err != nil || body.Task != stuckTask ||
+		!strings.Contains(body.Context, "Message m1 names task task-2 (project project-2).") {
+		t.Fatalf("%+v %v", body, err)
 	}
 }

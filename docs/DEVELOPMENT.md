@@ -3065,8 +3065,9 @@ Messages that arrive during a turn wait for the next one.
     read as raised, and any other refusal is tried again at a later tick;
   - acknowledges the set's messages. The brief names a waiting set in one
     line. While a set waits, each tick reads every page of the open
-    escalations; only a complete read in which the set's identity opens
-    no question marks it answered. The next turn (a pending message's, or
+    escalations once; a complete read in which the set's identity opens
+    no question marks it answered, and so does the answer's message when
+    a brief reads it. An incomplete read proves nothing. The next turn (a pending message's, or
     one the launcher starts for the set) carries the set's messages from
     the record, and where the answer is, in a section before the delivery
     lines that the brief's bound never cuts (12 KiB; the rest by id). The

@@ -206,8 +206,31 @@ func (l *TurnLoop) stopRepeated(ctx context.Context, st *turnState, rec TurnReco
 	}
 	l.Log.Info("the turns without progress are cleared: the turn's messages are a stuck set: "+s.ID, "turns", u.Turns)
 	l.stuckLog(s, "recorded: its escalation is raised next", "messages", strings.Join(entryIDs(set), ","))
-	l.advanceStuck(ctx, st, after)
+	// Only the new set moves on here: the open escalations are read once a
+	// tick, by the tick's own advance.
+	before := *s
+	l.stepStuck(ctx, s)
+	if s.Stage != before.Stage || s.Escalation != before.Escalation || s.Fails != before.Fails {
+		if err := writeTurnState(l.Home, *st); err != nil {
+			l.Log.Warn("record the turn state", "error", err.Error())
+		}
+	}
 	return true
+}
+
+// stepStuck raises a recorded set, acknowledges a raised one, and marks a
+// waiting set whose answer a brief read as answered.
+func (l *TurnLoop) stepStuck(ctx context.Context, s *stuckSet) {
+	if s.Stage == stuckRecorded {
+		l.raiseStuck(ctx, s)
+	}
+	if s.Stage == stuckRaised {
+		l.ackStuck(ctx, s)
+	}
+	if s.Stage == stuckWaiting && s.Answer != "" {
+		s.Stage = stuckAnswered
+		l.stuckLog(s, "answered: a brief read the answer", "answer", s.Answer, "escalation", s.Escalation)
+	}
 }
 
 func entryIDs(es []briefEntry) []string {
@@ -281,16 +304,7 @@ func (l *TurnLoop) advanceStuck(ctx context.Context, st *turnState, pending []Pe
 	}
 	for _, s := range st.Stuck {
 		before := *s
-		if s.Stage == stuckRecorded {
-			l.raiseStuck(ctx, s)
-		}
-		if s.Stage == stuckRaised {
-			l.ackStuck(ctx, s)
-		}
-		if s.Stage == stuckWaiting && s.Answer != "" {
-			s.Stage = stuckAnswered
-			l.stuckLog(s, "answered: a brief read the answer", "answer", s.Answer, "escalation", s.Escalation)
-		}
+		l.stepStuck(ctx, s)
 		note(s, before)
 	}
 	if waiting := slices.ContainsFunc(st.Stuck, func(s *stuckSet) bool { return s.Stage == stuckWaiting }); waiting {
@@ -508,25 +522,37 @@ func stuckSection(sets []*stuckSet, pending []string) (string, []string) {
 		// The section holds the first set whatever its size; a later set
 		// that would pass the bound waits for the next turn, which the
 		// launcher starts for it (stuckDue).
-		if len(ids) > 0 && b.Len()+h.Len() > maxStuckSection {
+		// Room is kept for the line naming the messages past the bound, so
+		// the section stays within maxStuckSection.
+		all := make([]string, len(s.Messages))
+		for i, m := range s.Messages {
+			all[i] = m.ID
+		}
+		reserve := len(pastBound(all))
+		if len(ids) > 0 && b.Len()+h.Len()+reserve > maxStuckSection {
 			break
 		}
 		b.WriteString(h.String())
 		ids = append(ids, s.ID)
 		var rest []string
 		for _, m := range s.Messages {
-			if len(rest) == 0 && b.Len()+len(m.Text) <= maxStuckSection {
+			if len(rest) == 0 && b.Len()+len(m.Text)+reserve <= maxStuckSection {
 				b.WriteString(m.Text)
 			} else {
 				rest = append(rest, m.ID)
 			}
 		}
 		if len(rest) > 0 {
-			fmt.Fprintf(&b, "- Message(s) %s: past this section's bound; the launcher keeps their text in `%s` "+
-				"(`stuck`).\n", strings.Join(rest, ", "), TurnStateFile)
+			b.WriteString(pastBound(rest))
 		}
 	}
 	return b.String(), ids
+}
+
+// pastBound names a set's messages the section's bound left out.
+func pastBound(ids []string) string {
+	return fmt.Sprintf("- Message(s) %s: past this section's bound; the launcher keeps their text in `%s` (`stuck`).\n",
+		strings.Join(ids, ", "), TurnStateFile)
 }
 
 // briefWaiting names each waiting set in one line.

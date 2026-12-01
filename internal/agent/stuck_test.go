@@ -362,13 +362,30 @@ func TestStuckBoundaryRows(t *testing.T) {
 		e.host.mu.Lock()
 		e.host.calls, e.host.escalations, e.host.openEsc = nil, 0, nil
 		e.host.mu.Unlock()
+		// The turn log as it was too: the first turn never ended there.
+		first := readTurnState(e.home).Running
+		if err := os.Remove(filepath.Join(e.home, filepath.FromSlash(TurnLogFile))); err != nil {
+			t.Fatal(err)
+		}
 		e.give(actionMsg("m1", stuckTask))
 		restart(e)
-		e.ticksTo(t, e.clock.Add(time.Hour))
+		// The launcher's start: Loop records the running turn as
+		// interrupted, then ticks; the replacement turn ends the loop.
+		ctx, cancel := context.WithCancel(context.Background())
+		e.clock = e.clock.Add(turnGap + time.Second)
+		e.next = func(TurnSpec, *fakeHost) TurnResult {
+			cancel()
+			return TurnResult{Outcome: TurnFinished, Summary: "verify-delivery was denied.", Denials: []string{"Bash"}}
+		}
+		if err := e.loop.Loop(ctx); !errors.Is(err, context.Canceled) {
+			t.Fatalf("the loop ended with %v", err)
+		}
+		recs := e.records(t)
 		st := readTurnState(e.home)
-		if len(e.specs) != 2 || len(e.callsOf("escalate")) != 1 || len(st.Stuck) != 1 ||
+		if len(recs) != 2 || recs[0].ID != first.ID || recs[0].Outcome != TurnInterrupted || recs[1].ID == first.ID ||
+			len(e.specs) != 2 || len(e.callsOf("escalate")) != 1 || len(st.Stuck) != 1 ||
 			st.Stuck[0].Stage != stuckWaiting || st.Running != nil {
-			t.Fatalf("%d turns, %d escalations; %+v", len(e.specs), len(e.callsOf("escalate")), st.Stuck)
+			t.Fatalf("records %+v; %d turns, %d escalations; %+v", recs, len(e.specs), len(e.callsOf("escalate")), st.Stuck)
 		}
 	})
 	t.Run("recorded, before or after the raise", func(t *testing.T) {
@@ -524,7 +541,7 @@ func TestStuckAnswerAckedByATurn(t *testing.T) {
 	e.next = func(TurnSpec, *fakeHost) TurnResult { return TurnResult{Outcome: TurnFinished} }
 	e.ticksTo(t, e.clock.Add(time.Minute))
 	p := lastPrompt(e)
-	if len(e.specs) != 3 || !strings.Contains(p, "the escalation of stuck set(s) "+id+" is answered") ||
+	if len(e.specs) != 3 || !strings.Contains(p, "the escalation(s) of 1 stuck set(s) are answered ("+id+")") ||
 		!strings.Contains(p, "docs/HANDOFF.md") || !strings.Contains(p, "[escalation.answer esc-1]") ||
 		!strings.Contains(p, "escalate once, naming escalation esc-1, and do not guess") ||
 		!strings.Contains(p, "Action needed on task-1.") || strings.Contains(p, "they need nothing") {
@@ -643,6 +660,12 @@ func TestStuckSectionWithinTheBrief(t *testing.T) {
 	if len(p) > maxBriefBytes || sec < 0 || !strings.HasSuffix(p, briefFetch("coordinator", kindCoordinator)) ||
 		!strings.Contains(p, "past this section's bound") {
 		t.Fatalf("the brief is %d bytes:\n%s", len(p), p)
+	}
+	// The section's own length, its overflow line included ("\n## " is
+	// the next section's start, or the delivery lines' absence).
+	section, _ := stuckSection(st.Stuck, nil)
+	if len(section) > maxStuckSection || !strings.Contains(p, section) {
+		t.Fatalf("the section is %d bytes", len(section))
 	}
 	if st := readTurnState(e.home); !st.Stuck[0].Carried {
 		t.Fatalf("the section was not whole: %+v", st.Stuck[0])
@@ -851,5 +874,59 @@ func TestStuckContextNamesEveryTask(t *testing.T) {
 	if err := json.Unmarshal(raised[0].Body, &body); err != nil || body.Task != stuckTask ||
 		!strings.Contains(body.Context, "Message m1 names task task-2 (project project-2).") {
 		t.Fatalf("%+v %v", body, err)
+	}
+}
+
+// Many answered sets at once (hands review of #298): the trigger names a
+// few, every turn carries at least one set whole, and the record drains.
+func TestStuckManyAnsweredSets(t *testing.T) {
+	e := newLoopEnv(t)
+	e.host.role, e.host.paged = "coordinator", true
+	var st turnState
+	for i := range 400 {
+		st.Stuck = append(st.Stuck, &stuckSet{
+			ID:       fmt.Sprintf("stuck set %s 2026-10-12T09:%02d:%02d.%09dZ", strings.Repeat("a", 36), i/60, i%60, i),
+			Stage:    stuckAnswered,
+			Messages: []stuckMessage{{ID: fmt.Sprintf("m%d", i), Text: "- Message m: Action needed on task-1.\n"}},
+		})
+	}
+	if err := writeTurnState(e.home, st); err != nil {
+		t.Fatal(err)
+	}
+	e.next = func(TurnSpec, *fakeHost) TurnResult { return TurnResult{Outcome: TurnFinished} }
+	for i := 0; i < 400 && len(readTurnState(e.home).Stuck) > 0; i++ {
+		before := len(readTurnState(e.home).Stuck)
+		e.tick(t)
+		p := lastPrompt(e)
+		if !strings.Contains(p, "## Escalations of stuck messages, answered") || strings.Count(p, "stuck set ") > 400 {
+			t.Fatalf("turn %d:\n%s", len(e.specs), p)
+		}
+		e.tick(t) // removes what the turn carried
+		if after := len(readTurnState(e.home).Stuck); after >= before {
+			t.Fatalf("turn %d carried nothing: %d sets left", len(e.specs), after)
+		}
+	}
+	if st := readTurnState(e.home); len(st.Stuck) != 0 {
+		t.Fatalf("%d sets left after %d turns", len(st.Stuck), len(e.specs))
+	}
+	if trigger := e.records(t)[0].Trigger; len(trigger) > 400 || !strings.Contains(trigger, "and 397 more") {
+		t.Fatalf("the first trigger: %q", trigger)
+	}
+}
+
+// One read of the open escalations a tick: recording a new set while
+// another waits raises and acknowledges the new one, and reads nothing more.
+func TestStuckOneOpenReadPerTick(t *testing.T) {
+	e := stuckEnv(t)
+	e.tick(t)
+	e.give(actionMsg("m2", TaskRef{HubID: "hub-1", ProjectID: "project-1", TaskID: "task-2"}))
+	reads := len(e.callsOf("escalations"))
+	e.tick(t)
+	st := readTurnState(e.home)
+	if len(e.specs) != 2 || len(st.Stuck) != 2 || st.Stuck[1].Stage != stuckWaiting || len(e.callsOf("escalate")) != 2 {
+		t.Fatalf("%d turns; %+v", len(e.specs), st.Stuck)
+	}
+	if n := len(e.callsOf("escalations")) - reads; n != 1 {
+		t.Fatalf("%d reads in the tick", n)
 	}
 }

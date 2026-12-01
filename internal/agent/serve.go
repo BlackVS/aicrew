@@ -269,11 +269,12 @@ func (l *TurnLoop) Tick(ctx context.Context) {
 	case len(pending) > 0:
 		trigger = pendingSummary(pending)
 	case len(stuckDue(st)) > 0:
-		trigger = "the escalation of stuck set(s) " + strings.Join(stuckDue(st), "; ") + " is answered"
+		due := stuckDue(st)
+		trigger = fmt.Sprintf("the escalation(s) of %d stuck set(s) are answered (%s)", len(due), someIDs(due, "; "))
 	case len(wakers(&st, handed)) > 0:
 		trigger = "the launcher's delivery checks need you"
 		if ids := slices.DeleteFunc(wakers(&st, handed), func(s string) bool { return s == "" }); len(ids) > 0 {
-			trigger = "the launcher's delivery check of attempt(s) " + strings.Join(ids, ", ") + " is not confirmed"
+			trigger = "the launcher's delivery check of attempt(s) " + someIDs(ids, ", ") + " is not confirmed"
 		}
 	case attempt.inWork() && st.Continue == attempt.ID:
 		a := st.attempt(attempt.ID)
@@ -762,6 +763,18 @@ func pendingSummary(pending []PendingMessage) string {
 	}
 	return fmt.Sprintf("%d new message(s) in your inbox (%s; ids %s)", len(pending), strings.Join(parts, ", "),
 		strings.Join(ids, ", "))
+}
+
+// maxTriggerIDs is how many ids a turn's trigger names; the line comes
+// before the brief's uncut sections, so it must not grow with their count.
+const maxTriggerIDs = 3
+
+// someIDs names at most maxTriggerIDs of ids, and how many more there are.
+func someIDs(ids []string, sep string) string {
+	if len(ids) <= maxTriggerIDs {
+		return strings.Join(ids, sep)
+	}
+	return fmt.Sprintf("%s%sand %d more", strings.Join(ids[:maxTriggerIDs], sep), sep, len(ids)-maxTriggerIDs)
 }
 
 func nextDay(t time.Time) time.Time {

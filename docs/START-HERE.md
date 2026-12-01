@@ -15,8 +15,9 @@ or launch workers.
    `DESIGN-AIFORGE-RESERVATIONS.md`). Aicrew's own contracts are
    `docs/WORKSPACE.md`, `docs/CREW-CONTRACT.md` and
    `docs/ONBOARDING-CONTRACT.md`; its reviewed designs are
-   `docs/DESIGN-CONTROL-PLANE.md`, `docs/DESIGN-TURNS.md` and
-   `docs/DESIGN-INSTANCE-BOUNDARY.md` (the public/instance boundary,
+   `docs/DESIGN-CONTROL-PLANE.md`, `docs/DESIGN-TURNS.md`,
+   `docs/DESIGN-COORDINATOR-TURNS.md` (which coordinator messages need the
+   model) and `docs/DESIGN-INSTANCE-BOUNDARY.md` (the public/instance boundary,
    hub-served sets and closed-network installation). Endpoint shapes, wire
    encoding, storage schemas and migration are still open implementation
    reviews; do not infer them. Aimem owns its documents; do not keep copies

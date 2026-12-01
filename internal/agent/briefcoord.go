@@ -174,11 +174,23 @@ func (l *TurnLoop) briefHandled(b *strings.Builder) {
 		lines[i] = redactBrief(l.Home, lines[i], maxBriefText) + "\n"
 	}
 	// The notice takes at most its longest form, with a 10-digit count.
-	room := maxBriefTeam - len(head) - len(intro) - len(handledNotice(1<<31, false))
-	size, from := 0, len(lines)
-	for from > 0 && size+len(lines[from-1]) <= room {
-		from--
-		size += len(lines[from])
+	room := maxBriefTeam - len(head) - len(intro)
+	if !reached {
+		room -= len(handledNotice(0, false))
+	}
+	total := 0
+	for _, ln := range lines {
+		total += len(ln)
+	}
+	from := 0
+	if total > room {
+		// The notice then counts the older actions left out: room for its
+		// longest form, a 10-digit count.
+		room = maxBriefTeam - len(head) - len(intro) - len(handledNotice(1_000_000_000, false))
+		size := 0
+		for from = len(lines); from > 0 && size+len(lines[from-1]) <= room; from-- {
+			size += len(lines[from-1])
+		}
 	}
 	if from > 0 || !reached {
 		b.WriteString(handledNotice(from, reached))

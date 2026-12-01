@@ -286,6 +286,36 @@ func TestBriefHandled(t *testing.T) {
 			t.Fatalf("%d bytes:\n%s", len(got), got)
 		}
 	})
+	// Lines that fill the part exactly are all kept, with no notice; one
+	// byte more and the notice counts what it left out.
+	for _, over := range []int{0, 1} {
+		t.Run(fmt.Sprintf("%d bytes past the room", over), func(t *testing.T) {
+			home := t.TempDir()
+			writeLines(t, home, TurnLogFile, TurnRecord{ID: "r1", StartedAt: t0})
+			room := maxBriefTeam - len("\n## Handled by the launcher without a turn\n\n") -
+				len("Since the last turn started (2026-12-01T09:00:00Z), oldest first:\n\n")
+			var es []mechanicsEntry
+			size := 0
+			for i := 0; size < room-200; i++ {
+				e := mechanicsEntry{At: at(i + 1), Phase: mechanicsCompleted, ID: fmt.Sprintf("e%d", i),
+					Action: "escalate", Messages: messagesOf([]string{fmt.Sprintf("m%d", i)}), Set: "s", Result: "done"}
+				es = append(es, e)
+				size += len(handledLine(e)) + 1
+			}
+			es[0].Set = strings.Repeat("s", 1+room-size+over)
+			var vs []any
+			for _, e := range es {
+				vs = append(vs, e)
+			}
+			writeLines(t, home, MechanicsLogFile, vs...)
+			got := handledOf(home)
+			left := strings.Contains(got, "left out")
+			if over == 0 && (len(got) != maxBriefTeam || left || !strings.Contains(got, "; messages m0.")) ||
+				over == 1 && (len(got) > maxBriefTeam || !left || strings.Contains(got, "; messages m0.")) {
+				t.Fatalf("%d bytes:\n%s", len(got), got)
+			}
+		})
+	}
 	// A log longer than the tail read: the actions before it are named as
 	// not read, never counted.
 	t.Run("past the tail", func(t *testing.T) {

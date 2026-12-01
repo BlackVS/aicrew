@@ -727,9 +727,13 @@ Increment 2 adds:
   A2, A12 or A13", a pre-push need "A3 or A6", and a lifecycle message
   whose sender's role could not be read "L10 or" its row by the other
   fields), and a message past the brief's ten is marked `unread`, with its
-  kind alone;
-- **`acknowledged`:** the ids among them that aicrewd's pending read no
-  longer lists after the turn;
+  kind alone. A message that arrived after the turn was admitted and that
+  the brief carried is a cause too, after the admitted ones; section 5.1
+  compares the admitted messages alone. A turn interrupted before its brief
+  was built is recorded without causes and without `steps_before` (a limit
+  the scope owner accepted);
+- **`acknowledged`:** the ids among the causes that aicrewd's pending read
+  no longer lists after the turn;
 - **`changed_nothing`:** section 5.1's result, with the condition that
   fired and the step counts: the turn's, and the counted turn before's
   whenever that turn was on the same messages and its count is known. An

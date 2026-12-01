@@ -533,7 +533,7 @@ func (l *TurnLoop) turn(ctx context.Context, st *turnState, status memberStatus,
 	if coordinator {
 		read := readAfter && againErr == nil && paused == nil
 		if read {
-			acked := acknowledgedOf(pending, again)
+			acked := acknowledgedOf(rec.Causes, again)
 			rec.Acknowledged = &acked
 		}
 		nc := noChange(st.Unacked, rec, pending, again, countable, read, res.LoopStopping)

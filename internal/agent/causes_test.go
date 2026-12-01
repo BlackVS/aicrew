@@ -208,6 +208,38 @@ func TestTurnRecordChangedNothing(t *testing.T) {
 			t.Fatalf("the second turn: %+v; %d escalations", second, len(e.callsOf("escalate")))
 		}
 	})
+	// B arrives after the turn was admitted on A and before the brief reads
+	// the inbox: the brief carries both, so both are causes (hands review
+	// of #299).
+	t.Run("a message that arrived before the brief", func(t *testing.T) {
+		e := stuckEnv(t)
+		b := actionMsg("m2", TaskRef{HubID: "hub-1", ProjectID: "project-1", TaskID: "task-2"})
+		b.Seq = msgSeq.Add(1)
+		e.host.mu.Lock()
+		e.host.inbox = append(e.host.inbox, b)
+		e.host.mu.Unlock()
+		e.next = func(_ TurnSpec, h *fakeHost) TurnResult {
+			h.pending = append(h.pending, PendingMessage{ID: b.ID, Seq: b.Seq, Kind: b.Kind})
+			return TurnResult{Outcome: TurnFinished}
+		}
+		e.tick(t)
+		r := e.records(t)[0]
+		if !slices.Equal(r.BriefMessages, []string{"m1", "m2"}) || len(r.Causes) != 2 ||
+			r.Causes[1].Message != "m2" || r.Causes[1].Unread || r.Causes[1].Subjects[0].Row == "" ||
+			r.Acknowledged == nil || len(*r.Acknowledged) != 0 {
+			t.Fatalf("%v %+v %v", r.BriefMessages, r.Causes, r.Acknowledged)
+		}
+		// Section 5.1 decides on the admitted message; the set then takes
+		// every message the brief carried whole that is still pending, as
+		// since #298, so B, which the turn saw, is in it with its rows.
+		if c := r.ChangedNothing; c == nil || !c.Result || c.Why != whyNoStep {
+			t.Fatalf("%+v", c)
+		}
+		if st := readTurnState(e.home); len(st.Stuck) != 1 || len(st.Stuck[0].Messages) != 2 ||
+			st.Stuck[0].Messages[1].ID != "m2" || len(st.Stuck[0].Messages[1].Rows) == 0 {
+			t.Fatalf("the stuck sets: %+v", st.Stuck)
+		}
+	})
 	t.Run("a step, then an acknowledgement", func(t *testing.T) {
 		e := stuckEnv(t)
 		turns := 0

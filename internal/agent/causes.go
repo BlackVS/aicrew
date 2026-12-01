@@ -60,18 +60,28 @@ const (
 
 // causesOf are the causes of a turn started for pending: from the brief's
 // messages msgs, the team's open attempts open (nil when not read) and the
-// launcher's delivery checks. The members are read once, and only when a
-// lifecycle message names its sender.
+// launcher's delivery checks. The admitted messages come first, then each
+// message the brief carried that arrived after the turn was admitted (hands
+// review of #299): the brief reads the inbox itself. Section 5.1 and the
+// stop still compare the admitted messages alone. The members are read
+// once, and only when a lifecycle message names its sender.
 func (l *TurnLoop) causesOf(ctx context.Context, pending []PendingMessage, msgs []inboxMessage, open *OpenAttempts,
 	deliveries map[string]*deliveryCheck) []turnCause {
 	read := make(map[string]inboxMessage, len(msgs))
 	for _, m := range msgs {
 		read[m.ID] = m
 	}
+	order := make([]PendingMessage, 0, len(pending)+len(msgs))
+	order = append(order, pending...)
+	for _, m := range msgs {
+		if !slices.Contains(pendingIDs(pending), m.ID) {
+			order = append(order, PendingMessage{ID: m.ID, Kind: m.Kind})
+		}
+	}
 	var roles map[string]string
 	rolesRead := false
-	causes := make([]turnCause, 0, len(pending))
-	for _, p := range pending {
+	causes := make([]turnCause, 0, len(order))
+	for _, p := range order {
 		m, ok := read[p.ID]
 		if !ok {
 			causes = append(causes, turnCause{Message: p.ID, Kind: p.Kind, Unread: true})
@@ -301,13 +311,13 @@ func countedOutcome(rec TurnRecord, stopping bool) bool {
 		(rec.Outcome == TurnLimitReached && rec.LimitKind == "budget")
 }
 
-// acknowledgedOf are the ids among admitted that after no longer lists.
-func acknowledgedOf(admitted, after []PendingMessage) []string {
+// acknowledgedOf are the ids among the causes that after no longer lists.
+func acknowledgedOf(causes []turnCause, after []PendingMessage) []string {
 	ids := []string{}
 	left := pendingIDs(after)
-	for _, m := range admitted {
-		if !slices.Contains(left, m.ID) {
-			ids = append(ids, m.ID)
+	for _, c := range causes {
+		if !slices.Contains(left, c.Message) {
+			ids = append(ids, c.Message)
 		}
 	}
 	return ids

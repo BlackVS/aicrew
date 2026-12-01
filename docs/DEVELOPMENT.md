@@ -3179,7 +3179,11 @@ aicrewd.
     own row (L3, L6, L10 or `lifecycle`; `message`). A lifecycle sender's
     `sender_role` is its role, `not a member`, or `not read` when the
     members could not be read; the row then names L10 too (`L10 or L3`).
-    A message past the brief's ten is `unread`;
+    A message past the brief's ten is `unread`. A message that arrived
+    after the turn was admitted and that the brief carried comes after the
+    admitted ones; section 5.1 compares the admitted messages alone. A turn
+    interrupted before its brief was built has no causes and no
+    `steps_before`;
   - `acknowledged`: the ids among them that the pending read after the
     turn no longer lists; absent when no read followed the turn;
   - `changed_nothing`: section 5.1's `result`, `why` (the condition that

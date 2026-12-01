@@ -316,6 +316,10 @@ included:
 - The file is never changed by the brief, and the member still reads it
   whole when it needs to. The launcher keeps no copy of an earlier turn's
   file to tell what changed.
+- **A coordinator's file stays its own.** The launcher writes no part of
+  it. What the launcher knows from its own records goes in the brief, so
+  the file holds only the coordinator's decisions and open questions
+  (DESIGN-COORDINATOR-TURNS.md, section 4).
 
 **The target.** A routine turn costs under one dollar at list prices.
 - A fresh start at about 25 thousand tokens of new context (the brief and
@@ -567,6 +571,13 @@ facts arrive in the message, so there is nothing to read or relay. What
 remains of 155e is that a worker's block needing a decision wakes the
 coordinator's `decide` turn, with the facts. Increment 1 absorbs it, as a
 default subscription with that turn (13.2).
+
+**Narrowed by DESIGN-COORDINATOR-TURNS.md** (task 01a22cde-516d,
+2026-12-01). That document has the table of every message a coordinator
+receives, which of them need the model, and the stop of a repeated turn.
+An offer is mechanical there only when exactly one READY task and one free
+worker meet the conditions above. A choice between tasks or members
+stays the model's.
 
 **Why.**
 - Principles 1 and 2.

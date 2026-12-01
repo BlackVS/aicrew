@@ -12,6 +12,189 @@ of the pull requests merged since the last tag. A release's notes are that
 section, and the release workflow refuses a tag that has none
 (DEVELOPMENT.md, "Releasing").
 
+## [0.11.6] - 2026-12-01
+
+Nine pull requests since 0.11.5 (#292 to #300). This release is about the
+coordinator's turns: what starts one, what its brief carries, and what the
+launcher does and records without one. The first team's coordinator
+repeated turns that could not act, and every one of its turns edited its
+handoff. What changes for a running team:
+- **A repeated coordinator turn stops after the first** (#298). When a
+  coordinator's turn changed nothing on the messages it was started for,
+  the launcher starts no second turn on them. It raises one escalation,
+  acknowledges the messages and keeps them, and gives them one turn with
+  the escalation's answer.
+- **A coordinator's brief carries what its handoff used to copy** (#300):
+  its open escalations, and what the launcher handled without a turn since
+  the last turn started. Its guidance now says to keep in
+  `docs/HANDOFF.md` only its own decisions and open questions.
+- **Every brief carries the handoff within a bound and reaches the client
+  once** (#295). Before this release, the brief reached the model twice.
+- **A coordinator's turn record says why the turn ran and whether it
+  changed anything, and a mechanics log records what ran without a turn**
+  (#299).
+
+The store stays at schema 40, and aicrewd's routes and the operator's
+`aicrew` commands are unchanged: the changes are the member's launcher,
+its managed guidance, the documents and the tests. So this is a patch
+release, as 0.11.1 to 0.11.5 were. It is tested with aimem 0.11.5,
+ai-skills 1.43.0 and Claude Code 2.1.286, as 0.11.5 was.
+
+### Upgrade steps
+
+1. **aicrewd, on the hub host.** As root, rerun the installer at the new
+   tag:
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/BlackVS/aicrew/v0.11.6/install-aicrewd.sh | bash
+   ```
+
+   No store migration runs: the store stays at schema 40. The installer
+   keeps the same copies as before (docs/DEVELOPMENT.md, "Installing and
+   upgrading on a hub host"), and also installs the operator's `aicrew` of
+   this release.
+2. **Each member's host**, the three steps of docs/BRING-UP.md, "Upgrading
+   a member", in their order:
+   1. As that user, rerun the member one-liner. It stops the account's
+      registered member services, swaps the binaries and starts them again:
+      - Linux and macOS:
+
+        ```sh
+        curl -fsSL https://raw.githubusercontent.com/BlackVS/aicrew/v0.11.6/boot.sh | bash
+        ```
+
+      - Windows, in a PowerShell window that is already open:
+
+        ```powershell
+        irm https://raw.githubusercontent.com/BlackVS/aicrew/v0.11.6/boot.ps1 | iex
+        ```
+
+      - Windows, from cmd or the Run dialog:
+
+        ```powershell
+        powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/BlackVS/aicrew/v0.11.6/boot.ps1 | iex"
+        ```
+
+      In a closed network, install from the aiforge export instead, as
+      README's closed-network forms show (`AICREW_BASE`).
+   2. Rerun join for each home: `aicrew-agent join --home HOME --json`.
+      **The managed guidance changes with this release**, and only join
+      writes it. The rerun's report is `restart_required` with the
+      instruction "managed guidance changed: restart any client already
+      open in this home". Its `changes` list `update` for `docs/ROLES.md`
+      and `.claude/commands/crew-turn.md`, for every role, as the upgrade
+      run from 0.11.5 shows. The rerun brings those files on disk to this
+      release. A headless turn already gets the two sentences below from
+      the new launcher, which sends `/crew-turn`'s text from its binary as
+      the turn's prompt.
+   3. Restart the service: `aicrew-agent service restart --home HOME`. The
+      rerun does not restart a service that is already running.
+
+### What a coordinator's launcher does now
+
+- **The stop of a repeated turn** (01a22f17-4742, #298). A coordinator's
+  turn changed nothing when it acknowledged none of the messages it was
+  started for, and either took no step or is the second such turn on the
+  same messages. The launcher then:
+  1. records the set of those messages in `state/turns.json`, each as the
+     brief carried it, redacted;
+  2. raises one escalation, category `retry` and urgency `today`, on the
+     first task the messages name, with the set's identity on the
+     question's first line and the same idempotency key on every attempt;
+  3. acknowledges the messages, and names the waiting set in one line of
+     later briefs;
+  4. once no open escalation carries the set's identity, gives the set one
+     turn, whose brief carries its messages from the record and where the
+     answer is.
+
+  A set whose messages name no task, and a set that holds the answer to
+  such an escalation, keep the waits and the hold of 0.11.5. A pause clears
+  every set. Workers and independent members are unchanged. The guidance
+  gains one sentence, in `/crew-turn`'s step 3 and the coordinator's
+  section of ROLES.md: "To wait for an event (CI, a review, an answer),
+  acknowledge the message: the event wakes you again."
+- **The brief's open escalations and handled actions** (01a22f17-4766,
+  #300). A coordinator's brief gains two parts, each within 8 KiB with its
+  heading and closing lines:
+  - its open escalations, oldest first, one line each with the category,
+    urgency, age, task and the question's first line. The first page the
+    launcher read for its stuck sets is reused; with no stuck set, the
+    brief reads that first page itself.
+    Past the bound, a line counts the ones left out, and
+    `aicrew-agent escalations` lists them all;
+  - what the launcher handled without a turn since the last turn started,
+    from `logs/mechanics.jsonl`: one line per action, with its time and
+    result first, then the action and its message ids. Past the bound, the
+    newest are kept and a line counts the older ones.
+
+  Every text in these parts is redacted before it is cut. The guidance
+  gains a sentence, in the coordinator's section of ROLES.md and in
+  `/crew-turn`'s step 4: do not copy into `docs/HANDOFF.md` what the brief
+  carries; keep in it only your own decisions and open questions. A
+  turn's brief now always carries the messages the turn was started for:
+  the held ones are dropped before the ten are counted, not after.
+- **The turn record and the mechanics log** (01a22f17-4756, #299). A
+  coordinator's record in `logs/turns.jsonl` gains `causes` (one entry per
+  message the turn was started for, with its kind and the design's row),
+  `acknowledged` (which of them the read after the turn no longer lists)
+  and `changed_nothing` (the result, the condition that decided it, and
+  the turn's steps). `logs/mechanics.jsonl` gets a `started` line before
+  and a `completed` line after each action the launcher takes without a
+  turn: the delivery check's confirmation and acknowledgement, and a stuck
+  set's escalation and acknowledgement. It is a diagnostic record, not a
+  ledger: nothing reads it to decide an action.
+
+### What every member's turn gets
+
+- **The brief reaches the client once** (01a22ccd-43c4, #295). The
+  launcher sends the `/crew-turn` command's text with the brief in place of
+  `$ARGUMENTS` as the turn's prompt. Sent as `/crew-turn <brief>`, the
+  client put the brief into the model's context twice. The command file,
+  the turn's settings, permission mode and allow list are unchanged.
+- **The handoff in the brief is bounded** (#295). A worker's brief carries
+  its CURRENT ATTEMPT section's first line, Decisions, Next and Open
+  questions whole, and its Done and any other text within 4 KiB, newest
+  first. A coordinator's brief carries its handoff's header whole and its
+  sections within the same 4 KiB, newest paragraphs first. "Whole" is
+  within the brief's own bound of 24 KiB, which can still cut them. A
+  part cut at the 4 KiB bound ends with a line that counts what it left
+  out and says where to read it; a cut at the brief's 24 KiB bound ends
+  the text with an ellipsis. A missing, empty or oversized handoff (a coordinator's file over 256 KiB)
+  gives the brief a fixed sentence, and the turn starts.
+
+### Known limits
+
+- **A coordinator's turn interrupted before its brief was built** is
+  recorded without `causes` and without `changed_nothing.steps_before`
+  (#299, decided by the scope owner).
+- **A launcher stopped between an action and its line** in
+  `logs/mechanics.jsonl` loses that line (#299). The action itself is
+  recorded by aicrewd as before.
+- **The pilot simulation has no case for the coordinator's stop** (#298).
+  The stop is tested on the launcher's turn loop with a scripted client and
+  against an in-process aicrewd.
+
+### Changed
+
+- **docs: which coordinator messages need the model, and the stop of a
+  repeated turn** (01a22cde-516d, #296). `docs/DESIGN-COORDINATOR-TURNS.md`
+  is the design #298 to #300 implement, in increments.
+- **docs: TURN-PROBE records the starting context and cost after the fresh
+  turn** (01a157ca-8206, #294).
+- **docsteps: step 8's Windows lines run in CI** (01a1ff4a-76d0, #292). The
+  bring-up document's architect step runs in Windows PowerShell in the
+  Windows test job, and a word the document quotes stays quoted. Step 8's
+  check also names the line the command prints about where the architect
+  credential goes.
+- **sim: who submits comes from the worker home's release guidance**
+  (01a2113d-fa1e, #293). The upgrade scenario reads from the previous
+  release itself who submits and whether the coordinator takes a reviewer,
+  so it passes from 0.11.5. Simulation only. The simulation also checks
+  each regular cycle's coordinator handoff against the brief's 4 KiB
+  (#300), and each coordinator turn record of this build (#299).
+- **tests: the store tests' clock starts at a fixed instant** (01a22ee8-51c8,
+  #297), so a run across midnight UTC does not fail. Tests only.
+
 ## [0.11.5] - 2026-11-24
 
 v0.11.4 was tagged and never published: its release run failed in a test

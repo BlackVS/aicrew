@@ -604,8 +604,11 @@ func (l *TurnLoop) runCheck(ctx context.Context, st *turnState, id string, c *de
 // recorded it, acknowledges the deferred messages.
 func (l *TurnLoop) confirm(ctx context.Context, st *turnState, id string, c *deliveryCheck, gone heldMessages,
 	now time.Time) {
+	m := l.mechanicsStart(mechanicsEntry{Action: "confirm-delivery", Messages: messagesOf(c.Deferred, "A1"), Attempt: id,
+		Key: c.Key})
 	ans := l.Host.Do(ctx, StepCall{Version: 1, Op: "confirm-delivery", AttemptID: id, Body: json.RawMessage(c.Body),
 		Key: c.Key})
+	l.mechanicsEnd(m, ans)
 	if !ans.OK && (ans.Status == StepFailed || ans.Error != nil && ans.Error.Retryable) {
 		// Not answered, or to be tried again: the same call, with the same
 		// key, goes again on the schedule, which aicrewd answers as a
@@ -730,7 +733,11 @@ func stepRefusal(ans StepAnswer) string {
 func (l *TurnLoop) ackDelivered(ctx context.Context, st *turnState, id string, c *deliveryCheck, gone heldMessages) {
 	if len(c.Deferred) > 0 {
 		body, _ := json.Marshal(map[string][]string{"ids": c.Deferred})
-		if ans := l.Host.Do(ctx, StepCall{Version: 1, Op: "ack", Body: body}); !ans.OK {
+		m := l.mechanicsStart(mechanicsEntry{Action: "acknowledge", Messages: messagesOf(c.Deferred, "A1"), Attempt: id,
+			Acknowledgement: ackDelivery})
+		ans := l.Host.Do(ctx, StepCall{Version: 1, Op: "ack", Body: body})
+		l.mechanicsEnd(m, ans)
+		if !ans.OK {
 			c.AckFails++
 			l.Log.Warn("the confirmed delivery's messages were not acknowledged", "attempt", id, "error", stepRefusal(ans))
 			if c.AckFails >= maxDeliveryAckFails {

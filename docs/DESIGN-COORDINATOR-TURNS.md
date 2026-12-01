@@ -658,7 +658,7 @@ task and one pull request.
 | 2 | **The turn record for feature 7** (section 7): causes per subject, the board counts, `acknowledged`, `changed_nothing`, and the mechanics log | S | ordinary: the launcher's turn log | unit tests of the record's fields, a batched message among them; the simulation's turn records carry them |
 | 3 | **The brief carries what the handoff need not** (section 4): the open escalations and the launcher's handled messages in the brief; the turn command and ROLES.md say not to copy them, and to acknowledge to wait | S | ordinary: the brief and managed guidance; the command guard is not touched | brief tests within the bounds; a simulation coordinator's handoff stays within 4 KiB of sections over a cycle |
 | 4 | **Information-only lifecycle messages without a turn** (row L4 only): aicrewd's lifecycle message names its transition in a structured field; the launcher acknowledges the L4 transitions, writes its mechanics log, and starts no turn | M, split into two S | 4a: aicrewd's message and its JSON, **sensitive** (wire protocol); 4b: the launcher, ordinary | 4a: store and route tests that each producer names its transition; 4b: a simulation cycle in which accepts, resumes and finalizes start no coordinator turn, while a decline, a refused claim, a release to READY, any message sent by another coordinator (an offer, an acceptance, a stop request among them), a repository block, a hold and parked events each still start one |
-| 6 | **The offer with one task and one worker** (row A7): the launcher takes `step offer` on a board subject when exactly one READY task and one free worker meet T6's conditions (size XS to M, the project granted, the capability), and every other subject of the message is mechanical; otherwise the turn runs | M | ordinary: the launcher, as a client of the existing offer step | a simulation: one task and one worker are offered without a turn; two tasks, two workers, or the board subject batched with a blocked report start the turn; an offer the step refuses (the task no longer READY, the worker no longer free) starts the turn |
+| 6 | **The offer with one task and one worker** (row A7), filed only if feature 7's board causes (an upper bound on A7, section 7) show the turns worth it: the launcher reads the team's READY tasks and free workers, which increment 2 does not, records their counts in the board cause, and takes `step offer` on a board subject when exactly one READY task and one free worker meet T6's conditions (size XS to M, the project granted, the capability), and every other subject of the message is mechanical; otherwise the turn runs | M | ordinary: the launcher, as a client of the existing offer step | a simulation: one task and one worker are offered without a turn; two tasks, two workers, or the board subject batched with a blocked report start the turn; an offer the step refuses (the task no longer READY, the worker no longer free) starts the turn |
 
 There is no increment 5: it was the answer relay, considered and not done
 (section 6.1). The numbers of the others are kept, since review comments
@@ -713,9 +713,19 @@ Increment 2 adds:
   section 2.1; for a lifecycle message its transition, once increment 4a
   names it, and its row; for a member's message the row `message`. A
   batched message is one turn with several causes, so a turn counts once,
-  under every row among its causes. For a board subject the entry also
-  carries the number of READY tasks and of free workers that may take
-  them, as the launcher read them, which tells A7 from A8;
+  under every row among its causes. A board subject's entry carries its
+  change and the row "A7 or A8", with `counts_read: false`: the launcher
+  reads neither the team's READY tasks nor its free workers, so the number
+  of board causes is an upper bound on A7, which is enough to decide
+  whether increment 6 is filed; increment 6 adds those reads, and the
+  counts with them. A lifecycle message's row comes from its fields alone:
+  L10 when its sender is another coordinator in the team's members, L3
+  when it carries an answered escalation, L6 when it carries an operator's
+  note, and `lifecycle` otherwise until increment 4a names its transition;
+  no producer's text is matched. Where the launcher cannot tell rows apart
+  the entry names them all (a merge with the open attempts unread is "A1,
+  A2, A12 or A13", a pre-push need "A3 or A6"), and a message past the
+  brief's ten is marked `unread`, with its kind alone;
 - **`acknowledged`:** the ids among them that aicrewd's pending read no
   longer lists after the turn;
 - **`changed_nothing`:** section 5.1's result, with the condition that

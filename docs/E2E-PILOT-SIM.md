@@ -714,7 +714,11 @@ The merge is the runner's, as the Gitea `operator` person account.
 - both homes: every turn in `logs/turns.jsonl` finished, none running and
   no hold in `state/turns.json`, `logs/guard.jsonl` empty, and the
   handoffs recording the pull request, the rework, the submit, the
-  acceptance and the finalize.
+  acceptance and the finalize;
+- the coordinator's turn records of this tree's build: from the first that
+  has `changed_nothing` on, each has it, and each message a turn read
+  among its `causes` has a row of DESIGN-COORDINATOR-TURNS.md, section 2.1
+  (an earlier release's records, in the upgrade scenario, come first).
 
 The last check is the delivery record. The script runs verify-delivery
 itself, as the coordinator ran it, and its `confirmed` evidence

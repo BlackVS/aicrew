@@ -315,6 +315,16 @@ def check(step, d, case=""):
         if this:
             expect(not continuation_wait(handoff, n), "worker: a continuation turn found #%d waiting on its gates: "
                    "the turn loop did not wait" % n)
+    # The coordinator's turn records of this tree's build carry what feature
+    # 7 classifies them by (docs/DESIGN-COORDINATOR-TURNS.md, section 7):
+    # section 5.1's result, and for each message a turn was started for and
+    # read, a row of section 2.1. An earlier release's records (the upgrade
+    # scenario's first cycle) come before the first record that has them.
+    this, _ = worker_this_build(d)
+    if this:
+        turns = [json.loads(l) for l in (load(d, "homes/coordinator/turns.jsonl", "") or "").splitlines() if l.strip()]
+        for e in turn_record_errors(turns):
+            expect(False, e)
     coordinator = load(d, "homes/coordinator/HANDOFF.md", "") or ""
     for s, text in (("review", "Accepted result 1 of attempt " + a["id"]),
                     ("done", "Attempt %s was finalized" % a["id"])):
@@ -347,6 +357,26 @@ def worker_report(d):
     if not isinstance(rep, dict) or not isinstance(rep.get("aicrew_agent"), dict):
         return None, "no readable check report of the worker in %s" % src
     return rep, src
+
+
+def turn_record_errors(turns):
+    """What the coordinator's turn records of this build lack: from the
+    first record with changed_nothing on, each has it, and each message a
+    turn read among its causes has a row."""
+    since = next((i for i, tr in enumerate(turns) if "changed_nothing" in tr), None)
+    if since is None:
+        return ["coordinator: no turn record of this build has changed_nothing"]
+    errs = []
+    for tr in turns[since:]:
+        if "changed_nothing" not in tr:
+            errs.append("coordinator: turn %s has no changed_nothing" % tr.get("id"))
+        for c in tr.get("causes") or []:
+            if c.get("unread"):
+                continue
+            rows = [c["row"]] if c.get("row") else [s.get("row") for s in c.get("subjects") or []]
+            if not rows or not all(rows):
+                errs.append("coordinator: turn %s: message %s has no row" % (tr.get("id"), c.get("message")))
+    return errs
 
 
 def worker_this_build(d):

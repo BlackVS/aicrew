@@ -67,7 +67,7 @@ CGO_ENABLED=0 go build ./...
 bash scripts/release.sh build v0.0.0   # every release asset, sums, stamp check
 bash scripts/release_test.sh           # the release script's refusals
 bash e2e/pilotsim/restart_test.sh      # the simulation's restart helper
-python3 e2e/pilotsim/cycle_test.py     # the simulation's rule for who submits
+python3 e2e/pilotsim/cycle_test.py     # the simulation's rule for who submits, and its turn records
 python3 e2e/pilotsim/rerun_test.py     # the upgrade's rerun of join, from the home's files
 ```
 
@@ -3076,7 +3076,8 @@ Messages that arrive during a turn wait for the next one.
 
   A set whose messages name no task, or that holds the answer to such an
   escalation, keeps the waits and the hold above. Each stage is logged
-  in the launcher's log; the mechanics log comes with increment 2. A
+  in the launcher's log, and the raise and the acknowledgement in the
+  mechanics log (below, "Records"). A
   worker's and an independent member's turns keep the waits and the hold
   above.
 - **A coordinator's delivery check** (task 01a1fa19-19a4). After a
@@ -3169,6 +3170,29 @@ aicrewd.
   The text and the error are redacted of the home's forge tokens and of
   aicrew's, aimem's, forge and provider token shapes. Records hold no
   secret and no transcript.
+- **What a coordinator's record adds** (`docs/DESIGN-COORDINATOR-TURNS.md`,
+  section 7), so that each turn is classified from its record alone:
+  - `causes`: each message the turn was started for, with its kind and its
+    rows of section 2.1: one entry per subject of an `action.needed`
+    message (its kind, needs, task and row; a board subject's change with
+    `counts_read: false`), and a lifecycle message's or member's message's
+    own row (L3, L6, L10 or `lifecycle`; `message`). A message past the
+    brief's ten is `unread`;
+  - `acknowledged`: the ids among them that the pending read after the
+    turn no longer lists; absent when no read followed the turn;
+  - `changed_nothing`: section 5.1's `result`, `why` (the condition that
+    decided it), the turn's `steps` and, for a second turn on the same
+    messages, `steps_before`.
+- **The mechanics log** (`logs/mechanics.jsonl`) records every action the
+  launcher takes on messages without a turn: the delivery check's
+  `confirm-delivery` and acknowledgement, and a stuck set's `escalate` and
+  acknowledgement. Each action is a `started` line before it and a
+  `completed` line after it with the same `id` and its `result`, with the
+  messages and their rows, the attempt or the set, the step's key and the
+  escalation's id when known. It is a diagnostic record, not a ledger:
+  nothing reads it to decide an action, a launcher stopped between an
+  action and its line loses that line, and aicrewd's records decide where
+  they differ.
 - **What a record adds for cost** (`docs/DESIGN-TURNS.md`, increment 0):
   - **The worker type:** `role` and `client`.
   - **The model** the turn used.

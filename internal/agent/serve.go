@@ -440,9 +440,15 @@ func (l *TurnLoop) turn(ctx context.Context, st *turnState, status memberStatus,
 	if status.Session.Role == "coordinator" {
 		stuck = st.Stuck
 	}
-	brief, carried, whole, delivered, stuckShown := l.brief(ctx, briefInput{status: status, attempt: attempt, trigger: trigger,
+	out := l.brief(ctx, briefInput{status: status, attempt: attempt, trigger: trigger,
 		pending: pending, continuation: continuation, handoff: doc, unacked: unacked, held: held, deliveries: deliveryLines,
 		stuck: stuck})
+	brief, carried, whole, delivered, stuckShown := out.text, out.ids, out.whole, out.delivered, out.stuckCarried
+	coordinator := status.Session.Role == "coordinator"
+	if coordinator {
+		// The causes as the launcher read them before the turn.
+		rec.Causes = l.causesOf(ctx, pending, out.msgs, out.open, st.Deliveries)
+	}
 	// The running turn names the brief's messages before the brief is
 	// handed over, so a turn found running at a restart names them too.
 	if rec.BriefMessages = carried; len(carried) > 0 {
@@ -500,6 +506,30 @@ func (l *TurnLoop) turn(ctx context.Context, st *turnState, status memberStatus,
 		rec.AttemptID, rec.Task = attempt.ID, &task
 		a = st.attempt(attempt.ID)
 	}
+	// A turn that left its member an attempt in work was not one on the
+	// messages alone. The pending read after the turn comes before its
+	// record, which a coordinator's turn takes what it acknowledged and
+	// section 5.1's result from.
+	readAfter := countable && (afterErr != nil || !boundedAttempt(*st, after.Attempt))
+	var again []PendingMessage
+	var paused *PauseNote
+	var againErr error
+	if readAfter {
+		again, paused, againErr = l.Host.PendingNow(ctx)
+		again = slices.DeleteFunc(again, func(m PendingMessage) bool { return held[m.ID] })
+	}
+	if coordinator {
+		read := readAfter && againErr == nil && paused == nil
+		if read {
+			acked := acknowledgedOf(pending, again)
+			rec.Acknowledged = &acked
+		}
+		nc := noChange(st.Unacked, rec, pending, again, countable, read, res.LoopStopping)
+		if readAfter && againErr == nil && paused != nil {
+			nc.Why = whyPaused
+		}
+		rec.ChangedNothing = &nc
+	}
 	if err := appendTurnRecord(l.Home, rec); err != nil {
 		l.Log.Warn("record the turn", "error", err.Error())
 	}
@@ -515,24 +545,20 @@ func (l *TurnLoop) turn(ctx context.Context, st *turnState, status memberStatus,
 	l.queueReport(st, rec)
 	l.reportTurns(ctx, st)
 	l.afterOutcome(st, res)
-	// A turn that left its member an attempt in work was not one on the
-	// messages alone.
 	// A pending read that fails counts the turn as one that acknowledged
 	// nothing; the next read that succeeds clears the count if a stuck
 	// message is gone.
-	if countable && !(afterErr == nil && boundedAttempt(*st, after.Attempt)) {
-		again, paused, err := l.Host.PendingNow(ctx)
-		again = slices.DeleteFunc(again, func(m PendingMessage) bool { return held[m.ID] })
+	if readAfter {
 		switch {
-		case err != nil:
+		case againErr != nil:
 			l.countUnacked(st, rec, pending, nil, false, res.LoopStopping)
 		case paused != nil:
 			l.clearUnacked(st, "the member or its team was paused")
 			l.clearStuck(st)
 		default:
 			l.countUnacked(st, rec, pending, again, true, res.LoopStopping)
-			if status.Session.Role == "coordinator" {
-				l.stopRepeated(ctx, st, rec, pending, again, whole)
+			if coordinator && rec.ChangedNothing.Result {
+				l.stopRepeated(ctx, st, rec, again, whole)
 			}
 		}
 	}

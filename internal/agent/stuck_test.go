@@ -371,7 +371,9 @@ func TestStuckBoundaryRows(t *testing.T) {
 		restart(e)
 		// The launcher's start: Loop records the running turn as
 		// interrupted, then ticks; the replacement turn ends the loop.
-		ctx, cancel := context.WithCancel(context.Background())
+		// The deadline ends the loop when no replacement turn comes.
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
 		e.clock = e.clock.Add(turnGap + time.Second)
 		e.next = func(TurnSpec, *fakeHost) TurnResult {
 			cancel()
@@ -637,7 +639,19 @@ func TestStuckSectionWithinTheBrief(t *testing.T) {
 	e := stuckEnv(t)
 	e.tick(t)
 	st := readTurnState(e.home)
-	long := "  - " + strings.Repeat("w", maxBriefText) + "\n"
+	// The messages are sized so that nine fill the section to within less
+	// than the overflow line of its bound: without the room kept for that
+	// line, the section would pass maxStuckSection.
+	probe := *st.Stuck[0]
+	probe.Stage, probe.Messages = stuckAnswered, []stuckMessage{{ID: "p", Text: "MARK"}}
+	head, _ := stuckSection([]*stuckSet{&probe}, nil)
+	h := strings.Index(head, "MARK")
+	own := 0
+	for _, m := range st.Stuck[0].Messages {
+		own += len(m.Text)
+	}
+	size := (maxStuckSection - h - own - 10) / 9
+	long := "  - " + strings.Repeat("w", size-5) + "\n"
 	for i := range 20 {
 		st.Stuck[0].Messages = append(st.Stuck[0].Messages, stuckMessage{ID: fmt.Sprintf("x%d", i), Text: long})
 	}
@@ -661,14 +675,21 @@ func TestStuckSectionWithinTheBrief(t *testing.T) {
 		!strings.Contains(p, "past this section's bound") {
 		t.Fatalf("the brief is %d bytes:\n%s", len(p), p)
 	}
-	// The section's own length, its overflow line included ("\n## " is
-	// the next section's start, or the delivery lines' absence).
-	section, _ := stuckSection(st.Stuck, nil)
-	if len(section) > maxStuckSection || !strings.Contains(p, section) {
-		t.Fatalf("the section is %d bytes", len(section))
+	after := readTurnState(e.home)
+	if !after.Stuck[0].Carried {
+		t.Fatalf("the section was not whole: %+v", after.Stuck[0])
 	}
-	if st := readTurnState(e.home); !st.Stuck[0].Carried {
-		t.Fatalf("the section was not whole: %+v", st.Stuck[0])
+	// The section the turn carried, its overflow line included, measured
+	// in the prompt: the set as answered, before it was marked carried.
+	answered := *after.Stuck[0]
+	answered.Carried = false
+	section, _ := stuckSection([]*stuckSet{&answered}, nil)
+	if !strings.HasPrefix(section, "\n## Escalations of stuck messages, answered") ||
+		!strings.Contains(section, "past this section's bound") || !strings.Contains(p, section) {
+		t.Fatalf("the prompt does not carry the section:\n%s", section)
+	}
+	if len(section) > maxStuckSection {
+		t.Fatalf("the section is %d bytes", len(section))
 	}
 }
 
@@ -928,5 +949,31 @@ func TestStuckOneOpenReadPerTick(t *testing.T) {
 	}
 	if n := len(e.callsOf("escalations")) - reads; n != 1 {
 		t.Fatalf("%d reads in the tick", n)
+	}
+}
+
+// Messages that fit the section whole need no overflow line, so its room
+// is not charged for them (hands review of #298): the set's last message
+// is carried although less than that line's room is left after it.
+func TestStuckSectionCarriesWhatFits(t *testing.T) {
+	s := &stuckSet{ID: stuckIdentity("agent-1", time.Date(2026, 10, 12, 9, 0, 0, 0, time.UTC)), Stage: stuckAnswered,
+		Escalation: "esc-1", Messages: []stuckMessage{{ID: "p", Text: "MARK"}}}
+	head, _ := stuckSection([]*stuckSet{s}, nil)
+	h := strings.Index(head, "MARK")
+	size := (maxStuckSection - h - 5) / 4
+	s.Messages = nil
+	for i := range 4 {
+		s.Messages = append(s.Messages, stuckMessage{ID: fmt.Sprintf("m%d", i), Text: strings.Repeat("w", size-1) + "\n"})
+	}
+	section, ids := stuckSection([]*stuckSet{s}, nil)
+	if len(ids) != 1 || strings.Contains(section, "past this section's bound") || len(section) > maxStuckSection ||
+		strings.Count(section, strings.Repeat("w", size-1)) != 4 {
+		t.Fatalf("%d bytes, %v:\n%s", len(section), ids, section[len(section)-200:])
+	}
+	// One byte more and the last message is named instead, within the bound.
+	s.Messages[3].Text = "w" + s.Messages[3].Text + strings.Repeat("w", 10)
+	section, _ = stuckSection([]*stuckSet{s}, nil)
+	if !strings.Contains(section, "- Message(s) m3: past") || len(section) > maxStuckSection {
+		t.Fatalf("%d bytes:\n%s", len(section), section[len(section)-200:])
 	}
 }

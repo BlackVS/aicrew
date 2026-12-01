@@ -3181,9 +3181,10 @@ aicrewd.
     members could not be read; the row then names L10 too (`L10 or L3`).
     A message past the brief's ten is `unread`. A message that arrived
     after the turn was admitted and that the brief carried comes after the
-    admitted ones; section 5.1 compares the admitted messages alone. A turn
-    interrupted before its brief was built has no causes and no
-    `steps_before`;
+    admitted ones; section 5.1 compares the admitted messages alone. On
+    the record of a turn that did not end, the causes and `steps_before`
+    are what the launcher had saved when it stopped, and either may be
+    missing;
   - `acknowledged`: the ids among them that the pending read after the
     turn no longer lists; absent when no read followed the turn;
   - `changed_nothing`: section 5.1's `result`, `why` (the condition that

@@ -729,9 +729,10 @@ Increment 2 adds:
   fields), and a message past the brief's ten is marked `unread`, with its
   kind alone. A message that arrived after the turn was admitted and that
   the brief carried is a cause too, after the admitted ones; section 5.1
-  compares the admitted messages alone. A turn interrupted before its brief
-  was built is recorded without causes and without `steps_before` (a limit
-  the scope owner accepted);
+  compares the admitted messages alone. On the record of a turn that did
+  not end, the causes and `steps_before` are what the launcher had saved
+  when it stopped, and either may be missing (a limit the scope owner
+  accepted);
 - **`acknowledged`:** the ids among the causes that aicrewd's pending read
   no longer lists after the turn;
 - **`changed_nothing`:** section 5.1's result, with the condition that

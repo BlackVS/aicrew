@@ -65,7 +65,8 @@ func TestTurnCausesByRow(t *testing.T) {
 	msgs := []inboxMessage{batched, escalated, noted,
 		{ID: "l10", Kind: "lifecycle", SenderAgentID: "coord-2"},
 		{ID: "l4", Kind: "lifecycle", SenderAgentID: "worker-1"},
-		{ID: "mm", Kind: "message", SenderAgentID: "worker-1"}}
+		{ID: "mm", Kind: "message", SenderAgentID: "worker-1"},
+		{ID: "lx", Kind: "lifecycle", SenderAgentID: "gone-1"}}
 	var pending []PendingMessage
 	for _, m := range msgs {
 		pending = append(pending, PendingMessage{ID: m.ID, Kind: m.Kind})
@@ -88,12 +89,12 @@ func TestTurnCausesByRow(t *testing.T) {
 		t.Fatalf("the board cause does not say its counts were not read: %s", raw)
 	}
 	for i, w := range []struct{ row, role string }{{"L3", ""}, {"L6", ""}, {"L10", "coordinator"},
-		{rowLifecycle, "worker"}, {"message", ""}} {
+		{rowLifecycle, "worker"}, {"message", ""}, {rowLifecycle, senderNotMember}} {
 		if c := causes[i+1]; c.Row != w.row || c.SenderRole != w.role || c.Unread {
 			t.Errorf("cause %d: %+v, want %s", i+1, c, w.row)
 		}
 	}
-	if c := causes[6]; c.Message != "far" || !c.Unread || c.Row != "" || c.Kind != "lifecycle" {
+	if c := causes[7]; c.Message != "far" || !c.Unread || c.Row != "" || c.Kind != "lifecycle" {
 		t.Errorf("the unread cause: %+v", c)
 	}
 	if n := len(e.host.opCalls("members")); n != 1 {
@@ -101,11 +102,19 @@ func TestTurnCausesByRow(t *testing.T) {
 	}
 	// Without the attempts or the members, the rows say what they cannot
 	// tell apart.
+	// An escalation's sender may be a coordinator, so its row names L10
+	// too; one with no sender is L3 alone.
 	e.host.members = nil
+	senderEscalated := escalated
+	senderEscalated.ID, senderEscalated.SenderAgentID = "l3s", "coord-2"
+	msgs = append(msgs, senderEscalated)
+	pending = append(pending, PendingMessage{ID: "l3s", Kind: "lifecycle"})
 	causes = e.loop.causesOf(context.Background(), pending, msgs, nil, nil)
-	if causes[0].Subjects[0].Row != rowMergedUnread || causes[3].Row != rowLifecycle ||
-		causes[3].SenderRole != senderNotRead {
-		t.Fatalf("unread attempts and members: %+v %+v", causes[0].Subjects[0], causes[3])
+	last := causes[len(causes)-1]
+	if causes[0].Subjects[0].Row != rowMergedUnread || causes[3].Row != "L10 or "+rowLifecycle ||
+		causes[3].SenderRole != senderNotRead || causes[1].Row != "L3" ||
+		last.Row != "L10 or L3" || last.SenderRole != senderNotRead {
+		t.Fatalf("unread attempts and members: %+v %+v %+v", causes[0].Subjects[0], causes[3], last)
 	}
 }
 
@@ -121,7 +130,8 @@ func TestTurnRecordChangedNothing(t *testing.T) {
 		r := e.records(t)[0]
 		if len(r.Causes) != 1 || r.Causes[0].Message != "m1" || r.Causes[0].Subjects[0].Row == "" ||
 			r.Acknowledged == nil || len(*r.Acknowledged) != 0 || r.ChangedNothing == nil ||
-			!r.ChangedNothing.Result || r.ChangedNothing.Why != whyNoStep || r.ChangedNothing.StepsBefore != nil {
+			!r.ChangedNothing.Result || r.ChangedNothing.Why != whyNoStep || r.ChangedNothing.StepsBefore != nil ||
+			r.ChangedNothing.Steps == nil || *r.ChangedNothing.Steps != 0 {
 			t.Fatalf("%+v %+v %+v", r.Causes, r.Acknowledged, r.ChangedNothing)
 		}
 	})
@@ -149,10 +159,10 @@ func TestTurnRecordChangedNothing(t *testing.T) {
 			t.Fatalf("%d turns", len(recs))
 		}
 		first, second := recs[0].ChangedNothing, recs[1].ChangedNothing
-		if first.Result || first.Why != whyFirstStep || first.Steps != 2 {
+		if first.Result || first.Why != whyFirstStep || first.Steps == nil || *first.Steps != 2 {
 			t.Fatalf("the first: %+v", first)
 		}
-		if !second.Result || second.Why != whySecond || second.Steps != 2 || second.StepsBefore == nil ||
+		if !second.Result || second.Why != whySecond || second.Steps == nil || *second.Steps != 2 || second.StepsBefore == nil ||
 			*second.StepsBefore != 2 {
 			t.Fatalf("the second: %+v", second)
 		}
@@ -198,6 +208,33 @@ func TestTurnRecordChangedNothing(t *testing.T) {
 			t.Fatalf("the second turn: %+v; %d escalations", second, len(e.callsOf("escalate")))
 		}
 	})
+	t.Run("a step, then an acknowledgement", func(t *testing.T) {
+		e := stuckEnv(t)
+		turns := 0
+		e.next = func(_ TurnSpec, h *fakeHost) TurnResult {
+			h.mu.Lock()
+			turns++
+			if turns == 1 {
+				h.steps += 2
+			}
+			h.mu.Unlock()
+			if turns == 2 {
+				h.ack("m1")
+			}
+			return TurnResult{Outcome: TurnFinished}
+		}
+		for i := 0; i < 100 && len(e.specs) < 2; i++ {
+			e.tick(t)
+		}
+		recs := e.records(t)
+		if len(recs) != 2 {
+			t.Fatalf("%d turns", len(recs))
+		}
+		second := recs[1].ChangedNothing
+		if second.Result || second.Why != whyAcked || second.StepsBefore == nil || *second.StepsBefore != 2 {
+			t.Fatalf("the second turn: %+v", second)
+		}
+	})
 	t.Run("a step, then no step", func(t *testing.T) {
 		e := stuckEnv(t)
 		steps := []int64{2, 0}
@@ -221,6 +258,9 @@ func TestTurnRecordChangedNothing(t *testing.T) {
 	t.Run("interrupted by a restart", func(t *testing.T) {
 		e := newLoopEnv(t)
 		st := readTurnState(e.home)
+		three := 3
+		st.Unacked = &unackedState{Stuck: []string{"m1"}, Messages: []string{"m1"}, Turns: 1,
+			Outcomes: []unackedTurn{{Turn: "turn-0", Outcome: TurnFinished, Steps: &three}}}
 		st.Running = &TurnRecord{ID: "turn-r", Role: "coordinator", Trigger: "message(s) action.needed m1",
 			Causes: []turnCause{{Message: "m1", Kind: "action.needed"}}, Denials: []string{}}
 		if err := writeTurnState(e.home, st); err != nil {
@@ -233,8 +273,12 @@ func TestTurnRecordChangedNothing(t *testing.T) {
 		}
 		r := e.records(t)[0]
 		if r.Outcome != TurnInterrupted || r.ChangedNothing == nil || r.ChangedNothing.Result ||
-			r.ChangedNothing.Why != whyNotEnded || len(r.Causes) != 1 {
+			r.ChangedNothing.Why != whyNotEnded || len(r.Causes) != 1 || r.ChangedNothing.Steps != nil ||
+			r.ChangedNothing.StepsBefore == nil || *r.ChangedNothing.StepsBefore != 3 {
 			t.Fatalf("%+v %+v", r, r.ChangedNothing)
+		}
+		if raw, _ := json.Marshal(r.ChangedNothing); strings.Contains(string(raw), `"steps":`) {
+			t.Fatalf("an unknown count is written: %s", raw)
 		}
 	})
 	t.Run("a worker", func(t *testing.T) {

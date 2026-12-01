@@ -724,12 +724,19 @@ Increment 2 adds:
   note, and `lifecycle` otherwise until increment 4a names its transition;
   no producer's text is matched. Where the launcher cannot tell rows apart
   the entry names them all (a merge with the open attempts unread is "A1,
-  A2, A12 or A13", a pre-push need "A3 or A6"), and a message past the
-  brief's ten is marked `unread`, with its kind alone;
+  A2, A12 or A13", a pre-push need "A3 or A6", and a lifecycle message
+  whose sender's role could not be read "L10 or" its row by the other
+  fields), and a message past the brief's ten is marked `unread`, with its
+  kind alone;
 - **`acknowledged`:** the ids among them that aicrewd's pending read no
   longer lists after the turn;
 - **`changed_nothing`:** section 5.1's result, with the condition that
-  fired and the step counts.
+  fired and the step counts: the turn's, and the counted turn before's
+  whenever that turn was on the same messages and its count is known. An
+  unknown count is left out, never written as 0. On a record whose turn
+  did not end (found running at a restart), the top-level step count is
+  not a measurement, and `changed_nothing` says so: it carries the reason
+  "the turn did not end" and no `steps`.
 
 The launcher's **mechanics log** (`logs/mechanics.jsonl`, beside the turn
 log) records every message handled without a turn. Each entry is written

@@ -3176,13 +3176,18 @@ aicrewd.
     rows of section 2.1: one entry per subject of an `action.needed`
     message (its kind, needs, task and row; a board subject's change with
     `counts_read: false`), and a lifecycle message's or member's message's
-    own row (L3, L6, L10 or `lifecycle`; `message`). A message past the
-    brief's ten is `unread`;
+    own row (L3, L6, L10 or `lifecycle`; `message`). A lifecycle sender's
+    `sender_role` is its role, `not a member`, or `not read` when the
+    members could not be read; the row then names L10 too (`L10 or L3`).
+    A message past the brief's ten is `unread`;
   - `acknowledged`: the ids among them that the pending read after the
     turn no longer lists; absent when no read followed the turn;
   - `changed_nothing`: section 5.1's `result`, `why` (the condition that
-    decided it), the turn's `steps` and, for a second turn on the same
-    messages, `steps_before`.
+    decided it), the turn's `steps`, and `steps_before` whenever the counted
+    turn before was on the same messages and its count is known, whatever
+    decided the result. A turn found running at a restart has no `steps`
+    here: its count is unknown. The record's top-level `steps` on such a
+    record is not a measurement.
 - **The mechanics log** (`logs/mechanics.jsonl`) records every action the
   launcher takes on messages without a turn: the delivery check's
   `confirm-delivery` and acknowledgement, and a stuck set's `escalate` and

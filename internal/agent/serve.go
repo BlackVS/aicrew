@@ -161,8 +161,15 @@ func (l *TurnLoop) Loop(ctx context.Context) error {
 		r.EndedAt, r.Error = l.Now(), "the turn loop restarted while the turn ran"
 		r.end(TurnInterrupted)
 		if r.Role == "coordinator" && r.ChangedNothing == nil {
-			// Section 5.1's condition 2: the turn did not end.
-			r.ChangedNothing = &changedNothing{Why: whyNotEnded}
+			// Section 5.1's condition 2: the turn did not end. Its steps
+			// are unknown, so they are left out; the turn before's are
+			// known when it was on the same messages.
+			ids := make([]string, len(r.Causes))
+			for i, c := range r.Causes {
+				ids[i] = c.Message
+			}
+			r.ChangedNothing = &changedNothing{Why: whyNotEnded,
+				StepsBefore: stepsBefore(st.Unacked, sameMessages(st.Unacked, ids))}
 		}
 		if err := appendTurnRecord(l.Home, r); err != nil {
 			l.Log.Warn("record the interrupted turn", "error", err.Error())
@@ -453,9 +460,10 @@ func (l *TurnLoop) turn(ctx context.Context, st *turnState, status memberStatus,
 		// The causes as the launcher read them before the turn.
 		rec.Causes = l.causesOf(ctx, pending, out.msgs, out.open, st.Deliveries)
 	}
-	// The running turn names the brief's messages before the brief is
-	// handed over, so a turn found running at a restart names them too.
-	if rec.BriefMessages = carried; len(carried) > 0 {
+	// The running turn names the brief's messages and its causes before
+	// the brief is handed over, so a turn found running at a restart names
+	// them too.
+	if rec.BriefMessages = carried; len(carried) > 0 || len(rec.Causes) > 0 {
 		if err := writeTurnState(l.Home, *st); err != nil {
 			l.Log.Warn("record the turn state", "error", err.Error())
 		}

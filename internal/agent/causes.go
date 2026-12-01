@@ -23,7 +23,8 @@ type turnCause struct {
 	// otherwise: its transition is named from increment 4a on.
 	Row string `json:"row,omitempty"`
 	// SenderRole is a lifecycle sender's role in the team, "not read" when
-	// the members could not be read; it tells L10.
+	// the members could not be read (the row then names L10 too), and "not
+	// a member" when they were read without it; it tells L10.
 	SenderRole string `json:"sender_role,omitempty"`
 }
 
@@ -54,6 +55,7 @@ const (
 	rowPrePush      = "A3 or A6"
 	rowLifecycle    = "lifecycle"
 	senderNotRead   = "not read"
+	senderNotMember = "not a member"
 )
 
 // causesOf are the causes of a turn started for pending: from the brief's
@@ -119,18 +121,25 @@ func lifecycleRow(m inboxMessage, roles map[string]string) (row, senderRole stri
 	if m.SenderAgentID != "" {
 		senderRole = senderNotRead
 		if roles != nil {
-			senderRole = roles[m.SenderAgentID]
+			if senderRole = roles[m.SenderAgentID]; senderRole == "" {
+				senderRole = senderNotMember
+			}
 		}
 	}
+	row = rowLifecycle
 	switch {
 	case senderRole == "coordinator":
 		return "L10", senderRole
 	case m.Escalation != nil:
-		return "L3", senderRole
+		row = "L3"
 	case m.Operator != nil:
-		return "L6", senderRole
+		row = "L6"
 	}
-	return rowLifecycle, senderRole
+	if senderRole == senderNotRead {
+		// The sender may be another coordinator, which would make it L10.
+		row = "L10 or " + row
+	}
+	return row, senderRole
 }
 
 func subjectCause(s actionSubject, open *OpenAttempts, deliveries map[string]*deliveryCheck) causeSubject {
@@ -207,10 +216,12 @@ func mergedRow(s actionSubject, open *OpenAttempts, deliveries map[string]*deliv
 // condition 4 looked at it, those of the turn before it on the same
 // messages.
 type changedNothing struct {
-	Result      bool   `json:"result"`
-	Why         string `json:"why"`
-	Steps       int    `json:"steps"`
-	StepsBefore *int   `json:"steps_before,omitempty"`
+	Result bool   `json:"result"`
+	Why    string `json:"why"`
+	// Steps is absent when the count is unknown: a turn found running at a
+	// restart.
+	Steps       *int `json:"steps,omitempty"`
+	StepsBefore *int `json:"steps_before,omitempty"`
 }
 
 // Why a turn did or did not change nothing.
@@ -231,11 +242,15 @@ const (
 // started by unacknowledged messages; stopping that the loop is ending.
 func noChange(u *unackedState, rec TurnRecord, admitted, after []PendingMessage, countable, read,
 	stopping bool) changedNothing {
-	r := changedNothing{Steps: rec.Steps}
-	switch {
-	case !countable || len(admitted) == 0:
+	steps := rec.Steps
+	r := changedNothing{Steps: &steps}
+	if !countable || len(admitted) == 0 {
 		r.Why = whyNotMessages
 		return r
+	}
+	same := sameMessages(u, pendingIDs(admitted))
+	r.StepsBefore = stepsBefore(u, same)
+	switch {
 	case !read:
 		r.Why = whyNotRead
 		return r
@@ -252,15 +267,6 @@ func noChange(u *unackedState, rec TurnRecord, admitted, after []PendingMessage,
 		r.Why = whyNotEnded
 		return r
 	}
-	// The turn before it was on the same messages when that counted turn
-	// was admitted with every message this one was: a message that arrived
-	// since gets its own first turn (hands review of #299).
-	same := u != nil && u.Turns > 0 && !anyMissing(pendingIDs(admitted), u.Messages)
-	if same {
-		if n := len(u.Outcomes); n > 0 {
-			r.StepsBefore = u.Outcomes[n-1].Steps
-		}
-	}
 	switch {
 	case rec.Steps == 0:
 		r.Result, r.Why = true, whyNoStep
@@ -270,6 +276,22 @@ func noChange(u *unackedState, rec TurnRecord, admitted, after []PendingMessage,
 		r.Why = whyFirstStep
 	}
 	return r
+}
+
+// sameMessages says the counted turn before was on the same messages: it
+// was admitted with every one of ids, so a message that arrived since gets
+// its own first turn (hands review of #299).
+func sameMessages(u *unackedState, ids []string) bool {
+	return u != nil && u.Turns > 0 && len(ids) > 0 && !anyMissing(ids, u.Messages)
+}
+
+// stepsBefore are the steps of the counted turn before, when it was on the
+// same messages and its count is known.
+func stepsBefore(u *unackedState, same bool) *int {
+	if !same || len(u.Outcomes) == 0 {
+		return nil
+	}
+	return u.Outcomes[len(u.Outcomes)-1].Steps
 }
 
 // countedOutcome says the turn ended: finished, cut by its own budget, or

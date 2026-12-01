@@ -15,6 +15,10 @@ import (
 func TestTurnRoutes(t *testing.T) {
 	e := setupCoordination(t)
 	id := e.runningOffer(t)
+	// The totals are per UTC day: the store's clock stands still, so a run
+	// at midnight does not split the day's total between two days.
+	frozen := time.Now()
+	e.store.SetClock(func() time.Time { return frozen })
 	report := map[string]any{"id": "turn-1", "attempt_id": id, "cost_usd": 1.5, "cost_source": "price_list"}
 
 	for range 2 {

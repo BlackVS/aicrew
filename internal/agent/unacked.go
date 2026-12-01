@@ -72,6 +72,10 @@ type unackedTurn struct {
 	EndedAt time.Time `json:"ended_at"`
 	Outcome string    `json:"outcome"`
 	Summary string    `json:"summary,omitempty"`
+	// Steps are the turn's steps, which the next turn's record gives as
+	// the turn before's (section 7); nil for a turn counted by a release
+	// that did not record them.
+	Steps *int `json:"steps,omitempty"`
 }
 
 func pendingIDs(p []PendingMessage) []string {
@@ -213,9 +217,7 @@ func (l *TurnLoop) countUnacked(st *turnState, rec TurnRecord, admitted, after [
 	if u != nil {
 		u.LastEnded = rec.EndedAt
 	}
-	counted := rec.Outcome == TurnFinished || (rec.Outcome == TurnStopped && !stopping) ||
-		(rec.Outcome == TurnLimitReached && rec.LimitKind == "budget")
-	if !counted {
+	if !countedOutcome(rec, stopping) {
 		return
 	}
 	if u == nil {
@@ -227,8 +229,9 @@ func (l *TurnLoop) countUnacked(st *turnState, rec TurnRecord, admitted, after [
 	u.Served = max(u.Served, maxSeq(admitted))
 	u.Turns++
 	u.Messages = pendingIDs(admitted)
+	steps := rec.Steps
 	u.Outcomes = append(u.Outcomes, unackedTurn{Turn: rec.ID, EndedAt: rec.EndedAt, Outcome: rec.Outcome,
-		Summary: holdSummary(l.Home, rec.Summary)})
+		Summary: holdSummary(l.Home, rec.Summary), Steps: &steps})
 	if n := len(u.Outcomes) - maxUnackedOutcomes; n > 0 {
 		u.Outcomes = u.Outcomes[n:]
 	}

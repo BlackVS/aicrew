@@ -323,6 +323,14 @@ type TurnRecord struct {
 	// the turn did not finish, so it carried them without acting.
 	BriefMessages []string `json:"brief_messages,omitempty"`
 	BriefUnacted  bool     `json:"brief_messages_unacted,omitempty"`
+	// Causes, Acknowledged and ChangedNothing are written for a
+	// coordinator's turn (docs/DESIGN-COORDINATOR-TURNS.md, section 7):
+	// the messages it was started for with their rows, those among them
+	// aicrewd's pending read no longer listed after it (absent when no
+	// read followed the turn), and section 5.1's result.
+	Causes         []turnCause     `json:"causes,omitempty"`
+	Acknowledged   *[]string       `json:"acknowledged,omitempty"`
+	ChangedNothing *changedNothing `json:"changed_nothing,omitempty"`
 }
 
 // end sets the turn's outcome, and whether it carried the brief's messages
@@ -343,17 +351,7 @@ func appendTurnRecord(home string, r TurnRecord) error {
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(home, filepath.FromSlash(TurnLogFile))
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	_, err = f.Write(append(b, '\n'))
-	return err
+	return appendLine(filepath.Join(home, filepath.FromSlash(TurnLogFile)), b)
 }
 
 // tokenShapes are the known token shapes a turn's text is redacted of

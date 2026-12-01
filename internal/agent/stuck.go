@@ -76,6 +76,9 @@ type stuckSet struct {
 type stuckMessage struct {
 	ID   string `json:"id"`
 	Text string `json:"text"`
+	// Rows are the message's rows from the turn's causes, for the
+	// mechanics log.
+	Rows []string `json:"rows,omitempty"`
 }
 
 // entryMark is where one message's entry starts and ends in the brief.
@@ -144,21 +147,14 @@ func stuckHeld(st turnState) []string {
 }
 
 // stopRepeated records a stuck set after a coordinator's turn that changed
-// nothing (section 5.1), and reports whether it did. The count has already
-// counted the turn; admitted are the messages the turn was started for,
-// after the pending read after it, and whole the brief's entries carried in
-// full.
-func (l *TurnLoop) stopRepeated(ctx context.Context, st *turnState, rec TurnRecord, admitted, after []PendingMessage,
+// nothing (section 5.1, the record's changed_nothing, noChange), and
+// reports whether it did. The count has already counted the turn; after is
+// the pending read after it, and whole the brief's entries carried in full.
+func (l *TurnLoop) stopRepeated(ctx context.Context, st *turnState, rec TurnRecord, after []PendingMessage,
 	whole []briefEntry) bool {
 	u := st.Unacked
 	if u == nil || len(u.Outcomes) == 0 || u.Outcomes[len(u.Outcomes)-1].Turn != rec.ID {
 		return false // acknowledged a message, or not counted
-	}
-	if anyMissing(pendingIDs(admitted), pendingIDs(after)) {
-		return false
-	}
-	if rec.Steps > 0 && u.Turns < 2 {
-		return false
 	}
 	pending := pendingIDs(after)
 	var set []briefEntry
@@ -187,7 +183,13 @@ func (l *TurnLoop) stopRepeated(ctx context.Context, st *turnState, rec TurnReco
 	}
 	s := &stuckSet{ID: stuckIdentity(rec.AgentID, u.Since), Stage: stuckRecorded}
 	for _, e := range set {
-		s.Messages = append(s.Messages, stuckMessage{ID: e.ID, Text: e.Text})
+		m := stuckMessage{ID: e.ID, Text: e.Text}
+		for _, c := range rec.Causes {
+			if c.Message == e.ID {
+				m.Rows = causeRows(c)
+			}
+		}
+		s.Messages = append(s.Messages, m)
 	}
 	s.Body = stuckRequest(s, *task, set, rec, u)
 	// The set takes the count's place for its messages: the others, if any,
@@ -391,7 +393,12 @@ func (l *TurnLoop) openEscalations(ctx context.Context) (map[string]string, bool
 // with a new generation, which changes the raise's digest (section 5.4). Any
 // other answer is a failure, tried again at a later tick.
 func (l *TurnLoop) raiseStuck(ctx context.Context, s *stuckSet) {
+	m := l.mechanicsStart(mechanicsEntry{Action: "escalate", Messages: s.mechanics(), Set: s.ID, Key: stuckKey(s.ID)})
 	ans := l.Host.Do(ctx, StepCall{Version: 1, Op: "escalate", Body: json.RawMessage(s.Body), Key: stuckKey(s.ID)})
+	defer func() {
+		m.Escalation = s.Escalation
+		l.mechanicsEnd(m, ans)
+	}()
 	switch {
 	case ans.OK:
 		var e struct {
@@ -418,7 +425,11 @@ func (l *TurnLoop) ackStuck(ctx context.Context, s *stuckSet) {
 		ids[i] = m.ID
 	}
 	body, _ := json.Marshal(map[string][]string{"ids": ids})
-	if ans := l.Host.Do(ctx, StepCall{Version: 1, Op: "ack", Body: body}); !ans.OK {
+	m := l.mechanicsStart(mechanicsEntry{Action: "acknowledge", Messages: s.mechanics(), Acknowledgement: ackStuckSet,
+		Set: s.ID, Escalation: s.Escalation})
+	ans := l.Host.Do(ctx, StepCall{Version: 1, Op: "ack", Body: body})
+	l.mechanicsEnd(m, ans)
+	if !ans.OK {
 		s.Fails++
 		l.Log.Warn("the stuck set's messages were not acknowledged: tried again later", "set", s.ID,
 			"error", stepRefusal(ans))
@@ -426,6 +437,15 @@ func (l *TurnLoop) ackStuck(ctx context.Context, s *stuckSet) {
 	}
 	s.Stage, s.Fails = stuckWaiting, 0
 	l.stuckLog(s, "acknowledged by the launcher for its escalation, not by a turn", "messages", strings.Join(ids, ","))
+}
+
+// mechanics are the set's messages for the mechanics log.
+func (s *stuckSet) mechanics() []mechanicsMessage {
+	ms := make([]mechanicsMessage, len(s.Messages))
+	for i, m := range s.Messages {
+		ms[i] = mechanicsMessage{ID: m.ID, Rows: m.Rows}
+	}
+	return ms
 }
 
 // recordStuck writes the turn state with a new set; a test replaces it to
@@ -523,20 +543,23 @@ func stuckSection(sets []*stuckSet, pending []string) (string, []string) {
 		// that would pass the bound waits for the next turn, which the
 		// launcher starts for it (stuckDue).
 		// Room is kept for the line naming the messages past the bound, so
-		// the section stays within maxStuckSection.
+		// the section stays within maxStuckSection; messages that fit whole
+		// need no such line, so the room is not charged for them.
 		all := make([]string, len(s.Messages))
-		for i, m := range s.Messages {
-			all[i] = m.ID
+		tail := make([]int, len(s.Messages)+1)
+		for i := len(s.Messages) - 1; i >= 0; i-- {
+			all[i] = s.Messages[i].ID
+			tail[i] = tail[i+1] + len(s.Messages[i].Text)
 		}
 		reserve := len(pastBound(all))
-		if len(ids) > 0 && b.Len()+h.Len()+reserve > maxStuckSection {
+		if len(ids) > 0 && b.Len()+h.Len()+min(tail[0], reserve) > maxStuckSection {
 			break
 		}
 		b.WriteString(h.String())
 		ids = append(ids, s.ID)
 		var rest []string
-		for _, m := range s.Messages {
-			if len(rest) == 0 && b.Len()+len(m.Text)+reserve <= maxStuckSection {
+		for i, m := range s.Messages {
+			if len(rest) == 0 && (b.Len()+tail[i] <= maxStuckSection || b.Len()+len(m.Text)+reserve <= maxStuckSection) {
 				b.WriteString(m.Text)
 			} else {
 				rest = append(rest, m.ID)

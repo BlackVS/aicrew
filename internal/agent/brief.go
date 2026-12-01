@@ -182,16 +182,29 @@ type briefInput struct {
 	stuckShown *[]string
 }
 
-// brief writes the turn's brief, and returns the ids of the messages it
-// carried, the entries among them that the bound left whole, and the stuck
-// sets whose section the bound left whole.
-//
-// delivered says whether the launcher's delivery lines were handed over
-// whole: written (not a continuation), and ending within the bound's cut.
-// It is the brief's own record of where it wrote them, never a search of
-// its text.
-func (l *TurnLoop) brief(ctx context.Context, in briefInput) (brief string, ids []string, whole []briefEntry,
-	delivered bool, stuckCarried []string) {
+// briefOut is a written brief and what it carried.
+type briefOut struct {
+	text string
+	// ids are the messages it carried, whole the entries among them that
+	// the bound left whole, and stuckCarried the stuck sets whose section
+	// the bound left whole.
+	ids          []string
+	whole        []briefEntry
+	stuckCarried []string
+	// delivered says whether the launcher's delivery lines were handed
+	// over whole: written (not a continuation), and ending within the
+	// bound's cut. It is the brief's own record of where it wrote them,
+	// never a search of its text.
+	delivered bool
+	// msgs are the messages the brief read, and open the team's open
+	// attempts as a coordinator's brief read them (nil when not read).
+	msgs []inboxMessage
+	open *OpenAttempts
+}
+
+// brief writes the turn's brief.
+func (l *TurnLoop) brief(ctx context.Context, in briefInput) briefOut {
+	var out briefOut
 	var b strings.Builder
 	deliveryEnd, stuckEnd := -1, -1
 	in.deliveryEnd, in.stuckEnd = &deliveryEnd, &stuckEnd
@@ -201,10 +214,11 @@ func (l *TurnLoop) brief(ctx context.Context, in briefInput) (brief string, ids 
 	l.briefHead(&b, in)
 	l.briefTask(ctx, &b, in.attempt)
 	msgs := l.briefTrigger(ctx, &b, in)
+	out.msgs = msgs
 	role := in.status.Session.Role
 	kind := turnKindOf(role, in.attempt, msgs)
 	if kind == kindCoordinator {
-		l.briefTeam(ctx, &b)
+		out.open = l.briefTeam(ctx, &b)
 	}
 	l.briefPulls(&b)
 	redact := func(s string) string { return tokenShapes.ReplaceAllString(RedactForgeTokens(l.Home, s), "[redacted]") }
@@ -234,24 +248,25 @@ func (l *TurnLoop) brief(ctx context.Context, in briefInput) (brief string, ids 
 		// cutText keeps n less its ellipsis, then trims only white space.
 		kept -= len("…")
 	}
-	ids = make([]string, 0, len(msgs))
+	out.ids = make([]string, 0, len(msgs))
 	for _, m := range msgs {
-		ids = append(ids, m.ID)
+		out.ids = append(out.ids, m.ID)
 	}
 	// The section ends with a line break and the redaction rewrites no line
 	// break, so the redacted text up to its end is the body's prefix.
-	delivered = len(in.deliveries) > 0 && deliveryEnd >= 0 && len(redact(redact(rest0[:deliveryEnd]))) <= kept
+	out.delivered = len(in.deliveries) > 0 && deliveryEnd >= 0 && len(redact(redact(rest0[:deliveryEnd]))) <= kept
 	// A message's entry ends with a line break too: one the cut left whole
 	// was carried in full (stuck.go).
 	for _, mk := range marks {
 		if len(redact(redact(rest0[:mk.end]))) <= kept {
-			whole = append(whole, entryOf(mk.msg, redact(redact(rest0[mk.start:mk.end]))))
+			out.whole = append(out.whole, entryOf(mk.msg, redact(redact(rest0[mk.start:mk.end]))))
 		}
 	}
 	if stuckEnd >= 0 && len(redact(redact(rest0[:stuckEnd]))) <= kept {
-		stuckCarried = shown
+		out.stuckCarried = shown
 	}
-	return body + fetch, ids, whole, delivered, stuckCarried
+	out.text = body + fetch
+	return out
 }
 
 // briefHead is the first line, the attempt's state as aicrewd's status

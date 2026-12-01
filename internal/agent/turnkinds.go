@@ -106,14 +106,15 @@ func briefFetch(role, kind string) string {
 
 // briefTeam is a coordinator's team state: the team's open attempts as
 // aicrewd lists them now, at most maxBriefTeam bytes of them; a line
-// counts the rest.
-func (l *TurnLoop) briefTeam(ctx context.Context, b *strings.Builder) {
+// counts the rest. It returns the attempts it read, nil when it read none.
+func (l *TurnLoop) briefTeam(ctx context.Context, b *strings.Builder) *OpenAttempts {
 	b.WriteString("\n## The team\n\n")
 	o, err := l.Host.OpenAttempts(ctx)
 	switch {
 	case err != nil:
 		fmt.Fprintf(b, "The team's open attempts could not be read for the brief (%s): run `aicrew-agent attempts`.\n",
 			redactBrief(l.Home, err.Error(), maxBriefText))
+		return nil
 	case len(o.Attempts) == 0:
 		b.WriteString("The team has no open attempts.\n")
 	default:
@@ -124,11 +125,12 @@ func (l *TurnLoop) briefTeam(ctx context.Context, b *strings.Builder) {
 			if size += len(line); size > maxBriefTeam {
 				fmt.Fprintf(b, "\n%d more open attempt(s) were left out at the brief's bound: `aicrew-agent attempts` "+
 					"lists them all.\n", len(o.Attempts)-i)
-				return
+				return &o
 			}
 			b.WriteString(line)
 		}
 	}
+	return &o
 }
 
 // OpenAttempts reads the team's open attempts from aicrewd, as the

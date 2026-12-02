@@ -114,12 +114,17 @@ in the job's log. A pull request's checkout is its merge commit, so
 `HEAD^1..HEAD` is the change it makes.
 
 On Windows, `internal/agent` is the longest package of the `go-test` leg,
-so the leg runs it on its own, once, through `scripts/testtimes`, which
-prints its 40 slowest tests after the package's output. The package's time
-against `go test`'s 10-minute limit is read there. Locally:
+so the leg runs it on its own, as two concurrent `go test` processes:
+`scripts/test-agent-halves.sh` gives one the tests whose names match a
+pattern (`-run`) and the other every other test (`-skip`, the same
+pattern), so every test, a new one included, runs in exactly one half.
+Each half has its own package variables and its own 10-minute limit, and
+`scripts/testtimes` prints each half's slowest tests; the step fails when
+either half fails, and names it. Linux, macOS and a local
+`go test ./...` run the package as one process. Locally:
 
 ```sh
-go test -count=1 -json ./internal/agent/ | go run ./scripts/testtimes -top 40
+bash scripts/test-agent-halves.sh
 ```
 
 The `go-race` jobs run the agent, server and store packages under the

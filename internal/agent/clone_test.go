@@ -18,11 +18,12 @@ const cloneToken = "clone-token-never-anywhere"
 // git runs git in dir for test setup.
 func git(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("git", args...)
+	cmd, done := gitCmd(t, args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_AUTHOR_NAME=setup", "GIT_AUTHOR_EMAIL=setup@example",
 		"GIT_COMMITTER_NAME=setup", "GIT_COMMITTER_EMAIL=setup@example")
 	out, err := cmd.CombinedOutput()
+	done()
 	if err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
@@ -97,7 +98,9 @@ func TestClone(t *testing.T) {
 		!strings.Contains(string(cfg), "42+example-bot@users.noreply.github.com") {
 		t.Fatalf("the clone's configuration:\n%s", cfg)
 	}
-	raw, err := exec.Command("git", "-C", rep.Clone, "config", "--local", "--get-all", "credential.helper").Output()
+	cmd, done := gitCmd(t, "-C", rep.Clone, "config", "--local", "--get-all", "credential.helper")
+	raw, err := cmd.Output()
+	done()
 	helpers := strings.TrimSuffix(string(raw), "\n")
 	if lines := strings.Split(helpers, "\n"); err != nil || len(lines) != 2 || lines[0] != "" {
 		t.Fatalf("the helpers are not reset, then ours: %q", helpers)
@@ -124,12 +127,16 @@ func TestClone(t *testing.T) {
 	})
 	// A commit in the worktree is the member's.
 	os.WriteFile(filepath.Join(rep.Worktree, "CHANGE"), []byte("x\n"), 0o644)
-	exec.Command("git", "-C", rep.Worktree, "add", "CHANGE").Run()
-	cmd := exec.Command("git", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "work")
+	cmd, done = gitCmd(t, "-C", rep.Worktree, "add", "CHANGE")
+	_ = cmd.Run()
+	done()
+	cmd, done = gitCmd(t, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "work")
 	cmd.Dir = rep.Worktree
 	cmd.Env = os.Environ()
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("commit: %v %s", err, out)
+	out2, err := cmd.CombinedOutput()
+	done()
+	if err != nil {
+		t.Fatalf("commit: %v %s", err, out2)
 	}
 	if author := git(t, rep.Worktree, "log", "-1", "--format=%an <%ae>"); author != "Example Bot <42+example-bot@users.noreply.github.com>" {
 		t.Fatalf("the commit is authored by %q", author)
@@ -229,7 +236,9 @@ func TestCloneRelativeHome(t *testing.T) {
 	if head := git(t, rep.Worktree, "rev-parse", "HEAD"); head != base {
 		t.Fatalf("the worktree is at %s", head)
 	}
-	helpers, _ := exec.Command("git", "-C", rep.Clone, "config", "--local", "--get-all", "credential.helper").Output()
+	cmd, done := gitCmd(t, "-C", rep.Clone, "config", "--local", "--get-all", "credential.helper")
+	helpers, _ := cmd.Output()
+	done()
 	if !strings.Contains(string(helpers), filepath.ToSlash(home)) {
 		t.Fatalf("the helper does not name the absolute home: %q", helpers)
 	}

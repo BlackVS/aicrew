@@ -28,6 +28,10 @@ func TestMain(m *testing.M) {
 	if len(os.Args) == 3 && os.Args[1] == "sleep-helper" {
 		os.Exit(sleepHelperMain(os.Args[2]))
 	}
+	// A git that does not return (TestBoundedCmdFailsTheTestByName).
+	if len(os.Args) == 2 && os.Args[1] == "never-returns" {
+		os.Exit(neverReturnsMain())
+	}
 	// The delivery check's interpreter: the script's file says what to do.
 	if len(os.Args) >= 3 && os.Args[1] == "-I" && strings.HasSuffix(os.Args[2], "verify_delivery.py") {
 		os.Exit(fakeVerifyMain(os.Args[2:]))
@@ -63,7 +67,9 @@ func TestMain(m *testing.M) {
 		}
 	}
 	childrenExitAtOnce()
-	os.Exit(m.Run())
+	code := m.Run()
+	removeTestTemplates()
+	os.Exit(code)
 }
 
 // childrenExitAtOnce makes the processes the tests start, this binary

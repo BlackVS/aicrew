@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -79,7 +78,9 @@ func TestDigest(t *testing.T) {
 		rep.Clone != filepath.Join(home, "repos", "github-com", "team", "process") {
 		t.Fatalf("report %+v, want the digest %s", rep, wantDigest(manifestBytes))
 	}
-	raw, err := exec.Command("git", "-C", rep.Clone, "config", "--local", "--get-all", "credential.helper").Output()
+	cmd, done := gitCmd(t, "-C", rep.Clone, "config", "--local", "--get-all", "credential.helper")
+	raw, err := cmd.Output()
+	done()
 	helpers := strings.TrimSuffix(string(raw), "\n")
 	if lines := strings.Split(helpers, "\n"); err != nil || len(lines) != 2 || lines[0] != "" ||
 		!strings.Contains(lines[1], "git-credential --home") {

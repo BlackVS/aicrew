@@ -113,6 +113,15 @@ they prove nothing for an arm64 Mac.
 in the job's log. A pull request's checkout is its merge commit, so
 `HEAD^1..HEAD` is the change it makes.
 
+On Windows, `internal/agent` is the longest package of the `go-test` leg,
+so the leg runs it on its own, once, through `scripts/testtimes`, which
+prints its 40 slowest tests after the package's output. The package's time
+against `go test`'s 10-minute limit is read there. Locally:
+
+```sh
+go test -count=1 -json ./internal/agent/ | go run ./scripts/testtimes -top 40
+```
+
 The `go-race` jobs run the agent, server and store packages under the
 race detector, on Linux, one package per job in parallel, so that the
 `go-test` results do not wait for them and the race pass takes as long as

@@ -89,7 +89,17 @@ jobs:
           go-version: '1.25'
           cache: true
       - run: go test -count=1 ./...
-        if: steps.gate.outputs.run == 'true'
+        if: steps.gate.outputs.run == 'true' && runner.os != 'Windows'
+      # On Windows internal/agent runs once, on its own, through
+      # scripts/testtimes, which prints its 40 slowest tests after its
+      # output: the package is the leg's longest, and its time against the
+      # 10-minute limit is read there (docs/DEVELOPMENT.md, "Checks").
+      - name: go test (Windows)
+        if: steps.gate.outputs.run == 'true' && runner.os == 'Windows'
+        shell: bash
+        run: |
+          go test -count=1 $(go list ./... | grep -v '/internal/agent$')
+          go test -count=1 -json ./internal/agent/ | go run ./scripts/testtimes -top 40
       # A member's service against the runner's real service manager
       # (launchd, the task scheduler, systemd's user manager): install,
       # run, stop, start, uninstall. The test skips where the runner has no

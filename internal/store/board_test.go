@@ -308,12 +308,12 @@ func TestReadyTasksTextBound(t *testing.T) {
 	for i := range tasks {
 		tasks[i] = fmt.Sprintf("t%d", i)
 	}
-	text := readyTasksText("p", tasks)
+	text := readyTasksText(sessionStartLead, "p", tasks)
 	if !strings.HasSuffix(text, ", t49 and 3 more.") || strings.Contains(text, "t50") ||
 		!strings.Contains(text, "53 tasks are READY") {
 		t.Fatalf("text %q", text)
 	}
-	if one := readyTasksText("p", []string{"t"}); one != "At this coordinator session's start, 1 task is READY on the board in project p with no open attempt of the team: t." {
+	if one := readyTasksText(sessionStartLead, "p", []string{"t"}); one != "At this coordinator session's start, 1 task is READY on the board in project p with no open attempt of the team: t." {
 		t.Fatalf("one task: %q", one)
 	}
 }

@@ -1466,3 +1466,31 @@ func TestGuidanceDelivers(t *testing.T) {
 		}
 	}
 }
+
+// A READY list's candidates are the tasks after its last colon: a close's
+// lead names the closed attempt and its task, which are not offered again.
+func TestCandidatesReadTheListOnly(t *testing.T) {
+	var msgs []message
+	for _, text := range []string{
+		"Attempt 01a10000-0000-7000-8000-0000000000a1 of task hub/p/01a10000-0000-7000-8000-0000000000c1 closed (declined), " +
+			"so its worker w is free, 2 tasks are READY on the board in project p with no open attempt of the team: " +
+			"01a10000-0000-7000-8000-0000000000c2, 01a10000-0000-7000-8000-0000000000c3.",
+		"At this coordinator session's start, 1 task is READY on the board in project p with no open attempt of the team: " +
+			"01a10000-0000-7000-8000-0000000000c2.",
+	} {
+		var m message
+		if err := json.Unmarshal([]byte(`{"kind": "lifecycle", "project": {"hub_id": "hub", "project_id": "p"}}`), &m); err != nil {
+			t.Fatal(err)
+		}
+		m.Text = text
+		msgs = append(msgs, m)
+	}
+	var got []string
+	for _, c := range candidates(msgs) {
+		got = append(got, c.TaskID)
+	}
+	want := []string{"01a10000-0000-7000-8000-0000000000c2", "01a10000-0000-7000-8000-0000000000c3"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("candidates = %v, want %v", got, want)
+	}
+}

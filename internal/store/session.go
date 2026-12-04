@@ -120,7 +120,7 @@ func startSessionTx(ctx context.Context, tx *sql.Tx, c Caller, teamID string, no
 		if err := noticeFencedOffers(ctx, tx, teamID, coordGen, now); err != nil {
 			return Session{}, err
 		}
-		if err := noticeReadyTasks(ctx, tx, teamID, now); err != nil {
+		if err := noticeReadyTasks(ctx, tx, teamID, sessionStartLead, TaskRef{}, now); err != nil {
 			return Session{}, err
 		}
 	}
@@ -193,7 +193,7 @@ func resumeSessionTx(ctx context.Context, tx *sql.Tx, c Caller, sessionID string
 		if err := noticeFencedOffers(ctx, tx, sess.TeamID, coordGen, now); err != nil {
 			return Session{}, err
 		}
-		if err := noticeReadyTasks(ctx, tx, sess.TeamID, now); err != nil {
+		if err := noticeReadyTasks(ctx, tx, sess.TeamID, sessionStartLead, TaskRef{}, now); err != nil {
 			return Session{}, err
 		}
 	}

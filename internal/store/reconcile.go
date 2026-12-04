@@ -140,6 +140,11 @@ func (s *Store) CloseRecovered(ctx context.Context, attemptID string, hold Scope
 				hold.ClosingFence, hold.ClosedBy, hold.ClosingFence, hold.ClosedAt); err != nil {
 				return nil, err
 			}
+			if closed, err := getAttempt(ctx, tx, a.ID); err != nil {
+				return nil, err
+			} else if err := noticeFreedWorker(ctx, tx, closed, now); err != nil {
+				return nil, err
+			}
 			if err := endProofs(ctx, tx, a.ID, now); err != nil {
 				return nil, err
 			}

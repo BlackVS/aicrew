@@ -1067,6 +1067,13 @@ func applyOutcome(ctx context.Context, tx *sql.Tx, a Attempt, o callOutcome, now
 	if err != nil {
 		return Attempt{}, err
 	}
+	if out.State == AttemptClosed && a.PendingOp != ReservationClaim {
+		// The step closed an attempt that held its worker (a claim's
+		// close never did).
+		if err := noticeFreedWorker(ctx, tx, out, now); err != nil {
+			return Attempt{}, err
+		}
+	}
 	if out.PendingKey == "" {
 		if err := endProofs(ctx, tx, a.ID, now); err != nil {
 			return Attempt{}, err

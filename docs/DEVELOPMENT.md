@@ -69,6 +69,7 @@ bash scripts/release_test.sh           # the release script's refusals
 bash e2e/pilotsim/restart_test.sh      # the simulation's restart helper
 python3 e2e/pilotsim/cycle_test.py     # the simulation's rule for who submits, and its turn records
 python3 e2e/pilotsim/rerun_test.py     # the upgrade's rerun of join, from the home's files
+python3 e2e/pilotsim/queuerecord_test.py  # the queue scenario's record
 ```
 
 CI check names: `repo-checks`, `go-lint`, `go-test (ubuntu-latest)`,

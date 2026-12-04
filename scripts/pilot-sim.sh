@@ -63,8 +63,9 @@ set -Eeuo pipefail
 # fail writes here, also from a check whose output waitfor discards.
 exec 3>&2
 
-usage() { echo "usage: scripts/pilot-sim.sh [-upgrade [-below-minimum]] [-keep] [-out DIR]" >&2; exit 2; }
+usage() { echo "usage: scripts/pilot-sim.sh [-upgrade [-below-minimum] | -queue] [-keep] [-out DIR]" >&2; exit 2; }
 KEEP=
+QUEUE=
 OUT=
 UPGRADE=
 BELOW=
@@ -75,6 +76,7 @@ while [ $# -gt 0 ]; do
     -keep) KEEP=1 ;;
     -upgrade) UPGRADE=1 ;;
     -below-minimum) BELOW=1 ;;
+    -queue) QUEUE=1 ;;
     -out) [ $# -ge 2 ] || usage; OUT=$2; shift ;;
     *) usage ;;
   esac
@@ -93,6 +95,8 @@ case " $(echo $SKIP_CASES) " in
 esac
 [ -z "$UPGRADE" ] || [ -z "$SKIP" ] || { echo "pilot-sim: -upgrade runs no case; AICREW_SIM_SKIP_FAULT is not for it" >&2; exit 2; }
 [ -z "$BELOW" ] || [ -n "$UPGRADE" ] || { echo "pilot-sim: -below-minimum is a run of -upgrade" >&2; exit 2; }
+[ -z "$QUEUE" ] || { [ -z "$UPGRADE" ] && [ -z "$SKIP" ]; } ||
+  { echo "pilot-sim: -queue runs the queue scenario alone; not with -upgrade or AICREW_SIM_SKIP_FAULT" >&2; exit 2; }
 [ -z "$BELOW" ] || [ -z "${PILOTSIM_PREVIOUS:-}" ] ||
   { echo "pilot-sim: -below-minimum starts from its pinned pair; PILOTSIM_PREVIOUS is not for it" >&2; exit 2; }
 
@@ -1128,7 +1132,7 @@ take_homes() {
   local d=$1 role f
   for role in coordinator worker indep; do
     mkdir -p "$d/homes/$role"
-    for f in logs/turns.jsonl logs/guard.jsonl docs/HANDOFF.md state/turns.json logs/automations.jsonl docs/ROLES.md; do
+    for f in logs/turns.jsonl logs/guard.jsonl docs/HANDOFF.md state/turns.json logs/automations.jsonl docs/ROLES.md       logs/sim-inputs.jsonl; do
       dc exec -T -u member "sim-$role" sh -c '[ ! -f "$1" ] || cat "$1"' sh "$(mhome "$role")/$f" \
         > "$d/homes/$role/${f##*/}"
     done
@@ -1467,7 +1471,10 @@ kept() {
   same "$CYC/upgrade-before" "$CYC/after-cycle-2" -grown
 }
 
-if [ -n "$UPGRADE" ]; then
+if [ -n "$QUEUE" ]; then
+  # The queue scenario in place of the cycles and the cases (e2e/pilotsim/queue.sh).
+  . "$SIM/queue.sh"
+elif [ -n "$UPGRADE" ]; then
   cycle 1
   C1_TASK=$TASK C1_PULL=$PULL C1_MERGE=$MERGE C1_FIRST=$FIRST
   upgrade
@@ -1481,4 +1488,4 @@ elif [ -z "$SKIP" ]; then
 fi
 
 # ---- the pilot cases (DESIGN-PILOT-SIMULATION section 6) --------------------------------
-[ -n "$UPGRADE" ] || . "$SIM/cases.sh"
+[ -n "$UPGRADE" ] || [ -n "$QUEUE" ] || . "$SIM/cases.sh"

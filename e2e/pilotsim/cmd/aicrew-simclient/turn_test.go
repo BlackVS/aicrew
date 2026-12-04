@@ -878,6 +878,42 @@ func TestCoordinatorTriagesAndOffers(t *testing.T) {
 	}
 }
 
+// An offer aicrewd refuses because the worker is busy is noted, and the
+// message that named the task is acked: the stand-in keeps no retry of its
+// own (01a23faf-49a1). The turn's input is recorded for the run's record.
+func TestCoordinatorNotesABusyWorker(t *testing.T) {
+	f := newFake(t)
+	f.tasks[tTask] = map[string]any{"id": tTask, "revision": float64(1), "state": "READY", "next_action": offerNext}
+	ref := map[string]string{"hub_id": "H1", "project_id": "pilot", "task_id": tTask}
+	f.inbox = []map[string]any{{"id": "m1", "kind": "action.needed", "text": "Task READY.",
+		"action": map[string]any{"subjects": []map[string]any{{"kind": "board", "task": ref}}}}}
+	f.members = teamOf(tWorker)
+	f.steps["offer"] = []stepReply{stepAnswer("refused", 1, nil,
+		&agent.StepError{Code: "agent_busy", Message: "agent " + tWorker + ": agent_busy"})}
+	var out bytes.Buffer
+	if code := turnRun(context.Background(), f.home, strings.NewReader(coordinatorBrief), &out, f.member()); code != 0 {
+		t.Fatalf("turnRun = %d: %s", code, out.String())
+	}
+	if !f.called("aicrew-agent inbox --ack m1") {
+		t.Fatalf("the message was not acked: %v", f.calls)
+	}
+	if doc := readHandoff(t, f.home); !strings.Contains(doc, "The offer of task "+tTask+" to "+tWorker+" was refused: agent_busy: agent "+tWorker) {
+		t.Fatalf("the coordinator's handoff:\n%s", doc)
+	}
+	raw, err := os.ReadFile(filepath.Join(f.home, filepath.FromSlash(inputsFile)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var in struct {
+		Role, Prompt string
+		Inbox        struct{ Messages []map[string]any }
+	}
+	if err := json.Unmarshal(raw, &in); err != nil || in.Role != "coordinator" || in.Prompt != coordinatorBrief ||
+		len(in.Inbox.Messages) != 1 || in.Inbox.Messages[0]["id"] != "m1" {
+		t.Fatalf("the recorded input = %s (%v)", raw, err)
+	}
+}
+
 func TestCoordinatorTriagesAReadyTask(t *testing.T) {
 	f := newFake(t)
 	f.tasks[tTask] = map[string]any{"id": tTask, "revision": float64(3), "state": "READY"}

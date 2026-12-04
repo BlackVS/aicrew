@@ -148,8 +148,8 @@ var guideRoles = []guideRole{
 		"declined) with the withdraw step below, then offer the task again if it is still to be done; follow a " +
 		"running attempt; recover a pending step of your own, and wait for another member's. An offer made before your session started is stale: never " +
 		"wait on it, and never report a task as already offered because of one.\n\n" +
-		"**A worker is free.** A message that says an attempt closed and its worker is free lists the READY tasks of a " +
-		"project that no attempt of the team holds, never the task of the attempt that closed: offer the next of them " +
+		"**A worker is free.** A message that says a worker of the team is free lists the READY tasks of a project " +
+		"that no attempt of the team holds, never the task of an attempt that just closed: offer the next of them " +
 		"to a free worker by the process's order of pickup.\n\n" +
 		"**A pause your handoff claims.** When your handoff or notes say that you or the team are paused, " +
 		"raise one escalation with `/crew-escalate` on the task you are about to triage, category `intent`, " +

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // freeNotices is what the close of an attempt told m: the READY-list
@@ -267,4 +268,69 @@ func TestAStopsReleaseTellsTheCoordinator(t *testing.T) {
 	if n := freeNotices(t, e.s, e.tm.ID, e.lead); len(n) != 1 || n[0] != want {
 		t.Fatalf("after the stop's release: %q", n)
 	}
+}
+
+// A close names its attempt, task and reason only in its own project's
+// message: another project's message says that a worker of the team is
+// free. After the team loses the closed attempt's project, the other
+// project's message is still read and holds nothing of the lost one.
+func TestAClosesListInAnotherProjectNamesNothingOfItsOwn(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	now := clock(s)
+	e := newExecTeam(t, s)
+	rc := ReconcilerCaller()
+	a := e.offer(t, "o1", "task-1")
+	*now = now.Add(time.Minute)
+	if _, err := s.RecordTeamGrants(ctx, rc, e.tm.ID, TeamGrantsRead{HubID: "hub-a", State: GrantsEnabled, At: *now,
+		Grants: []TeamGrant{{HubID: "hub-a", ProjectID: "project-a"}, {HubID: "hub-a", ProjectID: "project-b"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RecordBoardPage(ctx, rc, "hub-a", BoardPage{Cursor: "c1", Changes: []BoardChange{
+		readyChange("task-2", 2, *now),
+		{ProjectID: "project-b", TaskID: "b-1", Revision: 2, From: "BACKLOG", To: "READY", At: *now}}}); err != nil {
+		t.Fatal(err)
+	}
+	closed, err := e.release(t, "r1", a)
+	if err != nil || closed.State != AttemptClosed {
+		t.Fatalf("release: %+v %v", closed, err)
+	}
+	own := freeText(closed, "withdrawn", "builder",
+		"1 task is READY on the board in project project-a with no open attempt of the team: task-2.")
+	other := "A worker of the team, builder, is free, 1 task is READY on the board in project project-b with no open attempt" +
+		" of the team: b-1."
+	if got := readyLists(t, s, e.tm.ID, e.lead); strings.Join(got, "\n") != own+"\n"+other {
+		t.Fatalf("both projects granted:\n got %q", got)
+	}
+
+	*now = now.Add(time.Minute)
+	if _, err := s.RecordTeamGrants(ctx, rc, e.tm.ID, TeamGrantsRead{HubID: "hub-a", State: GrantsEnabled, At: *now,
+		Grants: []TeamGrant{{HubID: "hub-a", ProjectID: "project-b"}}}); err != nil {
+		t.Fatal(err)
+	}
+	got := readyLists(t, s, e.tm.ID, e.lead)
+	if len(got) != 1 || got[0] != other {
+		t.Fatalf("project-a revoked: %q", got)
+	}
+	for _, leak := range []string{closed.ID, "project-a", "task-1", "withdrawn"} {
+		if strings.Contains(got[0], leak) {
+			t.Fatalf("project-b's message names %q of the revoked project: %q", leak, got[0])
+		}
+	}
+}
+
+// readyLists are the READY lists m can read now, of any lead.
+func readyLists(t *testing.T, s *Store, teamID string, m crewMember) []string {
+	t.Helper()
+	items, err := pendingMessages(context.Background(), s.db, teamID, m.agent.ID, maxInboxPage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, it := range items {
+		if it.Kind == KindLifecycle && strings.Contains(it.Text, "READY on the board in project") {
+			out = append(out, it.Text)
+		}
+	}
+	return out
 }

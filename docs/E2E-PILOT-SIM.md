@@ -30,12 +30,15 @@ competes with everything else on the desktop for memory.
 [AICREW_SIM_SKIP_FAULT=CASE] [AICREW_SIM_IGNORE_MEMORY=1] [AICREW_SIM_BOUND_MINUTES=N]
 [AICREW_SIM_HANG=SCENARIO[:SECONDS]] scripts/pilot-sim.sh [-keep] [-out DIR]
 [PILOTSIM_PREVIOUS=vX.Y.Z] scripts/pilot-sim.sh -upgrade [-keep] [-out DIR]
+[AICREW_SIM_QUEUE_OFFER_SECONDS=N] [AICREW_SIM_QUEUE_LATE_SECONDS=N] [AICREW_SIM_QUEUE_STRICT=1] scripts/pilot-sim.sh -queue [-keep] [-out DIR]
 ```
 
 - `-upgrade` runs the upgrade scenario instead of the cycles and the cases
   (see "The upgrade scenario"). `PILOTSIM_PREVIOUS` overrides the release
   it upgrades from, for a run by hand.
 
+- `-queue` runs the queue scenario instead of the cycles and the cases
+  (see "The queue scenario").
 - `-out` is where the staged image contexts, the logs and the reports go
   (default `.work/pilotsim` in the repository).
 - `-keep` leaves the stack up after the run and prints two `docker
@@ -738,6 +741,53 @@ that answers not confirmed on a real forge, with the escalation that
 follows.
 
 The snapshots stay in `DIR/cycle-<n>/<step>/`.
+
+## The queue scenario
+
+`scripts/pilot-sim.sh -queue` asks what the team does between one task's
+delivery and the next task's offer (task `01a23faf-49a1`, the first of the
+feature "The team works a queue"). After the stack, the smoke check and the
+fixtures it runs `e2e/pilotsim/queue.sh` in place of the cycles and the
+cases, in two parts, with no member paused:
+
+- **queue-two.** The operator files two READY tasks at once. The task the
+  coordinator offers first is T1, the other T2. The runner does what it
+  does in a cycle and nothing else: it merges each pull request as the
+  operator once the coordinator accepted its result. After T1's delivery
+  it waits up to `AICREW_SIM_QUEUE_OFFER_SECONDS` (600 by default), the
+  part's named bound, for T2 to have an attempt, and carries T2 the same
+  way when it does.
+- **queue-late.** The board is empty after the last delivery: a T2 the
+  team never took is cancelled by the operator first, and the record says
+  so. The runner waits `AICREW_SIM_QUEUE_LATE_SECONDS` (300), counting the
+  turns each member runs meanwhile, then files one task READY, waits for
+  its offer within the same bound and carries it.
+
+Each part reads its records only at its end: aicrewd's store, each home's
+turn records, handoff, automation records, `docs/ROLES.md` and
+`logs/sim-inputs.jsonl`, and each task with its history and comments from
+the hub. `e2e/pilotsim/queuerecord.py` writes `DIR/queue-two/record.md` and
+`DIR/queue-late/record.md` from them: the timeline from the first
+delivery's confirmation to the next task's first worker turn (each message
+aicrewd wrote, with when it was delivered and acked, each settled step,
+each member's turn with its trigger and causes, and the runner's own
+actions), the count of each member's turns in that window, and, for the
+coordinator's first turn after the delivery, whether the next task's ID
+was in its prompt, its inbox or its `docs/ROLES.md`, with the prompt and
+the inbox quoted.
+
+The stand-ins' turns run no model: a turn in the record is a turn a model
+would have spent. For this scenario the stand-in coordinator keeps no
+memory of its own. aicrewd refuses an offer to a busy worker with
+`agent_busy`; the stand-in notes the refusal and acks the message that
+named the task, so a later offer comes only from what the product gives a
+later turn. Every turn of a stand-in appends its prompt and its inbox to
+the home's `logs/sim-inputs.jsonl`.
+
+The parts record what the team did and do not fail the run on it; the run
+fails only when the stack does. With `AICREW_SIM_QUEUE_STRICT=1` a part
+whose next task is not offered within the bound fails, which makes the
+scenario a test of two tasks in a row.
 
 ## The upgrade scenario
 

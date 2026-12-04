@@ -150,6 +150,38 @@ type member struct {
 	// running the plain cycle in its place.
 	scErr error
 	did   []string // what the turn did, in order
+	// prompt is the turn's standard input as the client got it, and inbox
+	// the inbox answer the turn read: what a model would have read
+	// (recordInputs).
+	prompt string
+	inbox  json.RawMessage
+}
+
+// inputsFile is the home's record of every turn's input, one JSON line per
+// turn: the runner copies it, and a run's record quotes what a turn was
+// given (01a23faf-49a1).
+const inputsFile = "logs/sim-inputs.jsonl"
+
+// recordInputs appends the turn's prompt and inbox to inputsFile.
+func (m *member) recordInputs(role string) error {
+	line, err := json.Marshal(map[string]any{"at": m.now().UTC().Format(time.RFC3339Nano), "role": role,
+		"prompt": m.prompt, "inbox": m.inbox})
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(m.home, filepath.FromSlash(inputsFile))
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, werr := f.Write(append(line, '\n'))
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	return werr
 }
 
 // scenarioFile is where the runner puts the member's scenario, outside the
@@ -344,11 +376,12 @@ func (m *member) stepOnce(ctx context.Context, op, attempt, task string, body an
 }
 
 // inbox reads the member's unacknowledged messages.
-func (m *member) inbox(ctx context.Context) ([]message, error) {
+func (m *member) readInbox(ctx context.Context) ([]message, error) {
 	var ans agent.StepAnswer
 	if err := m.agentJSON(ctx, m.home, "", &ans, "inbox"); err != nil {
 		return nil, err
 	}
+	m.inbox = ans.Result
 	var res struct {
 		Messages []message `json:"messages"`
 	}
@@ -381,9 +414,12 @@ func (m *member) turn(ctx context.Context, b brief) error {
 	if m.sc.Stall && b.Role == "worker" && b.State == "running" && b.Phase == "working" {
 		return nil // no step, no commit, the handoff as it was (P4)
 	}
-	msgs, err := m.inbox(ctx)
+	msgs, err := m.readInbox(ctx)
 	if err != nil {
 		return err
+	}
+	if err := m.recordInputs(b.Role); err != nil {
+		return fmt.Errorf("record the turn's input in %s: %w", inputsFile, err)
 	}
 	switch b.Role {
 	case "worker":
@@ -987,6 +1023,15 @@ func (m *member) offer(ctx context.Context, t agent.TaskRef, revision int64) err
 		"expires_at": m.now().Add(2 * time.Hour).UTC().Format(time.RFC3339),
 	}
 	ans, err := m.step(ctx, "offer", "", "", body, "--repository", repo.Repository.URL, "--process")
+	if err != nil && ans.Error != nil && ans.Error.Code == "agent_busy" {
+		// A model reads the refusal and goes on: the turn notes it, and the
+		// message that named the task is acked with the others, so a later
+		// offer comes only from what the product gives a later turn
+		// (01a23faf-49a1).
+		m.note("The offer of task %s to %s was refused: agent_busy: %s (the refusal's next action: %q; the answer's: %q).",
+			t.TaskID, worker, ans.Error.Message, ans.Error.NextAction, ans.NextAction)
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -1843,6 +1888,7 @@ func withSub(sec, heading string, f func(string) string) string {
 func turnRun(ctx context.Context, dir string, stdin io.Reader, stdout io.Writer, m *member) int {
 	raw, err := io.ReadAll(io.LimitReader(stdin, 4<<20))
 	var b brief
+	m.prompt = string(raw)
 	if err == nil {
 		b, err = parseBrief(string(raw))
 	}

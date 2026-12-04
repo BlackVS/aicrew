@@ -20,8 +20,15 @@ import (
 // maxReadyListed bounds the tasks one message names; the rest are counted.
 const maxReadyListed = 50
 
-// readyTasksText is the message's text, built from the tasks' IDs alone.
-func readyTasksText(projectID string, tasks []string) string {
+// sessionStartLead opens the message a coordinator session's start writes.
+const sessionStartLead = "At this coordinator session's start"
+
+// sessionStart is the lead of every project's message at a session's start.
+func startLead(ProjectRef) string { return sessionStartLead }
+
+// readyTasksText is the message's text, built from the tasks' IDs alone,
+// after lead, which says why it was written.
+func readyTasksText(lead, projectID string, tasks []string) string {
 	listed := tasks
 	more := ""
 	if len(listed) > maxReadyListed {
@@ -31,8 +38,8 @@ func readyTasksText(projectID string, tasks []string) string {
 	if len(tasks) == 1 {
 		noun = "task is"
 	}
-	return fmt.Sprintf("At this coordinator session's start, %d %s READY on the board in project %s with no open attempt of the team: %s%s.",
-		len(tasks), noun, projectID, strings.Join(listed, ", "), more)
+	return fmt.Sprintf("%s, %d %s READY on the board in project %s with no open attempt of the team: %s%s.",
+		lead, len(tasks), noun, projectID, strings.Join(listed, ", "), more)
 }
 
 // recordBoardTask keeps ch as its task's latest state, unless a later
@@ -49,16 +56,21 @@ func recordBoardTask(ctx context.Context, tx *sql.Tx, hubID string, ch BoardChan
 }
 
 // noticeReadyTasks runs in the transaction that starts or resumes a
-// coordinator session of the team: for each project the team is granted
-// with READY tasks that have no open attempt of the team, it writes one
-// message to the team's coordinators listing them.
-func noticeReadyTasks(ctx context.Context, tx *sql.Tx, teamID string, now time.Time) error {
+// coordinator session of the team, and in the one that closes an attempt
+// that held a worker (noticeFreedWorker): for each project the team is
+// granted with READY tasks that have no open attempt of the team, it
+// writes one message to the team's coordinators listing them after
+// lead(project). A message is visible while the team's grants hold its
+// project, so its lead names nothing of another project. The task skip is
+// never listed (the zero TaskRef skips none).
+func noticeReadyTasks(ctx context.Context, tx *sql.Tx, teamID string, lead func(ProjectRef) string, skip TaskRef, now time.Time) error {
 	rows, err := tx.QueryContext(ctx,
 		`SELECT b.hub_id, b.project_id, b.task_id FROM board_tasks b
 		 JOIN team_grants g ON g.team_id = ? AND g.hub_id = b.hub_id AND g.project_id = b.project_id
 		 WHERE b.state = ? AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.team_id = g.team_id AND a.task_hub_id = b.hub_id
 		       AND a.task_project_id = b.project_id AND a.task_id = b.task_id AND a.state != 'closed')
-		 ORDER BY b.hub_id, b.project_id, b.task_id`, teamID, boardReady)
+		   AND NOT (b.hub_id = ? AND b.project_id = ? AND b.task_id = ?)
+		 ORDER BY b.hub_id, b.project_id, b.task_id`, teamID, boardReady, skip.HubID, skip.ProjectID, skip.TaskID)
 	if err != nil {
 		return fmt.Errorf("list the READY tasks: %w", err)
 	}
@@ -90,9 +102,37 @@ func noticeReadyTasks(ctx context.Context, tx *sql.Tx, teamID string, now time.T
 	for _, p := range projects {
 		project := p
 		if _, err := insertMessage(ctx, tx, Message{TeamID: teamID, Kind: KindLifecycle, Project: &project,
-			Text: readyTasksText(p.ProjectID, tasks[p])}, recipients, now); err != nil {
+			Text: readyTasksText(lead(p), p.ProjectID, tasks[p])}, recipients, now); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// noticeFreedWorker runs in the transaction that closes attempt a, whose
+// worker it held: an offer released (withdrawn, declined or after its
+// expiry), a stop's release, a finalize, or a recovered close. The worker
+// is free, so the coordinators get the READY tasks that wait, as a
+// session's start gives them (task 01a23fdc-02b1): without it a task that
+// was READY while the worker was busy is named again only at the next
+// session start. The closed attempt's own task is never listed: after a
+// decline or a withdraw it can still be READY, and naming it would offer
+// it to the worker that just let it go, round after round. A claim aimem
+// refused closes an attempt that never held the worker; its caller does
+// not call this. Only the message of the attempt's own project names the
+// attempt, its task and its close reason; another project's says that a
+// worker of the team is free, and names the worker, a member of the team.
+func noticeFreedWorker(ctx context.Context, tx *sql.Tx, a Attempt, now time.Time) error {
+	worker, err := getAgent(ctx, tx, a.WorkerAgentID)
+	if err != nil {
+		return err
+	}
+	own := ProjectRef{HubID: a.Task.HubID, ProjectID: a.Task.ProjectID}
+	lead := func(p ProjectRef) string {
+		if p == own {
+			return fmt.Sprintf("Attempt %s of task %s closed (%s), so its worker %s is free", a.ID, taskName(a.Task), a.CloseReason, worker.Label)
+		}
+		return fmt.Sprintf("A worker of the team, %s, is free", worker.Label)
+	}
+	return noticeReadyTasks(ctx, tx, a.TeamID, lead, a.Task, now)
 }

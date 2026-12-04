@@ -842,7 +842,7 @@ func recordedPull(section string) int64 {
 var taskID = regexp.MustCompile(`\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
 
 // candidates are the tasks the messages name: a board change's, or those a
-// READY list names in its text, in the order read.
+// READY list names after its text's last colon, in the order read.
 func candidates(msgs []message) []agent.TaskRef {
 	var out []agent.TaskRef
 	add := func(t agent.TaskRef) {
@@ -859,7 +859,10 @@ func candidates(msgs []message) []agent.TaskRef {
 			}
 		}
 		if msg.Kind == "lifecycle" && msg.Project != nil && msg.AttemptID == "" {
-			for _, id := range taskID.FindAllString(msg.Text, -1) {
+			// The list follows its last colon; a close's lead names the
+			// attempt that closed and its task, which are not candidates.
+			list := msg.Text[strings.LastIndex(msg.Text, ": ")+1:]
+			for _, id := range taskID.FindAllString(list, -1) {
 				add(agent.TaskRef{HubID: msg.Project.HubID, ProjectID: msg.Project.ProjectID, TaskID: id})
 			}
 		}

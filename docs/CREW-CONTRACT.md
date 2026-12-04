@@ -1716,6 +1716,30 @@ start a turn. So:
   resumes when its launcher starts, and again shortly before its session
   token's 8-hour ceiling. A READY task the coordinator leaves unoffered is
   therefore listed again at most once per ceiling.
+- **At a close** (task 01a23fdc-02b1): the transaction that closes an
+  attempt that held a member writes the same message, with another lead.
+  The closed attempt's own project gets "Attempt A of task T closed
+  (REASON), so its worker W is free, 1 task is READY on the board in
+  project P with no open attempt of the team: T2." Every other project gets
+  "A worker of the team, W, is free, ...". A message is visible while the
+  team's grants hold its project, so it names nothing of another project:
+  only the worker, a member of the team. Such a close is an offer released
+  after a withdraw, a decline or its expiry, a stop's release, a finalize,
+  or a recovered close. An offer's expiry closes nothing by itself: the
+  coordinator's withdraw does. The message never lists the closed attempt's
+  own task. After a decline or a withdraw that task can still be READY, and
+  naming it would offer it again to the worker that let it go, round after
+  round. When nothing else waits, nothing is written and no turn is spent. A
+  claim aimem refused closes an attempt that never held its member, and
+  writes none. The close and its message commit together, and the same
+  close seen again writes nothing more. A coordinator whose session starts
+  after such a close also gets the start's list, which may name the same
+  tasks. When both are on the first page of its inbox (20 messages by
+  default), one turn reads them, and the second list costs no turn of its
+  own; with more pending, the later one comes in a later turn. A coordinator
+  that acknowledged the close's list and then restarts is told the tasks
+  again, which is the one turn per start that the start's list already
+  costs.
 - **The upgrade:** schema 31 drops the stored cursors and makes every
   granted project's changes until then history. The feed is read again from
   its start, which fills the states and announces nothing again. A

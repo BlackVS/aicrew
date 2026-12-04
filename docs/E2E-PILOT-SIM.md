@@ -797,6 +797,14 @@ later turn. Every turn of a stand-in that reads its inbox appends its
 prompt and that inbox to the home's `logs/sim-inputs.jsonl`; the worker
 of case P4, which stalls without reading it, appends nothing.
 
+`e2e/pilotsim/errexit_forms.py FILE...` lists every line of a Bash script
+where errexit does not see a failure: a command in a condition, a command
+substitution whose status nobody reads, and an assignment that takes
+another command's status (two assignments on one line, or `local
+NAME=$(...)`). It is a search that reports a superset. Each of its hits in
+`queue.sh` is either a checked branch, a predicate whose failure is a
+false answer, or text in a note.
+
 The parts record what the team did and do not fail the run on a missing
 offer; the run fails when the stack does or a task stops on the way. With `AICREW_SIM_QUEUE_STRICT=1` a part
 whose next task is not `offered` (within the bound) fails, which makes the

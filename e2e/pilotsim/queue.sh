@@ -204,7 +204,9 @@ queue_two_steps() {
 queue_two() {
   begin queue-two $((3600 + QUEUE_OFFER_SECONDS))
   QD=$OUT/queue-two
-  rm -rf "$QD" && mkdir -p "$QD" && : > "$QD/runner.jsonl"
+  rm -rf "$QD"
+  mkdir -p "$QD"
+  : > "$QD/runner.jsonl"
   scenario "{$SCENARIO_REPOS}"
   QSTOP= Q1= Q2= Q2_OFFER="not reached"
   queue_two_steps
@@ -232,10 +234,12 @@ queue_late_steps() {
   fi
   qsettle coordinator
   qsettle worker
-  before_c=$(turn_mark coordinator) before_w=$(turn_mark worker)
+  before_c=$(turn_mark coordinator)
+  before_w=$(turn_mark worker)
   act "the board is empty; turns so far: coordinator ${before_c#* }, worker ${before_w#* }; the runner waits ${QUEUE_LATE_SECONDS}s"
   sleep "$QUEUE_LATE_SECONDS"
-  after_c=$(turn_mark coordinator) after_w=$(turn_mark worker)
+  after_c=$(turn_mark coordinator)
+  after_w=$(turn_mark worker)
   act "after ${QUEUE_LATE_SECONDS}s with an empty board: coordinator turns ${before_c#* } -> ${after_c#* }, worker turns ${before_w#* } -> ${after_w#* }"
   if ! Q3=$(qfile q3); then qstop "the operator could not file T3"; return 0; fi
   created=$(python3 "$SIM/queuerecord.py" created "$Q3")
@@ -252,7 +256,9 @@ queue_late_steps() {
 queue_late() {
   begin queue-late $((1800 + QUEUE_LATE_SECONDS + QUEUE_OFFER_SECONDS))
   QD=$OUT/queue-late
-  rm -rf "$QD" && mkdir -p "$QD" && : > "$QD/runner.jsonl"
+  rm -rf "$QD"
+  mkdir -p "$QD"
+  : > "$QD/runner.jsonl"
   QSTOP= LAST= Q3= Q3_OFFER="not reached"
   queue_late_steps
   qrecord "$LAST" "$Q3"

@@ -12,6 +12,134 @@ of the pull requests merged since the last tag. A release's notes are that
 section, and the release workflow refuses a tag that has none
 (DEVELOPMENT.md, "Releasing").
 
+## [0.11.7] - 2026-12-04
+
+Three pull requests since 0.11.6 (#302 to #304). This release is about the
+team working a queue: two READY tasks in a row. Before it, a worker that
+finished one task stayed idle while a second READY task waited, because
+after the first delivery nothing named the second task to the coordinator.
+What changes for a running team:
+- **A close tells the coordinator that a worker is free and which READY
+  tasks wait** (#304). When an attempt that held a member closes, aicrewd
+  writes the READY-list message that a coordinator session's start already
+  writes, in the same transaction as the close, so the coordinator's next
+  turn offers the next task. In the pilot simulation, the second of two
+  tasks filed at once is now offered 6.6 s after the first delivery, with one
+  coordinator turn between.
+
+The store stays at schema 40, and aicrewd's routes and the operator's
+`aicrew` commands are unchanged: the changes are aicrewd's messages, the
+member's managed guidance, the simulation and the tests. So this is a patch
+release, as 0.11.1 to 0.11.6 were. It is tested with aimem 0.11.5, ai-skills
+1.43.0 and Claude Code 2.1.286, as 0.11.6 was.
+
+### Upgrade steps
+
+1. **aicrewd, on the hub host.** As root, rerun the installer at the new
+   tag:
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/BlackVS/aicrew/v0.11.7/install-aicrewd.sh | bash
+   ```
+
+   No store migration runs: the store stays at schema 40. The installer
+   keeps the same copies as before (docs/DEVELOPMENT.md, "Installing and
+   upgrading on a hub host"), and also installs the operator's `aicrew` of
+   this release.
+2. **Each member's host**, the three steps of docs/BRING-UP.md, "Upgrading
+   a member", in their order:
+   1. As that user, rerun the member one-liner. It stops the account's
+      registered member services, swaps the binaries and starts them again:
+      - Linux and macOS:
+
+        ```sh
+        curl -fsSL https://raw.githubusercontent.com/BlackVS/aicrew/v0.11.7/boot.sh | bash
+        ```
+
+      - Windows, in a PowerShell window that is already open:
+
+        ```powershell
+        irm https://raw.githubusercontent.com/BlackVS/aicrew/v0.11.7/boot.ps1 | iex
+        ```
+
+      - Windows, from cmd or the Run dialog:
+
+        ```powershell
+        powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/BlackVS/aicrew/v0.11.7/boot.ps1 | iex"
+        ```
+
+      In a closed network, install from the aiforge export instead, as
+      README's closed-network forms show (`AICREW_BASE`).
+   2. Rerun join for each home: `aicrew-agent join --home HOME --json`.
+      **The managed guidance changes with this release**, and only join
+      writes it. The rerun's report is `restart_required` with the
+      instruction "managed guidance changed: restart any client already
+      open in this home", and its `changes` list `update` for
+      `docs/ROLES.md`. The rerun brings that file on disk to this release.
+   3. Restart the service: `aicrew-agent service restart --home HOME`. The
+      rerun does not restart a service that is already running.
+
+### What a coordinator gets now
+
+- **The message at a close** (01a23fdc-02b1, #304). A close frees its member
+  when it is an offer released after a withdraw, a decline or its expiry, a
+  stop's release, a finalize, or a recovered close. At such a close, for
+  each granted project with READY tasks that no attempt of the team holds,
+  aicrewd writes one lifecycle message to the coordinators.
+  - The closed attempt's own project's message reads: "Attempt A of task T
+    closed (REASON), so its worker W is free, 1 task is READY on the board
+    in project P with no open attempt of the team: T2."
+  - Any other project's message reads "A worker of the team, W, is free,
+    ..." and names nothing of the closed attempt's project. A message is
+    visible while the team's grants hold its project.
+  - It never lists the closed attempt's own task. After a decline or a
+    withdraw that task can still be READY, and naming it would offer it
+    again to the worker that let it go.
+  - Nothing READY writes nothing, and no turn is spent. A claim aimem
+    refused writes nothing. The close and its message commit together, and
+    the same close seen again writes nothing more.
+
+  The coordinator's section of ROLES.md gains one sentence: "A message that
+  says a worker of the team is free lists the READY tasks of a project that
+  no attempt of the team holds, never the task of an attempt that just
+  closed: offer the next of them to a free worker by the process's order of
+  pickup." Which task to offer stays the coordinator's choice.
+
+### Known limits
+
+- **The same list twice.** A coordinator whose session starts after such a
+  close also gets the start's list, which may name the same tasks. When
+  both are on the first page of its inbox, one turn reads them. A
+  coordinator that acknowledged the close's list and then restarts is told
+  the tasks again: the one turn per start that the start's list already
+  costs.
+- **The feed's lag after a finalize.** A close soon after a finalize, before
+  aicrewd has read the finalized task's move to DONE from the board, can
+  still list that task. Its offer is then refused as `task_not_ready`.
+- **One worker.** The simulation's queue scenario runs one worker with
+  scripted members. Feature 7 is three tasks in a row with real models, and
+  feature 9 is a second worker.
+
+### Changed
+
+- **sim: a queue scenario runs two READY tasks in a row and records what
+  happens between them** (01a23faf-49a1, #303).
+  `scripts/pilot-sim.sh -queue` runs two parts:
+  - queue-two files two READY tasks at once;
+  - queue-late lets the board stay empty after a delivery, then files a
+    task.
+
+  Each part writes a record from aicrewd's store, the members' turn records
+  and the runner's actions: the times, every message and the turns between
+  the first delivery and the next offer. With `AICREW_SIM_QUEUE_STRICT=1`, a
+  part whose next task is not offered within its bound fails.
+  `e2e/pilotsim/errexit_forms.py` lists the lines of a Bash script where
+  exit-on-error does not see a failure. Simulation only.
+- **tests: internal/agent on Windows finishes well inside its time limit,
+  and a hung git fails its test by name** (01a22ff1-d042, #302). The
+  Windows test job runs the package as two concurrent halves, and every
+  git call in the package's tests has a timeout. Tests and CI only.
+
 ## [0.11.6] - 2026-12-01
 
 Nine pull requests since 0.11.5 (#292 to #300). This release is about the

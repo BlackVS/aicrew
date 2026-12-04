@@ -6,7 +6,7 @@
 # with no list to keep. Each process has its own package variables and its
 # own 10-minute limit. Then each half's output passes through
 # scripts/testtimes, which prints its slowest tests, and the script fails
-# when either half failed, naming it.
+# when either half failed or its report could not be written, naming it.
 #
 #   bash scripts/test-agent-halves.sh [PACKAGE]
 #
@@ -16,7 +16,7 @@ set -uo pipefail
 
 pkg=${1:-./internal/agent/}
 pattern=${AGENT_HALF_PATTERN:-'^Test[A-E]'}
-out=$(mktemp -d)
+out=$(mktemp -d) || exit
 trap 'rm -rf "$out"' EXIT
 
 # Build once, so the two halves do not compile the package side by side.
@@ -36,7 +36,10 @@ fail=0
 for h in 1 2; do
   if [ "$h" = 1 ]; then flag=-run status=$s1; else flag=-skip status=$s2; fi
   echo "=== half $h: $flag '$pattern' $pkg"
-  go run ./scripts/testtimes -top 20 <"$out/$h"
+  if ! go run ./scripts/testtimes -top 20 <"$out/$h"; then
+    echo "test-agent-halves: half $h's report could not be written" >&2
+    fail=1
+  fi
   if [ "$status" != 0 ]; then
     echo "test-agent-halves: half $h ($flag '$pattern') failed with exit status $status"
     fail=1

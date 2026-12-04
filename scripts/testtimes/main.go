@@ -38,6 +38,10 @@ type result struct {
 func main() {
 	top := flag.Int("top", 40, "how many of the slowest tests to print")
 	flag.Parse()
+	if *top < 0 {
+		fmt.Fprintf(os.Stderr, "testtimes: -top must not be negative, got %d\n", *top)
+		os.Exit(2)
+	}
 	if err := run(os.Stdin, os.Stdout, *top); err != nil {
 		fmt.Fprintln(os.Stderr, "testtimes:", err)
 		os.Exit(1)
@@ -46,7 +50,8 @@ func main() {
 
 func run(in io.Reader, out io.Writer, top int) error {
 	// Unbuffered, so the job's log shows each line as the tests run; the
-	// first write error is returned at the end.
+	// first write error is returned at the end, after the whole input was
+	// read.
 	var werr error
 	printf := func(format string, a ...any) {
 		if _, err := fmt.Fprintf(out, format, a...); err != nil && werr == nil {
@@ -102,5 +107,5 @@ func run(in io.Reader, out io.Writer, top int) error {
 	for _, t := range tests[:min(top, len(tests))] {
 		printf("%8.2fs %-4s %s\n", t.elapsed, t.action, t.name)
 	}
-	return nil
+	return werr
 }

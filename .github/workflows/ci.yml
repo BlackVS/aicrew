@@ -98,7 +98,8 @@ jobs:
         if: steps.gate.outputs.run == 'true' && runner.os == 'Windows'
         shell: bash
         run: |
-          go test -count=1 $(go list ./... | grep -v '/internal/agent$')
+          pkgs=$(go list ./... | grep -v '/internal/agent$')
+          go test -count=1 $pkgs
           bash scripts/test-agent-halves.sh
       # A member's service against the runner's real service manager
       # (launchd, the task scheduler, systemd's user manager): install,

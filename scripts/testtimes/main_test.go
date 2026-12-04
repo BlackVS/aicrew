@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -35,5 +36,19 @@ func TestRunListsTheSlowestAndPassesOutputThrough(t *testing.T) {
 	}
 	if strings.Contains(got, "TestA/sub") || strings.Contains(got, "TestC\n") {
 		t.Errorf("a subtest or a test past the top was listed:\n%s", got)
+	}
+}
+
+// failingWriter refuses every write, as a closed stdout does.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("write refused") }
+
+// A report that could not be written is an error, so the caller does not
+// take the missing summary for a run without one.
+func TestRunReturnsTheFirstWriteError(t *testing.T) {
+	in := `{"Action":"pass","Package":"p","Test":"TestA","Elapsed":1}` + "\n" + `{"Action":"pass","Package":"p","Elapsed":1}`
+	if err := run(strings.NewReader(in), failingWriter{}, 5); err == nil || err.Error() != "write refused" {
+		t.Fatalf("run returned %v, want the write error", err)
 	}
 }

@@ -88,6 +88,20 @@ class Record(unittest.TestCase):
         self.assertEqual(out["second_first_worker_turn"], "")
         self.assertEqual(out["turns_between"], {"coordinator": 1, "worker": 0})
 
+    def test_offer_verdict_by_the_stores_times(self):
+        d = tempfile.mkdtemp()
+        store(d, True)  # T1 delivered at 10:20:00, T2's attempt created at 10:21:00
+        s = os.path.join(d, "store")
+        start = queuerecord.delivered(s, T1)
+        self.assertEqual(start, "2026-12-04T10:20:00.000000000Z")
+        self.assertEqual(queuerecord.offer(s, T2, start, 60), "offered")
+        self.assertEqual(queuerecord.offer(s, T2, start, 59.9), "offered late (60.0 s)")
+        self.assertEqual(queuerecord.offer(s, T2, "2026-12-04T10:20:59.5Z", 1), "offered")
+        self.assertEqual(queuerecord.delivered(s, T2), "")
+        d2 = tempfile.mkdtemp()
+        store(d2, False)
+        self.assertEqual(queuerecord.offer(os.path.join(d2, "store"), T2, start, 600), "not offered")
+
     def test_ts_pads_the_fraction(self):
         self.assertEqual(queuerecord.ts("2026-12-04T10:20:07Z"), "2026-12-04T10:20:07.000000000Z")
         self.assertEqual(queuerecord.ts("2026-12-04T10:20:07.5Z"), "2026-12-04T10:20:07.500000000Z")

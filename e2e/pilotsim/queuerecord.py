@@ -2,6 +2,9 @@
 """The queue scenario's record (docs/E2E-PILOT-SIM.md, "The queue scenario").
 
     queuerecord.py state STORE TASK          the task's latest attempt as STATE/PHASE, or none
+    queuerecord.py delivered STORE TASK      when the task's attempt's delivery was confirmed, or nothing
+    queuerecord.py offer STORE TASK START SECS   whether the task's first attempt came within SECS of START,
+                                             by the store's own time: offered, offered late (N s), or not offered
     queuerecord.py record DIR FIRST SECOND   DIR/record.md and DIR/record.json from DIR's copies
 
 DIR holds the scenario's read-only copies: store/ (aicrewd's store), homes/ROLE/
@@ -15,6 +18,7 @@ step, every turn of each member with what started it, and the runner's own
 actions. A turn of a member is what a model turn would be: the stand-ins run
 none, so the count of turns is the count of model turns a real team spends.
 """
+import datetime
 import json
 import os
 import sqlite3
@@ -41,6 +45,30 @@ def state(store, task):
     db = sqlite3.connect(os.path.join(store, "aicrew.db"))
     rows = db.execute("SELECT state, phase FROM attempts WHERE task_id = ? ORDER BY created_at, id", (task,)).fetchall()
     return "%s/%s" % rows[-1] if rows else "none"
+
+
+def delivered(store, task):
+    db = sqlite3.connect(os.path.join(store, "aicrew.db"))
+    rows = db.execute("SELECT delivery_at FROM attempts WHERE task_id = ? AND delivery_at != '' ORDER BY delivery_at",
+                      (task,)).fetchall()
+    return rows[0][0] if rows else ""
+
+
+def seconds(stamp):
+    """Seconds since the epoch of a UTC RFC 3339 stamp, to the microsecond."""
+    t = ts(stamp)
+    return (datetime.datetime.strptime(t[:26], "%Y-%m-%dT%H:%M:%S.%f")
+            .replace(tzinfo=datetime.timezone.utc).timestamp())
+
+
+def offer(store, task, start, secs):
+    """The verdict on the task's first offer, from the store's time of its first attempt."""
+    db = sqlite3.connect(os.path.join(store, "aicrew.db"))
+    row = db.execute("SELECT created_at FROM attempts WHERE task_id = ? ORDER BY created_at LIMIT 1", (task,)).fetchone()
+    if not row:
+        return "not offered"
+    delay = seconds(row[0]) - seconds(start)
+    return "offered" if delay <= secs else "offered late (%.1f s)" % delay
 
 
 def ts(s):
@@ -161,6 +189,12 @@ def record(d, t1, t2):
 def main(argv):
     if len(argv) == 3 and argv[0] == "state":
         print(state(argv[1], argv[2]))
+        return 0
+    if len(argv) == 3 and argv[0] == "delivered":
+        print(delivered(argv[1], argv[2]))
+        return 0
+    if len(argv) == 5 and argv[0] == "offer":
+        print(offer(argv[1], argv[2], argv[3], float(argv[4])))
         return 0
     if len(argv) == 4 and argv[0] == "record":
         out = record(argv[1], argv[2], argv[3])

@@ -754,16 +754,22 @@ cases, in two parts, with no member paused:
   coordinator offers first is T1, the other T2. The runner does what it
   does in a cycle and nothing else: it merges each pull request as the
   operator once the coordinator accepted its result. After T1's delivery
-  it waits up to `AICREW_SIM_QUEUE_OFFER_SECONDS` (600 by default), the
-  part's named bound, for T2 to have an attempt, and carries T2 the same
-  way when it does.
+  it watches for T2's offer, and judges it by the store's own times: T2 is
+  `offered` when its first attempt was created within
+  `AICREW_SIM_QUEUE_OFFER_SECONDS` (600 by default), the part's named
+  bound, of T1's confirmed delivery, `offered late` after it, else `not
+  offered`. A T2 with an attempt is carried the same way.
 - **queue-late.** The board is empty after the last delivery: a T2 the
   team never took is cancelled by the operator first, and the record says
   so. The runner waits `AICREW_SIM_QUEUE_LATE_SECONDS` (300), counting the
-  turns each member runs meanwhile, then files one task READY, waits for
-  its offer within the same bound and carries it.
+  turns each member runs meanwhile, then files one task READY, judges its
+  offer the same way from the filing, and carries it.
 
-Each part reads its records only at its end: aicrewd's store, each home's
+A store read that fails is never taken for an offer. Each part writes its
+record before any verdict of its own: a task that stops on the way (an
+offer never accepted, a delivery that never comes) is recorded with the
+step it stopped at, and then the part fails. Each part reads its records
+only at its end: aicrewd's store, each home's
 turn records, handoff, automation records, `docs/ROLES.md` and
 `logs/sim-inputs.jsonl`, and each task with its history and comments from
 the hub. `e2e/pilotsim/queuerecord.py` writes `DIR/queue-two/record.md` and
@@ -781,12 +787,13 @@ would have spent. For this scenario the stand-in coordinator keeps no
 memory of its own. aicrewd refuses an offer to a busy worker with
 `agent_busy`; the stand-in notes the refusal and acks the message that
 named the task, so a later offer comes only from what the product gives a
-later turn. Every turn of a stand-in appends its prompt and its inbox to
-the home's `logs/sim-inputs.jsonl`.
+later turn. Every turn of a stand-in that reads its inbox appends its
+prompt and that inbox to the home's `logs/sim-inputs.jsonl`; the worker
+of case P4, which stalls without reading it, appends nothing.
 
-The parts record what the team did and do not fail the run on it; the run
-fails only when the stack does. With `AICREW_SIM_QUEUE_STRICT=1` a part
-whose next task is not offered within the bound fails, which makes the
+The parts record what the team did and do not fail the run on a missing
+offer; the run fails when the stack does or a task stops on the way. With `AICREW_SIM_QUEUE_STRICT=1` a part
+whose next task is not `offered` (within the bound) fails, which makes the
 scenario a test of two tasks in a row.
 
 ## The upgrade scenario

@@ -16,9 +16,11 @@
 # task is filed READY, and it must be offered within QUEUE_OFFER_SECONDS.
 # The turns each member ran during the wait are recorded.
 #
-# Each part's record is DIR/queue-two/ and DIR/queue-late/ (queuerecord.py).
-# Neither part fails the run on what the team does; the run fails only when
-# the stack does (a waitfor of the stack's own), or with
+# Each part's record is DIR/queue-two/ and DIR/queue-late/ (queuerecord.py),
+# written before any verdict of the part. The offer is judged by the
+# store's own times. Neither part fails the run on a missing offer; the run
+# fails when the stack does, when a task stops on the way (after its
+# record), or with
 # AICREW_SIM_QUEUE_STRICT=1, which fails a part whose next task is not
 # offered in time (a test of two in a row, once it works).
 
@@ -43,17 +45,39 @@ qfile() {
   CYCLE=$1 hubapi POST "/v1/projects/$PROJECT/tasks" '{"title":"Pilot simulation queue task '"$1"'","objective":"Add the file sim/TASK.md to the repository through a reviewed pull request.","acceptance_criteria":"The pull request adds one file, and the external review and CI pass at its head.","non_goals":"Everything else.","state":"READY","blocker":"","dependencies":[],"candidate_refs":[],"evidence_refs":[],"next_action":"Triage it.","archived":false}' |
     json_field id
 }
+# qwait SECS CMD...: like waitfor, but a timeout returns 1 instead of
+# failing the run, so the part can write its record first.
+qwait() {
+  local limit=$1 i
+  shift
+  for ((i = 0; i < limit; i += 2)); do
+    if "$@" >/dev/null 2>&1; then return 0; fi
+    sleep 2
+  done
+  return 1
+}
 # qcarry TASK LABEL: the operator's part of one task: once the coordinator
 # accepted the result, merge its pull request; then wait for the delivery.
+# A task that stops progressing returns 1 and sets QSTOP to the step it
+# stopped at, with the attempt's last state, for the record.
 qcarry() {
   local task=$1 label=$2 pull merge
-  waitfor "the coordinator's acceptance of $label's result" 1200 qat "$task" 'running/accepted'
-  pull=$(python3 "$SIM/cycle.py" pull "$QD/peek" "$task") || fail "$label: no pull request in aicrewd's store"
+  QSTOP=
+  qwait 1200 qat "$task" 'running/accepted' ||
+    { qstop "$task" "$label: the coordinator's acceptance of the result did not come within 1200s"; return 1; }
+  pull=$(python3 "$SIM/cycle.py" pull "$QD/peek" "$task") ||
+    { qstop "$task" "$label: no pull request in aicrewd's store"; return 1; }
   forge POST "$PILOT/pulls/$pull/merge" '{"Do":"merge"}' >/dev/null
   merge=$(forge GET "$PILOT/pulls/$pull" | json_field merge_commit_sha)
   act "the operator merged #$pull ($label) at $merge"
-  waitfor "sim-ci's status on the merge commit of #$pull" 120 pilot_ci_is "$merge" success
-  waitfor "$label's delivery and finalize" 600 qat "$task" 'closed/finalized'
+  qwait 120 pilot_ci_is "$merge" success ||
+    { qstop "$task" "$label: sim-ci's status on the merge commit of #$pull did not come within 120s"; return 1; }
+  qwait 600 qat "$task" 'closed/finalized' ||
+    { qstop "$task" "$label: the delivery and finalize did not come within 600s"; return 1; }
+}
+qstop() {
+  QSTOP="$2 (the attempt's last state: $(qstate "$1" || echo unread))"
+  act "stopped: $QSTOP"
 }
 # qtake DIR TASK...: the record's copies: aicrewd's store, the homes, each
 # task with its history and comments, and the IDs.
@@ -71,9 +95,13 @@ qtake() {
   python3 -c 'import json,sys; print(json.dumps({"worker": sys.argv[1], "coordinator": sys.argv[2],
     "runner": [json.loads(l) for l in open(sys.argv[3])]}))' "$WORKER_ID" "$COORD_ID" "$QD/runner.jsonl" > "$d/ids.json"
 }
-# qoffered TASK: the task has an attempt.
-qoffered() { [ "$(qstate "$1")" != none ]; }
-qany() { qoffered "$1" || qoffered "$2"; }
+# qoffered TASK: a read of the store that succeeded shows the task with an
+# attempt; a failed read is no offer.
+qoffered() {
+  local s
+  s=$(qstate "$1") || return 1
+  [ -n "$s" ] && [ "$s" != none ]
+}
 # qsettle ROLE: waits up to 300 s for the member's turns to stop; a member
 # that keeps running turns is recorded, not failed: that is the team's
 # behaviour, which the record is for.
@@ -84,15 +112,26 @@ qsettle() {
   done
   act "sim-$1 still ran turns 300 s after the last delivery ($(turn_mark "$1"))"
 }
-# qwait_offer TASK LABEL: "offered" once the task has an attempt within
-# QUEUE_OFFER_SECONDS, else "not offered".
+# qwait_offer TASK START: watches for the task's offer for
+# QUEUE_OFFER_SECONDS from now (START is earlier, so that covers the bound),
+# then judges it from the store's own times with one more read: "offered"
+# when its first attempt came within QUEUE_OFFER_SECONDS of START, "offered
+# late (N s)" after it, else "not offered". A store that cannot be read at
+# the end returns 1.
 qwait_offer() {
   local end=$((SECONDS + QUEUE_OFFER_SECONDS))
-  while [ "$SECONDS" -lt "$end" ]; do
-    if qoffered "$1"; then echo offered; return 0; fi
-    sleep 2
-  done
-  echo "not offered"
+  while [ "$SECONDS" -lt "$end" ] && ! qoffered "$1"; do sleep 2; done
+  store_copy "$QD/peek" || return 1
+  python3 "$SIM/queuerecord.py" offer "$QD/peek" "$1" "$2" "$QUEUE_OFFER_SECONDS"
+}
+
+# qrecord FIRST SECOND: the part's copies and its record, written before
+# any verdict of the part.
+qrecord() {
+  qtake "$QD" "$1" "$2"
+  python3 "$SIM/queuerecord.py" record "$QD" "$1" "$2" > "$QD/summary.txt" ||
+    fail "the $(basename "$QD") record could not be written ($QD)"
+  ev observation task="$2" what="$(basename "$QD"): $(cat "$QD/summary.txt")"
 }
 
 queue_two() {
@@ -106,23 +145,33 @@ queue_two() {
   b=$(qfile q2) || fail "queue-two: the operator could not file the second task"
   act "the operator filed task $b READY"
   # T1 is the task the coordinator offered first, T2 the other one.
-  waitfor "the coordinator's first offer" 600 qany "$a" "$b"
-  if qoffered "$a"; then Q1=$a Q2=$b; else Q1=$b Q2=$a; fi
+  local i
+  Q1=
+  for ((i = 0; i < 600; i += 2)); do
+    if qoffered "$a"; then Q1=$a Q2=$b; break; fi
+    if qoffered "$b"; then Q1=$b Q2=$a; break; fi
+    sleep 2
+  done
+  [ -n "$Q1" ] || fail "the coordinator's first offer did not happen within 600s"
   act "the coordinator offered $Q1 first: T1 is $Q1, T2 is $Q2"
-  qcarry "$Q1" T1
-  act "T1's attempt is closed/finalized; the runner waits up to ${QUEUE_OFFER_SECONDS}s for T2's offer"
-  Q2_OFFER=$(qwait_offer "$Q2")
-  act "T2: $Q2_OFFER"
-  if [ "$Q2_OFFER" = offered ]; then
-    qcarry "$Q2" T2
-    act "T2's attempt is closed/finalized"
+  local stopped= delivered
+  Q2_OFFER="not reached"
+  if qcarry "$Q1" T1; then
+    delivered=$(python3 "$SIM/queuerecord.py" delivered "$QD/peek" "$Q1")
+    act "T1's attempt is closed/finalized (delivery confirmed at $delivered); the runner watches ${QUEUE_OFFER_SECONDS}s for T2's offer"
+    [ -n "$delivered" ] || fail "queue-two: T1 is finalized with no delivery time in aicrewd's store"
+    Q2_OFFER=$(qwait_offer "$Q2" "$delivered") || fail "queue-two: no copy of aicrewd's store for T2's verdict"
+    act "T2: $Q2_OFFER, by the store's times from the delivery"
+    if [ "$Q2_OFFER" != "not offered" ]; then
+      if qcarry "$Q2" T2; then act "T2's attempt is closed/finalized"; else stopped=$QSTOP; fi
+    fi
+  else
+    stopped=$QSTOP
   fi
-  qtake "$QD" "$Q1" "$Q2"
-  python3 "$SIM/queuerecord.py" record "$QD" "$Q1" "$Q2" > "$QD/summary.txt" ||
-    fail "the queue-two record could not be written ($QD)"
-  ev observation task="$Q2" what="queue-two: $(cat "$QD/summary.txt")"
+  qrecord "$Q1" "$Q2"
+  [ -z "$stopped" ] || fail "queue-two stopped: $stopped ($QD/record.md)"
   [ -z "$QUEUE_STRICT" ] || [ "$Q2_OFFER" = offered ] ||
-    fail "queue-two: the second READY task was not offered within ${QUEUE_OFFER_SECONDS}s of the first delivery ($QD/record.md)"
+    fail "queue-two: the second READY task: $Q2_OFFER, bound ${QUEUE_OFFER_SECONDS}s from the first delivery ($QD/record.md)"
 }
 
 queue_late() {
@@ -130,8 +179,8 @@ queue_late() {
   QD=$OUT/queue-late
   rm -rf "$QD" && mkdir -p "$QD" && : > "$QD/runner.jsonl"
   local before_c before_w after_c after_w last=$Q1
-  [ "$Q2_OFFER" != offered ] || last=$Q2
-  if [ "$Q2_OFFER" != offered ]; then
+  [ "$Q2_OFFER" = "not offered" ] || last=$Q2
+  if [ "$Q2_OFFER" = "not offered" ]; then
     hubapi GET "/v1/tasks/$Q2" > "$QD/t2-cancel.json"
     CYCLE=q2-cancel hubapi PUT "/v1/tasks/$Q2" "$(python3 "$SIM/cases.py" cancel_body "$QD/t2-cancel.json")" >/dev/null ||
       fail "queue-late: the operator could not cancel T2 $Q2"
@@ -144,17 +193,19 @@ queue_late() {
   sleep "$QUEUE_LATE_SECONDS"
   after_c=$(turn_mark coordinator) after_w=$(turn_mark worker)
   act "after ${QUEUE_LATE_SECONDS}s with an empty board: coordinator turns ${before_c#* } -> ${after_c#* }, worker turns ${before_w#* } -> ${after_w#* }"
+  local filed stopped=
+  filed=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
   Q3=$(qfile q3) || fail "queue-late: the operator could not file T3"
   act "the operator filed T3 $Q3 READY"
-  Q3_OFFER=$(qwait_offer "$Q3")
-  act "T3: $Q3_OFFER"
+  Q3_OFFER=$(qwait_offer "$Q3" "$filed") || fail "queue-late: no copy of aicrewd's store for T3's verdict"
+  act "T3: $Q3_OFFER, by the store's times from the filing"
+  if [ "$Q3_OFFER" != "not offered" ]; then
+    if qcarry "$Q3" T3; then act "T3's attempt is closed/finalized"; else stopped=$QSTOP; fi
+  fi
+  qrecord "$last" "$Q3"
+  [ -z "$stopped" ] || fail "queue-late stopped: $stopped ($QD/record.md)"
   [ -z "$QUEUE_STRICT" ] || [ "$Q3_OFFER" = offered ] ||
-    fail "queue-late: the task filed on an empty board was not offered within ${QUEUE_OFFER_SECONDS}s"
-  [ "$Q3_OFFER" != offered ] || { qcarry "$Q3" T3; act "T3's attempt is closed/finalized"; }
-  qtake "$QD" "$last" "$Q3"
-  python3 "$SIM/queuerecord.py" record "$QD" "$last" "$Q3" > "$QD/summary.txt" ||
-    fail "the queue-late record could not be written ($QD)"
-  ev observation task="$Q3" what="queue-late: $(cat "$QD/summary.txt")"
+    fail "queue-late: the task filed on an empty board: $Q3_OFFER, bound ${QUEUE_OFFER_SECONDS}s from its filing ($QD/record.md)"
 }
 
 queue_two

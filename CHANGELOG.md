@@ -22,8 +22,8 @@ What changes for a running team:
 - **A close tells the coordinator that a worker is free and which READY
   tasks wait** (#304). When an attempt that held a member closes, aicrewd
   writes the READY-list message that a coordinator session's start already
-  writes, in the same transaction as the close, so the coordinator's next
-  turn offers the next task. In the pilot simulation, the second of two
+  writes, in the same transaction as the close, so the coordinator can offer
+  the next task. In the pilot simulation, the second of two
   tasks filed at once is now offered 6.6 s after the first delivery, with one
   coordinator turn between.
 
@@ -75,7 +75,12 @@ release, as 0.11.1 to 0.11.6 were. It is tested with aimem 0.11.5, ai-skills
       writes it. The rerun's report is `restart_required` with the
       instruction "managed guidance changed: restart any client already
       open in this home", and its `changes` list `update` for
-      `docs/ROLES.md`. The rerun brings that file on disk to this release.
+      `docs/ROLES.md` when that file has no local edits. The rerun brings
+      that file on disk to this release. A `conflict` for it means that
+      someone edited that file: join wrote the new version beside it as
+      `docs/ROLES.md.aicrew-new`, and the home keeps the edited one until a
+      person merges the two, before the restart of step 3
+      (docs/BRING-UP.md, "Upgrading a member").
    3. Restart the service: `aicrew-agent service restart --home HOME`. The
       rerun does not restart a service that is already running.
 

@@ -5,6 +5,7 @@
     queuerecord.py delivered STORE TASK      when the task's attempt's delivery was confirmed, or nothing
     queuerecord.py offer STORE TASK START SECS   whether the task's first attempt came within SECS of START,
                                              by the store's own time: offered, offered late (N s), or not offered
+    queuerecord.py created TASK              the task's creation on the board, from its UUIDv7 ID (milliseconds)
     queuerecord.py record DIR FIRST SECOND   DIR/record.md and DIR/record.json from DIR's copies
 
 DIR holds the scenario's read-only copies: store/ (aicrewd's store), homes/ROLE/
@@ -54,11 +55,19 @@ def delivered(store, task):
     return rows[0][0] if rows else ""
 
 
-def seconds(stamp):
-    """Seconds since the epoch of a UTC RFC 3339 stamp, to the microsecond."""
+def nanos(stamp):
+    """Nanoseconds since the epoch of a UTC RFC 3339 stamp, at the stamp's own precision."""
     t = ts(stamp)
-    return (datetime.datetime.strptime(t[:26], "%Y-%m-%dT%H:%M:%S.%f")
-            .replace(tzinfo=datetime.timezone.utc).timestamp())
+    whole = datetime.datetime.strptime(t[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=datetime.timezone.utc)
+    return int(whole.timestamp()) * 10**9 + int(t[20:29])
+
+
+def created(task):
+    """The board's creation time of a task: aimem's IDs are UUIDv7, whose first 48 bits are the
+    milliseconds since the epoch at which the hub made the task."""
+    ms = int(task.replace("-", "")[:12], 16)
+    when = datetime.datetime.fromtimestamp(ms // 1000, datetime.timezone.utc)
+    return "%s.%03d000000Z" % (when.strftime("%Y-%m-%dT%H:%M:%S"), ms % 1000)
 
 
 def offer(store, task, start, secs):
@@ -67,8 +76,8 @@ def offer(store, task, start, secs):
     row = db.execute("SELECT created_at FROM attempts WHERE task_id = ? ORDER BY created_at LIMIT 1", (task,)).fetchone()
     if not row:
         return "not offered"
-    delay = seconds(row[0]) - seconds(start)
-    return "offered" if delay <= secs else "offered late (%.1f s)" % delay
+    delay = nanos(row[0]) - nanos(start)
+    return "offered" if delay <= int(secs) * 10**9 else "offered late (%d.%09d s)" % divmod(delay, 10**9)
 
 
 def ts(s):
@@ -87,7 +96,7 @@ def events(d, ids):
     db = sqlite3.connect(os.path.join(d, "store", "aicrew.db"))
     db.row_factory = sqlite3.Row
     name = {ids["worker"]: "worker", ids["coordinator"]: "coordinator"}
-    task = {t: "T%d" % (i + 1) for i, t in enumerate(ids["tasks"])}
+    task = {t: "T%d" % (i + 1) for i, t in enumerate(ids["tasks"]) if t}
     out = []
     for a in db.execute("SELECT id, task_id, state, phase, created_at, updated_at, delivery_at FROM attempts ORDER BY created_at"):
         t = task.get(a["task_id"], a["task_id"])
@@ -156,8 +165,15 @@ def record(d, t1, t2):
         pass
     prompt = (wake or {}).get("prompt", "")
     inbox = json.dumps((wake or {}).get("inbox"))
+    stopped = ""
+    try:
+        with open(os.path.join(d, "stopped.txt"), encoding="utf-8") as f:
+            stopped = f.read().strip()
+    except FileNotFoundError:
+        pass
     out = {
         "tasks": {"T1": t1, "T2": t2},
+        "stopped": stopped,
         "first_delivery_confirmed": start,
         "second_offer": offer2[0] if offer2 else "",
         "second_first_worker_turn": end,
@@ -165,14 +181,17 @@ def record(d, t1, t2):
                           "worker": sum(1 for e in turns if e[1] == "worker")},
         "wake_after_delivery": {
             "at": (wake or {}).get("at", ""),
-            "t2_in_prompt": t2 in prompt, "t2_in_inbox": t2 in inbox, "t2_in_roles_md": t2 in roles_md,
+            "t2_in_prompt": bool(t2) and t2 in prompt, "t2_in_inbox": bool(t2) and t2 in inbox,
+            "t2_in_roles_md": bool(t2) and t2 in roles_md,
         },
         "timeline": [{"at": e[0], "who": e[1], "what": e[2], **e[3]} for e in (between if start else evs)],
     }
     with open(os.path.join(d, "record.json"), "w", encoding="utf-8") as f:
         json.dump(out, f, indent=1)
     with open(os.path.join(d, "record.md"), "w", encoding="utf-8") as f:
-        f.write("T1 %s, T2 %s\n\n" % (t1, t2))
+        f.write("T1 %s, T2 %s\n\n" % (t1 or "(not filed)", t2 or "(not filed)"))
+        if stopped:
+            f.write("the part stopped: %s\n\n" % stopped)
         f.write("first delivery confirmed: %s\nsecond offer: %s\nsecond task's first worker turn: %s\n" % (
             start or "never", out["second_offer"] or "never", end or "never"))
         f.write("turns between: %(coordinator)d of the coordinator, %(worker)d of the worker\n" % out["turns_between"])
@@ -190,11 +209,14 @@ def main(argv):
     if len(argv) == 3 and argv[0] == "state":
         print(state(argv[1], argv[2]))
         return 0
+    if len(argv) == 2 and argv[0] == "created":
+        print(created(argv[1]))
+        return 0
     if len(argv) == 3 and argv[0] == "delivered":
         print(delivered(argv[1], argv[2]))
         return 0
     if len(argv) == 5 and argv[0] == "offer":
-        print(offer(argv[1], argv[2], argv[3], float(argv[4])))
+        print(offer(argv[1], argv[2], argv[3], int(argv[4])))
         return 0
     if len(argv) == 4 and argv[0] == "record":
         out = record(argv[1], argv[2], argv[3])

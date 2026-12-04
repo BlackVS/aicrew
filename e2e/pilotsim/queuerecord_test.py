@@ -95,12 +95,34 @@ class Record(unittest.TestCase):
         start = queuerecord.delivered(s, T1)
         self.assertEqual(start, "2026-12-04T10:20:00.000000000Z")
         self.assertEqual(queuerecord.offer(s, T2, start, 60), "offered")
-        self.assertEqual(queuerecord.offer(s, T2, start, 59.9), "offered late (60.0 s)")
+        self.assertEqual(queuerecord.offer(s, T2, start, 59), "offered late (60.000000000 s)")
         self.assertEqual(queuerecord.offer(s, T2, "2026-12-04T10:20:59.5Z", 1), "offered")
+        # The comparison is in whole nanoseconds: one past the bound is late.
+        self.assertEqual(queuerecord.offer(s, T2, "2026-12-03T10:21:00Z", 86400), "offered")
+        self.assertEqual(queuerecord.offer(s, T2, "2026-12-03T10:20:59.999999999Z", 86400),
+                         "offered late (86400.000000001 s)")
         self.assertEqual(queuerecord.delivered(s, T2), "")
         d2 = tempfile.mkdtemp()
         store(d2, False)
         self.assertEqual(queuerecord.offer(os.path.join(d2, "store"), T2, start, 600), "not offered")
+
+    def test_created_reads_the_uuid7_time(self):
+        # A task the hub made at 06:55:33.564 (a real ID of a run).
+        self.assertEqual(queuerecord.created("01a23fd6-38bc-7000-838d-82917020835b"), "2026-12-04T06:55:33.564000000Z")
+
+    def test_a_stopped_part_with_one_task_filed(self):
+        d = tempfile.mkdtemp()
+        store(d, False)
+        homes(d, False)
+        with open(os.path.join(d, "stopped.txt"), "w") as f:
+            f.write("the operator could not file the second task")
+        out = queuerecord.record(d, T1, "")
+        self.assertEqual(out["stopped"], "the operator could not file the second task")
+        self.assertFalse(out["wake_after_delivery"]["t2_in_prompt"])
+        with open(os.path.join(d, "record.md")) as f:
+            md = f.read()
+        self.assertIn("T2 (not filed)", md)
+        self.assertIn("the part stopped: the operator could not file the second task", md)
 
     def test_ts_pads_the_fraction(self):
         self.assertEqual(queuerecord.ts("2026-12-04T10:20:07Z"), "2026-12-04T10:20:07.000000000Z")

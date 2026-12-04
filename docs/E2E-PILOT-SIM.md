@@ -763,12 +763,18 @@ cases, in two parts, with no member paused:
   team never took is cancelled by the operator first, and the record says
   so. The runner waits `AICREW_SIM_QUEUE_LATE_SECONDS` (300), counting the
   turns each member runs meanwhile, then files one task READY, judges its
-  offer the same way from the filing, and carries it.
+  offer the same way from the task's creation on the board, and carries
+  it. The creation time is the hub's own, from the task's ID (aimem's IDs
+  are UUIDv7, whose first 48 bits are the milliseconds of their making),
+  so the filing request's own latency does not count against the bound.
 
-A store read that fails is never taken for an offer. Each part writes its
-record before any verdict of its own: a task that stops on the way (an
-offer never accepted, a delivery that never comes) is recorded with the
-step it stopped at, and then the part fails. Each part reads its records
+A store read that fails is never taken for an offer, and times are
+compared in whole nanoseconds. Each part writes its record before any
+verdict of its own: a part that stops on the way (a filing or a merge the
+hub or the forge refused, no offer of either task, an offer never
+accepted, a delivery that never comes) is recorded with the step it
+stopped at, which `record.md` names on its second line, and then the part
+fails. Each part reads its records
 only at its end: aicrewd's store, each home's
 turn records, handoff, automation records, `docs/ROLES.md` and
 `logs/sim-inputs.jsonl`, and each task with its history and comments from

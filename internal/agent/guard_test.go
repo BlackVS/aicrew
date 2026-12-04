@@ -702,8 +702,10 @@ func TestRunGuardReadsTheBranch(t *testing.T) {
 	repo := t.TempDir()
 	git := func(args ...string) {
 		t.Helper()
-		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
-		if out, err := cmd.CombinedOutput(); err != nil {
+		cmd, done := gitCmd(t, append([]string{"-C", repo}, args...)...)
+		out, err := cmd.CombinedOutput()
+		done()
+		if err != nil {
 			t.Fatalf("git %v: %v %s", args, err, out)
 		}
 	}

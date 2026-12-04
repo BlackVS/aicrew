@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 
@@ -57,17 +58,24 @@ const testManifest = `{
   ]
 }`
 
-func setupAutomationSources(t *testing.T) *automationSources {
-	t.Helper()
-	dir := t.TempDir()
-	a := &automationSources{dir: dir, process: filepath.Join(dir, "process-src"), project: filepath.Join(dir, "project-src"),
+// newAutomationSources is automationSources under dir: dir/process-src and
+// dir/project-src, and their bare repositories.
+func newAutomationSources(dir string) *automationSources {
+	return &automationSources{dir: dir, process: filepath.Join(dir, "process-src"), project: filepath.Join(dir, "project-src"),
 		processBare: filepath.Join(dir, "process.git"), projectBare: filepath.Join(dir, "project.git")}
+}
+
+// buildAutomationSources makes the four repositories in dir with git and
+// returns the process's first commit.
+func buildAutomationSources(t *testing.T, dir string) string {
+	t.Helper()
+	a := newAutomationSources(dir)
 	for _, r := range [][2]string{{a.process, a.processBare}, {a.project, a.projectBare}} {
 		git(t, dir, "init", "-q", "-b", "main", r[0])
 		git(t, r[0], "config", "core.autocrlf", "false")
 		git(t, dir, "init", "-q", "--bare", r[1])
 	}
-	a.pin = a.commit(t, a.process, a.processBare, "main", map[string]string{
+	pin := a.commit(t, a.process, a.processBare, "main", map[string]string{
 		"process/manifest.json": testManifest, "process/base-update.star": script("process v1")})
 	a.commit(t, a.project, a.projectBare, "main", map[string]string{
 		"README.md": "project\n", "automations/check.star": script("base v1")})
@@ -75,6 +83,48 @@ func setupAutomationSources(t *testing.T) *automationSources {
 	git(t, a.project, "checkout", "-q", "-b", "work/task-1")
 	a.commit(t, a.project, a.projectBare, "work/task-1", map[string]string{"automations/check.star": script("head")})
 	git(t, a.project, "checkout", "-q", "main")
+	return pin
+}
+
+// automationTemplate is the four repositories, built once per test binary
+// by the first test that needs them, in a directory no test writes to:
+// each test works on its own copy (setupAutomationSources). A copy has the
+// template's commits, so the same object ids in every test of a run; a
+// fresh build differed only in the commits' times and so in their ids,
+// which no test reads but through the returned pin and git.
+var automationTemplate struct {
+	sync.Once
+	dir, pin string
+	ok       bool
+}
+
+// removeTestTemplates removes the templates after the tests (TestMain).
+func removeTestTemplates() {
+	if automationTemplate.dir != "" {
+		_ = os.RemoveAll(automationTemplate.dir)
+	}
+}
+
+func setupAutomationSources(t *testing.T) *automationSources {
+	t.Helper()
+	automationTemplate.Do(func() {
+		dir, err := os.MkdirTemp("", "aicrew-automation-template-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		automationTemplate.dir = dir
+		automationTemplate.pin = buildAutomationSources(t, dir)
+		automationTemplate.ok = true
+	})
+	if !automationTemplate.ok {
+		t.Fatal("the automation sources' template could not be built (see the first test that used it)")
+	}
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(automationTemplate.dir)); err != nil {
+		t.Fatalf("copy the automation sources' template: %v", err)
+	}
+	a := newAutomationSources(dir)
+	a.pin = automationTemplate.pin
 
 	processURL, projectURL := filepath.ToSlash(a.processBare), filepath.ToSlash(a.projectBare)
 	oldGit, oldSelf := automationGit, automationSelf

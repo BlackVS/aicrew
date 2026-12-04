@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -886,11 +885,13 @@ func TestCommandHasNoCredentialPath(t *testing.T) {
 	git(t, wt, "config", "--local", "alias.probe", "!printf 'protocol=https\\nhost=git.example.test\\n\\n' | git credential fill")
 	// The probe has teeth: run outside the command's environment, the
 	// helper answers.
-	direct := exec.Command("git", "probe")
+	direct, done := gitCmd(t, "probe")
 	direct.Dir = wt
 	direct.Env = append(os.Environ(), gitEnv...)
-	if out, _ := direct.CombinedOutput(); !strings.Contains(string(out), "password=helper-secret") {
-		t.Fatalf("the probe without the reset: %s", out)
+	probed, _ := direct.CombinedOutput()
+	done()
+	if !strings.Contains(string(probed), "password=helper-secret") {
+		t.Fatalf("the probe without the reset: %s", probed)
 	}
 
 	rep := automationReport{AttemptID: "att-cred", Point: automation.PointAfterPush, Name: "probe", Source: automation.SourceCommand,

@@ -89,7 +89,18 @@ jobs:
           go-version: '1.25'
           cache: true
       - run: go test -count=1 ./...
-        if: steps.gate.outputs.run == 'true'
+        if: steps.gate.outputs.run == 'true' && runner.os != 'Windows'
+      # On Windows internal/agent, the leg's longest package, runs on its
+      # own as two concurrent halves (scripts/test-agent-halves.sh), each
+      # with its own 10-minute limit, and each half's slowest tests are
+      # printed (docs/DEVELOPMENT.md, "Checks").
+      - name: go test (Windows)
+        if: steps.gate.outputs.run == 'true' && runner.os == 'Windows'
+        shell: bash
+        run: |
+          pkgs=$(go list ./... | grep -v '/internal/agent$')
+          go test -count=1 $pkgs
+          bash scripts/test-agent-halves.sh
       # A member's service against the runner's real service manager
       # (launchd, the task scheduler, systemd's user manager): install,
       # run, stop, start, uninstall. The test skips where the runner has no

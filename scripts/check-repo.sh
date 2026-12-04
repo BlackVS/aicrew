@@ -40,6 +40,21 @@ while IFS= read -r script; do
   fi
 done < <(git ls-files --cached -- '*.sh')
 
+# The simulation runner's scripts: every place where errexit does not see a
+# failed command is either a shape the check knows to be harmless or an entry
+# of the baseline, which names why (docs/E2E-PILOT-SIM.md, "Failed commands").
+py=
+for c in python3 python; do
+  if "$c" -c '' >/dev/null 2>&1; then py=$c; break; fi
+done
+if [ -z "$py" ]; then
+  echo "error: the errexit check needs python3" >&2
+  fail=1
+elif ! "$py" e2e/pilotsim/errexit_forms.py --baseline e2e/pilotsim/errexit_baseline.tsv; then
+  echo "error: e2e/pilotsim/errexit_forms.py: a place errexit does not see, or a stale baseline entry" >&2
+  fail=1
+fi
+
 if [ "$fail" -ne 0 ]; then
   exit 1
 fi

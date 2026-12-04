@@ -219,7 +219,11 @@ number. Its test runs it on a recorded red run: two step snapshots from
 the lab host and the events of a scenario that failed at its second step.
 Beside the report, the run copies every container's log to `DIR/logs/`
 and each member home's `docs/`, `logs/` and `state/` to `DIR/homes/`; no
-credential lives there.
+credential lives there. A step snapshot copies the files of each home its
+checks read to `homes/ROLE/`; a file the home does not have is copied
+empty, as the checks read it, and named in the snapshot's
+`homes/missing.txt`, one `ROLE FILE` per line. A copy that fails
+otherwise fails the run.
 
 ## The bounds
 
@@ -238,6 +242,77 @@ the setup) starts with a command in sim-aicrewd that never returns, and
 SECONDS, if given, is its bound. With `AICREW_SIM_HANG=cycle-1:60`, the
 run fails about a minute into the first cycle, at "scenario cycle-1's
 bound of 60s", and no container or volume is left.
+
+## Failed commands
+
+The runner's scripts run under errexit, pipefail and an ERR trap that
+fails the run, but errexit does not see every failed command: a command in
+a condition, a command substitution whose status nobody reads, or an
+assignment that returns another command's status. In such a place a
+failed command must not record a pass, or a fact as if the command had
+answered. So the scripts take a value first, as `v=$(cmd) || fail "..."`,
+and then use it. In the fault cases, where the failure or the empty
+answer of a command is itself what a case observes (the replay of a
+claim, the hub's answer to an edit, the calls a member made, the hold's
+state), `observe KEY CMD...` records CMD's exit as the fact `KEY_status`
+beside its output; `fact_of KEY CMD...` stops the run on a failure no case
+observes.
+
+`e2e/pilotsim/errexit_forms.py` finds these places. It splits each line
+into its commands, inside command substitutions too, and reports three
+forms:
+
+- `cond`: a command in a condition: before `||` or `&&`, after a leading
+  `!`, or between `if`, `elif`, `while` or `until` and its `then` or `do`;
+  every member of a pipeline there.
+- `arg`: a `$( )`, `<( )` or `>( )` whose status nobody reads: in an
+  argument, an assignment-shaped argument such as `echo count=$(false)`, a
+  string, a redirection, a `[ test ]`, a `for` list, a `case` word or an
+  unquoted here-document.
+- `list`: an assignment that returns another command's status: two
+  substitutions in one command of assignments, or `local`, `export`,
+  `declare` or `readonly` with a substitution.
+
+It does not report three shapes that are harmless by construction: a test
+in a condition (`[`, `[[`, `test`, `true`, `false`, `:`, `read` or
+`(( ))`) with no substitution in that command; `NAME=$( )` as a command of
+its own, alone or before `||`; and a substitution of one simple command
+named in its list `CANNOT_FAIL` (`date`, `dirname`, `pwd`, `printf`, and
+the runner's `mhome` and `reservation_path`). It reads lines, not function
+bodies: a function that runs inside `$( )` runs without errexit, so each of
+its steps but the last returns on its own failure (`|| return`), which the
+check cannot see.
+
+Every other place it reports in the runner's scripts (`scripts/pilot-sim.sh`
+and `cases.sh`, `faults.sh`, `queue.sh`, `restart.sh` and
+`restart_test.sh` in `e2e/pilotsim/`) is in its baseline,
+`e2e/pilotsim/errexit_baseline.tsv`, with the pattern that says why it is
+harmless:
+
+- `H2`, a checked branch or a predicate: the failure goes to the handler
+  after `||` (`fail`, `exit`, `return`, a status kept, or a deliberate
+  `|| true`), to the other branch of `if`, `while`, `until` or `!`, or is
+  the predicate's false answer; the condition is one command, a wrapper of
+  one command, or a function whose every step is checked.
+- `H4`, diagnostics written after the verdict is fixed (`collect`, `fail`,
+  `finish`, the watchdog): a failure loses a log, not a verdict.
+- `H6`, text only: a message's words, a value a constant's words make, or
+  a deliberate fallback value.
+- `H7`, a comparison or an input that fails safe: an empty result does not
+  match the expected value (`[ "$(cmd)" = value ]`, `expect_out`), or
+  makes the command it feeds fail, so the run fails instead of passing.
+
+`scripts/check-repo.sh` runs the lint, `python3
+e2e/pilotsim/errexit_forms.py --baseline e2e/pilotsim/errexit_baseline.tsv`,
+which fails on a reported place the baseline does not hold, on an entry no
+place matches any more, and on an entry without one of these patterns. An
+entry is the file and the line's text, not its line number, so a move does
+not change it. After a change to a script, regenerate the baseline with
+`python3 e2e/pilotsim/errexit_forms.py --write-baseline
+e2e/pilotsim/errexit_baseline.tsv`: it keeps each held entry's pattern and
+writes a new place as `NEW`, which the lint refuses until the place is
+changed or a pattern with its reason replaces `NEW`.
+`e2e/pilotsim/errexit_forms_test.py` holds the check's table of shapes.
 
 ## In CI
 
@@ -797,13 +872,8 @@ later turn. Every turn of a stand-in that reads its inbox appends its
 prompt and that inbox to the home's `logs/sim-inputs.jsonl`; the worker
 of case P4, which stalls without reading it, appends nothing.
 
-`e2e/pilotsim/errexit_forms.py FILE...` lists every line of a Bash script
-where errexit does not see a failure: a command in a condition, a command
-substitution whose status nobody reads, and an assignment that takes
-another command's status (two assignments on one line, or `local
-NAME=$(...)`). It is a search that reports a superset. Each of its hits in
-`queue.sh` is either a checked branch, a predicate whose failure is a
-false answer, or text in a note.
+A failed command in `queue.sh` is seen as in the runner's other scripts
+(see "Failed commands").
 
 The parts record what the team did and do not fail the run on a missing
 offer; the run fails when the stack does or a task stops on the way. With `AICREW_SIM_QUEUE_STRICT=1` a part

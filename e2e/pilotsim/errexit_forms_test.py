@@ -1,0 +1,126 @@
+"""Unit tests of errexit_forms.py, the check of the places in the simulation runner's scripts where
+errexit does not see a failed command, and of its baseline (task 01a24057-effd).
+
+    python3 e2e/pilotsim/errexit_forms_test.py
+
+SHAPES is the check's table: each shape with one line it reports (and the forms it reports) and one
+line it does not. The pull request's description carries the same table.
+"""
+import os
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import errexit_forms as ef  # noqa: E402
+
+# (shape, a line the check reports, its forms, a line it does not report)
+SHAPES = [
+    ("cond: a command in a condition", 'f || g', ["cond"], '[ -n "$x" ] || g'),
+    ("cond: if, while and until", "if grep -q x f; then :; fi", ["cond"], "while read -r a; do :; done < f"),
+    ("cond: a leading !", "! f", ["cond"], "if ! [ -f x ]; then :; fi"),
+    ("cond: a pipeline before ||", "f | grep -q x || g", ["cond"], "f | grep -q x"),
+    ("cond: every member of the pipeline", "f | read -r a || g", ["cond"], 'read -r a <<<"$x" || g'),
+    ("arg: a substitution in an argument", 'echo "$(false)"', ["arg"], "x=$(false)"),
+    ("arg: a process substitution", "read -r a b < <(f) || g", ["arg", "cond"], 'read -r a b <<<"$x" || g'),
+    ("arg: a substitution in a for list", "for f in $(ls); do :; done", ["arg"], "for f in a b; do :; done"),
+    ("arg: an unquoted here-document", "cat <<EOF\n$(false)\nEOF", ["arg"], "cat <<'EOF'\n$(false)\nEOF"),
+    ("list: two substitutions in one command of assignments", "a=$(f) b=$(g)", ["list"], "a=1 b=$(g)"),
+    ("list: local, export, declare or readonly", "local v=$(f)", ["list"], "local v; v=$(f)"),
+    ("new: an assignment-shaped argument", "echo count=$(false)", ["arg"], "count=$(false)"),
+    ("H1: a test with a substitution is reported", '[ -z "$(f)" ] || g', ["arg", "cond"], '[ -z "$x" ] || g'),
+    ("H3: NAME=$( ) before && is reported", "v=$(f) && g", ["cond"], 'v=$(f) || fail "no v"'),
+    ("H5: a name outside CANNOT_FAIL", 'echo "$(basename x)"', ["arg"], 'echo "$(date +%s)"'),
+    ("H5: a pipeline of a listed name", 'echo "$(date | tr a b)"', ["arg"], 'cmd > "$(mhome w)/f"'),
+]
+
+
+def forms(src):
+    return [f for _, fs, _ in ef.hits_text(src + "\n") for f in fs]
+
+
+class Shapes(unittest.TestCase):
+    def test_each_shape_reported_and_not(self):
+        for shape, bad, want, good in SHAPES:
+            with self.subTest(shape=shape):
+                self.assertEqual(sorted(set(forms(bad))), sorted(want), bad)
+                self.assertEqual(forms(good), [], good)
+
+    def test_the_named_list(self):
+        self.assertEqual(ef.CANNOT_FAIL, ("date", "dirname", "pwd", "printf", "mhome", "reservation_path"))
+        for name in ef.CANNOT_FAIL:
+            self.assertEqual(forms('echo "$(%s x)"' % name), [], name)
+        for name in ("echo", "cat", "basename", "head"):
+            self.assertEqual(forms('echo "$(%s x)"' % name), ["arg"], name)
+
+    def test_inside_a_substitution(self):
+        # A condition inside $( ) is a condition too, and a listed name inside a substitution is not reported.
+        self.assertEqual(forms('g "$(f || true)"'), ["arg", "cond"])
+        self.assertEqual(sorted(set(forms('ROOT=$(cd "$(dirname "$0")/.." && pwd)'))), ["cond"])
+
+    def test_what_is_not_a_command(self):
+        for src in ("case $x in\n  *) g ;;\nesac", 'f() { [ -z "$x" ]; }', "f &", "echo $((1 + 2))",
+                    "# f || g", "echo 'f || g'", 'echo "f || g"'):
+            with self.subTest(src=src):
+                self.assertEqual(forms(src), [])
+
+    def test_a_joined_line_counts_from_its_first_line(self):
+        hits = ef.hits_text("x=1\nf ||\n  g\n")
+        self.assertEqual([(line, fs) for line, fs, _ in hits], [(2, ["cond"])])
+
+
+class Baseline(unittest.TestCase):
+    def lint(self, script, baseline):
+        d = tempfile.mkdtemp()
+        s, b = os.path.join(d, "s.sh"), os.path.join(d, "base.tsv")
+        with open(s, "w", encoding="utf-8", newline="\n") as f:
+            f.write(script)
+        with open(b, "w", encoding="utf-8", newline="\n") as f:
+            f.write(baseline.replace("FILE", s))
+        devnull = open(os.devnull, "w")
+        err, sys.stderr = sys.stderr, devnull
+        try:
+            return ef.main(["--baseline", b, s])
+        finally:
+            sys.stderr = err
+            devnull.close()
+
+    def test_held_places_pass(self):
+        self.assertEqual(self.lint("f || g\nf || g\n", "H2\tFILE\tf || g\nH2\tFILE\tf || g\n"), 0)
+
+    def test_a_new_place_fails(self):
+        self.assertEqual(self.lint("f || g\nh || g\n", "H2\tFILE\tf || g\n"), 1)
+        self.assertEqual(self.lint("f || g\nf || g\n", "H2\tFILE\tf || g\n"), 1)  # a second, same text
+
+    def test_a_stale_entry_fails(self):
+        self.assertEqual(self.lint("f || g\n", "H2\tFILE\tf || g\nH2\tFILE\th || g\n"), 1)
+
+    def test_an_entry_without_a_pattern_fails(self):
+        self.assertEqual(self.lint("f || g\n", "NEW\tFILE\tf || g\n"), 1)
+        self.assertEqual(self.lint("f || g\n", "H9\tFILE\tf || g\n"), 1)
+
+    def test_write_keeps_patterns_and_marks_new(self):
+        d = tempfile.mkdtemp()
+        s, b = os.path.join(d, "s.sh"), os.path.join(d, "base.tsv")
+        with open(s, "w", encoding="utf-8", newline="\n") as f:
+            f.write("f || g\nh || g\n")
+        with open(b, "w", encoding="utf-8", newline="\n") as f:
+            f.write("H7\t%s\tf || g\nH2\t%s\tgone || g\n" % (s, s))
+        self.assertEqual(ef.main(["--write-baseline", b, s]), 0)
+        with open(b, encoding="utf-8") as f:
+            rows = [l.split("\t")[0] + " " + l.split("\t")[2] for l in f.read().splitlines() if not l.startswith("#")]
+        self.assertEqual(rows, ["H7 f || g", "NEW h || g"])
+
+    def test_the_repository_baseline_holds(self):
+        devnull = open(os.devnull, "w")
+        err, sys.stderr = sys.stderr, devnull
+        try:
+            self.assertEqual(ef.main(["--baseline", os.path.join(HERE, "errexit_baseline.tsv")]), 0)
+        finally:
+            sys.stderr = err
+            devnull.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

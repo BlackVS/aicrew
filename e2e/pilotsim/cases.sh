@@ -315,6 +315,7 @@ architect_ssh() {
 # by scp, and gone from the host. The seat then answers with the carried
 # credential.
 architect_init() {
+  local env
   local conn=(-set PROJECT="$PROJECT" -set AICREWD=sim-aicrewd -set PORT=9443 -alt -set "PIN=${PIN_SIM_AICREWD#sha256-}")
   archdoc archhost architect-init "${conn[@]}" > /dev/null || fail "case E1: aicrew architect init on the architect's machine"
   # One machine: the directory and its credential where the operator's are.
@@ -349,10 +350,12 @@ architect_init() {
   archdoc archhost architect-status "${conn[@]}" > "$CYC/architect-status.json" || fail "case E1: aicrew status from the seat"
   python3 "$SIM/smoke.py" status "$CYC/architect-status.json" coordinator worker independent ||
     fail "case E1: the seat's aicrew status ($CYC/architect-status.json)"
-  mapfile -t ARCH_ENV < <(dc exec -T -u sessiond sim-architect cat "$ARCH_DIR/.claude/settings.json" |
+  env=$(dc exec -T -u sessiond sim-architect cat "$ARCH_DIR/.claude/settings.json" |
     python3 -c 'import json,sys
 for k, v in json.load(sys.stdin)["env"].items():
-    print("-e"); print("%s=%s" % (k, v))')
+    print("-e"); print("%s=%s" % (k, v))') || fail "case E1: the architect directory's settings ($ARCH_DIR/.claude/settings.json)"
+  [ -n "$env" ] || fail "case E1: the architect directory's settings name no environment"
+  mapfile -t ARCH_ENV <<<"$env"
   [ "${#ARCH_ENV[@]}" -gt 0 ] || fail "case E1: the architect directory's settings name no environment"
   # The seat's merges list, as /arch-merges reads it.
   local merges
@@ -378,6 +381,7 @@ answer_acked() { store_copy "$CYC/peek" && python3 "$SIM/cases.py" answer_acked 
 not_blocked() { ! at 'running/blocked *'; }
 
 case_e1() {
+  local creds
   case_start E1
   scenario "{$CASE_SCENARIO}"
   architect_init
@@ -419,11 +423,12 @@ case_e1() {
   waitfor "the coordinator's answer to the worker" 300 has_op attempt.answer
   waitfor "the attempt to leave blocked" 300 not_blocked
   waitfor "sim-coordinator's turn to end" 120 idle coordinator
-  fact wait "$(python3 "$SIM/cases.py" wait_fact "$CYC")"
+  fact_of wait python3 "$SIM/cases.py" wait_fact "$CYC"
   fact architect_credential "$ARCH_CRED_ID"
   fact architect_throwaway "$ARCH_THROWAWAY"
-  fact architect_creds "$(dc exec -T -u sessiond sim-architect ls -A "$ARCH_DIR/creds" |
-    python3 -c 'import json,sys; print(json.dumps(sys.stdin.read().split()))')"
+  creds=$(dc exec -T -u sessiond sim-architect ls -A "$ARCH_DIR/creds" |
+    python3 -c 'import json,sys; print(json.dumps(sys.stdin.read().split()))') || fail "case E1: the architect's creds/ ($ARCH_DIR/creds)"
+  fact architect_creds "$creds"
   check_case E1 answered
   case_done E1
   # The cases after E1 have the plain coordinator.
@@ -538,6 +543,7 @@ u1_check() {
       > "$CYC/u1-$1.json"
 }
 case_u1() {
+  local facts
   case_start U1
   hold indep "case U1: its scenario"
   fault U1 member_scenario indep '{"never_ack":true}'
@@ -550,12 +556,14 @@ case_u1() {
   # No fourth turn on the old message: the hold's next turn is a day on.
   sleep $((5 * U1_WAIT))
   u1_check 3 || fail "case U1: three turns, then the hold ($CYC/u1-3.json)"
-  ev u1 turns=3 facts="$(cat "$CYC/u1-3.json")"
+  facts=$(cat "$CYC/u1-3.json") || fail "case U1: no record of the check after 3 turns"
+  ev u1 turns=3 facts="$facts"
   member nudge indep "case U1: a second message to the held member"
   waitfor "the held member's one turn on the new message" 300 u1_turns 4
   sleep $((5 * U1_WAIT))
   u1_check 4 || fail "case U1: one more turn on the new message, the hold not told again ($CYC/u1-4.json)"
-  ev u1 turns=4 facts="$(cat "$CYC/u1-4.json")"
+  facts=$(cat "$CYC/u1-4.json") || fail "case U1: no record of the check after 4 turns"
+  ev u1 turns=4 facts="$facts"
   team_state held-new '(m["independent"].get("hold") or {}).get("kind") == "unacknowledged" and len(m["independent"]["hold"]["messages"]) == 2 and m["independent"]["unacknowledged"] == 2' ||
     fail "case U1: the team state does not show the held member with both messages ($CYC/state-held-new.json)"
   opjson team-pause pause.json -set "REASON=case U1: the operator looks at the held member"

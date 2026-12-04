@@ -1,22 +1,39 @@
-"""errexit_forms.py FILE...: every place in a Bash script where errexit does not see a command's failure,
-in three forms. It is a search, and it reports a superset: each hit is then changed or stated as harmless.
+"""errexit_forms.py: the places in a Bash script where errexit does not see a command's failure.
 
-  cond  a command run in a condition: if, elif, while, until, ||, && or a leading !
-  arg   a command substitution whose status nobody reads: any $( ) other than the whole right side of a
-        lone NAME=$( ) assignment (in an argument, in a string, in a redirection, in a [ test ])
-  list  an assignment whose status is not the substitution's: two or more NAME=$( ) on one line, or
-        local, export, declare or readonly NAME=...$( )
+    python3 e2e/pilotsim/errexit_forms.py FILE...                     # print every reported place
+    python3 e2e/pilotsim/errexit_forms.py --baseline BASE FILE...     # the lint: fail on a change
+    python3 e2e/pilotsim/errexit_forms.py --write-baseline BASE FILE...  # regenerate BASE
+
+Each logical line is split into its commands, inside command substitutions too, and three forms are found:
+
+  cond  a command run in a condition: before ||, && or a pipe that ends in one of them, after a leading !,
+        or between if, elif, while or until and its then or do
+  arg   a command substitution whose status nobody reads: any $( ) other than the whole right side of an
+        assignment that is a command of its own (in an argument, an assignment-shaped argument such as
+        `echo count=$(false)`, a string, a redirection, a [ test ], a for list or a case word)
+  list  an assignment whose status is not the substitution's: two or more $( ) in one command of
+        assignments, or local, export, declare or readonly NAME=...$( )
+
+Three shapes are harmless by construction and are not reported:
+  - a test in a condition (`[`, `[[`, test, true, false, :, read or (( ))) with no $( ) in that command;
+  - an assignment with no $( ), and NAME=$( ) as a command of its own whose failure goes to `||`;
+  - a substitution of one simple command named in CANNOT_FAIL.
+Every other place is reported. A reported place that is harmless is written in the baseline with the pattern
+that says why (PATTERNS); the lint fails on a reported place that the baseline does not hold, on a baseline
+entry that no reported place matches, and on an entry whose pattern is not one of PATTERNS. Entries are keyed
+by file and by the logical line's text with its spaces collapsed, not by line number.
 
 A small tokenizer reads the script: single quotes are literal, double quotes are literal except their
-$( ) and ${ }, comments and here-documents are skipped, continuation lines (a trailing backslash, ||, && or |) are
-joined, and $(( )) is arithmetic, not a command. Each hit prints
-FILE:LINE: FORMS: the line, with LINE the first line of the joined command line."""
+$( ) and ${ }, comments and here-documents are skipped, continuation lines (a trailing backslash, ||, && or |)
+are joined, and $(( )) is arithmetic, not a command. A command run with & is not reported: its status is
+read at its wait. Each reported place prints FILE:LINE: FORMS: the line, with LINE the first line of the
+joined command line."""
+import os
 import re
 import sys
 
 
-def scan(path):
-    src = open(path, encoding="utf-8").read()
+def scan_text(src):
     out = []        # (line, forms, text) per logical line
     i, n, line = 0, len(src), 1
     stack = []      # contexts: "'" '"' "$(" "${"
@@ -101,13 +118,13 @@ def scan(path):
         elif src.startswith("<<", i) and not src.startswith("<<<", i):
             m = re.match(r"<<-?\s*(['\"]?)([A-Za-z_]\w*)\1", src[i:])
             if m:
-                heredocs.append(m.group(2))
+                heredocs.append((m.group(2), bool(m.group(1))))
         if ch == "\n":
             if not stack and not "".join(code).rstrip().endswith(("||", "&&", "|")):
                 flush()
                 line += 1
                 i += 1
-                for tag in heredocs:  # skip each here-document's body
+                for tag, quoted in heredocs:  # skip each here-document's body
                     while i < n:
                         j = src.find("\n", i)
                         j = n if j < 0 else j
@@ -115,6 +132,8 @@ def scan(path):
                         line += 1
                         if body.strip() == tag:
                             break
+                        if not quoted and re.search(r"\$\((?!\()", body):  # it runs when the body is read
+                            out.append((line - 1, 'echo "$(here-document)"', body.strip(), 1, []))
                 heredocs = []
                 start = line
                 continue
@@ -126,20 +145,271 @@ def scan(path):
     return out
 
 
-ONE = re.compile(r"^\s*[A-Za-z_]\w*=\$\(.*\)\s*$")
-COND = re.compile(r"(^|[\s;(&|])(if|elif|while|until)\s|\|\||&&|(^|[;{(&|]\s*)!\s")
-NAMEASSIGN = re.compile(r"(?:^|\s)[A-Za-z_]\w*=\$\(")
-DECL = re.compile(r"^\s*(local|export|declare|readonly)\b[^;]*=[^;\s]*\$\((?!\()")
+def scan(path):
+    with open(path, encoding="utf-8") as f:
+        return scan_text(f.read())
 
-for path in sys.argv[1:]:
-    for start, code, text, subs, top in scan(path):
-        forms = []
-        if COND.search(code):
-            forms.append("cond")
-        if subs and not (subs == 1 and ONE.match(code)) and not (len(NAMEASSIGN.findall(code)) == subs and
-                                                              not COND.search(code) and not DECL.match(code)):
-            forms.append("arg")
-        if len(NAMEASSIGN.findall(code)) >= 2 or DECL.match(code):
-            forms.append("list")
+
+CANNOT_FAIL = ("date", "dirname", "pwd", "printf", "mhome", "reservation_path")
+TESTS = ("[", "[[", "test", "true", "false", ":", "read")
+PATTERNS = {
+    "H2": "a checked branch or a predicate: the failure goes to the handler after || (fail, exit, return, a "
+          "status kept, or a deliberate || true), to the other branch of if, while, until or !, or is the "
+          "predicate's false answer; the condition is one command, a wrapper of one command, or a function "
+          "whose every step is checked",
+    "H4": "diagnostics written after the verdict is fixed (collect, fail, finish, the watchdog): a failure "
+          "loses a log, not a verdict",
+    "H6": "text only: a message's words, a value a constant's words make, or a deliberate fallback value",
+    "H7": "a comparison or an input that fails safe: an empty result does not match the expected value, or "
+          "makes the command it feeds fail, so the run fails instead of passing",
+}
+KEYWORDS_COND = ("if", "elif", "while", "until")
+KEYWORDS_BODY = ("then", "do", "else")
+KEYWORDS_SKIP = ("fi", "done", "esac", "{", "}", "in")
+ASSIGN = re.compile(r"^[A-Za-z_]\w*(\[[^]]*\])?\+?=")
+DECL = ("local", "export", "declare", "readonly", "typeset")
+
+
+def close_of(code, i):
+    """The index after the ) that closes the ( at code[i]."""
+    depth = 0
+    while i < len(code):
+        if code[i] == "(":
+            depth += 1
+        elif code[i] == ")":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return len(code)
+
+
+def tokens(code):
+    """The code's top-level parts: ("text", s, e) spans and ("op", op) separators."""
+    out, i, n, start = [], 0, len(code), 0
+
+    def cut(e):
+        if code[start:e].strip():
+            out.append(("text", start, e))
+
+    while i < n:
+        ch = code[i]
+        if ch == "(" and (code.startswith("$(", i - 1) or code.startswith("((", i) or code.startswith("<(", i - 1) or
+                          code.startswith(">(", i - 1) or code.startswith("()", i)):
+            i = close_of(code, i)
+            continue
+        two = code[i:i + 2]
+        if two in ("||", "&&", ";;"):
+            cut(i)
+            out.append(("op", two))
+            i += 2
+            start = i
+            continue
+        if ch == "&" and (code[i - 1:i] in (">", "<") or code[i + 1:i + 2] == ">"):
+            i += 1
+            continue
+        if ch in "|;&()\n":
+            cut(i)
+            if ch != "\n":
+                out.append(("op", ch))
+            i += 1
+            start = i
+            continue
+        i += 1
+    cut(n)
+    return out
+
+
+def commands(code):
+    """Each command of the code as [text, conditioned, the operator after it], pipelines' members included."""
+    parts, cmds, in_cond, group = tokens(code), [], False, 0
+    pipe, pipe_cond = [], False
+
+    def end_pipeline(op):
+        nonlocal pipe, pipe_cond
+        for k in pipe:
+            cmds[k][1] = pipe_cond or op in ("||", "&&")
+        if pipe:
+            cmds[pipe[-1]][2] = op
+        pipe, pipe_cond = [], False
+
+    for k, part in enumerate(parts):
+        nxt = parts[k + 1] if k + 1 < len(parts) else ("op", "")
+        if part[0] == "op":
+            if part[1] == "(":
+                group += 1
+            elif part[1] == ")":
+                group = max(group - 1, 0)
+            if part[1] != "|":
+                end_pipeline(part[1])
+            continue
+        text = code[part[1]:part[2]].strip()
+        if nxt == ("op", ")") and group == 0:     # a case pattern, not a command
+            continue
+        negated = False
+        while text:
+            m = re.match(r"^(\S+)(\s+|$)", text)
+            word = m.group(1)
+            if word in KEYWORDS_COND:
+                in_cond = True
+            elif word in KEYWORDS_BODY:
+                in_cond = False
+            elif word == "!":
+                negated = True
+            elif word not in KEYWORDS_SKIP and not re.match(r"^[A-Za-z_][\w-]*\(\)$", word):
+                break
+            text = text[m.end():]
+        if not text:
+            continue
+        if text == "for" or text.startswith("for "):
+            cmds.append([text, False, ""])    # a for list: only its substitutions count
+            continue
+        if negated or (not pipe and in_cond):
+            pipe_cond = True
+        cmds.append([text, False, ""])
+        pipe.append(len(cmds) - 1)
+    end_pipeline("")
+    return cmds
+
+
+def substitutions(text):
+    """The top-level $( ), <( ) and >( ) of a command: (start, end, inner text)."""
+    out, i = [], 0
+    while True:
+        m = re.compile(r"\$\(|(?<![<>])[<>]\(").search(text, i)
+        if not m:
+            return out
+        j = m.start()
+        e = close_of(text, j + 1)
+        if text.startswith("$((", j):   # arithmetic: only the $( ) inside it are commands
+            i = j + 3
+            continue
+        out.append((j, e, text[j + 2:e - 1]))
+        i = e
+
+
+def words(text):
+    """The command's words, a $( ) counted as part of the word it stands in."""
+    masked, i = [], 0
+    for s, e, _ in substitutions(text):
+        masked.append(text[i:s] + "$" + "x" * (e - s - 1))
+        i = e
+    return ("".join(masked) + text[i:]).split()
+
+
+def cannot_fail(inner):
+    inner = inner.strip()
+    if "$(" in inner or re.search(r"[|;&<>`]", inner):
+        return False
+    w = words(inner)
+    return bool(w) and w[0] in CANNOT_FAIL
+
+
+def forms_of(code):
+    forms = set()
+    for text, cond, after in commands(code):
+        subs = substitutions(text)
+        w = words(text)
+        first = w[0] if w else ""
+        if first in DECL:
+            if subs:
+                forms.add("list")       # the status is the builtin's, never the substitution's
+        elif w and all(ASSIGN.match(x) for x in w):
+            # A command of assignments returns its last substitution's status: any other is unseen.
+            if any(not cannot_fail(x[2]) for x in subs[:-1]):
+                forms.add("list")
+            if cond and after != "||" and any(not cannot_fail(x[2]) for x in subs):
+                forms.add("cond")
+        else:
+            if cond and (subs or not (first in TESTS or first.startswith("(("))):
+                forms.add("cond")
+            if any(not cannot_fail(x[2]) for x in subs):
+                forms.add("arg")
+        for _, _, inner in subs:
+            forms |= forms_of(inner)
+    return forms
+
+
+def hits_text(src):
+    out = []
+    for start, code, text, _, _ in scan_text(src):
+        forms = forms_of(code)
         if forms:
-            print("%s:%d: %s: %s" % (path, start, ",".join(forms), re.sub(r"\s+", " ", text)[:160]))
+            out.append((start, sorted(forms), re.sub(r"\s+", " ", text)))
+    return out
+
+
+def hits(path):
+    with open(path, encoding="utf-8") as f:
+        return hits_text(f.read())
+
+
+def read_baseline(path):
+    entries, bad = [], []
+    with open(path, encoding="utf-8") as f:
+        for n, raw in enumerate(f, 1):
+            line = raw.rstrip("\n")
+            if not line.strip() or line.startswith("#"):
+                continue
+            parts = line.split("\t")
+            if len(parts) != 3 or parts[0] not in PATTERNS:
+                bad.append("%s:%d: not PATTERN<TAB>FILE<TAB>TEXT with a pattern of %s" % (path, n, ", ".join(PATTERNS)))
+                continue
+            entries.append(tuple(parts))
+    return entries, bad
+
+
+# The simulation runner's scripts, which the lint reads when no FILE is given (repository-relative).
+RUNNER = ("scripts/pilot-sim.sh", "e2e/pilotsim/cases.sh", "e2e/pilotsim/faults.sh", "e2e/pilotsim/queue.sh",
+          "e2e/pilotsim/restart.sh", "e2e/pilotsim/restart_test.sh")
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+HEADER = ("# The places errexit_forms.py reports in the simulation runner's scripts that are harmless, one per line:\n"
+          "# PATTERN, FILE and the line's text with its spaces collapsed, separated by tabs. PATTERNS in\n"
+          "# errexit_forms.py and docs/E2E-PILOT-SIM.md (\"Failed commands\") give each pattern's reason.\n"
+          "# Regenerate it with: python3 e2e/pilotsim/errexit_forms.py --write-baseline e2e/pilotsim/errexit_baseline.tsv\n"
+          "# A place it did not hold comes in as NEW, which the lint refuses until a pattern replaces it.\n")
+
+
+def main(argv):
+    mode, base = "print", None
+    if argv[:1] in (["--baseline"], ["--write-baseline"]):
+        if len(argv) < 2:
+            print("usage: errexit_forms.py [--baseline BASE | --write-baseline BASE] [FILE...]", file=sys.stderr)
+            return 2
+        mode, base, argv = argv[0][2:], argv[1], argv[2:]
+    files = [(p, p) for p in argv] or [(os.path.join(ROOT, p), p) for p in RUNNER]
+    found = [(name, line, forms, text) for path, name in files for line, forms, text in hits(path)]
+    if mode == "print":
+        for name, line, forms, text in found:
+            print("%s:%d: %s: %s" % (name, line, ",".join(forms), text))
+        return 0
+    entries, bad = read_baseline(base) if os.path.exists(base) else ([], [])
+    if mode == "write-baseline":
+        tags = {}
+        for tag, name, text in entries:
+            tags.setdefault((name, text), []).append(tag)
+        with open(base, "w", encoding="utf-8", newline="\n") as f:
+            f.write(HEADER)
+            for name, line, forms, text in found:
+                have = tags.get((name, text))
+                f.write("%s\t%s\t%s\n" % (have.pop(0) if have else "NEW", name, text))
+        return 0
+    left = {}
+    for tag, name, text in entries:
+        left.setdefault((name, text), []).append(tag)
+    fail = list(bad)
+    for name, line, forms, text in found:
+        if left.get((name, text)):
+            left[(name, text)].pop()
+        else:
+            fail.append("%s:%d: %s: a place errexit does not see, not in %s: %s" % (name, line, ",".join(forms), base, text))
+    for (name, text), tags in sorted(left.items()):
+        for _ in tags:
+            fail.append("%s: an entry that no reported place of %s matches any more: %s" % (base, name, text))
+    for msg in fail:
+        print(msg, file=sys.stderr)
+    return 1 if fail else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

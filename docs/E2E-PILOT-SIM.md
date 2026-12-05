@@ -258,20 +258,27 @@ state), `observe KEY CMD...` records CMD's exit as the fact `KEY_status`
 beside its output; `fact_of KEY CMD...` stops the run on a failure no case
 observes.
 
-`e2e/pilotsim/errexit_forms.py` finds these places. It splits each line
-into its commands, inside command substitutions too, and reports three
-forms:
+`e2e/pilotsim/errexit_forms.py` finds these places. It reads a script's
+lines as one script, splits it into its commands, inside command
+substitutions too, and reports four forms:
 
 - `cond`: a command in a condition: before `||` or `&&`, after a leading
   `!`, or between `if`, `elif`, `while` or `until` and its `then` or `do`;
-  every member of a pipeline there.
-- `arg`: a `$( )`, `<( )` or `>( )` whose status nobody reads: in an
-  argument, an assignment-shaped argument such as `echo count=$(false)`, a
-  string, a redirection, a `[ test ]`, a `for` list, a `case` word or an
-  unquoted here-document.
+  every member of a pipeline there, and every command inside a compound
+  command that stands there: a `{ }` group, a `( )` subshell, `if`, a
+  `for`, `while` or `until` loop, or `case`, nested ones included and also
+  when the compound command spans lines, as in `{ v=$(f); g "$v"; } || fail`.
+- `arg`: a `$( )`, `<( )`, `>( )` or backtick substitution whose status
+  nobody reads: in an argument, an assignment-shaped argument such as
+  `echo count=$(false)`, a string, a redirection, a `[ test ]`, a `for`
+  list, a `case` word or an unquoted here-document.
 - `list`: an assignment that returns another command's status: two
   substitutions in one command of assignments, or `local`, `export`,
   `declare` or `readonly` with a substitution.
+- `unread`: a line whose `$( )`, `<( )` or `(( ))` the check finds not
+  closed inside the line. The check reads the rest of the script without
+  that line, and reports the line itself, so a gap in its reading fails
+  the lint instead of hiding the places after it.
 
 It does not report three shapes that are harmless by construction: a test
 in a condition (`[`, `[[`, `test`, `true`, `false`, `:`, `read` or

@@ -22,7 +22,12 @@ SHAPES = [
     ("cond: a leading !", "! f", ["cond"], "if ! [ -f x ]; then :; fi"),
     ("cond: a pipeline before ||", "f | grep -q x || g", ["cond"], "f | grep -q x"),
     ("cond: every member of the pipeline", "f | read -r a || g", ["cond"], 'read -r a <<<"$x" || g'),
+    ("cond: every command of a group or a subshell before || or &&", '{ v=$(f); g "$v"; } || fail x', ["cond"],
+     "{ f; g; }"),
+    ("cond: every command of if, a loop or case before || or &&", "for x in a b; do f; done || h", ["cond"],
+     "for x in a b; do f; done"),
     ("arg: a substitution in an argument", 'echo "$(false)"', ["arg"], "x=$(false)"),
+    ("arg: a backtick substitution", "echo `f`", ["arg"], r'echo "\`f\`"'),
     ("arg: a process substitution", "read -r a b < <(f) || g", ["arg", "cond"], 'read -r a b <<<"$x" || g'),
     ("arg: a substitution in a for list", "for f in $(ls); do :; done", ["arg"], "for f in a b; do :; done"),
     ("arg: an unquoted here-document", "cat <<EOF\n$(false)\nEOF", ["arg"], "cat <<'EOF'\n$(false)\nEOF"),
@@ -72,6 +77,42 @@ class Shapes(unittest.TestCase):
         hits = ef.hits_text(src)
         self.assertEqual([(line, fs) for line, fs, _ in hits],
                          [(5, ["cond"]), (6, ["cond"]), (7, ["arg"]), (10, ["cond"])])
+
+    def test_compound_commands(self):
+        # (source, the reported lines and forms): every compound command that can stand where a command does.
+        for src, want in [
+            ("( f; { g; h; } ) || k", [(1, ["cond"])]),
+            ("{\n  f\n  g\n} || h", [(2, ["cond"]), (3, ["cond"])]),
+            ("{ f; g; } | h || k", [(1, ["cond"])]),
+            ("f | { true; } || k", [(1, ["cond"])]),   # a compound command as a pipeline's member: f is conditioned
+            ("! {\n  f\n  g\n}", [(2, ["cond"]), (3, ["cond"])]),
+            ("if [ -n x ]; then\n  f\nfi || h", [(2, ["cond"])]),
+            ("if [ -n x ]; then\n  f\nfi", []),
+            ("while f; do\n  g\ndone", [(1, ["cond"])]),
+            ("case $x in\n  a) f ;;\n  b|c) g ;;\nesac || h", [(2, ["cond"]), (3, ["cond"])]),
+            ("case $x in\n  a) f ;;\nesac", []),
+            ("fn() {\n  f\n}\nfn || h", [(4, ["cond"])]),
+            ("{ f\n  done\n  g; } || k", [(1, ["cond"]), (3, ["cond"])]),  # a closer with no opener closes nothing
+            ("case $x in\n  a)\n    f ;;\nesac || h", [(3, ["cond"])]),     # a pattern is not a command
+        ]:
+            with self.subTest(src=src):
+                self.assertEqual([(line, fs) for line, fs, _ in ef.hits_text(src + "\n")], want)
+
+    def test_arithmetic_in_a_string_keeps_the_rest_of_the_file(self):
+        hits = ef.hits_text('echo "$(($(date +%s) + 1))"\nf || g\n')
+        self.assertEqual([(line, fs) for line, fs, _ in hits], [(2, ["cond"])])
+
+    def test_a_line_the_check_cannot_read_is_reported(self):
+        # A span that does not close inside its line is reported, and the lines after it are still read.
+        orig = ef.closed
+        ef.closed = lambda code: "BROKEN" not in code
+        try:
+            hits = ef.hits_text("echo BROKEN\nf || g\n")
+        finally:
+            ef.closed = orig
+        self.assertEqual([(line, fs) for line, fs, _ in hits], [(1, ["unread"]), (2, ["cond"])])
+        self.assertFalse(ef.closed("echo $(f"))
+        self.assertTrue(ef.closed("echo $(f) <(g) $((1 + 2))"))
 
     def test_a_joined_line_counts_from_its_first_line(self):
         hits = ef.hits_text("x=1\nf ||\n  g\n")

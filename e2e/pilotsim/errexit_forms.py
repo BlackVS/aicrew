@@ -4,15 +4,19 @@
     python3 e2e/pilotsim/errexit_forms.py --baseline BASE FILE...     # the lint: fail on a change
     python3 e2e/pilotsim/errexit_forms.py --write-baseline BASE FILE...  # regenerate BASE
 
-Each logical line is split into its commands, inside command substitutions too, and three forms are found:
+The logical lines are read as one script and split into commands, inside command substitutions too, and four
+forms are found:
 
   cond  a command run in a condition: before ||, && or a pipe that ends in one of them, after a leading !,
-        or between if, elif, while or until and its then or do
-  arg   a command substitution whose status nobody reads: any $( ) other than the whole right side of an
-        assignment that is a command of its own (in an argument, an assignment-shaped argument such as
-        `echo count=$(false)`, a string, a redirection, a [ test ], a for list or a case word)
+        or between if, elif, while or until and its then or do; and every command inside a compound command
+        ({ }, ( ), if, for, while, until or case, over lines too) that stands in such a place
+  arg   a command substitution whose status nobody reads: a backtick one, or any $( ) other than the whole
+        right side of an assignment that is a command of its own (in an argument, an assignment-shaped
+        argument such as `echo count=$(false)`, a string, a redirection, a [ test ], a for list or a case word)
   list  an assignment whose status is not the substitution's: two or more $( ) in one command of
         assignments, or local, export, declare or readonly NAME=...$( )
+  unread  a line whose $( ), <( ) or (( )) does not close inside it: the line is reported, and the rest of
+        the script is read without it
 
 Three shapes are harmless by construction and are not reported:
   - a test in a condition (`[`, `[[`, test, true, false, :, read or (( ))) with no $( ) in that command;
@@ -28,6 +32,7 @@ $( ) and ${ }, comments and here-documents are skipped, continuation lines (a tr
 are joined, and $(( )) is arithmetic, not a command. A command run with & is not reported: its status is
 read at its wait. Each reported place prints FILE:LINE: FORMS: the line, with LINE the first line of the
 joined command line."""
+import bisect
 import os
 import re
 import sys
@@ -36,17 +41,17 @@ import sys
 def scan_text(src):
     out = []        # (line, forms, text) per logical line
     i, n, line = 0, len(src), 1
-    stack = []      # contexts: "'" '"' "$(" "${"
-    cur, code, subs, start, depth0_subs = [], [], 0, 1, []
+    stack = []      # contexts: "'" '"' "$(" "${" "`"
+    cur, code, subs, start, ticks = [], [], 0, 1, False
     heredocs = []
 
     def flush():
-        nonlocal cur, code, subs, start, depth0_subs
+        nonlocal cur, code, subs, start, ticks
         text = "".join(cur).strip()
         c = "".join(code)
         if text and not text.startswith("#"):
-            out.append((start, c, text, subs, depth0_subs))
-        cur, code, subs, depth0_subs = [], [], 0, []
+            out.append((start, c, text, subs, ticks))
+        cur, code, subs, ticks = [], [], 0, False
         start = line + 1
 
     while i < n:
@@ -72,9 +77,24 @@ def scan_text(src):
             code.append("  ")
             i += 2
             continue
+        if top == "`":  # a backtick substitution: read as one opaque command
+            cur.append(ch)
+            code.append(" ")
+            if ch == "`":
+                stack.pop()
+            if ch == "\n":
+                line += 1
+            i += 1
+            continue
         if top == '"':
             if ch == '"':
                 stack.pop()
+            elif src.startswith("$((", i):     # arithmetic: its parentheses are code, its $( ) commands
+                stack.append("((")
+                cur.append("$((")
+                code.append("$((")
+                i += 3
+                continue
             elif src.startswith("$(", i):
                 stack.append("$(")
                 subs += 1
@@ -84,6 +104,9 @@ def scan_text(src):
                 continue
             elif src.startswith("${", i):
                 stack.append("${")
+            elif ch == "`":
+                stack.append("`")
+                ticks = True
             if ch == "\n":
                 line += 1
             cur.append(ch)
@@ -100,19 +123,34 @@ def scan_text(src):
             stack.append("'")
         elif ch == '"':
             stack.append('"')
-        elif src.startswith("$(", i) and not src.startswith("$((", i):
+        elif ch == "`":
+            stack.append("`")
+            ticks = True
+        elif src.startswith("$((", i):
+            stack.append("((")
+            cur.append("$((")
+            code.append("$((")
+            i += 3
+            continue
+        elif src.startswith("$(", i):
             stack.append("$(")
             subs += 1
-            if not stack[:-1]:
-                depth0_subs.append(len(code))
             cur.append("$(")
             code.append("$(")
             i += 2
             continue
         elif src.startswith("${", i):
             stack.append("${")
-        elif ch == ")" and top == "$(":
+        elif ch == "(" and top in ("((", "("):
+            stack.append("(")
+        elif ch == ")" and top in ("$(", "("):
             stack.pop()
+        elif src.startswith("))", i) and top == "((":
+            stack.pop()
+            cur.append("))")
+            code.append("))")
+            i += 2
+            continue
         elif ch == "}" and top == "${":
             stack.pop()
         elif src.startswith("<<", i) and not src.startswith("<<<", i):
@@ -138,8 +176,8 @@ def scan_text(src):
                     line += 1
                     if body.strip() == tag:
                         break
-                    if not quoted and re.search(r"\$\((?!\()", body):  # it runs when the body is read
-                        out.append((line - 1, 'echo "$(here-document)"', body.strip(), 1, []))
+                    if not quoted and re.search(r"\$\((?!\()|`", body):  # it runs when the body is read
+                        out.append((line - 1, 'echo "$(here-document)"', body.strip(), 1, False))
             heredocs = []
             if ends:
                 start = line
@@ -187,11 +225,28 @@ def close_of(code, i):
             if depth == 0:
                 return i + 1
         i += 1
-    return len(code)
+    return len(code) + 1        # not closed: past the end, which closed() tells apart
+
+
+def closed(code):
+    """Whether every $( ), <( ), >( ) and (( )) of the code closes inside it."""
+    i = 0
+    while True:
+        i = code.find("(", i)
+        if i < 0:
+            return True
+        if (code.startswith("$(", i - 1) or code.startswith("((", i) or code.startswith("<(", i - 1) or
+                code.startswith(">(", i - 1)):
+            e = close_of(code, i)
+            if e > len(code):
+                return False
+            i = e
+        else:
+            i += 1
 
 
 def tokens(code):
-    """The code's top-level parts: ("text", s, e) spans and ("op", op) separators."""
+    """The code's top-level parts: ("text", s, e) spans and ("op", op) separators; a newline is an op."""
     out, i, n, start = [], 0, len(code), 0
 
     def cut(e):
@@ -216,8 +271,7 @@ def tokens(code):
             continue
         if ch in "|;&()\n":
             cut(i)
-            if ch != "\n":
-                out.append(("op", ch))
+            out.append(("op", ch))
             i += 1
             start = i
             continue
@@ -226,40 +280,93 @@ def tokens(code):
     return out
 
 
+OPENERS = {"if": "fi", "while": "done", "until": "done", "for": "done", "case": "esac", "{": "}", "(": ")"}
+CLOSERS = ("fi", "done", "esac", "}")
+
+
 def commands(code):
-    """Each command of the code as [text, conditioned, the operator after it], pipelines' members included."""
-    parts, cmds, in_cond, group = tokens(code), [], False, 0
-    pipe, pipe_cond = [], False
+    """Each command of the code as [text, conditioned, the operator after it, its offset in code].
+
+    A command is conditioned when errexit ignores its failure: it runs before || or &&, after a leading !,
+    in the condition of if, elif, while or until, or anywhere inside a compound command (a { } group, a
+    ( ) subshell, if, a loop or case) that itself stands in such a place; pipelines' members included."""
+    parts, cmds, in_cond = tokens(code), [], False
+    pipe, pipe_cond, closed = [], False, []
+    groups = []         # open compound commands: [closing word, first command, negated, the outer pipeline]
+    pattern = False     # reading a case arm's pattern, up to its )
 
     def end_pipeline(op):
-        nonlocal pipe, pipe_cond
+        nonlocal pipe, pipe_cond, closed
+        cond = pipe_cond or op in ("||", "&&")
         for k in pipe:
-            cmds[k][1] = pipe_cond or op in ("||", "&&")
+            cmds[k][1] = cond
+        for s, e in closed:     # a compound command closed in this pipeline: all of it, as its members
+            if cond:
+                for k in range(s, e):
+                    cmds[k][1] = True
         if pipe:
             cmds[pipe[-1]][2] = op
-        pipe, pipe_cond = [], False
+        pipe, pipe_cond, closed = [], False, []
 
-    for k, part in enumerate(parts):
-        nxt = parts[k + 1] if k + 1 < len(parts) else ("op", "")
+    def open_group(closer, negated):
+        # The compound command is one member of the pipeline it stands in: that pipeline waits for it.
+        nonlocal pipe, pipe_cond, closed
+        groups.append([closer, len(cmds), negated, (pipe, pipe_cond, closed)])
+        pipe, pipe_cond, closed = [], False, []
+
+    def close(word):
+        nonlocal pipe, pipe_cond, closed
+        if all(g[0] != word for g in groups):
+            return                      # a closer with no opener: leave the open ones as they are
+        while groups:
+            closer, s, neg, outer = groups.pop()
+            if closer == word:
+                end_pipeline("")
+                pipe, pipe_cond, closed = outer
+                closed.append((s, len(cmds)))
+                if neg:
+                    for k in range(s, len(cmds)):
+                        cmds[k][1] = True
+                return
+
+    for part in parts:
         if part[0] == "op":
-            if part[1] == "(":
-                group += 1
-            elif part[1] == ")":
-                group = max(group - 1, 0)
-            if part[1] != "|":
-                end_pipeline(part[1])
+            op = part[1]
+            if pattern:
+                if op == ")":
+                    pattern = False
+                continue
+            if op == "(":
+                open_group(")", False)
+                continue
+            if op == ")":
+                close(")")
+                continue
+            if op != "|":
+                end_pipeline(op)
+            if op == ";;" and groups and groups[-1][0] == "esac":
+                pattern = True
             continue
         text = code[part[1]:part[2]].strip()
-        if nxt == ("op", ")") and group == 0:     # a case pattern, not a command
-            continue
+        if pattern:
+            if not re.match(r"^esac(\s|$)", text):
+                continue                # a case pattern, not a command
+            pattern = False
         negated = False
         while text:
             m = re.match(r"^(\S+)(\s+|$)", text)
             word = m.group(1)
-            if word in KEYWORDS_COND:
+            if word in ("if", "while", "until"):
+                in_cond = True
+                open_group(OPENERS[word], negated)
+            elif word == "elif":
                 in_cond = True
             elif word in KEYWORDS_BODY:
                 in_cond = False
+            elif word == "{":
+                open_group("}", negated)
+            elif word in CLOSERS:
+                close(word)
             elif word == "!":
                 negated = True
             elif word not in KEYWORDS_SKIP and not re.match(r"^[A-Za-z_][\w-]*\(\)$", word):
@@ -267,12 +374,14 @@ def commands(code):
             text = text[m.end():]
         if not text:
             continue
-        if text == "for" or text.startswith("for "):
-            cmds.append([text, False, ""])    # a for list: only its substitutions count
+        if word in ("for", "case"):
+            cmds.append([text, False, "", part[1]])   # a for list or a case word: only its substitutions
+            open_group(OPENERS[word], negated)
+            pattern = word == "case"
             continue
         if negated or (not pipe and in_cond):
             pipe_cond = True
-        cmds.append([text, False, ""])
+        cmds.append([text, False, "", part[1]])
         pipe.append(len(cmds) - 1)
     end_pipeline("")
     return cmds
@@ -312,8 +421,12 @@ def cannot_fail(inner):
 
 
 def forms_of(code):
+    return forms_of_commands(commands(code))
+
+
+def forms_of_commands(cmds):
     forms = set()
-    for text, cond, after in commands(code):
+    for text, cond, after, _ in cmds:
         subs = substitutions(text)
         w = words(text)
         first = w[0] if w else ""
@@ -336,10 +449,31 @@ def forms_of(code):
     return forms
 
 
+HEREDOC = 'echo "$(here-document)"'
+
+
 def hits_text(src):
+    """The reported places: (line, forms, text). The logical lines are read as one script, so a compound
+    command that spans lines is seen whole; a here-document's body is read on its own."""
+    lines = scan_text(src)
+    # A line whose spans do not close is not joined: read with the rest, it would hide every later line.
+    unread = {start for start, code, _, _, _ in lines if not closed(code)}
+    script = [(start, code) for start, code, _, _, _ in lines if code != HEREDOC and start not in unread]
+    joined, offsets = "", []
+    for _, code in script:
+        offsets.append(len(joined))
+        joined += code + "\n"
+    per = {start: [] for start, _ in script}
+    for cmd in commands(joined):
+        per[script[bisect.bisect_right(offsets, cmd[3]) - 1][0]].append(cmd)
     out = []
-    for start, code, text, _, _ in scan_text(src):
-        forms = forms_of(code)
+    for start, code, text, _, ticks in lines:
+        if start in unread:
+            forms = {"unread"}          # the check cannot read this line: a reported place, never a pass
+        else:
+            forms = forms_of(code) if code == HEREDOC else forms_of_commands(per[start])
+        if ticks:
+            forms.add("arg")            # a backtick substitution's status is never read
         if forms:
             out.append((start, sorted(forms), re.sub(r"\s+", " ", text)))
     return out

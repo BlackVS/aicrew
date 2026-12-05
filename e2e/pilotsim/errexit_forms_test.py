@@ -65,6 +65,14 @@ class Shapes(unittest.TestCase):
             with self.subTest(src=src):
                 self.assertEqual(forms(src), [])
 
+    def test_a_here_document_inside_a_substitution_or_a_continued_line(self):
+        # The body follows the line that opened it; the places after it are still read.
+        src = ("x=$(cat <<'EOF'\nit's unbalanced\nEOF\n)\nf || g\n"
+               "h <<EOF ||\n$(false)\nEOF\n  g\nk || g\n")
+        hits = ef.hits_text(src)
+        self.assertEqual([(line, fs) for line, fs, _ in hits],
+                         [(5, ["cond"]), (6, ["cond"]), (7, ["arg"]), (10, ["cond"])])
+
     def test_a_joined_line_counts_from_its_first_line(self):
         hits = ef.hits_text("x=1\nf ||\n  g\n")
         self.assertEqual([(line, fs) for line, fs, _ in hits], [(2, ["cond"])])

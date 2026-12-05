@@ -120,29 +120,35 @@ def scan_text(src):
             if m:
                 heredocs.append((m.group(2), bool(m.group(1))))
         if ch == "\n":
-            if not stack and not "".join(code).rstrip().endswith(("||", "&&", "|")):
+            ends = not stack and not "".join(code).rstrip().endswith(("||", "&&", "|"))
+            if ends:
                 flush()
-                line += 1
-                i += 1
-                for tag, quoted in heredocs:  # skip each here-document's body
-                    while i < n:
-                        j = src.find("\n", i)
-                        j = n if j < 0 else j
-                        body, i = src[i:j], j + 1
-                        line += 1
-                        if body.strip() == tag:
-                            break
-                        if not quoted and re.search(r"\$\((?!\()", body):  # it runs when the body is read
-                            out.append((line - 1, 'echo "$(here-document)"', body.strip(), 1, []))
-                heredocs = []
-                start = line
-                continue
+            else:
+                cur.append(ch)
+                code.append(ch)
             line += 1
+            i += 1
+            # Each here-document's body starts after the line that opened it, also inside $( ) or a
+            # continued command line, and is skipped.
+            for tag, quoted in heredocs:
+                while i < n:
+                    j = src.find("\n", i)
+                    j = n if j < 0 else j
+                    body, i = src[i:j], j + 1
+                    line += 1
+                    if body.strip() == tag:
+                        break
+                    if not quoted and re.search(r"\$\((?!\()", body):  # it runs when the body is read
+                        out.append((line - 1, 'echo "$(here-document)"', body.strip(), 1, []))
+            heredocs = []
+            if ends:
+                start = line
+            continue
         cur.append(ch)
         code.append(ch)
         i += 1
     flush()
-    return out
+    return sorted(out, key=lambda o: o[0])
 
 
 def scan(path):

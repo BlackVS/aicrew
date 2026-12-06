@@ -1612,6 +1612,9 @@ func (m *member) deliver(ctx context.Context, a agent.OpenAttempt) error {
 		m.note("Pull request %s is %s: no delivery to confirm yet.", r.pull, shown.Pull.State)
 		return nil
 	}
+	if err := m.recordCheck(r.pull); err != nil {
+		return err
+	}
 	v, err := m.verifyDelivery(ctx, r.pull)
 	if err != nil {
 		return err
@@ -1639,6 +1642,35 @@ type delivery struct {
 		Kind string `json:"kind"`
 		Ref  string `json:"ref"`
 	} `json:"evidence"`
+}
+
+// checkRecord is the handoff's line that the stand-in ran verify-delivery
+// on a pull request; the upgrade scenario asserts there is none after the
+// upgrade, whatever the check answered.
+func checkRecord(url string) string { return "verify-delivery run for " + url + "." }
+
+// recordCheck appends checkRecord to the handoff and syncs it before the
+// check runs, so a turn that dies before the verdict still leaves it.
+func (m *member) recordCheck(url string) error {
+	path := m.handoffPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("the record of the delivery check: %w", err)
+	}
+	_, err = fmt.Fprintf(f, "- %s %s\n", m.now().UTC().Format(time.RFC3339), checkRecord(url))
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return fmt.Errorf("the record of the delivery check: %w", err)
+	}
+	return nil
 }
 
 // verifyDelivery runs the installed verify-delivery helper against the pull

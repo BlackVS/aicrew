@@ -600,15 +600,22 @@ home_files() {
 # coordinator's launcher's, on the guidance and settings the rerun wrote:
 # the launcher logged the confirmed delivery of #PULL, the stand-in ran no
 # check of it, and the coordinator's turn settings deny edits of the skills
-# (anchored at the home with ./, as turn settings are).
+# (anchored at the home with ./, as turn settings are). The stand-in
+# records each run of its check in the handoff before the verdict
+# (aicrew-simclient's checkRecord), so the handoff is read first and a
+# record of #PULL, whatever that check answered, fails the step.
 upgraded_delivery() {
-  local h
+  local h doc
   h=$(mhome coordinator)
   dc logs --no-color sim-coordinator 2>&1 | grep -F 'msg="the delivery is confirmed"' |
     grep -qF "pull=https://sim-gitea:3000/operator/pilot/pulls/$PULL" ||
     fail "cycle $CYCLE: the coordinator's launcher logged no confirmed delivery of #$PULL after the upgrade"
-  ! dc exec -T -u member sim-coordinator grep -qF "verify-delivery confirmed https://sim-gitea:3000/operator/pilot/pulls/$PULL " "$h/docs/HANDOFF.md" ||
-    fail "cycle $CYCLE: the stand-in coordinator ran the delivery check of #$PULL after the upgrade"
+  doc=$(dc exec -T -u member sim-coordinator cat "$h/docs/HANDOFF.md") ||
+    fail "cycle $CYCLE: the upgraded coordinator's docs/HANDOFF.md could not be read"
+  case $doc in
+    *"verify-delivery run for https://sim-gitea:3000/operator/pilot/pulls/$PULL."*)
+      fail "cycle $CYCLE: the stand-in coordinator ran the delivery check of #$PULL after the upgrade" ;;
+  esac
   dc exec -T -u member sim-coordinator grep -qF "Your launcher takes this step itself" "$h/docs/ROLES.md" ||
     fail "cycle $CYCLE: the upgraded coordinator's docs/ROLES.md is not this tree's guidance"
   dc exec -T -u member sim-coordinator grep -qF 'Edit(./.claude/skills/**)' "$h/.claude/turn-settings-coordinator.json" ||
@@ -1064,6 +1071,27 @@ store_copy() {
   done
   return 1
 }
+# quiet_copy DIR: DIR/store, a copy of aicrewd's store in which no message
+# to the coordinator or the worker about the task is delivered and not
+# acked (cycle.py quiet, the predicate the step's checks fail on), retaken
+# once a second. The last copy starts within QUIET_SECONDS of the wait's
+# start, and its own retries (store_copy) may take a few seconds more. A
+# member that is not held may be inside a turn that read a message and acks
+# it before it ends; the checks read this same copy, so a message delivered
+# after it cannot fail them, and one still not acked in the last copy fails
+# them as before. Only for the snapshots cycle.py
+# check reads: a case's own checks may expect such a message (P1, U1).
+QUIET_SECONDS=60
+quiet_copy() {
+  local end=$((SECONDS + QUIET_SECONDS))
+  while :; do
+    store_copy "$1/store" || return 1
+    [ -n "$TASK" ] || return 0
+    if python3 "$SIM/cycle.py" quiet "$1" >/dev/null; then return 0; fi
+    [ "$SECONDS" -lt "$end" ] || return 0
+    sleep 1
+  done
+}
 # peek: the task's attempt as STATE/PHASE PULLS, from a copy of aicrewd's store.
 peek() {
   store_copy "$CYC/peek" && python3 "$SIM/cycle.py" state "$CYC/peek" "$TASK"
@@ -1094,8 +1122,8 @@ for c in json.load(sys.stdin):
 sys.exit(1)' "$head"
 }
 pilot_ci_is() { [ "$(forge GET "$PILOT/commits/$1/status" | json_field state)" = "$2" ]; }
-# take STEP: the step's read-only copy of the four places (cycle.py) in
-# D=CYC/STEP.
+# take STEP [quiet]: the step's read-only copy of the four places (cycle.py)
+# in D=CYC/STEP; quiet takes the store's copy with quiet_copy.
 take() {
   local d=$CYC/$1 role f
   D=$d
@@ -1104,7 +1132,11 @@ take() {
   mkdir -p "$d/aimem" "$d/forge"
   printf '{"task":"%s","worker":"%s","coordinator":"%s","indep":"%s","first_head":"%s"}\n' "$TASK" "$WORKER_ID" \
     "$COORD_ID" "${INDEP_ID:-}" "${FIRST:-}" > "$d/ids.json"
-  store_copy "$d/store" || fail "no stable copy of aicrewd's store for the $1 step"
+  if [ "${2:-}" = quiet ]; then
+    quiet_copy "$d" || fail "no stable copy of aicrewd's store for the $1 step"
+  else
+    store_copy "$d/store" || fail "no stable copy of aicrewd's store for the $1 step"
+  fi
   op aicrew status --team "$TEAM_ID" > "$d/status.json" || fail "aicrew status for the $1 step"
   ev step scenario="$SCENARIO" step="$1" snapshot="${d#"$OUT"/}"
   [ -n "$TASK" ] || { take_proxies "$d"; take_homes "$d"; return 0; }
@@ -1163,7 +1195,7 @@ take_homes() {
 # snapshot STEP [CASE]: take the step, then its cycle checks (for a case's
 # cycle, at the step done).
 snapshot() {
-  take "$1"
+  take "$1" quiet
   if python3 "$SIM/cycle.py" check "$1" "$D" ${2:+"$2"}; then
     ev check snapshot="${D#"$OUT"/}" result=passed
   else
@@ -1289,7 +1321,7 @@ upgrade() {
   local role svc since restarted up=$STAGE/upgrade arch_bin
   arch_bin=$(docker version --format '{{.Server.Arch}}')
   for role in coordinator worker indep; do hold "$role" "the upgrade"; done
-  take upgrade-before
+  take upgrade-before quiet
   recheck
   [ "$(installed sim-aicrewd sessiond $OPS_HOME/aicrew/bin/aicrewd)" = "$(digest "$STAGE/export/aicrew/$PREVIOUS/aicrewd-linux-$arch_bin")" ] ||
     fail "sim-aicrewd does not run aicrewd $PREVIOUS before the upgrade"
@@ -1343,7 +1375,7 @@ upgrade() {
   else
     ev observation task="$TASK" what="each member's aicrew-agent upgraded from $PREVIOUS to this tree's build by boot.sh; aicrew-agent check is green"
   fi
-  take upgrade-after
+  take upgrade-after quiet
   recheck
   same "$CYC/upgrade-before" "$CYC/upgrade-after"
   [ -z "$BELOW" ] || below_turn_and_fix
@@ -1494,7 +1526,7 @@ below_turn_and_fix() {
 kept() {
   begin upgrade-kept 300
   CYCLE=1 CYC=$OUT/cycle-1 TASK=$C1_TASK PULL=$C1_PULL MERGE=$C1_MERGE FIRST=$C1_FIRST
-  take after-cycle-2
+  take after-cycle-2 quiet
   recheck
   same "$CYC/upgrade-before" "$CYC/after-cycle-2" -grown
 }

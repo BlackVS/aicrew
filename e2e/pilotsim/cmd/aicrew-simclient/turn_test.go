@@ -63,6 +63,10 @@ type fakeTools struct {
 	// gatesGreen is gates-green's source in what `aicrew-agent check`
 	// lists; "" lists it as disabled, the order before 01a206f8-24d0.
 	gatesGreen string
+	// atVerify is the handoff as it stood when verify-delivery ran.
+	atVerify string
+	// onShow runs after forge pr show answered.
+	onShow func()
 }
 
 // toolchainSettings is a worker turn's settings with dev-go's rules, as the
@@ -179,6 +183,8 @@ func (f *fakeTools) run(_ context.Context, dir, stdin, name string, args ...stri
 		return []byte(f.goOut), f.goCode, nil
 	}
 	if name == "env" {
+		raw, _ := os.ReadFile(filepath.Join(f.home, "docs", "HANDOFF.md"))
+		f.atVerify = string(raw)
 		return []byte(f.verify), f.verifyCode, nil
 	}
 	switch {
@@ -239,6 +245,9 @@ func (f *fakeTools) run(_ context.Context, dir, stdin, name string, args ...stri
 		out, _ := json.Marshal(agent.PullReport{Pull: forge.Pull{Number: 7, URL: tPull}})
 		return out, 0, nil
 	case args[0] == "forge" && args[2] == "show":
+		if f.onShow != nil {
+			defer f.onShow()
+		}
 		if f.pull == nil {
 			return []byte("null"), 0, nil
 		}
@@ -1185,6 +1194,59 @@ func TestCoordinatorOnAnEarlierHomeConfirmsTheDelivery(t *testing.T) {
 	i, j := slices.Index(f.calls, "aicrew-agent step confirm-delivery"), slices.Index(f.calls, "aicrew-agent step finalize")
 	if i < 0 || j < i {
 		t.Fatalf("confirm-delivery does not come before finalize: %v", f.calls)
+	}
+}
+
+// Every run of the stand-in's delivery check is recorded in the handoff,
+// on disk, before the helper runs: whatever it answers, and also when the
+// turn dies before a verdict, the upgrade scenario finds the record.
+func TestCoordinatorRecordsTheDeliveryCheckBeforeItsVerdict(t *testing.T) {
+	record := "verify-delivery run for " + tPull + "."
+	for _, c := range []struct{ name, verify string }{
+		{"confirmed", `{"verdict": "confirmed", "evidence": [{"kind": "reviewed_head", "ref": "R"}, ` +
+			`{"kind": "human_merge", "ref": "M"}, {"kind": "post_merge_ci", "ref": "C"}]}`},
+		{"pending", `{"verdict": "pending"}`},
+		{"no verdict", `the helper died`},
+	} {
+		f := newFake(t)
+		deliveryHome(t, f)
+		f.earlierGuidance()
+		f.verify = c.verify
+		var out bytes.Buffer
+		code := turnRun(context.Background(), f.home, strings.NewReader(coordinatorBrief), &out, f.member())
+		if (code != 0) != (c.name == "no verdict") {
+			t.Fatalf("%s: turnRun = %d: %s", c.name, code, out.String())
+		}
+		if !strings.Contains(f.atVerify, record) {
+			t.Fatalf("%s: the handoff when verify-delivery ran has no record:\n%s", c.name, f.atVerify)
+		}
+		if doc := readHandoff(t, f.home); strings.Count(doc, record) != 1 {
+			t.Fatalf("%s: the handoff after the turn:\n%s", c.name, doc)
+		}
+	}
+	// A record that cannot be written runs no check: the handoff becomes a
+	// directory once the turn has read its result and the merged pull
+	// request, just before the record.
+	f := newFake(t)
+	deliveryHome(t, f)
+	f.earlierGuidance()
+	f.verify = `{"verdict": "confirmed"}`
+	f.onShow = func() {
+		path := filepath.Join(f.home, "docs", "HANDOFF.md")
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out bytes.Buffer
+	code := turnRun(context.Background(), f.home, strings.NewReader(coordinatorBrief), &out, f.member())
+	if code == 0 || !strings.Contains(out.String(), "the record of the delivery check") {
+		t.Fatalf("turnRun = %d: %s", code, out.String())
+	}
+	if !f.called("aicrew-agent forge pr show") || f.called("env GITEA_TOKEN_FILE") {
+		t.Fatalf("the turn did not stop between the merged pull request and the check: %v", f.calls)
 	}
 }
 

@@ -50,7 +50,6 @@ H2	scripts/pilot-sim.sh	dc exec -T -u member -e AICREW_NO_SERVICE=1 "sim-$1" sh 
 H2	scripts/pilot-sim.sh	home_files "$1" > "$OUT/upgrade-join-$1.after" || fail "sim-$1: the home's files after the rerun of join"
 H2	scripts/pilot-sim.sh	python3 "$SIM/rerun.py" "$OUT/upgrade-join-$1.json" "$OUT/upgrade-join-$1.before" "$OUT/upgrade-join-$1.after" || fail "sim-$1: the upgrade's rerun of join reported other changes than the home's files show ($OUT/upgrade-join-$1.json)"
 H2	scripts/pilot-sim.sh	dc logs --no-color sim-coordinator 2>&1 | grep -F 'msg="the delivery is confirmed"' | grep -qF "pull=https://sim-gitea:3000/operator/pilot/pulls/$PULL" || fail "cycle $CYCLE: the coordinator's launcher logged no confirmed delivery of #$PULL after the upgrade"
-H2	scripts/pilot-sim.sh	! dc exec -T -u member sim-coordinator grep -qF "verify-delivery confirmed https://sim-gitea:3000/operator/pilot/pulls/$PULL " "$h/docs/HANDOFF.md" || fail "cycle $CYCLE: the stand-in coordinator ran the delivery check of #$PULL after the upgrade"
 H2	scripts/pilot-sim.sh	dc exec -T -u member sim-coordinator grep -qF "Your launcher takes this step itself" "$h/docs/ROLES.md" || fail "cycle $CYCLE: the upgraded coordinator's docs/ROLES.md is not this tree's guidance"
 H2	scripts/pilot-sim.sh	dc exec -T -u member sim-coordinator grep -qF 'Edit(./.claude/skills/**)' "$h/.claude/turn-settings-coordinator.json" || fail "cycle $CYCLE: the upgraded coordinator's turn settings do not deny edits of the skills"
 H2	scripts/pilot-sim.sh	"$DOCSTEP" verify -scenarios "$ROOT/e2e/docsteps/scenarios.json" -scenario "$1" -ran "$OUT/docsteps.ran" || fail "the run did not execute every docs/BRING-UP.md step scenario $1 declares"
@@ -102,9 +101,12 @@ H7	scripts/pilot-sim.sh	[ "$(hands_comments "$n" | wc -l)" = 1 ] || fail "fixtur
 H2	scripts/pilot-sim.sh	a=$(turn_mark "$1") && sleep 2 && b=$(turn_mark "$1") && [ "$a" = "$b" ] && [ "${a%% *}" = idle ]
 H2	scripts/pilot-sim.sh	rm -rf "$1" && mkdir -p "$1"
 H2	scripts/pilot-sim.sh	if op tar -C "$OPS_HOME/aicrew/lib" -cf - . 2>/dev/null | tar -C "$1" -xf -; then return 0; fi
+H2	scripts/pilot-sim.sh	store_copy "$1/store" || return 1
+H2	scripts/pilot-sim.sh	if python3 "$SIM/cycle.py" quiet "$1" >/dev/null; then return 0; fi
 H2	scripts/pilot-sim.sh	store_copy "$CYC/peek" && python3 "$SIM/cycle.py" state "$CYC/peek" "$TASK"
 H7	scripts/pilot-sim.sh	at() { [[ "$(peek)" == $1 ]]; }
 H7	scripts/pilot-sim.sh	pilot_ci_is() { [ "$(forge GET "$PILOT/commits/$1/status" | json_field state)" = "$2" ]; }
+H2	scripts/pilot-sim.sh	quiet_copy "$d" || fail "no stable copy of aicrewd's store for the $1 step"
 H2	scripts/pilot-sim.sh	store_copy "$d/store" || fail "no stable copy of aicrewd's store for the $1 step"
 H2	scripts/pilot-sim.sh	op aicrew status --team "$TEAM_ID" > "$d/status.json" || fail "aicrew status for the $1 step"
 H7	scripts/pilot-sim.sh	forge GET "$PILOT/commits/$(pilot_field head.sha)/status" > "$d/forge/head-status.json"

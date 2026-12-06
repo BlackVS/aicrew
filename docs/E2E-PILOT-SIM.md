@@ -716,7 +716,12 @@ nothing to do ends, and the launcher's next message starts the next one.
   to the coordinator's turn: there the stand-in coordinator runs the
   installed verify-delivery script with the home's forge credential,
   takes `confirm-delivery` with its evidence and `finalize` in the same
-  turn, and the stand-in worker leaves the accepted attempt to it. A
+  turn, and the stand-in worker leaves the accepted attempt to it. Before
+  each run of the script it appends `verify-delivery run for <pull
+  request URL>.` to its handoff and syncs the file, so a run is on record
+  whatever it answers, and also when the turn ends before a verdict. After
+  the upgrade the scenario reads the coordinator's handoff, failing when
+  it cannot, and fails on that line for the second cycle's pull request. A
   `docs/ROLES.md` with neither wording fails the turn and says so, and the
   stand-in's unit test reads both wordings from where the product keeps
   them (this tree's managed text, and a copy of v0.11.3's in
@@ -843,6 +848,19 @@ message wakes the coordinator again, seconds after the finalizing turn has
 ended, so the runner waits until the members have acked every message
 about the task and their turns have ended, each wait bounded at 120
 seconds.
+
+A member that is not held at a step may be inside a turn that read a
+message and acks it before the turn ends: the coordinator at offer,
+accept and pull, and the worker at review and merge. So the store copy of each
+snapshot that `cycle.py check` reads (every step, and the upgrade
+scenario's snapshots it reads again) is retaken once a second until no
+message to the coordinator or the worker about the attempt or the task is
+delivered and not acked (`cycle.py quiet`). The last copy starts within 60
+seconds of the wait's start, and its own retries of a copy that changed as
+it was read may take a few seconds more. The check reads that same copy
+with the same predicate, so a message delivered after it cannot fail the
+check, and one still not acked in the last copy fails it as before. A case's own snapshots are taken without the wait: cases P1
+and U1 expect such a message.
 
 The merge is the runner's, as the Gitea `operator` person account.
 `e2e/pilotsim/cycle.py` checks each snapshot against its step's row:

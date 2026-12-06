@@ -1,9 +1,12 @@
-"""Unit tests of cycle.py: the rule for who submits (task 01a2113d-fa1e) and the coordinator's turn records (01a22f17-4756).
+"""Unit tests of cycle.py: the rule for who submits (task 01a2113d-fa1e), the coordinator's turn records (01a22f17-4756)
+and the quiet snapshot (01a1fe21-02d9).
 
     python3 e2e/pilotsim/cycle_test.py
 """
 import json
 import os
+import shutil
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -150,6 +153,76 @@ class TurnRecords(unittest.TestCase):
         self.assertEqual(len(errs), 2, errs)
         self.assertIn("turn t1: message m2 of its brief", errs[0])
         self.assertIn("turn t2: message m3 of its brief", errs[1])
+
+
+class QuietSnapshot(unittest.TestCase):
+    """The wait before a snapshot (quiet) and the check's message part (unacked) read one predicate,
+    over the attempt the check reads (task 01a1fe21-02d9)."""
+    T, C, W, X = "task", "coord", "work", "indep"
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d, True)
+        os.makedirs(os.path.join(self.d, "store"))
+        with open(os.path.join(self.d, "ids.json"), "w") as f:
+            json.dump({"task": self.T, "coordinator": self.C, "worker": self.W, "indep": self.X}, f)
+        self.db = sqlite3.connect(os.path.join(self.d, "store", "aicrew.db"))
+        self.db.executescript("""
+            CREATE TABLE attempts (id TEXT, task_id TEXT, created_at TEXT);
+            CREATE TABLE messages (id TEXT, seq INTEGER, kind TEXT, task_id TEXT, attempt_id TEXT);
+            CREATE TABLE message_recipients (message_id TEXT, agent_id TEXT, first_delivered_at TEXT,
+                                             acknowledged_at TEXT);
+            INSERT INTO attempts VALUES ('a1', 'task', '1'), ('a2', 'task', '2'), ('b1', 'other', '1');""")
+        self.addCleanup(self.db.close)
+        self.seq = 0
+
+    def send(self, to, delivered, acked, attempt="a2", task=None):
+        self.seq += 1
+        m = "m%d" % self.seq
+        self.db.execute("INSERT INTO messages VALUES (?, ?, 'lifecycle', ?, ?)", (m, self.seq, task, attempt))
+        self.db.execute("INSERT INTO message_recipients VALUES (?, ?, ?, ?)", (m, to, delivered, acked))
+        self.db.commit()
+        return m
+
+    def test_a_delivered_message_not_acked_is_what_both_read(self):
+        self.send(self.C, "t1", None)
+        self.send(self.W, "t1", "", task=self.T, attempt=None)
+        self.assertEqual(cycle.quiet(self.d), [(1, "lifecycle"), (2, "lifecycle")])
+        self.assertEqual(cycle.unacked(self.db, self.C, "a2", self.T), [(1, "lifecycle")])
+
+    def test_acked_undelivered_and_others_are_quiet(self):
+        m = self.send(self.C, "t1", None)
+        self.send(self.W, None, None)                  # a held member's: not delivered
+        self.send(self.W, "", None)
+        self.send(self.X, "t1", None)                  # another member
+        self.send(self.C, "t1", None, attempt="b1")    # another task's attempt
+        self.send(self.C, "t1", None, attempt="a1")    # an earlier attempt, which the check does not read
+        self.assertEqual(cycle.quiet(self.d), [(1, "lifecycle")])
+        self.db.execute("UPDATE message_recipients SET acknowledged_at = 't2' WHERE message_id = ?", (m,))
+        self.db.commit()
+        self.assertEqual(cycle.quiet(self.d), [])
+        self.assertEqual(cycle.main(["quiet", self.d]), 0)
+
+    def test_the_check_fails_exactly_where_the_wait_would_go_on(self):
+        not_acked = "was delivered and not acked"
+        self.send(self.C, "t0", "t0")
+        self.send(self.W, "t0", "t0")
+        cases = [(self.C, "t1", None), (self.W, "t1", ""), (self.W, None, None), (self.X, "t1", None),
+                 (self.C, "t1", None, "a1")]
+        for c in cases:
+            m = self.send(*c[:3], **({"attempt": c[3]} if len(c) > 3 else {}))
+            errs = [e for e in cycle.message_errors(self.db, cycle.loadj(self.d, "ids.json"), "a2", self.T, "accept")
+                    if not_acked in e]
+            self.assertEqual(bool(errs), bool(cycle.quiet(self.d)), (c, errs))
+            self.db.execute("DELETE FROM message_recipients WHERE message_id = ?", (m,))
+            self.db.commit()
+        self.assertEqual(cycle.message_errors(self.db, cycle.loadj(self.d, "ids.json"), "a2", self.T, "accept"), [])
+
+    def test_no_attempt_is_quiet(self):
+        self.db.execute("DELETE FROM attempts WHERE task_id = 'task'")
+        self.send(self.C, "t1", None, task=self.T, attempt=None)
+        self.db.commit()
+        self.assertEqual(cycle.quiet(self.d), [])
 
 
 if __name__ == "__main__":

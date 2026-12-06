@@ -382,8 +382,8 @@ A fourth job, `pilot-sim-queue`, runs the queue scenario in strict mode
 on a runner of its own, under the same label and with its own
 not-requested check (`pilot-sim-queue (not requested)`). It fails when the
 second of two READY tasks, or a task filed on an empty board, is not
-offered within the scenario's bound, or when a member ran a turn while the
-board was empty. Its run bound and timeout are pilot-sim's, and its
+offered within the scenario's bound, or when the empty wait was not quiet
+(a member that ran a turn there, or a turn mark that cannot be read). Its run bound and timeout are pilot-sim's, and its
 artifact `pilot-sim-queue` holds `queue-two/record.md` and
 `queue-late/record.md` with the rest of the run's output.
 
@@ -932,10 +932,12 @@ A failed command in `queue.sh` is seen as in the runner's other scripts
 The parts record what the team did and do not fail the run on a missing
 offer; the run fails when the stack does or a task stops on the way. With `AICREW_SIM_QUEUE_STRICT=1` a part
 whose next task is not `offered` (within the bound) fails, which makes the
-scenario a test of two tasks in a row, and queue-late also fails when a
-member's turn mark moved during the empty wait: a turn that ended or still
-runs there is a model turn spent on an empty board. Each fails after its
-record is written. CI runs the scenario this way in the job
+scenario a test of two tasks in a row, and queue-late also fails unless
+the empty wait was quiet: every member the runner starts reads `idle` with
+the same turn count before and after the wait. A turn that ended there
+changes the count, one still running reads `running` (also when it spans
+both marks), and a mark that cannot be read is not a quiet wait. Each fails
+after its record is written. CI runs the scenario this way in the job
 `pilot-sim-queue` ("In CI", above).
 
 ## The upgrade scenario

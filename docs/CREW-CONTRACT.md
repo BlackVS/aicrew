@@ -1542,6 +1542,24 @@ Each team has one durable, ordered message log with a monotonic sequence.
   which the worker verifies the pin and starts its worktree in the
   repository; no other message carries one. The announcements of a block
   and of its end ("Blocked attempts") name the attempt and its task.
+- **Attempt announcements are team-wide.** The announcements of an
+  attempt's transitions, from its offer to its close, carry no message
+  project, so the members they go to (every active member but the sender,
+  or for a worker's block report every one but the worker and the
+  coordinators) read them whatever projects the team's grants snapshot
+  holds. Each carries its sender (`sender_agent_id` and `sender_profile`,
+  empty when aicrewd announces with no member actor, such as a released
+  offer, a finalization or a change of the hub's grant), its time, the
+  attempt (`attempt_id`) and the task (`task {hub_id, project_id,
+  task_id}`). Its text names the task as hub/project/task in a fixed
+  wording, with any result number and the free text a member wrote: a
+  worker's block or submit detail, a stop's reason, or the blocker of a
+  stopped task released as BLOCKED. An offer's announcement also carries
+  the offer above. A team is one circle of trust for the course of its
+  attempts: a project grant closes the board, not these announcements, so
+  a member who must not see a project's attempts is not kept in a team
+  that works it. Other lifecycle messages go only to the members their
+  sections name, such as the coordinators for a stale offer's notice.
 - **Reading over the session API.** A member reads its inbox with
   `GET /v1/crew/inbox` and acknowledges with `POST /v1/crew/inbox/ack`, as
   its session token's session and generation ("Client session API"); its

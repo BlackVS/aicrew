@@ -145,6 +145,8 @@ class Shapes(unittest.TestCase):
             'cat <<E"ND"\n$(x)\nEND',
             "x=$(cat <<END-X\na\nEND-X\n)",
             "f &&\n  cat <<END.X\na\nEND.X",
+            "cat <<-END\n\tx\n\tEND",
+            "cat <<END\n\tEND\n END\nEND \nEND",
         ]:
             with self.subTest(src=src):
                 want = [(src.count("\n") + 2, ["cond"])]
@@ -152,6 +154,18 @@ class Shapes(unittest.TestCase):
                     want = [(1, ["cond"])] + want
                 self.assertEqual([(line, fs) for line, fs, _ in ef.hits_text(src + "\nprobe || recover\n")],
                                  want)
+
+    def test_a_delimiter_line_ends_the_body_only_as_bash_compares_it(self):
+        # The line must equal the word; only <<- drops leading tabs. A body line with blanks around the
+        # word is body text, and an opener's text in the body after it is no opener.
+        src = "cat <<'A'\n A\ncat <<'B'\nA\nprobe || recover\ncat <<'B'\nB\n"
+        self.assertEqual([(line, fs) for line, fs, _ in ef.hits_text(src)], [(5, ["cond"])])
+
+    def test_an_opener_at_the_end_without_a_newline_is_unread(self):
+        for src in ["cat <<END", "x=1\ncat <<END", "f || g\ncat <<'END'"]:
+            with self.subTest(src=src):
+                hits = dict((line, fs) for line, fs, _ in ef.hits_text(src))
+                self.assertIn("unread", hits.get(src.count("\n") + 1, []))
 
     def test_a_span_that_never_ends_is_reported_where_it_starts(self):
         # A here-document without its delimiter, << without a word, or a quote, string or substitution

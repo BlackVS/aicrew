@@ -33,7 +33,11 @@ $( ) and ${ }, comments and here-documents are skipped (a here-document opens wh
 inside (( )), and ends at its whole delimiter word), continuation lines (a trailing backslash, ||, && or |)
 are joined, and $(( )) and (( )) are arithmetic, not a command. A command run with & is not reported: its
 status is read at its wait. Each reported place prints FILE:LINE: FORMS: the line, with LINE the first line of the
-joined command line."""
+joined command line.
+
+It is a heuristic reader, not a Bash parser. docs/E2E-PILOT-SIM.md ("Failed commands") names its known
+limits: shapes where it opens a span bash does not, so that a later stray quote can make it lose lines
+without a report."""
 import bisect
 import os
 import re
@@ -46,8 +50,10 @@ UNREAD = "$( unread"    # the code of a line the check cannot read; closed() is 
 
 def heredoc_word(src, i):
     """The word after the << at src[i], as bash reads it: up to an unquoted metacharacter, its quotes
-    removed. Returns (delimiter, quoted), quoted when any part of it is quoted, or None without a word."""
-    i += 3 if src.startswith("<<-", i) else 2
+    removed. Returns (delimiter, quoted, dash), quoted when any part of it is quoted and dash for <<-, or
+    None without a word."""
+    dash = src.startswith("<<-", i)
+    i += 3 if dash else 2
     while i < len(src) and src[i] in " \t":
         i += 1
     tag, quoted = [], False
@@ -67,7 +73,7 @@ def heredoc_word(src, i):
         else:
             tag.append(ch)
             i += 1
-    return ("".join(tag), quoted) if tag else None
+    return ("".join(tag), quoted, dash) if tag else None
 
 
 def scan_text(src):
@@ -75,7 +81,7 @@ def scan_text(src):
     i, n, line = 0, len(src), 1
     stack = []      # contexts: "'" '"' "$'" "$(" "${" "`" "((" "("
     cur, code, subs, start, ticks = [], [], 0, 1, False
-    heredocs = []   # (delimiter, quoted, the opener's logical line)
+    heredocs = []   # (delimiter, quoted, dash, the opener's logical line)
     bad = set()     # logical lines the check cannot read: a span that never ends starts there
 
     def flush():
@@ -229,13 +235,13 @@ def scan_text(src):
             i += 1
             # Each here-document's body starts after the line that opened it, also inside $( ) or a
             # continued command line, and is skipped.
-            for tag, quoted, opener in heredocs:
+            for tag, quoted, dash, opener in heredocs:
                 while i < n:
                     j = src.find("\n", i)
                     j = n if j < 0 else j
                     body, i = src[i:j], j + 1
                     line += 1
-                    if body.strip() == tag:
+                    if (body.lstrip("\t") if dash else body) == tag:    # as bash compares it
                         break
                     if not quoted and re.search(r"\$\((?!\()|`", body):  # it runs when the body is read
                         out.append((line - 1, 'echo "$(here-document)"', body.strip(), 1, False))
@@ -250,6 +256,8 @@ def scan_text(src):
         i += 1
     if stack:
         bad.add(start)          # a quote, string or substitution that never ends runs to the end
+    for *_, opener in heredocs:
+        bad.add(opener)         # an opener on the last line, with no newline after it: no body ever
     flush()
     out = [(s, UNREAD, *rest[1:]) if s in bad else (s, *rest) for s, *rest in out]
     return sorted(out, key=lambda o: o[0])

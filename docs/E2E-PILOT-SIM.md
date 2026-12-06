@@ -277,15 +277,17 @@ substitutions too, and reports four forms:
   `declare` or `readonly` with a substitution.
 - `unread`: a line whose `$( )`, `<( )` or `(( ))` the check finds not
   closed inside the line. The check reads the rest of the script without
-  that line, and reports the line itself, so a gap in its reading fails
-  the lint instead of hiding the places after it. The same holds for a
+  that line, and reports the line itself, so such a gap fails the lint.
+  The same holds for a
   line where text the check does not split into commands starts and never
   ends: a quote, an ANSI-C string `$'...'` or a backtick that does not
   close before the end of the file, a here-document whose delimiter line
-  never comes, and a `<<` with no word after it. A here-document opens
-  only where bash opens one, not inside `(( ))` or `$(( ))`, where `<<` is
-  a shift, and its delimiter is the whole word after `<<`, its quotes
-  removed.
+  never comes (also one opened on the file's last line), and a `<<` with
+  no word after it. A here-document opens only where bash opens one, not
+  inside `(( ))` or `$(( ))`, where `<<` is a shift, and its delimiter is
+  the whole word after `<<`, its quotes removed. Its body ends at the first
+  line that equals that word exactly; only `<<-` drops the line's leading
+  tabs first.
 
 It does not report three shapes that are harmless by construction: a test
 in a condition (`[`, `[[`, `test`, `true`, `false`, `:`, `read` or
@@ -298,6 +300,32 @@ its steps but the last returns on its own failure (`|| return`), which the
 check cannot see. It reads a command's first word as its name, so it does
 not see through a prefix such as `time`: `time { f; g; } || h` is not
 reported.
+
+The check is a heuristic reader, not a Bash parser, and it has known
+limits. In three shapes it opens a quote or an arithmetic span where bash
+opens none, and when a later stray quote (an apostrophe in a comment such
+as `# don't`) closes that span, the lines between are lost without a
+report:
+
+1. a `#` comment directly after `|`, `&` or a subshell's `)`, such as
+   `f |# it's`: bash starts a comment there, the check does not;
+2. a single quote inside a double-quoted `${ }`, such as
+   `"${x:-it's}"`: bash reads it as a plain character, the check as the
+   start of a quote;
+3. a nested subshell written `((` without a space, such as
+   `((cd x); y)`: bash reads two subshells, the check an arithmetic
+   command that does not close.
+
+None of the runner's scripts has these shapes today. For the first two,
+run from the repository's root, each of these prints nothing:
+
+```sh
+grep -nE '[|&)]#' scripts/pilot-sim.sh e2e/pilotsim/*.sh
+grep -nE "\"[^\"]*[$][{][^}]*'" scripts/pilot-sim.sh e2e/pilotsim/*.sh
+```
+
+Write a space before such a comment, keep apostrophes out of a quoted
+`${ }`, and write `( (` for a nested subshell.
 
 Every other place it reports in the runner's scripts (`scripts/pilot-sim.sh`
 and `cases.sh`, `faults.sh`, `queue.sh`, `restart.sh` and

@@ -46,12 +46,13 @@ json.dump(facts, open(path, "w"), indent=1)
 PY
 }
 # fact_of KEY CMD...: the fact KEY is CMD's output. No case observes CMD
-# failing, so a failure stops the run: errexit does not see a failure inside
-# $( ) (docs/E2E-PILOT-SIM.md, "Failed commands").
+# failing or answering nothing, so either stops the run: errexit does not see
+# a failure inside $( ) (docs/E2E-PILOT-SIM.md, "Failed commands").
 fact_of() {
   local key=$1 v
   shift
   v=$("$@") || fail "case $CYCLE: the fact $key ($*)"
+  [ -n "$v" ] || fail "case $CYCLE: the fact $key ($*) is empty"
   fact "$key" "$v"
 }
 # observe KEY CMD...: the fact KEY is CMD's output and KEY_status its exit,
@@ -175,9 +176,17 @@ gate() { dc exec -T -u member "sim-$1" sh -c 'mkdir -p /home/member/gate && : > 
 gated() { dc exec -T -u member "sim-$1" test -e "/home/member/gate/$2"; }
 # calls_mark ROLE: the lines of sim-ROLE's aimem timing log so far;
 # calls_since ROLE MARK: the commands it logged since, as "CMD OP EXIT".
-calls_mark() { dc exec -T -u member "sim-$1" sh -c 'cat /home/member/gate/timing.jsonl 2>/dev/null | wc -l'; }
+# A log not there yet holds no calls; a log that cannot be read fails, so a
+# mark of zero never lets an earlier step's call satisfy a later check.
+calls_mark() {
+  dc exec -T -u member "sim-$1" sh -c '
+f=/home/member/gate/timing.jsonl
+if [ -e "$f" ]; then wc -l < "$f"; else echo 0; fi'
+}
 calls_since() {
-  dc exec -T -u member "sim-$1" sh -c 'tail -n +"$(($1 + 1))" /home/member/gate/timing.jsonl 2>/dev/null || true' sh "$2" |
+  dc exec -T -u member "sim-$1" sh -c '
+f=/home/member/gate/timing.jsonl
+if [ -e "$f" ]; then tail -n +"$(($1 + 1))" "$f"; fi' sh "$2" |
     python3 "$SIM/cases.py" calls
 }
 # replay_claim ROLE KEY: the body aimem-timed captured from sim-ROLE's last
@@ -208,7 +217,9 @@ except (OSError, ValueError, AttributeError):
     code = ""
 print(json.dumps({"exit": int(sys.argv[1]), "code": code}))
 PY
-rm -f "$f.out"' sh "$TASK" "$rev" "$2" "$(mhome "$1")"
+s=$?
+rm -f "$f.out"
+exit $s' sh "$TASK" "$rev" "$2" "$(mhome "$1")"
 }
 # pending_key ROLE: the request key of sim-ROLE's recorded step on TASK.
 pending_key() {

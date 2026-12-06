@@ -255,8 +255,8 @@ and then use it. In the fault cases, where the failure or the empty
 answer of a command is itself what a case observes (the replay of a
 claim, the hub's answer to an edit, the calls a member made, the hold's
 state), `observe KEY CMD...` records CMD's exit as the fact `KEY_status`
-beside its output; `fact_of KEY CMD...` stops the run on a failure no case
-observes.
+beside its output; `fact_of KEY CMD...` stops the run on a failure or an
+empty answer no case observes.
 
 `e2e/pilotsim/errexit_forms.py` finds these places. It reads a script's
 lines as one script, splits it into its commands, inside command

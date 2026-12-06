@@ -77,6 +77,15 @@ def scan_text(src):
             code.append("  ")
             i += 2
             continue
+        if top == "$'":  # an ANSI-C string: a backslash escapes, above all a quote
+            cur.append(ch)
+            code.append(" ")
+            if ch == "'":
+                stack.pop()
+            if ch == "\n":
+                line += 1
+            i += 1
+            continue
         if top == "`":  # a backtick substitution: read as one opaque command
             cur.append(ch)
             code.append(" ")
@@ -119,6 +128,12 @@ def scan_text(src):
             j = n if j < 0 else j
             i = j
             continue
+        if src.startswith("$'", i):
+            stack.append("$'")
+            cur.append("$'")
+            code.append("  ")
+            i += 2
+            continue
         if ch == "'":
             stack.append("'")
         elif ch == '"':
@@ -153,7 +168,12 @@ def scan_text(src):
             continue
         elif ch == "}" and top == "${":
             stack.pop()
-        elif src.startswith("<<", i) and not src.startswith("<<<", i):
+        elif src.startswith("<<<", i):     # a here-string: one operator, never a here-document's start
+            cur.append("<<<")
+            code.append("<<<")
+            i += 3
+            continue
+        elif src.startswith("<<", i):
             m = re.match(r"<<-?\s*(['\"]?)([A-Za-z_]\w*)\1", src[i:])
             if m:
                 heredocs.append((m.group(2), bool(m.group(1))))
@@ -268,6 +288,9 @@ def tokens(code):
             continue
         if ch == "&" and (code[i - 1:i] in (">", "<") or code[i + 1:i + 2] == ">"):
             i += 1
+            continue
+        if ch == "\n" and code[:i].rstrip().endswith(("|", "&&")):
+            i += 1                  # a pipeline or a list continued on the next line
             continue
         if ch in "|;&()\n":
             cut(i)
@@ -420,7 +443,7 @@ def words(text):
 
 def cannot_fail(inner):
     inner = inner.strip()
-    if "$(" in inner or re.search(r"[|;&<>`]", inner):
+    if "$(" in inner or re.search(r"[|;&<>`\n]", inner):    # one simple command: no separator
         return False
     w = words(inner)
     return bool(w) and w[0] in CANNOT_FAIL
@@ -445,6 +468,8 @@ def forms_of_commands(cmds):
                 forms.add("list")
             if cond and after != "||" and any(not cannot_fail(x[2]) for x in subs):
                 forms.add("cond")
+            if any(text[s] in "<>" and not cannot_fail(x) for s, _, x in subs):
+                forms.add("arg")        # a process substitution: the assignment holds its file name, not its status
         else:
             if cond and (subs or not (first in TESTS or first.startswith("(("))):
                 forms.add("cond")

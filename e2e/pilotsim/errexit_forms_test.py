@@ -29,6 +29,7 @@ SHAPES = [
     ("arg: a substitution in an argument", 'echo "$(false)"', ["arg"], "x=$(false)"),
     ("arg: a backtick substitution", "echo `f`", ["arg"], r'echo "\`f\`"'),
     ("arg: a process substitution", "read -r a b < <(f) || g", ["arg", "cond"], 'read -r a b <<<"$x" || g'),
+    ("arg: a process substitution in an assignment", "input=<(false)", ["arg"], "input=$(false)"),
     ("arg: a substitution in a for list", "for f in $(ls); do :; done", ["arg"], "for f in a b; do :; done"),
     ("arg: an unquoted here-document", "cat <<EOF\n$(false)\nEOF", ["arg"], "cat <<'EOF'\n$(false)\nEOF"),
     ("list: two substitutions in one command of assignments", "a=$(f) b=$(g)", ["list"], "a=1 b=$(g)"),
@@ -37,6 +38,7 @@ SHAPES = [
     ("H1: a test with a substitution is reported", '[ -z "$(f)" ] || g', ["arg", "cond"], '[ -z "$x" ] || g'),
     ("H3: NAME=$( ) before && is reported", "v=$(f) && g", ["cond"], 'v=$(f) || fail "no v"'),
     ("H5: a name outside CANNOT_FAIL", 'echo "$(basename x)"', ["arg"], 'echo "$(date +%s)"'),
+    ("H5: one command, not two over lines", 'echo "$(printf ok\nfalse)"', ["arg"], 'echo "$(printf ok)"'),
     ("H5: a pipeline of a listed name", 'echo "$(date | tr a b)"', ["arg"], 'cmd > "$(mhome w)/f"'),
 ]
 
@@ -117,6 +119,18 @@ class Shapes(unittest.TestCase):
         self.assertEqual([(line, fs) for line, fs, _ in hits], [(1, ["unread"]), (2, ["cond"])])
         self.assertFalse(ef.closed("echo $(f"))
         self.assertTrue(ef.closed("echo $(f) <(g) $((1 + 2))"))
+
+    def test_what_hides_no_line_after_it(self):
+        # A here-string, an ANSI-C string with an escaped quote, a pipeline or a list continued on the next
+        # line: the lines after them are still read.
+        for src, want in [
+            ('read -r state <<<"ready"\necho "$(false)"', [(2, ["arg"])]),
+            ("echo $'it\\'s'\nf || g", [(2, ["cond"])]),
+            ("f |\n  read -r a || g", [(1, ["cond"])]),
+            ("f &&\n  read -r a || g", [(1, ["cond"])]),
+        ]:
+            with self.subTest(src=src):
+                self.assertEqual([(line, fs) for line, fs, _ in ef.hits_text(src + "\n")], want)
 
     def test_a_joined_line_counts_from_its_first_line(self):
         hits = ef.hits_text("x=1\nf ||\n  g\n")

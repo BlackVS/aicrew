@@ -41,14 +41,14 @@ with a second one that no runner script holds. Run as
 place, so the state failed safe, and the scope owner disposed both as a
 FOLLOW_UP.
 
-Protected data (PROPOSED for the owner's merge): aicrewd's store, with the
+Protected data: aicrewd's store, with the
 handoff documents members push and the attempt and delivery records; a
 member home's configuration and credentials; for the owner to judge, a
 member's worktree and branch with work not yet pushed. Not protected: a
 rotated log, a cache, a temporary file.
 
-The default form of a follow-up for a compound-fault state (PROPOSED for the
-owner's merge): no default. The architect proposes a code task, an entry in
+The default form of a follow-up for a compound-fault state: no default.
+The architect proposes a code task, an entry in
 the operator's recovery document, or nothing, and the owner decides for each
 follow-up.
 

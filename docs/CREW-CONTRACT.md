@@ -1559,7 +1559,9 @@ Each team has one durable, ordered message log with a monotonic sequence.
   attempts: a project grant closes the board, not these announcements, so
   a member who must not see a project's attempts is not kept in a team
   that works it. Other lifecycle messages go only to the members their
-  sections name, such as the coordinators for a stale offer's notice.
+  sections name, such as the coordinators for a stale offer's notice. An
+  operator's note (`aicrew member nudge`) goes only to the one member the
+  operator names.
 - **Reading over the session API.** A member reads its inbox with
   `GET /v1/crew/inbox` and acknowledges with `POST /v1/crew/inbox/ack`, as
   its session token's session and generation ("Client session API"); its
@@ -1633,8 +1635,10 @@ only its mirror, and a comment without a recorded answer authorizes nothing.
 
 **The message.** The answer's transaction also writes one lifecycle
 message, so it is delivered with the answer or not at all.
-- **Recipients:** the coordinator that raised the request and the `blocked`
-  member, each while still an active member.
+- **Recipients:** every active coordinator of the team, not only the one
+  that raised the request, since a coordinator that joined later goes on
+  from the decision, and the `blocked` member while it is still an active
+  member.
 - **What it names:** the task and the attempt, if any.
 - **What it carries:** `escalation {id, category, question, decision,
   rationale}`, and text naming the escalation and the decision.

@@ -71,4 +71,18 @@ func TestMemberDocLines(t *testing.T) {
 			t.Errorf("%s.out: %q, want %q", id, got, want)
 		}
 	}
+	// A failing line's output is printed too, and its exit code kept.
+	dir = t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.line"), []byte("echo why; exit 3"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd = exec.Command(sh, filepath.ToSlash(script), ".", "ran", "a")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 3 || string(out) != "why\n" {
+		t.Fatalf("doclines.sh on a failing line: %v, printed %q", err, out)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "ran")); len(got) != 0 {
+		t.Errorf("ran: %q, want nothing", got)
+	}
 }

@@ -4,6 +4,7 @@
     cycle.py state STORE_DIR TASK   (the attempt's STATE/PHASE and pull requests)
     cycle.py pull STORE_DIR TASK    (the number of the attempt's pull request)
     cycle.py settled STORE_DIR TASK (exit 0 once every message to a member about the task is acked)
+    cycle.py quiet DIR              (exit 0 when no message the check below reads is delivered and not acked)
 
 DIR is the step's snapshot, which scripts/pilot-sim.sh takes read-only:
   ids.json               the task's ID and the members' agent IDs
@@ -189,17 +190,7 @@ def check(step, d, case=""):
             expect(r["caller_kind"] == "agent" and r["operation"] not in OPERATOR_OPS | CASE_OPS,
                    "aicrewd: a member called %s as %s" % (r["operation"], r["caller_kind"]))
 
-    # Messages: what each member was sent about this attempt or task. One a
-    # turn read is acked in that turn; a paused member's wait.
-    for role in ("coordinator", "worker"):
-        rows = q("""SELECT m.seq, m.kind, r.first_delivered_at, r.acknowledged_at FROM messages m
-                    JOIN message_recipients r ON r.message_id = m.id
-                    WHERE r.agent_id = ? AND (m.attempt_id = ? OR m.task_id = ?)""", ids[role], a["id"], task)
-        expect(any(r["acknowledged_at"] for r in rows) or (role == "worker" and step == "offer"),
-               "aicrewd: no acked message to the %s about the task" % role)
-        for r in rows:
-            expect(not r["first_delivered_at"] or r["acknowledged_at"],
-                   "aicrewd: the %s's message seq %d (%s) was delivered and not acked" % (role, r["seq"], r["kind"]))
+    errs += message_errors(db, ids, a["id"], task, step)
 
     # aimem: the task, its comments, its history and its reservation.
     t = loadj(d, "aimem/task.json")
@@ -517,6 +508,44 @@ def pull(store, task):
     return rows[-1][0] if rows else None
 
 
+def unacked(db, agent, attempt, task):
+    """The messages to agent about the attempt or the task that a turn read and has not acked yet,
+    as (seq, kind): what the check fails on, and what quiet waits for."""
+    return [tuple(r) for r in db.execute(
+        """SELECT m.seq, m.kind FROM messages m JOIN message_recipients r ON r.message_id = m.id
+           WHERE r.agent_id = ? AND (m.attempt_id = ? OR m.task_id = ?)
+             AND COALESCE(r.first_delivered_at, '') <> '' AND COALESCE(r.acknowledged_at, '') = ''
+           ORDER BY m.seq""", (agent, attempt, task))]
+
+
+def message_errors(db, ids, attempt, task, step):
+    """The check's messages part: what each member was sent about this attempt or task. One a turn
+    read is acked in that turn; a paused member's wait."""
+    errs = []
+    for role in ("coordinator", "worker"):
+        acked = db.execute("""SELECT 1 FROM messages m JOIN message_recipients r ON r.message_id = m.id
+                              WHERE r.agent_id = ? AND (m.attempt_id = ? OR m.task_id = ?)
+                                AND COALESCE(r.acknowledged_at, '') <> ''""", (ids[role], attempt, task)).fetchall()
+        if not acked and not (role == "worker" and step == "offer"):
+            errs.append("aicrewd: no acked message to the %s about the task" % role)
+        for seq, kind in unacked(db, ids[role], attempt, task):
+            errs.append("aicrewd: the %s's message seq %d (%s) was delivered and not acked" % (role, seq, kind))
+    return errs
+
+
+def quiet(d):
+    """The messages the check would fail on in the snapshot DIR's store copy: to the coordinator
+    or the worker, about the task's last attempt (the one the check reads) or the task, read by a
+    turn and not acked yet. Empty means the copy is quiet."""
+    ids = loadj(d, "ids.json")
+    db = sqlite3.connect(os.path.join(d, "store", "aicrew.db"))
+    last = db.execute("SELECT id FROM attempts WHERE task_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
+                      (ids["task"],)).fetchone()
+    if not last:
+        return []       # the check stops before its messages without an attempt
+    return [r for role in ("coordinator", "worker") for r in unacked(db, ids[role], last[0], ids["task"])]
+
+
 def settled(store, task):
     """The messages to a member about the task, or one of its attempts, that are not acked yet: a
     message sent at a turn's end (the finalize's lifecycle) wakes the next turn, which acks it."""
@@ -531,6 +560,11 @@ def main(argv):
     if len(argv) == 3 and argv[0] == "state":
         print(state(argv[1], argv[2]))
         return 0
+    if len(argv) == 2 and argv[0] == "quiet":
+        left = quiet(argv[1])
+        if left:
+            print("delivered and not acked: seq %s" % ", ".join(str(r[0]) for r in left))
+        return 1 if left else 0
     if len(argv) == 3 and argv[0] == "settled":
         left = settled(argv[1], argv[2])
         if left:

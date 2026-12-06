@@ -19,6 +19,11 @@
 // The lines read are those that run aicrew, aicrew-agent or aimem
 // (Command, Tool); docs/E2E-PILOT-SIM.md names the other programs' lines.
 //
+// A "Check:" sentence outside a fenced block carries `<!-- check: ID -->`
+// right after the word, `Check: <!-- check: ID -->`: checks.json names
+// the scenario or the test that asserts it, or exempts it with a reason
+// (LoadChecks).
+//
 // per=WORD names the step's example value that the document says to vary per
 // member ("another --label for the coordinator"): Line replaces it as a word.
 // A placeholder is a word in capitals the document uses for a value
@@ -125,6 +130,10 @@ func pieces(s string, loose bool) []string {
 type Doc struct {
 	Steps    map[string]*Step
 	Commands []Command
+	// Checks is each check marker's id and the document's line of it.
+	Checks map[string]int
+	// Unchecked is the line of each "Check:" without its marker.
+	Unchecked []int
 }
 
 var (
@@ -132,6 +141,8 @@ var (
 	inlineMark = regexp.MustCompile("`([^`]+)` <!-- (run|run-add|run-alt): ([^>]*?) -->")
 	spanRe     = regexp.MustCompile("`([^`]+)`")
 	placeRe    = regexp.MustCompile(`[A-Z][A-Z0-9_]+`)
+	checkWord  = regexp.MustCompile(`(?:^|[^A-Za-z0-9_])Check:`)
+	checkMark  = regexp.MustCompile(`^Check: <!-- check: ([a-z0-9][a-z0-9-]*) -->`)
 )
 
 // Load reads the document at path.
@@ -145,7 +156,7 @@ func Load(path string) (*Doc, error) {
 
 // Parse reads the document's markers and command lines.
 func Parse(raw []byte) (*Doc, error) {
-	d := &Doc{Steps: map[string]*Step{}}
+	d := &Doc{Steps: map[string]*Step{}, Checks: map[string]int{}}
 	var mark *pending
 	var fence bool
 	var block []string
@@ -197,6 +208,17 @@ func Parse(raw []byte) (*Doc, error) {
 		}
 		if mark != nil && trim != "" {
 			return nil, fmt.Errorf("line %d: the run marker of line %d is not right before a fenced block", n, mark.at)
+		}
+		for _, at := range checkWord.FindAllStringIndex(line, -1) {
+			m := checkMark.FindStringSubmatch(line[at[1]-len("Check:"):])
+			if m == nil {
+				d.Unchecked = append(d.Unchecked, n)
+				continue
+			}
+			if prev, ok := d.Checks[m[1]]; ok {
+				return nil, fmt.Errorf("line %d: check %s is already marked at line %d", n, m[1], prev)
+			}
+			d.Checks[m[1]] = n
 		}
 		if m := runMarker.FindStringSubmatch(trim); m != nil {
 			ids, per := fields(m[1])
@@ -379,18 +401,16 @@ func (d *Doc) Line(id string, o Options) (string, error) {
 		}
 		words = append(words, splitWords(a)...)
 	}
+	var per *regexp.Regexp
 	if o.Per != "" {
 		if s.Per == "" {
 			return "", fmt.Errorf("step %s names no per= word", id)
 		}
-		re := regexp.MustCompile(`\b` + regexp.QuoteMeta(s.Per) + `\b`)
-		for i, w := range words {
-			words[i] = w.filled(re.ReplaceAllLiteralString(w.text, o.Per))
-		}
+		per = regexp.MustCompile(`\b` + regexp.QuoteMeta(s.Per) + `\b`)
 	}
 	var missing []string
 	for i, w := range words {
-		words[i] = w.filled(fill(w.text, func(p string) string {
+		words[i] = w.filled(fillPer(w.text, per, o.Per, func(p string) string {
 			v, ok := o.Values[p]
 			if !ok {
 				missing = append(missing, p)
@@ -448,6 +468,24 @@ func (d *Doc) Placeholders(id string) []string {
 	}
 	sort.Strings(out)
 	return unique(out)
+}
+
+// fillPer is fill with each match of per, when per is not nil, replaced by
+// value. Only the document's text is read for placeholders: a member's
+// value in capitals, or with a braced variable, is put in as it is.
+func fillPer(w string, per *regexp.Regexp, value string, f func(string) string) string {
+	if per == nil {
+		return fill(w, f)
+	}
+	var b strings.Builder
+	last := 0
+	for _, m := range per.FindAllStringIndex(w, -1) {
+		b.WriteString(fill(w[last:m[0]], f))
+		b.WriteString(value)
+		last = m[1]
+	}
+	b.WriteString(fill(w[last:], f))
+	return b.String()
 }
 
 // fill replaces each placeholder of w with f's value. A word in capitals

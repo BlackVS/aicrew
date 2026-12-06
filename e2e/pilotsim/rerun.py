@@ -38,12 +38,17 @@ comes from; when one of those changes, this file changes with it.
   update (checker.wire returns that, the check of an existing home is then
   JoinRestartRequired, and Join carries it over). Otherwise ready: a created
   managed file alone needs no restart.
+- The instruction. A report with a managed file replaced (an `update`
+  row; Join sets the instruction only then) tells the person to restart an
+  open client with RESTART, the sentence docs/BRING-UP.md's check of the
+  rerun quotes (check rerun-after-upgrade).
 """
 import json
 import sys
 
 FILE_ACTIONS = ("create", "update", "unchanged", "kept", "collision")
 WIRING_ACTIONS = ("create", "update", "unchanged")
+RESTART = "managed guidance changed: restart any client already open in this home"
 
 
 def guidance(path):
@@ -111,6 +116,9 @@ def check(rep, before, after):
     if status != want:
         errs.append("status %s, where %s" % (status, "replaced or rewired: " + ", ".join(restart) if restart
                                               else "nothing was replaced or rewired: ready"))
+    replaced = [c.get("path") for c in rep.get("changes") or [] if c.get("action") == "update"]
+    if replaced and RESTART not in rep.get("instruction", ""):
+        errs.append("%s replaced without the instruction %r: %r" % (", ".join(replaced), RESTART, rep.get("instruction", "")))
     notes.append("the rerun's changes: " + (", ".join(changed) or "none (the home had this tree's files)"))
     notes.append("the rerun's status: %s (%s)" % (status, rep.get("instruction", "")))
     return errs, notes

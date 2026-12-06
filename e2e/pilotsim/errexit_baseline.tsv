@@ -43,6 +43,11 @@ H2	scripts/pilot-sim.sh	if "$@" >/dev/null 2>&1; then return 0; fi
 H2	scripts/pilot-sim.sh	(umask 077 && mkdir -p "$KNOWN_DIR" && : > "$KNOWN_DIR/secrets")
 H2	scripts/pilot-sim.sh	"$runner" sh -c 'cd "$1" && eval "$2"' sh "$dir" "$line" || return
 H2	scripts/pilot-sim.sh	docline "$id" "$@" | dc exec -T -u member "sim-$role" sh -c 'cat > "$1"' sh "/sim/in/$id.line" || fail "docs/BRING-UP.md: step $id for sim-$role"
+H2	scripts/pilot-sim.sh	dc exec -T -u member "sim-$role" cat "/sim/in/$id.out" > "$d/$id.out" || fail "sim-$role: what step $id printed"
+H2	scripts/pilot-sim.sh	python3 "$SIM/bringup.py" versions "$d" "$PILOTSIM_MEMBER_AIMEM_VERSION" || fail "sim-$role: the versions of step 5 ($d)"
+H2	scripts/pilot-sim.sh	python3 "$SIM/bringup.py" join "$d/join.out" sim-gitea:3000 "sim-$role" "$PROJECT" || fail "sim-$role: join's report ($d/join.out)"
+H2	scripts/pilot-sim.sh	mcheck_text "$role" > "$d/check.txt" || fail "aicrew-agent check is not green in sim-$role (report: $d/check.txt)"
+H2	scripts/pilot-sim.sh	python3 "$SIM/bringup.py" same "$d/check.txt" "$OUT/check-$role.json" "$PROJECT" || fail "sim-$role: check's text and its --json ($d/check.txt, $OUT/check-$role.json)"
 H2	scripts/pilot-sim.sh	dc exec -T -u member "sim-$1" sh -c "$line" || rc=$?
 H2	scripts/pilot-sim.sh	dc exec -T -u member -e AICREW_NO_SERVICE=1 "sim-$1" sh -c "$line" > "$OUT/rejoin-$1.txt" 2>&1 || fail "aicrew-agent join --home on sim-$1's linked home ($OUT/rejoin-$1.txt)"
 H2	scripts/pilot-sim.sh	home_files "$1" > "$OUT/upgrade-join-$1.before" || fail "sim-$1: the home's files before the rerun of join"
@@ -53,6 +58,7 @@ H2	scripts/pilot-sim.sh	dc logs --no-color sim-coordinator 2>&1 | grep -F 'msg="
 H2	scripts/pilot-sim.sh	dc exec -T -u member sim-coordinator grep -qF "Your launcher takes this step itself" "$h/docs/ROLES.md" || fail "cycle $CYCLE: the upgraded coordinator's docs/ROLES.md is not this tree's guidance"
 H2	scripts/pilot-sim.sh	dc exec -T -u member sim-coordinator grep -qF 'Edit(./.claude/skills/**)' "$h/.claude/turn-settings-coordinator.json" || fail "cycle $CYCLE: the upgraded coordinator's turn settings do not deny edits of the skills"
 H2	scripts/pilot-sim.sh	"$DOCSTEP" verify -scenarios "$ROOT/e2e/docsteps/scenarios.json" -scenario "$1" -ran "$OUT/docsteps.ran" || fail "the run did not execute every docs/BRING-UP.md step scenario $1 declares"
+H2	scripts/pilot-sim.sh	"$DOCSTEP" asserted -checks "$ROOT/e2e/docsteps/checks.json" -scenario "$1" -ran "$OUT/checks.ran" || fail "the run did not assert every docs/BRING-UP.md check scenario $1 declares"
 H6	scripts/pilot-sim.sh	ev run aicrew_commit="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)" aimem_version="$PILOTSIM_AIMEM_VERSION" aiskills_version="$PILOTSIM_AISKILLS_VERSION" os="$(uname -s)" arch="$(uname -m)" docker="$(docker version --format '{{.Server.Version}}' 2>/dev/null || echo unknown)" bound_minutes="$BOUND_MINUTES" skip="$SKIP" hang="$HANG" ${UPGRADE:+scenario=upgrade previous_release="$PREVIOUS"} ${BELOW:+member_aimem_version="$PILOTSIM_MEMBER_AIMEM_VERSION"}
 H4	scripts/pilot-sim.sh	dc down -v --remove-orphans >/dev/null 2>&1 || true
 H2	scripts/pilot-sim.sh	dc build --quiet || fail "the images did not build"
@@ -64,7 +70,8 @@ H2	scripts/pilot-sim.sh	grep -q oh-code-review "$OUT/skills-list.txt" || fail "a
 H2	scripts/pilot-sim.sh	doc op $OPS_HOME status > "$OUT/status-empty.json" || fail "aicrew status before the team"
 H2	scripts/pilot-sim.sh	setup_out=$(doc op $OPS_HOME team-setup -set "PROJECT=$PROJECT" || true)
 H2	scripts/pilot-sim.sh	doc hub /home/aimem hub-grant -set "SERVICE=$peer" -set "PROJECT=$PROJECT" -set HUB_URL=https://sim-aimem:8440 -set ADMIN_TOKEN_FILE=/home/aimem/admin.token -add "--hub-ca-file FILE" -set FILE=/sim/tls/ca.pem >/dev/null || fail "aimem identity team grant"
-H2	scripts/pilot-sim.sh	doc op $OPS_HOME team-setup -set "PROJECT=$PROJECT" >/dev/null || fail "aicrew team setup, second run"
+H2	scripts/pilot-sim.sh	doc op $OPS_HOME team-setup -set "PROJECT=$PROJECT" > "$OUT/team-setup-rerun.txt" || fail "aicrew team setup, second run"
+H2	scripts/pilot-sim.sh	python3 "$SIM/bringup.py" granted "$OUT/team-setup-rerun.txt" "$TEAM" || fail "aicrew team setup's rerun does not say that every project is granted ($OUT/team-setup-rerun.txt)"
 H2	scripts/pilot-sim.sh	doc op $OPS_HOME team-toolchain -set "PROJECT=$PROJECT" >/dev/null || fail "aicrew team toolchain"
 H7	scripts/pilot-sim.sh	[ "$(doc op $OPS_HOME team-show | python3 -c 'import json,sys; print(json.load(sys.stdin).get("toolchains", {}).get(sys.argv[1], ""))' "$PROJECT")" = dev-go ] || fail "aicrew team show does not name dev-go for project $PROJECT after aicrew team toolchain"
 H7	scripts/pilot-sim.sh	acked() { [ "$(dc exec -T sim-hands cat "/sim/scenario/$1.ack" 2>/dev/null)" = "$GENERATION" ]; }
@@ -73,7 +80,9 @@ H2	scripts/pilot-sim.sh	doc hub "/home/aimem/members/$per" member-token -per "$p
 H2	scripts/pilot-sim.sh	doc op "$OPS_HOME/invite-$per" invitation-issue -per "$per" -set "HUB_ID=$HUB_ID" -set "USER_ID=$uid" >/dev/null || fail "aicrew invitation issue for $per"
 H2	scripts/pilot-sim.sh	dc exec -T -u root "$svc" sh -c 'cp /sim/tls/ca.pem /usr/local/share/ca-certificates/pilotsim-ca.crt && /usr/sbin/update-ca-certificates >/dev/null' || fail "the simulation CA into $svc's system trust"
 H2	scripts/pilot-sim.sh	doc hub /home/aimem access-list > "$OUT/access-list.txt" || fail "aimem access list"
+H2	scripts/pilot-sim.sh	python3 "$SIM/bringup.py" access "$OUT/access-list.txt" crew-coordinator crew-worker crew-independent || fail "aimem access list does not show each member's user with its token ($OUT/access-list.txt)"
 H2	scripts/pilot-sim.sh	doc op $OPS_HOME invitation-list > "$OUT/invitation-list.json" || fail "aicrew invitation list"
+H2	scripts/pilot-sim.sh	python3 "$SIM/bringup.py" invitations "$OUT/invitation-list.json" || fail "aicrew invitation list shows no state ($OUT/invitation-list.json)"
 H2	scripts/pilot-sim.sh	if dc ps -a --status exited --services 2>/dev/null | grep -qx "$1"; then
 H2	scripts/pilot-sim.sh	log=$(dc logs --no-color "$1" 2>&1 || true)
 H2	scripts/pilot-sim.sh	if grep -q 'member.sh: serve exited 2' <<<"$log"; then
@@ -81,6 +90,10 @@ H2	scripts/pilot-sim.sh	mcheck "$role" > "$OUT/check-$role.json" || fail "aicrew
 H2	scripts/pilot-sim.sh	python3 "$SIM/smoke.py" check "$OUT/check-$role.json" "$PILOTSIM_AISKILLS_VERSION" ${UPGRADE:+previous} || fail "sim-$role's check report ($OUT/check-$role.json)"
 H2	scripts/pilot-sim.sh	doc op $OPS_HOME status > "$OUT/status.json" || fail "aicrew status"
 H2	scripts/pilot-sim.sh	python3 "$SIM/smoke.py" status "$OUT/status.json" coordinator worker independent || fail "aicrew status ($OUT/status.json)"
+H2	scripts/pilot-sim.sh	doc op $OPS_HOME invitation-list > "$OUT/invitation-list-joined.json" || fail "aicrew invitation list after the joins"
+H2	scripts/pilot-sim.sh	python3 "$SIM/bringup.py" invitations "$OUT/invitation-list-joined.json" coordinator worker independent || fail "aicrew invitation list after the joins ($OUT/invitation-list-joined.json)"
+H2	scripts/pilot-sim.sh	doc op $OPS_HOME team-show > "$OUT/team-show-joined.json" || fail "aicrew team show after the joins"
+H2	scripts/pilot-sim.sh	python3 "$SIM/bringup.py" team "$OUT/team-show-joined.json" coordinator worker || fail "aicrew team show does not list the coordinator and the worker ($OUT/team-show-joined.json)"
 H2	scripts/pilot-sim.sh	doc op $OPS_HOME team-resume >/dev/null || fail "aicrew team resume after the bring-up"
 H2	scripts/pilot-sim.sh	dc exec -T -u member sim-coordinator sh -c "$VERIFY_DELIVERY"' --help >/dev/null' || fail "verify_delivery.py --help does not run in sim-coordinator"
 H2	scripts/pilot-sim.sh	forge GET "$FIX/branches/$1" >/dev/null 2>&1 || from=',"branch":"main","new_branch":"'$1'"'
@@ -127,6 +140,7 @@ H2	scripts/pilot-sim.sh	dc exec -T -u member -e AICREW_PREBUILT_DIR=/opt/aicrew-
 H7	scripts/pilot-sim.sh	[ "$(installed "$svc" member /home/member/.local/bin/aicrew-agent)" = "$(digest "$up/member/prebuilt/aicrew-agent")" ] || fail "$svc's aicrew-agent is not this tree's build after boot.sh"
 H2	scripts/pilot-sim.sh	mcheck "$role" > "$OUT/upgrade-check-$role.json" || fail "aicrew-agent check is not green in $svc after the upgrade ($OUT/upgrade-check-$role.json)"
 H2	scripts/pilot-sim.sh	python3 "$SIM/smoke.py" check "$OUT/upgrade-check-$role.json" "$PILOTSIM_AISKILLS_VERSION" || fail "$svc's check report after the upgrade ($OUT/upgrade-check-$role.json)"
+H2	scripts/pilot-sim.sh	python3 "$SIM/bringup.py" denyrules "$OUT/upgrade-check-$role.json" || fail "$svc's check after the rerun and the restart says that managed deny rules are missing ($OUT/upgrade-check-$role.json)"
 H2	scripts/pilot-sim.sh	cur=$(dc logs --no-color --since "$2" "$svc" 2>&1 || true)
 H2	scripts/pilot-sim.sh	if [ "$probe" != "no probe line" ] && grep -q -e 'msg="the turn loop runs"' -e 'member.sh: serve exited' <<<"$log"; then
 H6	scripts/pilot-sim.sh	echo "serve's log since the restart says the turn loop runs: $(grep -q 'msg="the turn loop runs"' <<<"$log" && echo yes || echo no) (the loop's line or serve's exit within 120 s: $settled)"
@@ -145,17 +159,24 @@ H2	e2e/pilotsim/cases.sh	followup() { store_copy "$CYC/peek" && python3 "$SIM/ca
 H2	e2e/pilotsim/cases.sh	has_op() { store_copy "$CYC/peek" && python3 "$SIM/cases.py" has_op "$CYC/peek" "$TASK" "$1"; }
 H2	e2e/pilotsim/cases.sh	blocked_report() { store_copy "$CYC/peek" && python3 "$SIM/cases.py" blocked_report "$CYC/peek" "$TASK" "$COORD_ID"; }
 H2	e2e/pilotsim/cases.sh	member nudge "$1" "pilot case $CYCLE" && sleep 6 && store_copy "$CYC/peek" && python3 "$SIM/cases.py" hold "$CYC/peek" "$id" "$2"
+H2	e2e/pilotsim/cases.sh	arch sh -c "$merges" > "$CYC/merges-waiting.json" || fail "case E1: aicrew merges from the seat"
+H2	e2e/pilotsim/cases.sh	python3 "$SIM/bringup.py" merges "$CYC/merges-waiting.json" "$TASK" "$PULL" || fail "case E1: the seat's merges list does not name the attempt that waits ($CYC/merges-waiting.json)"
 H2	e2e/pilotsim/cases.sh	"$runner" sh -c "$line" || return
 H2	e2e/pilotsim/cases.sh	archhost sh -c 'install -d -m 700 ~/.ssh && rm -f ~/.ssh/id_ed25519* && ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519' || fail "case E1: the architect machine's SSH key"
 H2	e2e/pilotsim/cases.sh	archhost cat .ssh/id_ed25519.pub | oplogin sh -c 'install -d -m 700 ~/.ssh && cat > ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys' || fail "case E1: the operator login's authorized key"
 H2	e2e/pilotsim/cases.sh	dc exec -T sim-aicrewd cat /etc/ssh/ssh_host_ed25519_key.pub | awk '{print "sim-aicrewd", $1, $2}' | archhost sh -c 'cat > ~/.ssh/known_hosts' || fail "case E1: aicrewd host's key on the architect machine"
-H2	e2e/pilotsim/cases.sh	archdoc archhost architect-init "${conn[@]}" > /dev/null || fail "case E1: aicrew architect init on the architect's machine"
-H2	e2e/pilotsim/cases.sh	archdoc op architect-init "${conn[@]}" > /dev/null || fail "case E1: aicrew architect init on aicrewd's host"
+H2	e2e/pilotsim/cases.sh	archdoc archhost architect-init "${conn[@]}" > /dev/null 2> "$CYC/init-archhost.err" || fail "case E1: aicrew architect init on the architect's machine ($CYC/init-archhost.err)"
+H2	e2e/pilotsim/cases.sh	archdoc op architect-init "${conn[@]}" > /dev/null 2> "$CYC/init-op.err" || fail "case E1: aicrew architect init on aicrewd's host ($CYC/init-op.err)"
+H2	e2e/pilotsim/cases.sh	python3 "$SIM/bringup.py" archinit "$CYC/init-archhost.err" || fail "case E1: architect init's lines ($CYC/init-archhost.err)"
+H2	e2e/pilotsim/cases.sh	python3 "$SIM/bringup.py" archinit "$CYC/init-op.err" || fail "case E1: architect init's lines ($CYC/init-op.err)"
+H7	e2e/pilotsim/cases.sh	expect_out "the architect directory's creds/" 700 "$(archhost sh -c 'stat -c %a ~/aicrew/architect/creds')"
+H7	e2e/pilotsim/cases.sh	expect_out "the one-machine architect directory's creds/" 700 "$(op stat -c %a "$ARCH_DIR/creds")"
 H2	e2e/pilotsim/cases.sh	archdoc op architect-credential-here > "$CYC/credential-here.json" || fail "case E1: the one-machine credential"
 H2	e2e/pilotsim/cases.sh	archdoc op architect-credential-file > "$CYC/credential-file.json" || fail "case E1: the credential issued to a file"
 H7	e2e/pilotsim/cases.sh	expect_out "the issued file's rights" "600 sessiond" "$(archdoc op architect-file-rights)"
 H2	e2e/pilotsim/cases.sh	archdoc op architect-credential-list > "$CYC/credential-list.json" || fail "case E1: aicrew architect credential list"
 H2	e2e/pilotsim/cases.sh	grep -q '"planning"' "$CYC/credential-list.json" || fail "case E1: the credential list has no label planning ($CYC/credential-list.json)"
+H7	e2e/pilotsim/cases.sh	expect_out "the issued credential's JSON" /home/sessiond/aicrew/etc/architect-planning.token "$(json_field output < "$CYC/credential-file.json")"
 H2	e2e/pilotsim/cases.sh	archdoc oplogin architect-handover || fail "case E1: the handover to the operator's login"
 H2	e2e/pilotsim/cases.sh	archdoc archhost architect-carry -set AICREWD_HOST=ops@sim-aicrewd || fail "case E1: the carrying by scp"
 H7	e2e/pilotsim/cases.sh	expect_out "the carried file's rights" 600 "$(archdoc archhost architect-carried-rights)"
@@ -170,6 +191,8 @@ H2	e2e/pilotsim/cases.sh	arch aicrew escalations wait --interval 15 > "$CYC/wait
 H2	e2e/pilotsim/cases.sh	answer_acked() { store_copy "$CYC/peek" && python3 "$SIM/cases.py" answer_acked "$CYC/peek" "$TASK" "$COORD_ID" "$WORKER_ID"; }
 H2	e2e/pilotsim/cases.sh	not_blocked() { ! at 'running/blocked *'; }
 H6	e2e/pilotsim/cases.sh	[ -n "$esc" ] || fail "case E1: the wait returned no escalation (exit $(cat "$CYC/wait.code"); $CYC/wait.out, $CYC/wait.err)"
+H2	e2e/pilotsim/cases.sh	arch sh -c "$hook" > "$CYC/start-hook.json" || fail "case E1: the start hook ($hook)"
+H2	e2e/pilotsim/cases.sh	python3 "$SIM/bringup.py" escalations "$CYC/start-hook.json" "$esc" || fail "case E1: the start hook does not list the open escalation ($CYC/start-hook.json)"
 H2	e2e/pilotsim/cases.sh	arch aicrew escalations show --id "$esc" > "$CYC/show.out" || fail "case E1: aicrew escalations show"
 H2	e2e/pilotsim/cases.sh	arch aicrew escalations answer --id "$esc" --decision "go on" --rationale "The stall was the case's fault; nothing else blocks the task." > "$CYC/answer.out" || fail "case E1: aicrew escalations answer"
 H2	e2e/pilotsim/cases.sh	doc op /home/sessiond "$id" "$@" > "$CYC/$file" || fail "case O1: docs/BRING-UP.md's step $id"
@@ -177,7 +200,7 @@ H2	e2e/pilotsim/cases.sh	team_state blocked 'm["worker"]["open_attempt"]["phase"
 H2	e2e/pilotsim/cases.sh	python3 -c 'import json,sys; e = json.load(open(sys.argv[1])); assert e["id"] == sys.argv[2] and e["question"] and not e.get("answer")' "$CYC/show.json" "$esc" || fail "case O1: aicrew escalations show ($CYC/show.json)"
 H2	e2e/pilotsim/cases.sh	python3 -c 'import json,sys; e = json.load(open(sys.argv[1])); assert e["id"] == sys.argv[2] and e["answer"]' "$CYC/answer.json" "$esc" || fail "case O1: the answer printed no answer ($CYC/answer.json)"
 H2	e2e/pilotsim/cases.sh	python3 -c 'import json,sys; assert sys.argv[2] not in [e["id"] for e in json.load(open(sys.argv[1])) or []]' "$CYC/list-after.json" "$esc" || fail "case O1: the answered escalation is still open ($CYC/list-after.json)"
-H2	e2e/pilotsim/cases.sh	team_state paused 's.get("paused") and s["paused"].get("reason") == "case O1: the operator looks"' || fail "case O1: aicrew team state does not show the pause ($CYC/state-paused.json)"
+H2	e2e/pilotsim/cases.sh	team_state paused 's.get("paused") and s["paused"].get("reason") == "case O1: the operator looks" and "coordinator" in m and "worker" in m' || fail "case O1: aicrew team state does not show the pause and the members ($CYC/state-paused.json)"
 H2	e2e/pilotsim/cases.sh	team_state resumed 'not s.get("paused")' || fail "case O1: the team is still paused ($CYC/state-resumed.json)"
 H2	e2e/pilotsim/cases.sh	mark=$(turn_mark indep) && [ "${mark#* }" -ge "$((U1_FROM + $1))" ] && [ "${mark%% *}" = idle ]
 H2	e2e/pilotsim/cases.sh	member_turns indep "$U1_FROM" > "$CYC/turns-$1.jsonl" && store_copy "$CYC/peek" && python3 "$SIM/cases.py" unacked "$CYC/turns-$1.jsonl" "$CYC/peek" "$COORD_ID" "$INDEP_ID" "$1" "$U1_WAIT" > "$CYC/u1-$1.json"

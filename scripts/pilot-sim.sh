@@ -149,7 +149,7 @@ export PILOTSIM_OFFERED_NUDGES=0
 PILOTSIM_BUILD_COMMIT=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)
 export PILOTSIM_BUILD_COMMIT
 # An earlier run's report and snapshots go: each snapshot is taken once.
-rm -rf "$OUT/docsteps.ran" "$OUT/events.jsonl" "$OUT/report.jsonl" "$OUT/homes" "$OUT"/cycle-* "$OUT"/case-* "$OUT"/upgrade-*
+rm -rf "$OUT/docsteps.ran" "$OUT/checks.ran" "$OUT/lines-"* "$OUT/events.jsonl" "$OUT/report.jsonl" "$OUT/homes" "$OUT"/cycle-* "$OUT"/case-* "$OUT"/upgrade-*
 # ev TYPE KEY=VALUE...: one event of the run's report.
 ev() { "$SIMREPORT" event "$OUT" "$@" || echo "pilot-sim: the report's $1 event was not recorded" >&3; }
 
@@ -524,6 +524,14 @@ json_field() { python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[
 # (e2e/docsteps/scenarios.json). Where the simulation differs from the
 # document, docs/E2E-PILOT-SIM.md says how and why ("Where the simulation
 # differs from the document").
+#
+# Each "Check:" sentence of the document has a check marker, and
+# e2e/docsteps/checks.json names the scenarios that assert it: the runner
+# records a check in OUT/checks.ran once its assertion held, and a full run
+# checks at its end that it asserted every check its scenario declares.
+# The upgrade scenarios bring the team up with the previous release, which
+# the document does not describe: there only the hub's aimem and the
+# upgrade's rerun of join, this tree's, are checked.
 # docline ID [docstep options]: step ID's line, filled in.
 docline() { "$DOCSTEP" line -doc "$ROOT/docs/BRING-UP.md" -id "$@"; }
 # doc RUNNER DIR ID [docstep options]: step ID's line run by RUNNER (op,
@@ -535,6 +543,8 @@ doc() {
   "$runner" sh -c 'cd "$1" && eval "$2"' sh "$dir" "$line" || return
   echo "$id" >> "$OUT/docsteps.ran"
 }
+# asserted ID...: the document's checks ID held in this run (OUT/checks.ran).
+asserted() { printf '%s\n' "$@" >> "$OUT/checks.ran"; }
 # mhome ROLE: the member's home, join's default for its label
 # (~/aicrew/agents/LABEL); sim-indep's label is independent.
 mhome() {
@@ -549,6 +559,30 @@ member_doc() {
   shift 2
   docline "$id" "$@" | dc exec -T -u member "sim-$role" sh -c 'cat > "$1"' sh "/sim/in/$id.line" ||
     fail "docs/BRING-UP.md: step $id for sim-$role"
+}
+# member_reports ROLE: what the member's document lines printed (doclines.sh
+# keeps each in /sim/in/ID.out): the versions of step 5 and join's report
+# of step 6; then its check as text, which says what its --json said
+# (mcheck, before this), with no warning naming the project and each
+# project verified.
+member_reports() {
+  local role=$1 d=$OUT/lines-$1 id
+  mkdir -p "$d"
+  for id in agent-version aimem-version client-version join; do
+    dc exec -T -u member "sim-$role" cat "/sim/in/$id.out" > "$d/$id.out" || fail "sim-$role: what step $id printed"
+  done
+  python3 "$SIM/bringup.py" versions "$d" "$PILOTSIM_MEMBER_AIMEM_VERSION" || fail "sim-$role: the versions of step 5 ($d)"
+  python3 "$SIM/bringup.py" join "$d/join.out" sim-gitea:3000 "sim-$role" "$PROJECT" || fail "sim-$role: join's report ($d/join.out)"
+  mcheck_text "$role" > "$d/check.txt" || fail "aicrew-agent check is not green in sim-$role (report: $d/check.txt)"
+  python3 "$SIM/bringup.py" same "$d/check.txt" "$OUT/check-$role.json" "$PROJECT" ||
+    fail "sim-$role: check's text and its --json ($d/check.txt, $OUT/check-$role.json)"
+}
+# mcheck_text ROLE: the document's check as a person runs it, in the
+# member's home; check's own exit code.
+mcheck_text() {
+  local line
+  line=$(docline check -set "HOME=$(mhome "$1")") || fail "docs/BRING-UP.md: no line for step check"
+  dc exec -T -u member "sim-$1" sh -c "$line"
 }
 # mcheck ROLE: the document's check with its --json, in the member's home;
 # check's own exit code.
@@ -589,6 +623,7 @@ mupgrade_join() {
   home_files "$1" > "$OUT/upgrade-join-$1.after" || fail "sim-$1: the home's files after the rerun of join"
   python3 "$SIM/rerun.py" "$OUT/upgrade-join-$1.json" "$OUT/upgrade-join-$1.before" "$OUT/upgrade-join-$1.after" ||
     fail "sim-$1: the upgrade's rerun of join reported other changes than the home's files show ($OUT/upgrade-join-$1.json)"
+  asserted rerun-after-upgrade
 }
 # home_files ROLE: the digests of the member home's own files, as sha256sum
 # prints them, leaving out its clones, worktrees, credentials, logs and
@@ -631,6 +666,8 @@ docsteps_verify() {
   done
   "$DOCSTEP" verify -scenarios "$ROOT/e2e/docsteps/scenarios.json" -scenario "$1" -ran "$OUT/docsteps.ran" ||
     fail "the run did not execute every docs/BRING-UP.md step scenario $1 declares"
+  "$DOCSTEP" asserted -checks "$ROOT/e2e/docsteps/checks.json" -scenario "$1" -ran "$OUT/checks.ran" ||
+    fail "the run did not assert every docs/BRING-UP.md check scenario $1 declares"
 }
 
 MAIN=$$
@@ -720,6 +757,7 @@ done
 doc hub /home/aimem/aiskills skills-import >/dev/null || fail "aimem skills import on the hub's host"
 doc hub /home/aimem skills-list > "$OUT/skills-list.txt" || fail "aimem skills list --hub"
 grep -q oh-code-review "$OUT/skills-list.txt" || fail "aimem skills list --hub names no oh-code-review ($OUT/skills-list.txt)"
+asserted skills-listed
 # The sim's process repository has no tag, so the commit is selected with
 # --commit (aimem 0.10.17 takes a bare commit only with it).
 hub aimem process select "$PROCESS_URL" "$PROCESS_COMMIT" process/manifest.json --commit -p "$PROJECT" >/dev/null
@@ -741,6 +779,7 @@ dc restart sim-aicrewd >/dev/null
 waitfor "aicrewd's restart" 60 op curl -fs --cacert /sim/tls/ca.pem https://sim-aicrewd:9443/healthz
 TEAM=crew
 doc op $OPS_HOME status > "$OUT/status-empty.json" || fail "aicrew status before the team"
+asserted status-answers
 setup_out=$(doc op $OPS_HOME team-setup -set "PROJECT=$PROJECT" || true)
 # The grant as the document writes it, on the hub's host, with the hub's
 # private CA (the document's addition); its SERVICE is the peer the line
@@ -750,7 +789,12 @@ peer=$(printf '%s\n' "$setup_out" | sed -n 's/^[[:space:]]*aimem identity team g
 doc hub /home/aimem hub-grant -set "SERVICE=$peer" -set "PROJECT=$PROJECT" -set HUB_URL=https://sim-aimem:8440 \
   -set ADMIN_TOKEN_FILE=/home/aimem/admin.token -add "--hub-ca-file FILE" -set FILE=/sim/tls/ca.pem >/dev/null ||
   fail "aimem identity team grant"
-doc op $OPS_HOME team-setup -set "PROJECT=$PROJECT" >/dev/null || fail "aicrew team setup, second run"
+doc op $OPS_HOME team-setup -set "PROJECT=$PROJECT" > "$OUT/team-setup-rerun.txt" || fail "aicrew team setup, second run"
+if [ -z "$UPGRADE" ]; then
+  python3 "$SIM/bringup.py" granted "$OUT/team-setup-rerun.txt" "$TEAM" ||
+    fail "aicrew team setup's rerun does not say that every project is granted ($OUT/team-setup-rerun.txt)"
+  asserted setup-rerun-granted
+fi
 TEAM_ID=$(doc op $OPS_HOME team-show | json_field id) || fail "aicrew team show"
 # The project's toolchain, by the operator's documented step (docs/BRING-UP.md),
 # before any member joins: a worker's launcher records the team's projects
@@ -758,6 +802,7 @@ TEAM_ID=$(doc op $OPS_HOME team-show | json_field id) || fail "aicrew team show"
 doc op $OPS_HOME team-toolchain -set "PROJECT=$PROJECT" >/dev/null || fail "aicrew team toolchain"
 [ "$(doc op $OPS_HOME team-show | python3 -c 'import json,sys; print(json.load(sys.stdin).get("toolchains", {}).get(sys.argv[1], ""))' "$PROJECT")" = dev-go ] ||
   fail "aicrew team show does not name dev-go for project $PROJECT after aicrew team toolchain"
+asserted toolchain-added
 ev observation task= what="the operator selected the toolchain dev-go for project $PROJECT with aicrew team toolchain, and aicrew team show names it"
 op aicrew hub-credential issue -hub "$HUB_ID" --output $OPS_HOME/introspection.token >/dev/null
 op cat $OPS_HOME/introspection.token | into sim-aimem aimem /home/aimem/introspection.token
@@ -828,6 +873,8 @@ for role in coordinator worker indep; do
   hub mkdir -p "/home/aimem/members/$per"
   uid=$(doc hub "/home/aimem/members/$per" user-add -per "$per" | json_field id) || fail "aimem access user-add for $per"
   doc hub "/home/aimem/members/$per" member-token -per "$per" >/dev/null || fail "aimem access token-issue-user for $per"
+  rights=$(hub stat -c %a "/home/aimem/members/$per/member.token") || fail "the rights of $per's aimem token file"
+  [ "$rights" = 600 ] || fail "$per's aimem token file has mode $rights, not owner-only 600"
   hub cat "/home/aimem/members/$per/member.token" | into "$svc" member /sim/in/member.token
   hub rm -rf "/home/aimem/members/$per"
   hub cat /sim/tls/ca.pem | into "$svc" member /sim/in/hub-ca.pem
@@ -847,7 +894,14 @@ for role in coordinator worker indep; do
   dc exec -T -u member "$svc" touch /sim/in/ready
 done
 doc hub /home/aimem access-list > "$OUT/access-list.txt" || fail "aimem access list"
+python3 "$SIM/bringup.py" access "$OUT/access-list.txt" crew-coordinator crew-worker crew-independent ||
+  fail "aimem access list does not show each member's user with its token ($OUT/access-list.txt)"
+asserted member-user-token
 doc op $OPS_HOME invitation-list > "$OUT/invitation-list.json" || fail "aicrew invitation list"
+if [ -z "$UPGRADE" ]; then
+  python3 "$SIM/bringup.py" invitations "$OUT/invitation-list.json" || fail "aicrew invitation list shows no state ($OUT/invitation-list.json)"
+  asserted invitation-state
+fi
 
 # ---- the smoke check -------------------------------------------------------------------
 # verify-delivery as the coordinator's client finds it (the sim client's
@@ -880,12 +934,26 @@ for role in coordinator worker indep; do
   # own tested set (smoke.py, `previous`); the check after the upgrade is strict.
   python3 "$SIM/smoke.py" check "$OUT/check-$role.json" "$PILOTSIM_AISKILLS_VERSION" ${UPGRADE:+previous} ||
     fail "sim-$role's check report ($OUT/check-$role.json)"
+  [ -n "$UPGRADE" ] || member_reports "$role"
 done
 for role in coordinator worker indep; do
   [ -n "$BELOW" ] || mrejoin "$role"
 done
 doc op $OPS_HOME status > "$OUT/status.json" || fail "aicrew status"
 python3 "$SIM/smoke.py" status "$OUT/status.json" coordinator worker independent || fail "aicrew status ($OUT/status.json)"
+if [ -z "$UPGRADE" ]; then
+  # Step 6's check: every invitation redeemed (join's report, above);
+  # step 9's: the team lists its members, and each member's check is ready
+  # with its projects verified (the loop above).
+  doc op $OPS_HOME invitation-list > "$OUT/invitation-list-joined.json" || fail "aicrew invitation list after the joins"
+  python3 "$SIM/bringup.py" invitations "$OUT/invitation-list-joined.json" coordinator worker independent ||
+    fail "aicrew invitation list after the joins ($OUT/invitation-list-joined.json)"
+  asserted join-report forge-token-deferred preflight-exit tool-versions
+  doc op $OPS_HOME team-show > "$OUT/team-show-joined.json" || fail "aicrew team show after the joins"
+  python3 "$SIM/bringup.py" team "$OUT/team-show-joined.json" coordinator worker ||
+    fail "aicrew team show does not list the coordinator and the worker ($OUT/team-show-joined.json)"
+  asserted team-ready toolchain-shown
+fi
 # Every member is ready: the team paused for the bring-up resumes (step 9).
 doc op $OPS_HOME team-resume >/dev/null || fail "aicrew team resume after the bring-up"
 dc exec -T -u member sim-coordinator sh -c \
@@ -1369,6 +1437,8 @@ upgrade() {
       fail "aicrew-agent check is not green in $svc after the upgrade ($OUT/upgrade-check-$role.json)"
     python3 "$SIM/smoke.py" check "$OUT/upgrade-check-$role.json" "$PILOTSIM_AISKILLS_VERSION" ||
       fail "$svc's check report after the upgrade ($OUT/upgrade-check-$role.json)"
+    python3 "$SIM/bringup.py" denyrules "$OUT/upgrade-check-$role.json" ||
+      fail "$svc's check after the rerun and the restart says that managed deny rules are missing ($OUT/upgrade-check-$role.json)"
   done
   if [ -n "$BELOW" ]; then
     ev observation task="$TASK" what="each member's aicrew-agent upgraded from $PREVIOUS to this tree's build by boot.sh; aicrew-agent check is blocked on aimem $PILOTSIM_MEMBER_AIMEM_VERSION with the instruction to install aimem $PILOTSIM_AIMEM_VERSION from the export"

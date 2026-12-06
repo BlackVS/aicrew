@@ -147,11 +147,23 @@ case_done() {
   waitfor "the coordinator's review" 600 at 'running/accepted 1'
   PULL=$(python3 "$SIM/cycle.py" pull "$CYC/peek" "$TASK")
   hold coordinator "case $1: the operator's merge"
+  [ "$1" != E1 ] || architect_merges
   merge
   waitfor "sim-ci's status on the merge commit of #$PULL" 120 pilot_ci_is "$MERGE" success
   member resume coordinator
   delivered
   snapshot done "$1"
+}
+
+# architect_merges: the seat's merges list, as /arch-merges reads it,
+# names the case's attempt that waits for the operator's merge.
+architect_merges() {
+  local merges
+  merges=$(docline architect-merges) || fail "docs/BRING-UP.md: no line for step architect-merges"
+  arch sh -c "$merges" > "$CYC/merges-waiting.json" || fail "case E1: aicrew merges from the seat"
+  python3 "$SIM/bringup.py" merges "$CYC/merges-waiting.json" "$TASK" "$PULL" ||
+    fail "case E1: the seat's merges list does not name the attempt that waits ($CYC/merges-waiting.json)"
+  asserted architect-session-start
 }
 
 # P1: the worker never acks; the coordinator's follow-up has no bound yet.
@@ -317,9 +329,17 @@ architect_ssh() {
 architect_init() {
   local env
   local conn=(-set PROJECT="$PROJECT" -set AICREWD=sim-aicrewd -set PORT=9443 -alt -set "PIN=${PIN_SIM_AICREWD#sha256-}")
-  archdoc archhost architect-init "${conn[@]}" > /dev/null || fail "case E1: aicrew architect init on the architect's machine"
+  archdoc archhost architect-init "${conn[@]}" > /dev/null 2> "$CYC/init-archhost.err" ||
+    fail "case E1: aicrew architect init on the architect's machine ($CYC/init-archhost.err)"
   # One machine: the directory and its credential where the operator's are.
-  archdoc op architect-init "${conn[@]}" > /dev/null || fail "case E1: aicrew architect init on aicrewd's host"
+  archdoc op architect-init "${conn[@]}" > /dev/null 2> "$CYC/init-op.err" ||
+    fail "case E1: aicrew architect init on aicrewd's host ($CYC/init-op.err)"
+  # Its last lines, and creds/ owner-only, on both machines (Linux).
+  python3 "$SIM/bringup.py" archinit "$CYC/init-archhost.err" || fail "case E1: architect init's lines ($CYC/init-archhost.err)"
+  python3 "$SIM/bringup.py" archinit "$CYC/init-op.err" || fail "case E1: architect init's lines ($CYC/init-op.err)"
+  expect_out "the architect directory's creds/" 700 "$(archhost sh -c 'stat -c %a ~/aicrew/architect/creds')"
+  expect_out "the one-machine architect directory's creds/" 700 "$(op stat -c %a "$ARCH_DIR/creds")"
+  asserted architect-init-lines
   archdoc op architect-credential-here > "$CYC/credential-here.json" || fail "case E1: the one-machine credential"
   known_secret op /home/sessiond/aicrew/architect/creds/aicrew.architect
   # Two machines, in the document's order.
@@ -328,10 +348,14 @@ architect_init() {
   expect_out "the issued file's rights" "600 sessiond" "$(archdoc op architect-file-rights)"
   archdoc op architect-credential-list > "$CYC/credential-list.json" || fail "case E1: aicrew architect credential list"
   grep -q '"planning"' "$CYC/credential-list.json" || fail "case E1: the credential list has no label planning ($CYC/credential-list.json)"
+  expect_out "the issued credential's JSON" /home/sessiond/aicrew/etc/architect-planning.token \
+    "$(json_field output < "$CYC/credential-file.json")"
+  asserted architect-credential-issued
   archdoc oplogin architect-handover || fail "case E1: the handover to the operator's login"
   architect_ssh
   archdoc archhost architect-carry -set AICREWD_HOST=ops@sim-aicrewd || fail "case E1: the carrying by scp"
   expect_out "the carried file's rights" 600 "$(archdoc archhost architect-carried-rights)"
+  asserted architect-carried-rights
   expect_out "the host's copies" gone "$(archdoc oplogin architect-carry-gone)"
   oplogin sh -c 'test ! -e ~/architect-planning.token && sudo test ! -e ~sessiond/aicrew/etc/architect-planning.token' ||
     fail "case E1: a copy of the carried credential is left on aicrewd's host"
@@ -350,6 +374,7 @@ architect_init() {
   archdoc archhost architect-status "${conn[@]}" > "$CYC/architect-status.json" || fail "case E1: aicrew status from the seat"
   python3 "$SIM/smoke.py" status "$CYC/architect-status.json" coordinator worker independent ||
     fail "case E1: the seat's aicrew status ($CYC/architect-status.json)"
+  asserted architect-status-members
   env=$(dc exec -T -u sessiond sim-architect cat "$ARCH_DIR/.claude/settings.json" |
     python3 -c 'import json,sys
 for k, v in json.load(sys.stdin)["env"].items():
@@ -409,6 +434,15 @@ case_e1() {
   local esc
   esc=$(sed -n 's/^escalation \([0-9a-f-]*\) .*/\1/p' "$CYC/wait.out" | head -n 1)
   [ -n "$esc" ] || fail "case E1: the wait returned no escalation (exit $(cat "$CYC/wait.code"); $CYC/wait.out, $CYC/wait.err)"
+  # The session's start hook, as the directory's settings name it, lists
+  # the open escalation.
+  local hook
+  hook=$(dc exec -T -u sessiond sim-architect cat "$ARCH_DIR/.claude/settings.json" |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["hooks"]["SessionStart"][0]["hooks"][0]["command"])') ||
+    fail "case E1: the start hook in the architect directory's settings"
+  arch sh -c "$hook" > "$CYC/start-hook.json" || fail "case E1: the start hook ($hook)"
+  python3 "$SIM/bringup.py" escalations "$CYC/start-hook.json" "$esc" ||
+    fail "case E1: the start hook does not list the open escalation ($CYC/start-hook.json)"
   arch aicrew escalations show --id "$esc" > "$CYC/show.out" || fail "case E1: aicrew escalations show"
   arch aicrew escalations answer --id "$esc" --decision "go on" \
     --rationale "The stall was the case's fault; nothing else blocks the task." > "$CYC/answer.out" ||
@@ -502,15 +536,18 @@ case_o1() {
   opjson escalations-list list-after.json
   python3 -c 'import json,sys; assert sys.argv[2] not in [e["id"] for e in json.load(open(sys.argv[1])) or []]' \
     "$CYC/list-after.json" "$esc" || fail "case O1: the answered escalation is still open ($CYC/list-after.json)"
+  asserted escalation-answered
   waitfor "the attempt to leave blocked in aicrew team state" 300 attempt_unblocked
   waitfor "sim-coordinator's turn to end" 120 idle coordinator
   # The pause holds the members' turns and shows in the team's state; the
   # resume lifts it.
   opjson team-pause pause.json -set "REASON=case O1: the operator looks"
-  team_state paused 's.get("paused") and s["paused"].get("reason") == "case O1: the operator looks"' ||
-    fail "case O1: aicrew team state does not show the pause ($CYC/state-paused.json)"
+  team_state paused 's.get("paused") and s["paused"].get("reason") == "case O1: the operator looks" and "coordinator" in m and "worker" in m' ||
+    fail "case O1: aicrew team state does not show the pause and the members ($CYC/state-paused.json)"
+  asserted team-state-shown
   opjson team-resume resume.json
   team_state resumed 'not s.get("paused")' || fail "case O1: the team is still paused ($CYC/state-resumed.json)"
+  asserted pause-resume
   case_done O1
   hold coordinator "case O1: its scenario's end"
   member_scenario coordinator '{}'

@@ -9,7 +9,8 @@ import (
 
 // A member records a document step only after its line ran: a missing or
 // empty line file, or a line that fails, stops the run with nothing
-// recorded for that step (e2e/pilotsim/member/doclines.sh).
+// recorded for that step (e2e/pilotsim/member/doclines.sh). A line's
+// standard output is kept in its ID.out, and printed.
 func TestMemberDocLines(t *testing.T) {
 	sh, err := exec.LookPath("sh")
 	if err != nil {
@@ -52,5 +53,22 @@ func TestMemberDocLines(t *testing.T) {
 				}
 			}
 		})
+	}
+	// A line's standard output is kept in its ID.out, and printed.
+	dir := t.TempDir()
+	for id, l := range map[string]string{"a": "echo one", "b": "echo two; echo three"} {
+		if err := os.WriteFile(filepath.Join(dir, id+".line"), []byte(l), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command(sh, filepath.ToSlash(script), ".", "ran", "a", "b")
+	cmd.Dir = dir
+	if out, err := cmd.Output(); err != nil || string(out) != "one\ntwo\nthree\n" {
+		t.Fatalf("doclines.sh: %v, printed %q", err, out)
+	}
+	for id, want := range map[string]string{"a": "one\n", "b": "two\nthree\n"} {
+		if got, _ := os.ReadFile(filepath.Join(dir, id+".out")); string(got) != want {
+			t.Errorf("%s.out: %q, want %q", id, got, want)
+		}
 	}
 }

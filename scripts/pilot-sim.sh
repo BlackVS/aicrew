@@ -1074,10 +1074,12 @@ store_copy() {
 # quiet_copy DIR: DIR/store, a copy of aicrewd's store in which no message
 # to the coordinator or the worker about the task is delivered and not
 # acked (cycle.py quiet, the predicate the step's checks fail on), retaken
-# for at most QUIET_SECONDS. A member that is not held may be inside a turn
-# that read a message and acks it before it ends; the checks read this same
-# copy, so a message delivered after it cannot fail them, and one still not
-# acked at the bound fails them as before. Only for the snapshots cycle.py
+# once a second. The last copy starts within QUIET_SECONDS of the wait's
+# start, and its own retries (store_copy) may take a few seconds more. A
+# member that is not held may be inside a turn that read a message and acks
+# it before it ends; the checks read this same copy, so a message delivered
+# after it cannot fail them, and one still not acked in the last copy fails
+# them as before. Only for the snapshots cycle.py
 # check reads: a case's own checks may expect such a message (P1, U1).
 QUIET_SECONDS=60
 quiet_copy() {

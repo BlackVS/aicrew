@@ -853,12 +853,13 @@ A member that is not held at a step may be inside a turn that read a
 message and acks it before the turn ends: the coordinator at offer,
 accept and pull, and the worker at review and merge. So the store copy of each
 snapshot that `cycle.py check` reads (every step, and the upgrade
-scenario's snapshots it reads again) is retaken, once a second for at most
-60 seconds, until no message to the coordinator or the worker about the
-attempt or the task is delivered and not acked (`cycle.py quiet`). The
-check reads that same copy with the same predicate, so a message delivered
-after it cannot fail the check, and one still not acked at the bound fails
-it as before. A case's own snapshots are taken without the wait: cases P1
+scenario's snapshots it reads again) is retaken once a second until no
+message to the coordinator or the worker about the attempt or the task is
+delivered and not acked (`cycle.py quiet`). The last copy starts within 60
+seconds of the wait's start, and its own retries of a copy that changed as
+it was read may take a few seconds more. The check reads that same copy
+with the same predicate, so a message delivered after it cannot fail the
+check, and one still not acked in the last copy fails it as before. A case's own snapshots are taken without the wait: cases P1
 and U1 expect such a message.
 
 The merge is the runner's, as the Gitea `operator` person account.

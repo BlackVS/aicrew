@@ -65,6 +65,8 @@ type fakeTools struct {
 	gatesGreen string
 	// atVerify is the handoff as it stood when verify-delivery ran.
 	atVerify string
+	// onShow runs after forge pr show answered.
+	onShow func()
 }
 
 // toolchainSettings is a worker turn's settings with dev-go's rules, as the
@@ -243,6 +245,9 @@ func (f *fakeTools) run(_ context.Context, dir, stdin, name string, args ...stri
 		out, _ := json.Marshal(agent.PullReport{Pull: forge.Pull{Number: 7, URL: tPull}})
 		return out, 0, nil
 	case args[0] == "forge" && args[2] == "show":
+		if f.onShow != nil {
+			defer f.onShow()
+		}
 		if f.pull == nil {
 			return []byte("null"), 0, nil
 		}
@@ -1209,7 +1214,7 @@ func TestCoordinatorRecordsTheDeliveryCheckBeforeItsVerdict(t *testing.T) {
 		f.verify = c.verify
 		var out bytes.Buffer
 		code := turnRun(context.Background(), f.home, strings.NewReader(coordinatorBrief), &out, f.member())
-		if c.name != "no verdict" && code != 0 {
+		if (code != 0) != (c.name == "no verdict") {
 			t.Fatalf("%s: turnRun = %d: %s", c.name, code, out.String())
 		}
 		if !strings.Contains(f.atVerify, record) {
@@ -1219,21 +1224,29 @@ func TestCoordinatorRecordsTheDeliveryCheckBeforeItsVerdict(t *testing.T) {
 			t.Fatalf("%s: the handoff after the turn:\n%s", c.name, doc)
 		}
 	}
-	// A record that cannot be written runs no check.
+	// A record that cannot be written runs no check: the handoff becomes a
+	// directory once the turn has read its result and the merged pull
+	// request, just before the record.
 	f := newFake(t)
 	deliveryHome(t, f)
 	f.earlierGuidance()
 	f.verify = `{"verdict": "confirmed"}`
-	if err := os.RemoveAll(filepath.Join(f.home, "docs", "HANDOFF.md")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(filepath.Join(f.home, "docs", "HANDOFF.md"), 0o700); err != nil {
-		t.Fatal(err)
+	f.onShow = func() {
+		path := filepath.Join(f.home, "docs", "HANDOFF.md")
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var out bytes.Buffer
-	turnRun(context.Background(), f.home, strings.NewReader(coordinatorBrief), &out, f.member())
-	if f.called("env GITEA_TOKEN_FILE") {
-		t.Fatalf("verify-delivery ran without its record: %v", f.calls)
+	code := turnRun(context.Background(), f.home, strings.NewReader(coordinatorBrief), &out, f.member())
+	if code == 0 || !strings.Contains(out.String(), "the record of the delivery check") {
+		t.Fatalf("turnRun = %d: %s", code, out.String())
+	}
+	if !f.called("aicrew-agent forge pr show") || f.called("env GITEA_TOKEN_FILE") {
+		t.Fatalf("the turn did not stop between the merged pull request and the check: %v", f.calls)
 	}
 }
 

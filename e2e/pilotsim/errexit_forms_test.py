@@ -181,6 +181,71 @@ class Shapes(unittest.TestCase):
         self.assertEqual([(line, fs) for line, fs, _ in hits], [(2, ["cond"])])
 
 
+PROBE = "probe || recover"
+# (stated limit, a sample with it, the line reported, a near miss): each sample ends with PROBE.
+LIMITS = [
+    (1, "f |# it's\n" + PROBE + "\n# don't", 1, "f & # it's\n" + PROBE),
+    (1, "f &# it's\n" + PROBE, 1, "(f) # it's\n" + PROBE),
+    (1, "(f)# it's\n" + PROBE, 1, 'echo "${#x}" $#\n' + PROBE),
+    (1, "x=$(f)#x\n" + PROBE, 1, "x=$(f) #x\n" + PROBE),
+    (2, "((cd x); y)\n" + PROBE, 1, "for ((i = 0; i < n; i += 2)); do :; done\n" + PROBE),
+    (2, "v=$((cd x); y)\n" + PROBE, 1, "for (( i = 0; i < n; i++ )); do :; done\n" + PROBE),
+    (2, "(( a + \\\nb ))\n" + PROBE, 1, "for ((;;)); do break; done\n" + PROBE),
+    (2, 'echo "$((cd x); y)"\n' + PROBE, 1, "x=$((a + (b * 2)))\n" + PROBE),
+    (2, "((cd x); y)\n" + PROBE, 1, "(( n > 0 )) && f\n" + PROBE),
+    (2, "((cd x); y)\n" + PROBE, 1, "( (cd x); y)\n" + PROBE),
+    (3, "cat <<EOF\na \\\nEOF\nx\nEOF\n" + PROBE, 2, "cat <<EOF\na \\\\\nEOF\n" + PROBE),
+    (3, "cat <<-EOF\n\ta \\\\\\\n\tEOF\n" + PROBE, 2, "cat <<'EOF'\na \\\nEOF\n" + PROBE),
+    (3, "cat <<EOF\na \\\nEOF\nx\nEOF\n" + PROBE, 2, 'cat <<"EOF"\na \\\nEOF\n' + PROBE),
+    (3, "cat <<EOF\na \\\nEOF\nx\nEOF\n" + PROBE, 2, "cat <<\\EOF\na \\\nEOF\n" + PROBE),
+]
+# A single quote inside a double-quoted ${ } is not a stated limit: bash (5.2 and 5.3) pairs it, and so
+# does the reader, over lines too; each keeps the PROBE line after it.
+PAIRED = ["x=\"${y:-'a'}\"", "echo \"${u:-a\nb'c'}\"", "echo \"${y#'a'}\"", "echo \"${y/'a'/b}\""]
+
+
+class StatedLimits(unittest.TestCase):
+    def lint(self, script):
+        d = tempfile.mkdtemp()
+        s, b = os.path.join(d, "s.sh"), os.path.join(d, "base.tsv")
+        with open(s, "w", encoding="utf-8", newline="\n") as f:
+            f.write(script + "\n")
+        open(b, "w").close()
+        err, sys.stderr = sys.stderr, tempfile.TemporaryFile("w+")
+        try:
+            code = ef.main(["--baseline", b, s])
+            sys.stderr.seek(0)
+            return code, s, sys.stderr.read()
+        finally:
+            sys.stderr.close()
+            sys.stderr = err
+
+    def test_each_limit_fails_the_lint_with_its_shape_and_line(self):
+        for shape, bad, line, good in LIMITS:
+            with self.subTest(sample=bad):
+                self.assertEqual([(l, k) for l, k, _ in ef.limits_text(bad + "\n")], [(line, shape)])
+                code, path, err = self.lint(bad)
+                self.assertEqual(code, 1)
+                self.assertIn("%s:%d: stated limit %d, %s" % (path, line, shape, ef.LIMITS[shape]), err)
+
+    def test_a_near_miss_is_no_limit_and_keeps_the_probe(self):
+        for _, _, _, good in LIMITS:
+            with self.subTest(sample=good):
+                self.assertEqual(ef.limits_text(good + "\n"), [])
+                self.assertIn((["cond"], PROBE), [(f, t) for _, f, t in ef.hits_text(good + "\n")])
+
+    def test_a_paired_quote_in_a_double_quoted_expansion_keeps_the_probe(self):
+        for src in PAIRED:
+            with self.subTest(sample=src):
+                text = src + "\n" + PROBE + "\n"
+                self.assertEqual(ef.limits_text(text), [])
+                self.assertEqual([(f, t) for _, f, t in ef.hits_text(text)], [(["cond"], PROBE)])
+
+    def test_the_runner_has_no_stated_limit(self):
+        for rel in ef.RUNNER:
+            self.assertEqual(ef.limits(os.path.join(ef.ROOT, rel)), [], rel)
+
+
 class Baseline(unittest.TestCase):
     def lint(self, script, baseline):
         d = tempfile.mkdtemp()

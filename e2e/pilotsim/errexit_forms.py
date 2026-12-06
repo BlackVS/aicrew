@@ -36,8 +36,10 @@ status is read at its wait. Each reported place prints FILE:LINE: FORMS: the lin
 joined command line.
 
 It is a heuristic reader, not a Bash parser. docs/E2E-PILOT-SIM.md ("Failed commands") names its known
-limits: shapes where it opens a span bash does not, so that a later stray quote can make it lose lines
-without a report."""
+limits, LIMITS here: shapes it reads otherwise than bash, so that it can lose later lines without a report.
+A separate pass finds each of them (limits_text) and the lint fails on any, naming the shape and the line.
+Where it cannot tell, it reports (an arithmetic span still open at its line's end, a # after |, & or ) even
+inside quotes), and it changes no place's forms."""
 import bisect
 import os
 import re
@@ -76,13 +78,23 @@ def heredoc_word(src, i):
     return ("".join(tag), quoted, dash) if tag else None
 
 
-def scan_text(src):
+def scan_text(src, limits=None):
+    """The logical lines: (line, code, text, substitutions, backticks). With a list in limits, each place
+    of stated limit 2 or 3 (LIMITS) that the reader meets is added to it as (line, shape, text): an
+    arithmetic span it opens that does not close on its line, and a here-document body line that ends in
+    a backslash under an unquoted delimiter."""
     out = []        # (line, forms, text) per logical line
     i, n, line = 0, len(src), 1
     stack = []      # contexts: "'" '"' "$'" "$(" "${" "`" "((" "("
     cur, code, subs, start, ticks = [], [], 0, 1, False
     heredocs = []   # (delimiter, quoted, dash, the opener's logical line)
     bad = set()     # logical lines the check cannot read: a span that never ends starts there
+
+    def limit2(k):
+        if limits is not None and arithmetic_unclosed(src, k):
+            b = src.rfind("\n", 0, k) + 1
+            e = src.find("\n", k)
+            limits.append((line, 2, src[b:e if e >= 0 else n].strip()))
 
     def flush():
         nonlocal cur, code, subs, start, ticks
@@ -138,6 +150,7 @@ def scan_text(src):
             if ch == '"':
                 stack.pop()
             elif src.startswith("$((", i):     # arithmetic: its parentheses are code, its $( ) commands
+                limit2(i + 1)
                 stack.append("((")
                 cur.append("$((")
                 code.append("$((")
@@ -181,6 +194,7 @@ def scan_text(src):
             stack.append("`")
             ticks = True
         elif src.startswith("$((", i):
+            limit2(i + 1)
             stack.append("((")
             cur.append("$((")
             code.append("$((")
@@ -196,6 +210,7 @@ def scan_text(src):
         elif src.startswith("${", i):
             stack.append("${")
         elif src.startswith("((", i) and top in ("", "$("):    # an arithmetic command: << there is a shift
+            limit2(i)
             stack.append("((")
             cur.append("((")
             code.append("((")
@@ -243,6 +258,8 @@ def scan_text(src):
                     line += 1
                     if (body.lstrip("\t") if dash else body) == tag:    # as bash compares it
                         break
+                    if limits is not None and not quoted and odd_backslashes(body):
+                        limits.append((line - 1, 3, body.strip()))
                     if not quoted and re.search(r"\$\((?!\()|`", body):  # it runs when the body is read
                         out.append((line - 1, 'echo "$(here-document)"', body.strip(), 1, False))
                 else:
@@ -261,6 +278,56 @@ def scan_text(src):
     flush()
     out = [(s, UNREAD, *rest[1:]) if s in bad else (s, *rest) for s, *rest in out]
     return sorted(out, key=lambda o: o[0])
+
+
+def odd_backslashes(body):
+    """Whether the line ends in an odd number of backslashes: bash joins it with the next one."""
+    return (len(body) - len(body.rstrip("\\"))) % 2 == 1
+
+
+# The stated limits (docs/E2E-PILOT-SIM.md, "Failed commands"): shapes the reader reads otherwise than
+# bash. A single quote inside a double-quoted ${ } is not one: the reader pairs it, as bash does.
+LIMITS = {
+    1: "a # directly after |, & or ) (bash starts a comment there, the check does not)",
+    2: "a (( that does not close as arithmetic on its line (bash can read it as nested subshells)",
+    3: "a line ending in a backslash in a here-document with an unquoted delimiter (bash joins it before it "
+       "compares the delimiter, the check does not)",
+}
+SHAPE1 = re.compile(r"[|&)]#")
+
+
+def arithmetic_unclosed(src, i):
+    """Whether the (( at src[i], which the reader opens as arithmetic, does not close as arithmetic on its
+    line: its parentheses must come back to the (( only at a )) before the line's end."""
+    end = src.find("\n", i)
+    end = len(src) if end < 0 else end
+    depth, j = 2, i + 2
+    while j < end:
+        if src[j] == "(":
+            depth += 1
+        elif src[j] == ")":
+            depth -= 1
+            if depth == 1:
+                return src[j + 1:j + 2] != ")"     # closed by one ): two subshells to bash
+        j += 1
+    return True                                     # still open at the line's end: not sure, so reported
+
+
+def limits_text(src):
+    """The stated limits in the script: (line, shape, text), shape a key of LIMITS. Shape 1 is read on the
+    raw lines, quotes, comments and here-document bodies included; shapes 2 and 3 where the reader opens an
+    arithmetic span or a here-document."""
+    found = []
+    scan_text(src, found)
+    for n, raw in enumerate(src.split("\n"), 1):
+        if SHAPE1.search(raw):
+            found.append((n, 1, raw.strip()))
+    return sorted(set(found))
+
+
+def limits(path):
+    with open(path, encoding="utf-8") as f:
+        return limits_text(f.read())
 
 
 def scan(path):
@@ -613,10 +680,14 @@ def main(argv):
         mode, base, argv = argv[0][2:], argv[1], argv[2:]
     files = [(p, p) for p in argv] or [(os.path.join(ROOT, p), p) for p in RUNNER]
     found = [(name, line, forms, text) for path, name in files for line, forms, text in hits(path)]
+    stated = ["%s:%d: stated limit %d, %s: %s" % (name, line, shape, LIMITS[shape], text)
+              for path, name in files for line, shape, text in limits(path)]
     if mode == "print":
         for name, line, forms, text in found:
             print("%s:%d: %s: %s" % (name, line, ",".join(forms), text))
-        return 0
+        for msg in stated:
+            print(msg)
+        return 1 if stated else 0
     entries, bad = read_baseline(base) if os.path.exists(base) else ([], [])
     if mode == "write-baseline":
         tags = {}
@@ -627,11 +698,13 @@ def main(argv):
             for name, line, forms, text in found:
                 have = tags.get((name, text))
                 f.write("%s\t%s\t%s\n" % (have.pop(0) if have else "NEW", name, text))
-        return 0
+        for msg in stated:
+            print(msg, file=sys.stderr)
+        return 1 if stated else 0
     left = {}
     for tag, name, text in entries:
         left.setdefault((name, text), []).append(tag)
-    fail = list(bad)
+    fail = list(bad) + stated
     for name, line, forms, text in found:
         if left.get((name, text)):
             left[(name, text)].pop()

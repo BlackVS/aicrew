@@ -45,6 +45,26 @@ except ValueError:
 json.dump(facts, open(path, "w"), indent=1)
 PY
 }
+# fact_of KEY CMD...: the fact KEY is CMD's output. No case observes CMD
+# failing or answering nothing, so either stops the run: errexit does not see
+# a failure inside $( ) (docs/E2E-PILOT-SIM.md, "Failed commands").
+fact_of() {
+  local key=$1 v
+  shift
+  v=$("$@") || fail "case $CYCLE: the fact $key ($*)"
+  [ -n "$v" ] || fail "case $CYCLE: the fact $key ($*) is empty"
+  fact "$key" "$v"
+}
+# observe KEY CMD...: the fact KEY is CMD's output and KEY_status its exit,
+# for a command whose failure or empty answer is what a fault case
+# observes: the record tells a failed command from an empty answer.
+observe() {
+  local key=$1 v rc=0
+  shift
+  v=$("$@") || rc=$?
+  fact "$key" "$v"
+  fact "${key}_status" "$rc"
+}
 started() { docker inspect -f '{{.State.StartedAt}}' "$(dc ps -q "$1")"; }
 healthy() { [ "$(docker inspect -f '{{.State.Health.Status}}' "$(dc ps -q "$1")")" = healthy ]; }
 # restart SERVICE: killed outright, started again, and healthy.
@@ -76,7 +96,11 @@ mstep_run() {
   echo "$code" > "$CYC/$name.exit"
 }
 # record NAME: the fact NAME, {"exit": N, "answer": the step's answer or null}.
-record() { fact "$1" "$(python3 "$SIM/cases.py" answer "$CYC/$1.json" "$(cat "$CYC/$1.exit")")"; }
+record() {
+  local code
+  code=$(cat "$CYC/$1.exit") || fail "case $CYCLE: no exit recorded for the step $1"
+  fact_of "$1" python3 "$SIM/cases.py" answer "$CYC/$1.json" "$code"
+}
 # mstep ROLE OP NAME BODY [FLAG...]: mstep_run, then record.
 mstep() {
   mstep_run "$@"
@@ -101,7 +125,7 @@ channel_up() { dc exec -T -u member "sim-$1" aicrew-agent step pending --home "$
 # of TASK at its current revision; the process pin is the one the cycles'
 # offers carried, from aicrewd's store, and --repository fills the rest.
 step_body() {
-  hubapi GET "/v1/tasks/$TASK" > "$CYC/task-now.json"
+  hubapi GET "/v1/tasks/$TASK" > "$CYC/task-now.json" || return
   store_copy "$CYC/peek" &&
     python3 "$SIM/cases.py" step_body "$1" "$CYC/peek" "$CYC/task-now.json" "$HUB_ID" "$WORKER_ID"
 }
@@ -129,8 +153,10 @@ new_task() {
 # confirms and releases the task to READY), then the operator cancels the
 # task on the board, so that no later turn takes it.
 close_task() {
-  local id state holder n=0
+  local id state holder n=0 open
   store_copy "$CYC/peek" || fail "no stable copy of aicrewd's store"
+  open=$(python3 "$SIM/cases.py" open_attempts "$CYC/peek" "$TASK" "$WORKER_ID" "$INDEP_ID") ||
+    fail "case $CYCLE: the open attempts of task $TASK"
   while read -r id state holder; do
     n=$((n + 1))
     case $state in
@@ -141,7 +167,7 @@ close_task() {
       must "$holder" release "$1-$n-release" '{"target":"READY"}' --attempt "$id" --task "$TASK"
       ;;
     esac
-  done < <(python3 "$SIM/cases.py" open_attempts "$CYC/peek" "$TASK" "$WORKER_ID" "$INDEP_ID")
+  done <<<"$open"
   cancel_task
 }
 # gate ROLE FILE: a file in sim-ROLE's aimem-timed gate directory
@@ -150,9 +176,17 @@ gate() { dc exec -T -u member "sim-$1" sh -c 'mkdir -p /home/member/gate && : > 
 gated() { dc exec -T -u member "sim-$1" test -e "/home/member/gate/$2"; }
 # calls_mark ROLE: the lines of sim-ROLE's aimem timing log so far;
 # calls_since ROLE MARK: the commands it logged since, as "CMD OP EXIT".
-calls_mark() { dc exec -T -u member "sim-$1" sh -c 'cat /home/member/gate/timing.jsonl 2>/dev/null | wc -l'; }
+# A log not there yet holds no calls; a log that cannot be read fails, so a
+# mark of zero never lets an earlier step's call satisfy a later check.
+calls_mark() {
+  dc exec -T -u member "sim-$1" sh -c '
+f=/home/member/gate/timing.jsonl
+if [ -e "$f" ]; then wc -l < "$f"; else echo 0; fi'
+}
 calls_since() {
-  dc exec -T -u member "sim-$1" sh -c 'tail -n +"$(($1 + 1))" /home/member/gate/timing.jsonl 2>/dev/null || true' sh "$2" |
+  dc exec -T -u member "sim-$1" sh -c '
+f=/home/member/gate/timing.jsonl
+if [ -e "$f" ]; then tail -n +"$(($1 + 1))" "$f"; fi' sh "$2" |
     python3 "$SIM/cases.py" calls
 }
 # replay_claim ROLE KEY: the body aimem-timed captured from sim-ROLE's last
@@ -160,9 +194,12 @@ calls_since() {
 # claim` under KEY (a new one when empty) at TASK's current revision: a
 # replay of a proof, not a step. The proof stays in the container, and is
 # removed there; the answer is {"exit": N, "code": aimem's refusal code}.
+# A failed removal or encoding ends the script non-zero, which observe
+# records; a failed session lookup or body rewrite makes the claim itself
+# fail, so its exit and code differ from what the case expects.
 replay_claim() {
   local rev
-  rev=$(hubapi GET "/v1/tasks/$TASK" | json_field revision)
+  rev=$(hubapi GET "/v1/tasks/$TASK" | json_field revision) || return
   dc exec -T -u member "sim-$1" sh -c '
 cd "$4" || exit 2
 f=/home/member/gate/captured-reservation-claim
@@ -174,7 +211,7 @@ python3 -c "import json, sys; b = json.load(open(sys.argv[1])); b[\"expected_rev
 code=0
 AIMEM_STATE_DIR=$4/aimem AIMEM_SOCKET=$4/aimem/aimem.sock AIMEM_TEAM_SESSION=$sf \
   /home/member/.local/bin/aimem reservation claim --task "$1" --key "$key" < "$f.replay" > "$f.out" 2>/dev/null || code=$?
-rm -f "$f" "$f.replay"
+rm -f "$f" "$f.replay" || exit 2
 python3 - "$code" "$f.out" <<"PY"
 import json, sys
 try:
@@ -183,7 +220,8 @@ except (OSError, ValueError, AttributeError):
     code = ""
 print(json.dumps({"exit": int(sys.argv[1]), "code": code}))
 PY
-rm -f "$f.out"' sh "$TASK" "$rev" "$2" "$(mhome "$1")"
+s=$?
+rm -f "$f.out" && exit $s' sh "$TASK" "$rev" "$2" "$(mhome "$1")"
 }
 # pending_key ROLE: the request key of sim-ROLE's recorded step on TASK.
 pending_key() {
@@ -298,7 +336,8 @@ case_f2() {
   local main=$TASK
   new_task F2-settle
   arm crew F2-settle drop_reply POST '^/v1/crew/attempts/[^/]+/settle$'
-  mstep indep claim settle-claim "$(step_body claim)" --repository "$REPO_URL"
+  BODY=$(step_body claim) || fail "case $CYCLE: the body of the claim step on task $TASK"
+  mstep indep claim settle-claim "$BODY" --repository "$REPO_URL"
   mstep indep recover settle-recover ""
   mstep indep pending settle-pending ""
   disarm
@@ -328,11 +367,12 @@ case_f3() {
   local pid
   new_task F3-launcher
   fault F3-launcher gate indep hold-after-reservation-claim
-  mstep_run indep claim launcher-claim "$(step_body claim)" --repository "$REPO_URL" &
+  BODY=$(step_body claim) || fail "case $CYCLE: the body of the claim step on task $TASK"
+  mstep_run indep claim launcher-claim "$BODY" --repository "$REPO_URL" &
   pid=$!
   if [ "$SKIP" != F3-launcher ]; then
     waitfor "sim-indep's claim, committed and held before its settle" 300 gated indep paused-after-reservation-claim
-    fact launcher_before "$(started sim-indep)"
+    fact_of launcher_before started sim-indep
     step "killing sim-indep, and its launcher with it, before the settle"
     dc kill sim-indep >/dev/null
   fi
@@ -341,7 +381,7 @@ case_f3() {
   waitfor "the claim settled, the attempt running" 45 settled_as running
   if [ "$SKIP" != F3-launcher ]; then
     dc start sim-indep >/dev/null
-    fact launcher_after "$(started sim-indep)"
+    fact_of launcher_after started sim-indep
     waitfor "sim-indep's step channel after its restart" 120 channel_up indep
     dc exec -T -u member sim-indep sh -c 'rm -f /home/member/gate/paused-after-*'
   fi
@@ -351,23 +391,23 @@ case_f3() {
   close_task launcher
 
   file_task
-  fact aicrewd_before "$(started sim-aicrewd)"
+  fact_of aicrewd_before started sim-aicrewd
   arm aimem F3-aicrewd delay_reply POST "$(reservation_path claim)" -delay 20s
   member resume coordinator
   if [ -n "$RULE" ]; then
     waitfor "the hub's answer to the claim, held at sim-px-aimem" 300 px_logged aimem F3-aicrewd delayed_reply
     restart sim-aicrewd
   fi
-  fact aicrewd_after "$(started sim-aicrewd)"
+  fact_of aicrewd_after started sim-aicrewd
   waitfor "the coordinator's offer" 300 at 'offered/* 0'
   hold coordinator "case F3: the offer's checks"
   disarm
   check_case F3-aicrewd restart
 
-  fact hold_before "$(hold_status)"
-  fact hub_before "$(started sim-aimem)"
+  observe hold_before hold_status
+  fact_of hub_before started sim-aimem
   fault F3-hub restart sim-aimem
-  fact hub_after "$(started sim-aimem)"
+  fact_of hub_after started sim-aimem
   check_case F3-hub restart
   case_done F3
 }
@@ -401,17 +441,20 @@ case_f4() {
 
   new_task F4-second
   first=$TASK
-  must coordinator offer second-offer "$(step_body offer)" --repository "$REPO_URL" --process
+  BODY=$(step_body offer) || fail "case $CYCLE: the body of the offer step on task $TASK"
+  must coordinator offer second-offer "$BODY" --repository "$REPO_URL" --process
   offered=$(attempt_id second-offer)
   faulted F4-second "the independent member claims the offered task" || new_task F4-second-control
-  mstep indep claim second-claim "$(step_body claim)" --repository "$REPO_URL"
+  BODY=$(step_body claim) || fail "case $CYCLE: the body of the claim step on task $TASK"
+  mstep indep claim second-claim "$BODY" --repository "$REPO_URL"
   TASK=$first
   check_case F4-second second
 
   new_task F4-busy
   faulted F4-busy "the coordinator offers a second task to the worker, whose offer is open" ||
     must coordinator withdraw busy-free '{}' --attempt "$offered" --task "$first"
-  mstep coordinator offer busy-offer "$(step_body offer)" --repository "$REPO_URL" --process
+  BODY=$(step_body offer) || fail "case $CYCLE: the body of the offer step on task $TASK"
+  mstep coordinator offer busy-offer "$BODY" --repository "$REPO_URL" --process
   check_case F4-busy busy
   close_task busy
   TASK=$first
@@ -456,11 +499,13 @@ case_f4() {
 # edit_status TEXT: the hub's admin edits TASK's next action to TEXT, at its
 # current revision; the hub's HTTP status.
 edit_status() {
-  hubapi GET "/v1/tasks/$TASK" > "$CYC/task-edit.json"
+  local body
+  hubapi GET "/v1/tasks/$TASK" > "$CYC/task-edit.json" || return
+  body=$(python3 "$SIM/cases.py" edit_body "$CYC/task-edit.json" "$1") || return
   hub sh -c 'curl -sS -o /dev/null -w "%{http_code}" --cacert /sim/tls/ca.pem -X PUT \
     -H "Authorization: Bearer $(cat "$HOME/admin.token")" -H "Content-Type: application/json" \
     -H "Idempotency-Key: sim-edit-$2-$(date +%s%N)" -d "$1" "https://sim-aimem:8440/v1/tasks/$2"' \
-    sh "$(python3 "$SIM/cases.py" edit_body "$CYC/task-edit.json" "$1")" "$TASK"
+    sh "$body" "$TASK"
 }
 # active_proof_control FACT: b4's control for F5-replay and F5-resume: the
 # independent member's live proof, its claim held before it is sent,
@@ -471,10 +516,13 @@ active_proof_control() {
   new_task "F5-control-$1"
   gate indep capture-reservation-claim
   gate indep hold-reservation-claim
-  mstep_run indep claim "$1-claim" "$(step_body claim)" --repository "$REPO_URL" &
+  BODY=$(step_body claim) || fail "case $CYCLE: the body of the claim step on task $TASK"
+  mstep_run indep claim "$1-claim" "$BODY" --repository "$REPO_URL" &
   pid=$!
   waitfor "sim-indep's claim, held before it is sent" 300 gated indep paused-reservation-claim
-  fact "$1" "$(replay_claim indep "$(pending_key indep)")"
+  local key
+  key=$(pending_key indep) || fail "case $CYCLE: the request key of sim-indep's recorded claim"
+  observe "$1" replay_claim indep "$key"
   dc exec -T -u member sim-indep sh -c 'rm -f /home/member/gate/paused-reservation-claim'
   gate indep go-reservation-claim
   wait "$pid" || true
@@ -497,40 +545,45 @@ case_f5() {
   pinned
   hold worker "case F5: stale steps"
   hold coordinator "case F5: stale steps"
-  local pid mark
+  local pid mark id
 
   new_task F5-held
-  must coordinator offer held-offer "$(step_body offer)" --repository "$REPO_URL" --process
-  fact held_edit "$(edit_status "edited while held")"
+  BODY=$(step_body offer) || fail "case $CYCLE: the body of the offer step on task $TASK"
+  must coordinator offer held-offer "$BODY" --repository "$REPO_URL" --process
+  observe held_edit edit_status "edited while held"
   close_task held
 
   new_task F5-stale
   fault F5-stale gate coordinator hold-reservation-claim
   mark=$(calls_mark coordinator)
-  mstep_run coordinator offer stale-offer "$(step_body offer)" --repository "$REPO_URL" --process &
+  BODY=$(step_body offer) || fail "case $CYCLE: the body of the offer step on task $TASK"
+  mstep_run coordinator offer stale-offer "$BODY" --repository "$REPO_URL" --process &
   pid=$!
   if [ "$SKIP" != F5-stale ]; then
     waitfor "the coordinator's claim, held before it is sent" 300 gated coordinator paused-reservation-claim
-    fact stale_edit "$(edit_status "edited mid-step")"
+    observe stale_edit edit_status "edited mid-step"
     dc exec -T -u member sim-coordinator sh -c 'rm -f /home/member/gate/paused-reservation-claim'
     gate coordinator go-reservation-claim
   fi
   wait "$pid" || true
   record stale-offer
-  fact stale_calls "$(calls_since coordinator "$mark")"
+  observe stale_calls calls_since coordinator "$mark"
   check_case F5-stale stale
   waitfor "aicrewd settling the stale offer not committed" 120 settled_as closed
-  must coordinator offer stale-again "$(step_body offer)" --repository "$REPO_URL" --process
+  BODY=$(step_body offer) || fail "case $CYCLE: the body of the offer step on task $TASK"
+  must coordinator offer stale-again "$BODY" --repository "$REPO_URL" --process
   take F5-stale-again
   python3 "$SIM/cases.py" held "$D" || fail "case F5: the offer begun again at the new revision does not hold the task"
   close_task stale
 
   new_task F5-replay
   gate coordinator capture-reservation-claim
-  must coordinator offer replay-offer "$(step_body offer)" --repository "$REPO_URL" --process
-  must coordinator withdraw replay-withdraw '{}' --attempt "$(attempt_id replay-offer)" --task "$TASK"
+  BODY=$(step_body offer) || fail "case $CYCLE: the body of the offer step on task $TASK"
+  must coordinator offer replay-offer "$BODY" --repository "$REPO_URL" --process
+  id=$(attempt_id replay-offer) || fail "case F5: the attempt of the replayed offer"
+  must coordinator withdraw replay-withdraw '{}' --attempt "$id" --task "$TASK"
   if faulted F5-replay "the settled offer's proof, replayed under a new key"; then
-    fact replay "$(replay_claim coordinator "")"
+    observe replay replay_claim coordinator ""
   else
     dc exec -T -u member sim-coordinator sh -c 'rm -f /home/member/gate/captured-reservation-claim'
     active_proof_control replay
@@ -541,19 +594,20 @@ case_f5() {
   new_task F5-resume
   gate coordinator capture-reservation-claim
   fault F5-resume gate coordinator hold-reservation-claim
-  mstep_run coordinator offer resume-offer "$(step_body offer)" --repository "$REPO_URL" --process &
+  BODY=$(step_body offer) || fail "case $CYCLE: the body of the offer step on task $TASK"
+  mstep_run coordinator offer resume-offer "$BODY" --repository "$REPO_URL" --process &
   pid=$!
   if [ "$SKIP" != F5-resume ]; then
     waitfor "the coordinator's claim, held before it is sent" 300 gated coordinator paused-reservation-claim
-    fact launcher_before "$(started sim-coordinator)"
+    fact_of launcher_before started sim-coordinator
     step "killing sim-coordinator, and its launcher with it, under the offer"
     dc kill sim-coordinator >/dev/null
     wait "$pid" || true
     dc start sim-coordinator >/dev/null
-    fact launcher_after "$(started sim-coordinator)"
+    fact_of launcher_after started sim-coordinator
     waitfor "sim-coordinator's step channel after its restart" 120 channel_up coordinator
     dc exec -T -u member sim-coordinator sh -c 'rm -f /home/member/gate/paused-reservation-claim'
-    fact resume_replay "$(replay_claim coordinator "")"
+    observe resume_replay replay_claim coordinator ""
     mstep coordinator recover resume-recover ""
     waitfor "aicrewd settling the resumed coordinator's never-sent offer not committed" 45 settled_as closed
   else
@@ -568,9 +622,10 @@ case_f5() {
   new_task F5-delay
   arm peer F5-delay delay_reply POST '^/v1/crew/coordination$' -delay 3s
   mark=$(calls_mark indep)
-  must indep claim delay-claim "$(step_body claim)" --repository "$REPO_URL"
+  BODY=$(step_body claim) || fail "case $CYCLE: the body of the claim step on task $TASK"
+  must indep claim delay-claim "$BODY" --repository "$REPO_URL"
   disarm
-  fact delay_calls "$(calls_since indep "$mark")"
+  observe delay_calls calls_since indep "$mark"
   check_case F5-delay delay
   close_task delay
   member resume worker
@@ -663,12 +718,13 @@ case_f6() {
 # scanned log, and the scan must find each.
 case_f7() {
   case_start F7
-  local known=$KNOWN_DIR/secrets code=0 f
+  local known=$KNOWN_DIR/secrets code=0 f peers
   { hub cat /home/aimem/admin.token; echo; } >> "$known"
   # aicrewd's credentials, as b4 knows them: the operator's token, and every
   # peer credential the hub provisioned (moved to aicrewd's host by archive,
   # not through into), at least the five b4 names.
-  for f in aicrew/etc/operator.token $(op sh -c 'cd "$1/peer" && ls *.token' sh "$OPS_HOME"); do
+  peers=$(op sh -c 'cd "$1/peer" && ls *.token' sh "$OPS_HOME") || fail "case F7: the peer credentials on aicrewd's host"
+  for f in aicrew/etc/operator.token $peers; do
     case $f in aicrew/*) ;; *) f=peer/$f ;; esac
     op sh -c 'test -s "$1" && cat "$1"' sh "$OPS_HOME/$f" >> "$known" || fail "case F7: no $OPS_HOME/$f to know"
     echo >> "$known"

@@ -165,8 +165,8 @@ PILOTSIM_AISKILLS_VERSION=$(tested ai-skills)
 # is upgraded first).
 PILOTSIM_MEMBER_AIMEM_VERSION=$PILOTSIM_AIMEM_VERSION
 if [ -n "$BELOW" ]; then
-  read -r PREVIOUS PILOTSIM_MEMBER_AIMEM_VERSION < <("$SIMUPGRADE" below-minimum) ||
-    { echo "pilot-sim: simupgrade below-minimum" >&2; rm -rf "$TOOLS"; exit 2; }
+  below=$("$SIMUPGRADE" below-minimum) || { echo "pilot-sim: simupgrade below-minimum" >&2; rm -rf "$TOOLS"; exit 2; }
+  read -r PREVIOUS PILOTSIM_MEMBER_AIMEM_VERSION <<<"$below"
 fi
 export PILOTSIM_STAGE=$STAGE PILOTSIM_AIMEM_VERSION PILOTSIM_AISKILLS_VERSION PILOTSIM_MEMBER_AIMEM_VERSION
 
@@ -314,26 +314,31 @@ OWN_VOLUMES=$OUT/own-volumes.txt
 # project's label, so none of them is anonymous; their names are recorded
 # for the check after the teardown.
 own_volumes() {
-  local id name dest vol bad=""
+  local id ids mounts name dest vol bad=""
   : > "$OWN_VOLUMES"
-  for id in $(dc ps -aq); do
+  ids=$(dc ps -aq) || fail "the stack's containers could not be listed for the volume check"
+  for id in $ids; do
+    mounts=$(docker inspect -f '{{$n := .Name}}{{range .Mounts}}{{if eq .Type "volume"}}{{$n}} {{.Destination}} {{.Name}}{{println}}{{end}}{{end}}' "$id") ||
+      fail "the mounts of container $id could not be read for the volume check"
     while read -r name dest vol; do
       [ -n "$vol" ] || continue
       echo "$vol" >> "$OWN_VOLUMES"
       [ "$(docker volume inspect -f '{{index .Labels "com.docker.compose.project"}}' "$vol" 2>/dev/null)" = "$DOCKER_PROJECT" ] ||
         bad="$bad ${name#/}:$dest"
-    done < <(docker inspect -f '{{$n := .Name}}{{range .Mounts}}{{if eq .Type "volume"}}{{$n}} {{.Destination}} {{.Name}}{{println}}{{end}}{{end}}' "$id")
+    done <<<"$mounts"
   done
   sort -u -o "$OWN_VOLUMES" "$OWN_VOLUMES"
   [ -z "$bad" ] || fail "a volume of the stack carries no project label (an anonymous volume):$bad; name it in compose.yaml"
 }
 # leftovers: after the teardown, what is still there of the project's own:
 # containers, volumes and networks with its label, and the volumes the run
-# recorded. One line each.
+# recorded. One line each. It runs inside $( ) without errexit, so each
+# listing returns on its own failure: a list that could not be read is not
+# an empty one.
 leftovers() {
-  docker ps -aq --filter "label=com.docker.compose.project=$DOCKER_PROJECT" | sed 's/^/container /'
-  docker volume ls -q --filter "label=com.docker.compose.project=$DOCKER_PROJECT" | sed 's/^/volume /'
-  docker network ls -q --filter "label=com.docker.compose.project=$DOCKER_PROJECT" | sed 's/^/network /'
+  docker ps -aq --filter "label=com.docker.compose.project=$DOCKER_PROJECT" | sed 's/^/container /' || return
+  docker volume ls -q --filter "label=com.docker.compose.project=$DOCKER_PROJECT" | sed 's/^/volume /' || return
+  docker network ls -q --filter "label=com.docker.compose.project=$DOCKER_PROJECT" | sed 's/^/network /' || return
   local vol
   [ -s "$OWN_VOLUMES" ] || return 0
   while read -r vol; do
@@ -353,8 +358,11 @@ finish() {
   if [ -z "$KEEP" ]; then
     dc down -v --remove-orphans >/dev/null 2>&1 || true
     local left
-    left=$(leftovers | sort -u)
-    if [ -n "$left" ]; then
+    if ! left=$(leftovers | sort -u); then
+      echo "pilot-sim: FAILED: the project's own resources could not be listed after the teardown" >&3
+      ev fail scenario="$SCENARIO" what="the project's own resources could not be listed after the teardown"
+      code=1
+    elif [ -n "$left" ]; then
       echo "pilot-sim: FAILED: the teardown left the project's own resources:" >&3
       echo "$left" | sed 's/^/  /' >&3
       ev fail scenario="$SCENARIO" what="the teardown left the project's own resources"
@@ -896,10 +904,10 @@ fixture_commit() {
 }
 # fixture_pr BRANCH: opens the pull request with one commit and asks for a review; prints its number.
 fixture_pr() {
-  fixture_commit "$1" "$1.txt"
+  fixture_commit "$1" "$1.txt" || return
   local n
-  n=$(forge POST "$FIX/pulls" '{"head":"'$1'","base":"main","title":"fixture '$1'"}' | json_field number)
-  forge POST "$FIX/issues/$n/labels" '{"labels":['$REVIEW_THIS']}' >/dev/null
+  n=$(forge POST "$FIX/pulls" '{"head":"'$1'","base":"main","title":"fixture '$1'"}' | json_field number) || return
+  forge POST "$FIX/issues/$n/labels" '{"labels":['$REVIEW_THIS']}' >/dev/null || return
   echo "$n"
 }
 # pr_field N KEY[.KEY]: one field of pull request N.
@@ -983,9 +991,10 @@ waitfor "sim-hands taking #$n" 60 reviewing "$n"
 fixture_commit moved moved-2.txt
 second=$(pr_field "$n" head.sha)
 [ "$first" != "$second" ] || fail "fixture #$n: the push did not move the head"
-released() { [ -z "$(labels_of "$1")" ]; }
+released() { local labels; labels=$(labels_of "$1") && [ -z "$labels" ]; }
 waitfor "sim-hands releasing #$n" 60 released "$n"
-[ -z "$(hands_comments "$n")" ] || fail "fixture #$n: sim-hands reviewed a moved head: $(hands_comments "$n")"
+comments=$(hands_comments "$n") || fail "fixture #$n: sim-hands's comments could not be read"
+[ -z "$comments" ] || fail "fixture #$n: sim-hands reviewed a moved head: $comments"
 scenario "{$SCENARIO_REPOS}"
 forge POST "$FIX/issues/$n/labels" '{"labels":['$REVIEW_THIS']}' >/dev/null
 waitfor "sim-hands's review of #$n at its new head" 120 reviewed "$n" "$second"
@@ -1128,13 +1137,25 @@ take_proxies() {
 # take_homes DIR: each home's turn records, guard log, turn state, handoff,
 # automation records and docs/ROLES.md, and the worker's check report: the
 # worker's guidance and effective automations say who submits (cycle.py).
+# A file the home does not have is copied empty, as the checks read it, and
+# named in DIR/homes/missing.txt, one "ROLE FILE" per line; a copy that fails
+# otherwise stops the run.
 take_homes() {
-  local d=$1 role f
+  local d=$1 role f rc
+  mkdir -p "$d/homes"
+  : > "$d/homes/missing.txt"
   for role in coordinator worker indep; do
     mkdir -p "$d/homes/$role"
-    for f in logs/turns.jsonl logs/guard.jsonl docs/HANDOFF.md state/turns.json logs/automations.jsonl docs/ROLES.md       logs/sim-inputs.jsonl; do
-      dc exec -T -u member "sim-$role" sh -c '[ ! -f "$1" ] || cat "$1"' sh "$(mhome "$role")/$f" \
-        > "$d/homes/$role/${f##*/}"
+    for f in logs/turns.jsonl logs/guard.jsonl docs/HANDOFF.md state/turns.json logs/automations.jsonl docs/ROLES.md \
+      logs/sim-inputs.jsonl; do
+      rc=0
+      dc exec -T -u member "sim-$role" sh -c '[ -f "$1" ] || exit 3; cat "$1"' sh "$(mhome "$role")/$f" \
+        > "$d/homes/$role/${f##*/}" || rc=$?
+      case $rc in
+      0) ;;
+      3) echo "$role $f" >> "$d/homes/missing.txt" ;;
+      *) fail "the copy of sim-$role's $f exited $rc ($d/homes/$role/${f##*/})" ;;
+      esac
     done
   done
   mcheck worker > "$d/homes/worker/check.json" || true
@@ -1253,10 +1274,11 @@ recheck() {
 # same BEFORE AFTER [-grown]: the first cycle's records in aicrewd, aimem
 # and the homes read the same in both snapshots (simupgrade same).
 same() {
-  local report=$OUT/upgrade-same-${2##*/}.txt
+  local report=$OUT/upgrade-same-${2##*/}.txt last
   "$SIMUPGRADE" same "$1" "$2" ${3:+"$3"} > "$report" 2>&1 ||
     fail "the first cycle's records changed between ${1#"$OUT"/} and ${2#"$OUT"/} ($report): $(head -n 5 "$report")"
-  ev observation task="$TASK" what="$(tail -n 1 "$report")"
+  last=$(tail -n 1 "$report") || fail "the report of simupgrade same ($report)"
+  ev observation task="$TASK" what="$last"
 }
 # upgrade: aicrewd, then each member, to this tree's build through this
 # tree's installers, with every member held and idle. The installers' command lines are
@@ -1332,7 +1354,7 @@ upgrade() {
 # not required, and check, which must be blocked on aimem with the exact
 # instruction (smoke.py below).
 below_check() {
-  local svc=sim-$1 rc=0 probe="no probe line" settled=no cur log= deadline=$(($3 + 120))
+  local svc=sim-$1 rc=0 probe="no probe line" settled=no cur log= deadline=$(($3 + 120)) seen runs
   # The probe's outcome is serve's line for it (internal/agent/serve.go
   # serveModel, cmd/aicrew-agent's exit 2 on an unavailable model); none
   # within the deadline is no evidence of a probe, not a failed one. The
@@ -1353,13 +1375,16 @@ below_check() {
   done
   {
     echo "serve's model probe after the restart: $probe (within 120 s)"
-    echo "serve running: $(serve_runs "$svc")"
+    runs=$(serve_runs "$svc") || runs="(the process list could not be read)"
+    echo "serve running: $runs"
     # The second source: serve's own line that its turn loop runs.
     echo "serve's log since the restart says the turn loop runs: $(grep -q 'msg="the turn loop runs"' <<<"$log" && echo yes || echo no) (the loop's line or serve's exit within 120 s: $settled)"
     echo "serve's log since the restart, read within 120 s:"
     tail -n 40 <<<"$log"
   } > "$OUT/upgrade-below-serve-$1.txt"
-  ev observation task="$TASK" what="$svc after the upgrade with aimem below the minimum: $(head -n 3 "$OUT/upgrade-below-serve-$1.txt" | tr '\n' ';')"
+  seen=$(head -n 3 "$OUT/upgrade-below-serve-$1.txt" | tr '\n' ';') ||
+    fail "the record of $svc after the upgrade ($OUT/upgrade-below-serve-$1.txt)"
+  ev observation task="$TASK" what="$svc after the upgrade with aimem below the minimum: $seen"
   mcheck "$1" > "$OUT/upgrade-check-$1.json" || rc=$?
   [ "$rc" != 0 ] || fail "aicrew-agent check exited 0 in $svc with aimem below the minimum ($OUT/upgrade-check-$1.json)"
   python3 "$SIM/smoke.py" below "$OUT/upgrade-check-$1.json" "$ROOT/internal/agent/supported.json" \
@@ -1400,7 +1425,7 @@ probe_outcome() {
 # (`aicrew-agent service start`, cmd/aicrew-agent/service.go) once check is
 # green, and must serve before the members resume.
 below_turn_and_fix() {
-  local role svc since before after deadline runs up ran=no
+  local role svc since before after deadline runs up ran=no seen instruction
   before=$(turn_mark coordinator)
   since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   member resume coordinator
@@ -1425,11 +1450,14 @@ below_turn_and_fix() {
     dc logs --no-color --since "$since" sim-coordinator 2>&1 | tail -n 40
   } > "$OUT/upgrade-below-turn.txt"
   take upgrade-offered
-  ev observation task="$TASK" what="$(head -n 1 "$OUT/upgrade-below-turn.txt")"
+  seen=$(head -n 1 "$OUT/upgrade-below-turn.txt") || fail "the record of the coordinator's turn ($OUT/upgrade-below-turn.txt)"
+  ev observation task="$TASK" what="$seen"
   for role in coordinator worker indep; do
     svc=sim-$role
     step "the below-minimum instruction in $svc, as check printed it"
-    dc exec -T -u member "$svc" bash -c "$(cat "$OUT/upgrade-instruction-$role.txt")" > "$OUT/upgrade-below-fix-$role.log" 2>&1 ||
+    instruction=$(cat "$OUT/upgrade-instruction-$role.txt") || fail "no instruction from check for $svc ($OUT/upgrade-instruction-$role.txt)"
+    [ -n "$instruction" ] || fail "check printed an empty instruction for $svc ($OUT/upgrade-instruction-$role.txt)"
+    dc exec -T -u member "$svc" bash -c "$instruction" > "$OUT/upgrade-below-fix-$role.log" 2>&1 ||
       fail "the instruction check printed did not run in $svc ($OUT/upgrade-below-fix-$role.log)"
     mcheck "$role" > "$OUT/upgrade-check-fixed-$role.json" ||
       fail "aicrew-agent check is not green in $svc after the instruction ($OUT/upgrade-check-fixed-$role.json)"

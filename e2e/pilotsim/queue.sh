@@ -163,7 +163,8 @@ qrecord() {
   qtake "$QD" "$1" "$2"
   python3 "$SIM/queuerecord.py" record "$QD" "$1" "$2" > "$QD/summary.txt" ||
     fail "the $(basename "$QD") record could not be written ($QD)"
-  ev observation task="$2" what="$(basename "$QD"): $(cat "$QD/summary.txt")"
+  summary=$(cat "$QD/summary.txt") || fail "the ${QD##*/} record ($QD/summary.txt)"
+  ev observation task="$2" what="${QD##*/}: $summary"
 }
 
 # queue_two_steps: queue-two up to its record. Sets Q1, Q2 (T1 the task

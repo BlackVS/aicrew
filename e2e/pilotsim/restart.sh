@@ -32,14 +32,15 @@ restart_events() {
 }
 # restart SERVICE: killed outright, started again, and healthy.
 restart() {
-  local svc=$1 since before file rc=0
+  local svc=$1 since before now file rc=0
   RESTARTS=$((RESTARTS + 1))
   step "killing $svc and starting it again"
-  before=$(started_at "$svc" || true)
+  before=$(started_at "$svc") || fail "the start time of $svc before its kill could not be read"
   since=$(date -u +%s.%N)
   dc kill "$svc" >/dev/null
   dc start "$svc" >/dev/null
-  if [ "$(started_at "$svc" || true)" = "$before" ]; then
+  now=$(started_at "$svc") || now=""   # a container not running after the start has no start time
+  if [ "$now" = "$before" ] || [ -z "$now" ]; then
     echo "pilot-sim: the start of $svc was skipped (compose returned 0 and did not start it); starting it again"
     # The second start's status is read here, not by the runner's ERR
     # trap, so that the events are kept before any failure.
@@ -47,7 +48,8 @@ restart() {
     file=$(restart_events "$svc" "$RESTARTS" "$since")
     [ "$rc" = 0 ] ||
       fail "the start of $svc was skipped, and the second start exited $rc (the project's events from the kill are in $file)"
-    [ "$(started_at "$svc" || true)" != "$before" ] ||
+    now=$(started_at "$svc") || now=""
+    [ -n "$now" ] && [ "$now" != "$before" ] ||
       fail "the start of $svc was skipped twice; compose did not start it (the project's events from the kill are in $file)"
     echo "pilot-sim: the second start of $svc started it; the project's events from the kill are in $file"
   fi

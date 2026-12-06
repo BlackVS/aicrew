@@ -21,9 +21,59 @@ func TestDocumentChecks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	report(t, c.Covered(d, "../.."))
+	runs, err := SimulationRuns("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"pilot-sim", "pilot-sim-upgrade", "pilot-sim-upgrade-below-minimum"}; !slices.Equal(runs, want) {
+		t.Errorf("the simulation verifies %v, want %v", runs, want)
+	}
+	report(t, c.Covered(d, "../..", runs))
 	if len(d.Checks) == 0 {
 		t.Fatal("the document has no check markers")
+	}
+}
+
+// A named test counts only as go test finds it: not inside a comment, not
+// a method, not with another parameter.
+func TestHasTest(t *testing.T) {
+	for _, x := range []struct {
+		src  string
+		want bool
+	}{
+		{"package p\nimport \"testing\"\nfunc TestA(t *testing.T) {}\n", true},
+		{"package p\nimport \"testing\"\n/*\nfunc TestA(t *testing.T) {}\n*/\n", false},
+		{"package p\nimport \"testing\"\n// func TestA(t *testing.T) {}\n", false},
+		{"package p\nimport \"testing\"\ntype s struct{}\nfunc (s) TestA(t *testing.T) {}\n", false},
+		{"package p\nimport \"testing\"\nfunc TestA(b *testing.B) {}\n", false},
+		{"package p\nfunc TestA(t *T) {}\n", false},
+		{"package p\nfunc TestA(t *testing.T) {\n", false},
+	} {
+		if got := hasTest("x_test.go", []byte(x.src), "TestA"); got != x.want {
+			t.Errorf("%q: %v, want %v", x.src, got, x.want)
+		}
+	}
+}
+
+// The runs are read from each docsteps_verify call, and ${VAR:+TEXT}
+// stands for both of its values.
+func TestSimulationRuns(t *testing.T) {
+	root := t.TempDir()
+	for f, src := range map[string]string{
+		"scripts/pilot-sim.sh":  "x\n  docsteps_verify \"up${BELOW:+-below}\"\n# docsteps_verify SCENARIO: a comment\n",
+		"e2e/pilotsim/cases.sh": "docsteps_verify main\n",
+	} {
+		p := root + "/" + f
+		if err := os.MkdirAll(p[:strings.LastIndex(p, "/")], 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runs, err := SimulationRuns(root)
+	if err != nil || !slices.Equal(runs, []string{"main", "up", "up-below"}) {
+		t.Errorf("%v, %v", runs, err)
 	}
 }
 
@@ -34,6 +84,10 @@ func TestDocumentChecksAltered(t *testing.T) {
 		t.Fatal(err)
 	}
 	base, err := LoadChecks("checks.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs, err := SimulationRuns("../..")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,6 +130,16 @@ func TestDocumentChecksAltered(t *testing.T) {
 			want: "check status-answers: exempt, and asserted too"},
 		{name: "the exemption's marker left undeclared", decl: func(c *Checks) { delete(c.Exempt, "service-running") },
 			want: "check service-running is asserted by no scenario"},
+		{name: "a new marker declared under a scenario no run verifies",
+			old: "Check: <!-- check: invitation-state -->", new: "Check: <!-- check: invitation-state --> Check: <!-- check: invitation-new -->",
+			decl: func(c *Checks) { c.Scenarios["pilot-sim-upgrad"] = []string{"invitation-new"} },
+			want: "scenario pilot-sim-upgrad is not one the simulation verifies"},
+		{name: "the same marker is then asserted by nothing",
+			old: "Check: <!-- check: invitation-state -->", new: "Check: <!-- check: invitation-state --> Check: <!-- check: invitation-new -->",
+			decl: func(c *Checks) { c.Scenarios["pilot-sim-upgrad"] = []string{"invitation-new"} },
+			want: "check invitation-new is asserted by no scenario"},
+		{name: "a run that declares no checks", decl: func(c *Checks) { delete(c.Scenarios, "pilot-sim-upgrade") },
+			want: "the simulation verifies scenario pilot-sim-upgrade, and it declares no checks"},
 	} {
 		t.Run(x.name, func(t *testing.T) {
 			doc := raw
@@ -93,7 +157,7 @@ func TestDocumentChecksAltered(t *testing.T) {
 			if x.decl != nil {
 				x.decl(c)
 			}
-			errs := c.Covered(d, "../..")
+			errs := c.Covered(d, "../..", runs)
 			for _, e := range errs {
 				if strings.Contains(e.Error(), x.want) {
 					return

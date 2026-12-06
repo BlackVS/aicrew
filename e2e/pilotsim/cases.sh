@@ -335,8 +335,9 @@ architect_init() {
   archdoc op architect-init "${conn[@]}" > /dev/null 2> "$CYC/init-op.err" ||
     fail "case E1: aicrew architect init on aicrewd's host ($CYC/init-op.err)"
   # Its last lines, and creds/ owner-only, on both machines (Linux).
-  python3 "$SIM/bringup.py" archinit "$CYC/init-archhost.err" || fail "case E1: architect init's lines ($CYC/init-archhost.err)"
-  python3 "$SIM/bringup.py" archinit "$CYC/init-op.err" || fail "case E1: architect init's lines ($CYC/init-op.err)"
+  # sessiond's directory on both machines: ARCH_DIR.
+  python3 "$SIM/bringup.py" archinit "$CYC/init-archhost.err" "$ARCH_DIR" || fail "case E1: architect init's lines ($CYC/init-archhost.err)"
+  python3 "$SIM/bringup.py" archinit "$CYC/init-op.err" "$ARCH_DIR" || fail "case E1: architect init's lines ($CYC/init-op.err)"
   expect_out "the architect directory's creds/" 700 "$(archhost sh -c 'stat -c %a ~/aicrew/architect/creds')"
   expect_out "the one-machine architect directory's creds/" 700 "$(op stat -c %a "$ARCH_DIR/creds")"
   asserted architect-init-lines

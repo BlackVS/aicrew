@@ -44,8 +44,9 @@ H2	scripts/pilot-sim.sh	(umask 077 && mkdir -p "$KNOWN_DIR" && : > "$KNOWN_DIR/s
 H2	scripts/pilot-sim.sh	"$runner" sh -c 'cd "$1" && eval "$2"' sh "$dir" "$line" || return
 H2	scripts/pilot-sim.sh	docline "$id" "$@" | dc exec -T -u member "sim-$role" sh -c 'cat > "$1"' sh "/sim/in/$id.line" || fail "docs/BRING-UP.md: step $id for sim-$role"
 H2	scripts/pilot-sim.sh	dc exec -T -u member "sim-$role" cat "/sim/in/$id.out" > "$d/$id.out" || fail "sim-$role: what step $id printed"
-H2	scripts/pilot-sim.sh	python3 "$SIM/bringup.py" versions "$d" "$PILOTSIM_MEMBER_AIMEM_VERSION" || fail "sim-$role: the versions of step 5 ($d)"
-H2	scripts/pilot-sim.sh	python3 "$SIM/bringup.py" join "$d/join.out" sim-gitea:3000 "sim-$role" "$PROJECT" || fail "sim-$role: join's report ($d/join.out)"
+H2	scripts/pilot-sim.sh	python3 "$SIM/bringup.py" versions "$d" "$PILOTSIM_MEMBER_AIMEM_VERSION" "$PILOTSIM_CLIENT_VERSION" "$PILOTSIM_BUILD_COMMIT" || fail "sim-$role: the versions of step 5 ($d)"
+H2	scripts/pilot-sim.sh	dc exec -T -u member "sim-$role" ls "$(mhome "$role")/.claude/skills" > "$d/skills.txt" || fail "sim-$role: the skills in its home"
+H2	scripts/pilot-sim.sh	python3 "$SIM/bringup.py" join "$d/join.out" sim-gitea:3000 "sim-$role" "$PROJECT" "$d/skills.txt" || fail "sim-$role: join's report ($d/join.out, the home's skills $d/skills.txt)"
 H2	scripts/pilot-sim.sh	mcheck_text "$role" > "$d/check.txt" || fail "aicrew-agent check is not green in sim-$role (report: $d/check.txt)"
 H2	scripts/pilot-sim.sh	python3 "$SIM/bringup.py" same "$d/check.txt" "$OUT/check-$role.json" "$PROJECT" || fail "sim-$role: check's text and its --json ($d/check.txt, $OUT/check-$role.json)"
 H2	scripts/pilot-sim.sh	dc exec -T -u member "sim-$1" sh -c "$line" || rc=$?
@@ -82,7 +83,7 @@ H2	scripts/pilot-sim.sh	dc exec -T -u root "$svc" sh -c 'cp /sim/tls/ca.pem /usr
 H2	scripts/pilot-sim.sh	doc hub /home/aimem access-list > "$OUT/access-list.txt" || fail "aimem access list"
 H2	scripts/pilot-sim.sh	python3 "$SIM/bringup.py" access "$OUT/access-list.txt" crew-coordinator crew-worker crew-independent || fail "aimem access list does not show each member's user with its token ($OUT/access-list.txt)"
 H2	scripts/pilot-sim.sh	doc op $OPS_HOME invitation-list > "$OUT/invitation-list.json" || fail "aicrew invitation list"
-H2	scripts/pilot-sim.sh	python3 "$SIM/bringup.py" invitations "$OUT/invitation-list.json" || fail "aicrew invitation list shows no state ($OUT/invitation-list.json)"
+H2	scripts/pilot-sim.sh	python3 "$SIM/bringup.py" invitations "$OUT/invitation-list.json" "$TEAM" any coordinator worker independent || fail "aicrew invitation list does not show each invitation's state ($OUT/invitation-list.json)"
 H2	scripts/pilot-sim.sh	if dc ps -a --status exited --services 2>/dev/null | grep -qx "$1"; then
 H2	scripts/pilot-sim.sh	log=$(dc logs --no-color "$1" 2>&1 || true)
 H2	scripts/pilot-sim.sh	if grep -q 'member.sh: serve exited 2' <<<"$log"; then
@@ -91,9 +92,9 @@ H2	scripts/pilot-sim.sh	python3 "$SIM/smoke.py" check "$OUT/check-$role.json" "$
 H2	scripts/pilot-sim.sh	doc op $OPS_HOME status > "$OUT/status.json" || fail "aicrew status"
 H2	scripts/pilot-sim.sh	python3 "$SIM/smoke.py" status "$OUT/status.json" coordinator worker independent || fail "aicrew status ($OUT/status.json)"
 H2	scripts/pilot-sim.sh	doc op $OPS_HOME invitation-list > "$OUT/invitation-list-joined.json" || fail "aicrew invitation list after the joins"
-H2	scripts/pilot-sim.sh	python3 "$SIM/bringup.py" invitations "$OUT/invitation-list-joined.json" coordinator worker independent || fail "aicrew invitation list after the joins ($OUT/invitation-list-joined.json)"
+H2	scripts/pilot-sim.sh	python3 "$SIM/bringup.py" invitations "$OUT/invitation-list-joined.json" "$TEAM" redeemed coordinator worker independent || fail "aicrew invitation list after the joins ($OUT/invitation-list-joined.json)"
 H2	scripts/pilot-sim.sh	doc op $OPS_HOME team-show > "$OUT/team-show-joined.json" || fail "aicrew team show after the joins"
-H2	scripts/pilot-sim.sh	python3 "$SIM/bringup.py" team "$OUT/team-show-joined.json" coordinator worker || fail "aicrew team show does not list the coordinator and the worker ($OUT/team-show-joined.json)"
+H2	scripts/pilot-sim.sh	python3 "$SIM/bringup.py" team "$OUT/team-show-joined.json" "$TEAM" coordinator worker || fail "aicrew team show does not list the coordinator and the worker ($OUT/team-show-joined.json)"
 H2	scripts/pilot-sim.sh	doc op $OPS_HOME team-resume >/dev/null || fail "aicrew team resume after the bring-up"
 H2	scripts/pilot-sim.sh	dc exec -T -u member sim-coordinator sh -c "$VERIFY_DELIVERY"' --help >/dev/null' || fail "verify_delivery.py --help does not run in sim-coordinator"
 H2	scripts/pilot-sim.sh	forge GET "$FIX/branches/$1" >/dev/null 2>&1 || from=',"branch":"main","new_branch":"'$1'"'
@@ -167,8 +168,8 @@ H2	e2e/pilotsim/cases.sh	archhost cat .ssh/id_ed25519.pub | oplogin sh -c 'insta
 H2	e2e/pilotsim/cases.sh	dc exec -T sim-aicrewd cat /etc/ssh/ssh_host_ed25519_key.pub | awk '{print "sim-aicrewd", $1, $2}' | archhost sh -c 'cat > ~/.ssh/known_hosts' || fail "case E1: aicrewd host's key on the architect machine"
 H2	e2e/pilotsim/cases.sh	archdoc archhost architect-init "${conn[@]}" > /dev/null 2> "$CYC/init-archhost.err" || fail "case E1: aicrew architect init on the architect's machine ($CYC/init-archhost.err)"
 H2	e2e/pilotsim/cases.sh	archdoc op architect-init "${conn[@]}" > /dev/null 2> "$CYC/init-op.err" || fail "case E1: aicrew architect init on aicrewd's host ($CYC/init-op.err)"
-H2	e2e/pilotsim/cases.sh	python3 "$SIM/bringup.py" archinit "$CYC/init-archhost.err" || fail "case E1: architect init's lines ($CYC/init-archhost.err)"
-H2	e2e/pilotsim/cases.sh	python3 "$SIM/bringup.py" archinit "$CYC/init-op.err" || fail "case E1: architect init's lines ($CYC/init-op.err)"
+H2	e2e/pilotsim/cases.sh	python3 "$SIM/bringup.py" archinit "$CYC/init-archhost.err" "$ARCH_DIR" || fail "case E1: architect init's lines ($CYC/init-archhost.err)"
+H2	e2e/pilotsim/cases.sh	python3 "$SIM/bringup.py" archinit "$CYC/init-op.err" "$ARCH_DIR" || fail "case E1: architect init's lines ($CYC/init-op.err)"
 H7	e2e/pilotsim/cases.sh	expect_out "the architect directory's creds/" 700 "$(archhost sh -c 'stat -c %a ~/aicrew/architect/creds')"
 H7	e2e/pilotsim/cases.sh	expect_out "the one-machine architect directory's creds/" 700 "$(op stat -c %a "$ARCH_DIR/creds")"
 H2	e2e/pilotsim/cases.sh	archdoc op architect-credential-here > "$CYC/credential-here.json" || fail "case E1: the one-machine credential"

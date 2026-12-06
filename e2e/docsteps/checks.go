@@ -1,12 +1,17 @@
 package docsteps
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -38,19 +43,93 @@ func LoadChecks(path string) (*Checks, error) {
 
 var testName = regexp.MustCompile(`^(\S+\.go) (Test\w*)$`)
 
+// The simulation's scripts that run the checks' verifier, from the
+// repository's root, and the form of the call: docsteps_verify SCENARIO.
+var (
+	runScripts = []string{"scripts/pilot-sim.sh", "e2e/pilotsim/cases.sh"}
+	verifyCall = regexp.MustCompile(`^\s*docsteps_verify "?([^"\s]+)"?\s*$`)
+	ifSet      = regexp.MustCompile(`\$\{[A-Z_]+:\+([^}]*)\}`)
+)
+
+// SimulationRuns is each scenario the simulation's scripts under root
+// verify at the end of a run (docsteps_verify SCENARIO): only these run
+// `docstep asserted`. A part ${VAR:+TEXT} stands for both of its values.
+func SimulationRuns(root string) ([]string, error) {
+	var runs []string
+	for _, f := range runScripts {
+		raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f)))
+		if err != nil {
+			return nil, err
+		}
+		sc := bufio.NewScanner(bytes.NewReader(raw))
+		for sc.Scan() {
+			m := verifyCall.FindStringSubmatch(sc.Text())
+			if m == nil {
+				continue
+			}
+			names := []string{m[1]}
+			if p := ifSet.FindStringSubmatchIndex(m[1]); p != nil {
+				names = []string{m[1][:p[0]] + m[1][p[1]:], m[1][:p[0]] + m[1][p[2]:p[3]] + m[1][p[1]:]}
+			}
+			runs = append(runs, names...)
+		}
+	}
+	if len(runs) == 0 {
+		return nil, fmt.Errorf("no docsteps_verify call in %s", strings.Join(runScripts, ", "))
+	}
+	sort.Strings(runs)
+	return slices.Compact(runs), nil
+}
+
+// hasTest says whether the Go file src declares the top-level test
+// function name, as go test finds it: func Name(t *testing.T).
+func hasTest(path string, src []byte, name string) bool {
+	f, err := parser.ParseFile(token.NewFileSet(), path, src, parser.SkipObjectResolution)
+	if err != nil {
+		return false
+	}
+	for _, decl := range f.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Recv != nil || fn.Name.Name != name || len(fn.Type.Params.List) != 1 {
+			continue
+		}
+		star, ok := fn.Type.Params.List[0].Type.(*ast.StarExpr)
+		if !ok {
+			continue
+		}
+		sel, ok := star.X.(*ast.SelectorExpr)
+		if ok && sel.Sel.Name == "T" {
+			if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "testing" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Covered checks the document's "Check:" sentences against the
 // declarations: every sentence is marked, every marker is asserted by a
-// scenario or a named test that exists under root, or exempt with a
-// reason, and every declared id is a marker of the document.
-func (c *Checks) Covered(d *Doc, root string) []error {
+// scenario among runs or by a named test that exists under root, or
+// exempt with a reason, every declared id is a marker of the document,
+// and each of runs declares its checks.
+func (c *Checks) Covered(d *Doc, root string, runs []string) []error {
 	var errs []error
 	for _, n := range d.Unchecked {
 		errs = append(errs, fmt.Errorf("line %d: a \"Check:\" sentence has no check marker", n))
 	}
 	declared := map[string]bool{}
-	for _, ids := range c.Scenarios {
+	for scenario, ids := range c.Scenarios {
+		if !slices.Contains(runs, scenario) {
+			errs = append(errs, fmt.Errorf("scenario %s is not one the simulation verifies (%s)", scenario, strings.Join(runs, ", ")))
+			continue
+		}
 		for _, id := range ids {
 			declared[id] = true
+		}
+	}
+	for _, r := range runs {
+		if _, ok := c.Scenarios[r]; !ok {
+			errs = append(errs, fmt.Errorf("the simulation verifies scenario %s, and it declares no checks", r))
 		}
 	}
 	for id, tests := range c.Tests {
@@ -60,8 +139,9 @@ func (c *Checks) Covered(d *Doc, root string) []error {
 				errs = append(errs, fmt.Errorf("check %s: %q is not \"PATH TestName\"", id, t))
 				continue
 			}
-			src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(m[1])))
-			if err != nil || !regexp.MustCompile(`(?m)^func `+m[2]+`\(t \*testing\.T\)`).Match(src) {
+			path := filepath.Join(root, filepath.FromSlash(m[1]))
+			src, err := os.ReadFile(path)
+			if err != nil || !hasTest(path, src, m[2]) {
 				errs = append(errs, fmt.Errorf("check %s: no test %s in %s", id, m[2], m[1]))
 				continue
 			}

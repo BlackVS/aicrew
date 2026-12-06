@@ -160,6 +160,8 @@ tested() {
 }
 PILOTSIM_AIMEM_VERSION=$(tested aimem)
 PILOTSIM_AISKILLS_VERSION=$(tested ai-skills)
+# The client the members' image installs (aicrew-simclient prints it).
+PILOTSIM_CLIENT_VERSION=$(tested claude)
 # The members' own aimem: the tested one, or for -below-minimum the pinned
 # start's, below the minimum (the hub keeps the tested one, as a team's hub
 # is upgraded first).
@@ -571,8 +573,12 @@ member_reports() {
   for id in agent-version aimem-version client-version join; do
     dc exec -T -u member "sim-$role" cat "/sim/in/$id.out" > "$d/$id.out" || fail "sim-$role: what step $id printed"
   done
-  python3 "$SIM/bringup.py" versions "$d" "$PILOTSIM_MEMBER_AIMEM_VERSION" || fail "sim-$role: the versions of step 5 ($d)"
-  python3 "$SIM/bringup.py" join "$d/join.out" sim-gitea:3000 "sim-$role" "$PROJECT" || fail "sim-$role: join's report ($d/join.out)"
+  python3 "$SIM/bringup.py" versions "$d" "$PILOTSIM_MEMBER_AIMEM_VERSION" "$PILOTSIM_CLIENT_VERSION" "$PILOTSIM_BUILD_COMMIT" ||
+    fail "sim-$role: the versions of step 5 ($d)"
+  dc exec -T -u member "sim-$role" ls "$(mhome "$role")/.claude/skills" > "$d/skills.txt" ||
+    fail "sim-$role: the skills in its home"
+  python3 "$SIM/bringup.py" join "$d/join.out" sim-gitea:3000 "sim-$role" "$PROJECT" "$d/skills.txt" ||
+    fail "sim-$role: join's report ($d/join.out, the home's skills $d/skills.txt)"
   mcheck_text "$role" > "$d/check.txt" || fail "aicrew-agent check is not green in sim-$role (report: $d/check.txt)"
   python3 "$SIM/bringup.py" same "$d/check.txt" "$OUT/check-$role.json" "$PROJECT" ||
     fail "sim-$role: check's text and its --json ($d/check.txt, $OUT/check-$role.json)"
@@ -899,7 +905,8 @@ python3 "$SIM/bringup.py" access "$OUT/access-list.txt" crew-coordinator crew-wo
 asserted member-user-token
 doc op $OPS_HOME invitation-list > "$OUT/invitation-list.json" || fail "aicrew invitation list"
 if [ -z "$UPGRADE" ]; then
-  python3 "$SIM/bringup.py" invitations "$OUT/invitation-list.json" || fail "aicrew invitation list shows no state ($OUT/invitation-list.json)"
+  python3 "$SIM/bringup.py" invitations "$OUT/invitation-list.json" "$TEAM" any coordinator worker independent ||
+    fail "aicrew invitation list does not show each invitation's state ($OUT/invitation-list.json)"
   asserted invitation-state
 fi
 
@@ -946,11 +953,11 @@ if [ -z "$UPGRADE" ]; then
   # step 9's: the team lists its members, and each member's check is ready
   # with its projects verified (the loop above).
   doc op $OPS_HOME invitation-list > "$OUT/invitation-list-joined.json" || fail "aicrew invitation list after the joins"
-  python3 "$SIM/bringup.py" invitations "$OUT/invitation-list-joined.json" coordinator worker independent ||
+  python3 "$SIM/bringup.py" invitations "$OUT/invitation-list-joined.json" "$TEAM" redeemed coordinator worker independent ||
     fail "aicrew invitation list after the joins ($OUT/invitation-list-joined.json)"
   asserted join-report forge-token-deferred preflight-exit tool-versions
   doc op $OPS_HOME team-show > "$OUT/team-show-joined.json" || fail "aicrew team show after the joins"
-  python3 "$SIM/bringup.py" team "$OUT/team-show-joined.json" coordinator worker ||
+  python3 "$SIM/bringup.py" team "$OUT/team-show-joined.json" "$TEAM" coordinator worker ||
     fail "aicrew team show does not list the coordinator and the worker ($OUT/team-show-joined.json)"
   asserted team-ready toolchain-shown
 fi

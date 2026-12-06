@@ -1,4 +1,8 @@
-"""Tests of bringup.py on outputs as the simulation's run printed them."""
+"""Tests of bringup.py on outputs as the simulation's run printed them.
+
+Each check's clauses have a test here that gives it a well-formed wrong
+output; the pull request's table names them (task 01a22d8d-fe1d).
+"""
 import json
 import os
 import shutil
@@ -11,11 +15,20 @@ ACCESS = """PROJECT  GRANTED  TOKEN                  USER  SCOPE  EXPIRES
 pilot    (none)   (none that can write)
 
 USER              STATE    GROUPS  TOKENS
-crew-coordinator  enabled  -       crew-coordinator (user, 2027-03-06 16:12Z)
-crew-worker       enabled  -       crew-worker (user, 2027-03-06 16:12Z)
+crew-coordinator  enabled  -       crew-coordinator (user, 2027-03-06 19:58Z)
+crew-worker       enabled  -       crew-worker (user, 2027-03-06 19:58Z)
 
 disabled users and revoked or expired tokens are hidden; --all shows them, --json prints the whole document
 """
+
+INVITATIONS = [
+    {"id": "i-1", "team_name": "crew", "label": "coordinator", "state": "redeemed"},
+    {"id": "i-2", "team_name": "crew", "label": "worker", "state": "issued"},
+    {"id": "i-3", "team_name": "other", "label": "independent", "state": "redeemed"},
+]
+
+COMMIT = "a8442b5c819884881f75578bc0f07834b7d61239"
+AGENT = "aicrew-agent v0.0.0-20261206195545-a8442b5c8198 (a8442b5c8198)"
 
 JOIN = """status: ready
 agent: a-1  team: t-1
@@ -23,23 +36,38 @@ forge sim-gitea:3000: provisioned, account sim-worker, creds/sim-gitea-3000.sim-
 skills: from the hub for project pilot, inside the team's conversation c-1
   installed oh-code-review 1.43.0 (release) for claude: .claude/skills/oh-code-review
   installed verify-delivery 1.43.0 (release) for claude: .claude/skills/verify-delivery
-aicrew-agent: v0.0.0-20261206161101-bad48a6c09dc
+aicrew-agent: v0.0.0-20261206195545-a8442b5c8198
+"""
+SKILLS = "oh-code-review\nverify-delivery\n"
+
+ARCH_DIR = "/home/sessiond/aicrew/architect"
+ARCH = """aicrew: the architect directory is ready; start Claude Code in /home/sessiond/aicrew/architect
+aicrew: put the architect credential in /home/sessiond/aicrew/architect/creds/aicrew.architect: aicrew architect credential issue --label LABEL --output /home/sessiond/aicrew/architect/creds/aicrew.architect
 """
 
+MERGE = {"task": {"task_id": "t-1"}, "result_ref": "https://sim-gitea:3000/operator/pilot/pulls/6",
+         "pull": {"number": 6, "url": "https://sim-gitea:3000/operator/pilot/pulls/6", "state": "open"}}
+
 CHECK_TEXT = """status: ready
-aicrew-agent: v0.0.0-20261206161101-bad48a6c09dc
+aicrew-agent: v0.0.0-20261206195545-a8442b5c8198
+claude: 2.1.286 (Claude Code) (supported), aimem MCP connected
 turn model: (the client's default) -> aicrew-sim (available)
 forge host                   account                  purpose     state
 sim-gitea:3000               sim-worker               repo-write  verified
 project              repository                                   host                     account              required access   token        state
 pilot                https://sim-gitea:3000/operator/pilot.git    sim-gitea:3000           sim-worker           write    write    verified     verified
+automations (the release's defaults; no open attempt names a process pin):
+  name                     runs at                      source     commit
+notice: this home runs under an OS user
+service: unavailable (no supported service manager: systemctl not found)
 """
 
 CHECK_JSON = {
     "status": "ready",
-    "turn_model": {"state": "available"},
+    "turn_model": {"configured": "", "resolved": "aicrew-sim", "state": "available"},
     "forge": [{"host": "sim-gitea:3000", "account": "sim-worker", "purpose": "repo-write", "state": "verified"}],
-    "projects": [{"project": "pilot", "repository": "https://sim-gitea:3000/operator/pilot.git", "state": "verified"}],
+    "projects": [{"project": "pilot", "repository": "https://sim-gitea:3000/operator/pilot.git", "host": "sim-gitea:3000",
+                  "account": "sim-worker", "required": "write", "access": "write", "token": "verified", "state": "verified"}],
 }
 
 
@@ -57,80 +85,196 @@ class Files(unittest.TestCase):
 
 class Granted(Files):
     def test_the_line(self):
-        p = self.write("o", "granted: pilot\nevery project is granted to team crew\n")
-        self.assertEqual(bringup.granted(p, "crew"), [])
-        self.assertTrue(bringup.granted(p, "other"))
-        self.assertTrue(bringup.granted(self.write("o2", "granted: pilot\n"), "crew"))
+        self.assertEqual(bringup.granted(self.write("o", "granted: pilot\nevery project is granted to team crew\n"), "crew"), [])
+
+    def test_another_team(self):
+        self.assertTrue(bringup.granted(self.write("o", "every project is granted to team other\n"), "crew"))
+
+    def test_no_line(self):
+        self.assertTrue(bringup.granted(self.write("o", "granted: pilot\n"), "crew"))
 
 
 class Access(Files):
+    def check(self, text, users=("crew-worker", "crew-coordinator")):
+        return bringup.access(self.write("a", text), list(users))
+
     def test_users_and_their_tokens(self):
-        p = self.write("a", ACCESS)
-        self.assertEqual(bringup.access(p, ["crew-worker", "crew-coordinator"]), [])
-        self.assertTrue(bringup.access(p, ["crew-independent"]))
-        q = self.write("b", ACCESS.replace("crew-worker (user, 2027-03-06 16:12Z)", "-"))
-        self.assertTrue(bringup.access(q, ["crew-worker"]))
-        r = self.write("c", ACCESS.replace("crew-worker       enabled", "crew-worker       disabled"))
-        self.assertTrue(bringup.access(r, ["crew-worker"]))
+        self.assertEqual(self.check(ACCESS), [])
+
+    def test_a_user_not_listed(self):
+        self.assertTrue(self.check(ACCESS, ["crew-independent"]))
+
+    def test_disabled(self):
+        self.assertTrue(self.check(ACCESS.replace("crew-worker       enabled", "crew-worker       disabled")))
+
+    def test_no_token(self):
+        self.assertTrue(self.check(ACCESS.replace("crew-worker (user, 2027-03-06 19:58Z)", "-")))
+
+    def test_another_users_token(self):
+        self.assertTrue(self.check(ACCESS.replace("crew-worker (user, 2027-03-06 19:58Z)",
+                                                  "crew-coordinator (user, 2027-03-06 19:58Z)")))
+
+    def test_a_user_only_in_the_project_table(self):
+        self.assertTrue(self.check(ACCESS.replace("pilot    (none)", "crew-independent    (none)"), ["crew-independent"]))
 
 
 class Invitations(Files):
-    def test_states_and_redeemed(self):
-        invs = [{"id": "1", "label": "worker", "state": "redeemed"}, {"id": "2", "label": "independent", "state": "issued"}]
-        p = self.write("i", invs)
-        self.assertEqual(bringup.invitations(p, []), [])
-        self.assertEqual(bringup.invitations(p, ["worker"]), [])
-        self.assertTrue(bringup.invitations(p, ["independent"]))
-        self.assertTrue(bringup.invitations(self.write("j", [{"id": "1", "label": "worker"}]), []))
-        self.assertTrue(bringup.invitations(self.write("k", []), []))
+    def check(self, invs, state, labels):
+        return bringup.invitations(self.write("i", invs), "crew", state, labels)
+
+    def test_states(self):
+        self.assertEqual(self.check(INVITATIONS, "any", ["coordinator", "worker"]), [])
+        self.assertEqual(self.check(INVITATIONS, "redeemed", ["coordinator"]), [])
+
+    def test_a_label_not_listed(self):
+        self.assertTrue(self.check(INVITATIONS, "any", ["coordinator", "worker", "reviewer"]))
+
+    def test_another_teams_invitation(self):
+        self.assertTrue(self.check(INVITATIONS, "any", ["independent"]))
+
+    def test_listed_twice(self):
+        self.assertTrue(self.check(INVITATIONS + [dict(INVITATIONS[1], id="i-4")], "any", ["worker"]))
+
+    def test_a_state_the_product_has_not(self):
+        self.assertTrue(self.check([dict(INVITATIONS[0], state="pending")], "any", ["coordinator"]))
+
+    def test_no_state(self):
+        bad = dict(INVITATIONS[0])
+        del bad["state"]
+        self.assertTrue(self.check([bad], "any", ["coordinator"]))
+
+    def test_not_redeemed(self):
+        self.assertTrue(self.check(INVITATIONS, "redeemed", ["coordinator", "worker"]))
 
 
 class Versions(Files):
-    def test_each_prints_a_version(self):
-        self.write("agent-version.out", "aicrew-agent v0.0.0-20261206161101-bad48a6c09dc (bad48a6c09dc)\n")
-        self.write("aimem-version.out", "aimem v0.11.5\n")
-        self.write("client-version.out", "2.1.286 (Claude Code)\n")
-        self.assertEqual(bringup.versions(self.dir, "0.11.5"), [])
-        self.assertTrue(bringup.versions(self.dir, "0.11.6"))
-        self.write("agent-version.out", "aicrew-agent v0.11.7\n")
-        self.assertEqual(bringup.versions(self.dir, "0.11.5"), [])
-        for name, bad in (("agent-version.out", "aicrew-agent\n"), ("client-version.out", "claude\n"),
-                          ("client-version.out", "")):
-            with open(os.path.join(self.dir, name)) as f:
-                keep = f.read()
-            self.write(name, bad)
-            self.assertTrue(bringup.versions(self.dir, "0.11.5"), name)
-            self.write(name, keep)
+    def check(self, agent=AGENT, aimem="aimem v0.11.5", client="2.1.286 (Claude Code)", commit=COMMIT):
+        self.write("agent-version.out", agent + "\n")
+        self.write("aimem-version.out", aimem + "\n")
+        self.write("client-version.out", client + "\n")
+        return bringup.versions(self.dir, "0.11.5", "2.1.286", commit)
+
+    def test_the_builds(self):
+        self.assertEqual(self.check(), [])
+        self.assertEqual(self.check(agent="aicrew-agent v0.11.8-0.20261206195545-a8442b5c8198+dirty (a8442b5c8198, modified)"), [])
+
+    def test_a_wrong_agent_version(self):
+        self.assertTrue(self.check(agent="aicrew-agent v9.9.9 (a8442b5c8198)"))
+        self.assertTrue(self.check(agent="aicrew-agent v0.11.7 (7a537f8526c0)"))
+
+    def test_another_builds_agent(self):
+        self.assertTrue(self.check(agent="aicrew-agent v0.0.0-20261206195545-bad48a6c09dc (bad48a6c09dc)"))
+
+    def test_a_wrong_client_version(self):
+        self.assertTrue(self.check(client="9.9.9 (Claude Code)"))
+
+    def test_a_wrong_aimem_version(self):
+        self.assertTrue(self.check(aimem="aimem v0.11.6"))
+
+    def test_an_extra_line(self):
+        self.assertTrue(self.check(client="2.1.286 (Claude Code)\n2.1.287 (Claude Code)"))
+
+    def test_the_build_unknown(self):
+        self.assertTrue(any("not known" in e for e in self.check(commit="")))
 
 
 class Join(Files):
+    def check(self, text=JOIN, skills=SKILLS, account="sim-worker"):
+        return bringup.join(self.write("j", text), "sim-gitea:3000", account, "pilot", self.write("s", skills))
+
     def test_the_report(self):
-        p = self.write("j", JOIN)
-        self.assertEqual(bringup.join(p, "sim-gitea:3000", "sim-worker", "pilot"), [])
-        self.assertTrue(bringup.join(p, "sim-gitea:3000", "sim-coordinator", "pilot"))
-        for old, new in (("status: ready", "status: blocked"), (": provisioned,", ": unchanged,"),
-                         ("  installed oh-code-review", "  kept oh-code-review"), ("project pilot", "project other")):
-            self.assertTrue(bringup.join(self.write("k", JOIN.replace(old, new)), "sim-gitea:3000", "sim-worker", "pilot"), old)
+        self.assertEqual(self.check(), [])
+
+    def test_not_ready(self):
+        self.assertTrue(self.check(JOIN.replace("status: ready", "status: blocked")))
+
+    def test_ready_only_further_down(self):
+        self.assertTrue(self.check(JOIN.replace("status: ready\n", "status: blocked\n", 1) + "status: ready\n"))
+
+    def test_another_account(self):
+        self.assertTrue(self.check(account="sim-coordinator"))
+
+    def test_not_provisioned(self):
+        self.assertTrue(self.check(JOIN.replace(": provisioned,", ": unchanged,")))
+
+    def test_another_project(self):
+        self.assertTrue(self.check(JOIN.replace("project pilot", "project other")))
+
+    def test_a_skill_left_out(self):
+        self.assertTrue(self.check(JOIN.replace(
+            "  installed verify-delivery 1.43.0 (release) for claude: .claude/skills/verify-delivery\n", "")))
+
+    def test_a_skill_the_home_has_not(self):
+        self.assertTrue(self.check(skills="oh-code-review\n"))
+
+    def test_another_directory(self):
+        self.assertTrue(self.check(JOIN.replace(".claude/skills/verify-delivery", ".claude/skills/other")))
+
+    def test_two_skills_lines(self):
+        self.assertTrue(self.check(JOIN + "skills: from the hub for project pilot, again\n"))
+
+    def test_no_skills_in_the_home(self):
+        self.assertTrue(self.check(skills=""))
 
 
 class ArchInit(Files):
+    def check(self, text, d=ARCH_DIR):
+        return bringup.archinit(self.write("a", text), d)
+
     def test_the_last_two_lines(self):
-        ok = "aicrew: wrote x\naicrew: the architect directory is ready; start Claude Code in /d\naicrew: put the architect credential in /d/creds: x\n"
-        self.assertEqual(bringup.archinit(self.write("a", ok)), [])
-        lines = ok.splitlines()
-        self.assertTrue(bringup.archinit(self.write("b", "\n".join([lines[0], lines[2], lines[1]]))))
-        self.assertTrue(bringup.archinit(self.write("c", ok + "aicrew: one more\n")))
+        self.assertEqual(self.check("aicrew: wrote x\n" + ARCH), [])
+
+    def test_another_directory_ready(self):
+        self.assertTrue(self.check(ARCH.replace("start Claude Code in /home/sessiond/aicrew/architect",
+                                                "start Claude Code in /tmp/elsewhere")))
+
+    def test_the_credential_elsewhere(self):
+        self.assertTrue(self.check(ARCH.replace("credential in /home/sessiond/aicrew/architect/creds/aicrew.architect:",
+                                                "credential in /tmp/creds/aicrew.architect:")))
+
+    def test_a_command_with_another_output(self):
+        self.assertTrue(self.check(ARCH.replace("--output /home/sessiond/aicrew/architect/creds/aicrew.architect",
+                                                "--output /tmp/aicrew.architect")))
+
+    def test_swapped(self):
+        a, b = ARCH.splitlines()
+        self.assertTrue(self.check(b + "\n" + a + "\n"))
+
+    def test_a_line_after(self):
+        self.assertTrue(self.check(ARCH + "aicrew: one more\n"))
 
 
 class Merges(Files):
+    def check(self, rows, pull="6"):
+        return bringup.merges(self.write("m", rows), "t-1", pull)
+
     def test_the_task_and_its_pull_request(self):
-        p = self.write("m", [{"task": {"task_id": "t-1"}, "pull": {"number": 7}}, {"task": {"task_id": "t-2"}}])
-        self.assertEqual(bringup.merges(p, "t-1", "7"), [])
-        self.assertTrue(bringup.merges(p, "t-1", "8"))
-        self.assertEqual(bringup.merges(p, "t-2", "9"), [])
-        self.assertTrue(bringup.merges(p, "t-3", "7"))
-        self.assertTrue(bringup.merges(self.write("n", []), "t-1", "7"))
-        self.assertTrue(bringup.merges(self.write("o", "null"), "t-1", "7"))
+        self.assertEqual(self.check([MERGE, {"task": {"task_id": "t-2"}}]), [])
+        no_pull = dict(MERGE)
+        del no_pull["pull"]
+        self.assertEqual(self.check([no_pull]), [])
+
+    def test_another_pull_request(self):
+        self.assertTrue(self.check([MERGE], "7"))
+
+    def test_no_reference_to_a_pull_request(self):
+        bare = {"task": {"task_id": "t-1"}}
+        self.assertTrue(self.check([bare]))
+
+    def test_a_result_of_another_pull_request(self):
+        other = dict(MERGE, result_ref="https://sim-gitea:3000/operator/pilot/pulls/7")
+        del other["pull"]
+        self.assertTrue(self.check([other]))
+
+    def test_a_pull_detail_of_another_number(self):
+        self.assertTrue(self.check([dict(MERGE, pull=dict(MERGE["pull"], number=7))]))
+
+    def test_listed_twice(self):
+        self.assertTrue(self.check([MERGE, MERGE]))
+
+    def test_not_listed(self):
+        self.assertTrue(self.check([]))
+        self.assertTrue(bringup.merges(self.write("n", "null"), "t-1", "6"))
 
 
 class Escalations(Files):
@@ -138,42 +282,29 @@ class Escalations(Files):
         p = self.write("g", [{"id": "e-0"}, {"id": "e-1"}])
         self.assertEqual(bringup.escalations(p, "e-1"), [])
         self.assertTrue(bringup.escalations(p, "e-2"))
-        full = self.write("g", [{"id": "01a24c9d-429a-7868-bd9f-abd01bc99bb5"}, {"id": "01a24c9d-4290-0000"}])
+        self.assertTrue(bringup.escalations(self.write("e", []), "e-1"))
+        self.assertTrue(bringup.escalations(self.write("f", "null"), "e-1"))
+
+    def test_the_short_id(self):
+        full = self.write("h", [{"id": "01a24c9d-429a-7868-bd9f-abd01bc99bb5"}, {"id": "01a24c9d-4290-0000"}])
         self.assertEqual(bringup.escalations(full, "01a24c9d-429a"), [])
         self.assertEqual(bringup.escalations(full, "01a24c9d-429a-7868-bd9f-abd01bc99bb5"), [])
         self.assertTrue(bringup.escalations(full, "01a24c9d-42"))
         self.assertTrue(bringup.escalations(full, "01a24c9d"))
-        self.assertTrue(bringup.escalations(self.write("e", []), "e-1"))
-        self.assertTrue(bringup.escalations(self.write("f", "null"), "e-1"))
 
 
 class Team(Files):
+    def check(self, d):
+        return bringup.team(self.write("t", d), "crew", ["coordinator", "worker"])
+
     def test_the_roles(self):
-        p = self.write("t", {"members": [{"role": "coordinator"}, {"role": "worker"}]})
-        self.assertEqual(bringup.team(p, ["coordinator", "worker"]), [])
-        self.assertTrue(bringup.team(self.write("u", {"members": [{"role": "coordinator"}]}), ["coordinator", "worker"]))
+        self.assertEqual(self.check({"name": "crew", "members": [{"role": "coordinator"}, {"role": "worker"}]}), [])
 
+    def test_a_role_missing(self):
+        self.assertTrue(self.check({"name": "crew", "members": [{"role": "coordinator"}, {"role": "independent"}]}))
 
-class Same(Files):
-    def test_text_and_json(self):
-        t, j = self.write("t", CHECK_TEXT), self.write("j", CHECK_JSON)
-        self.assertEqual(bringup.same(t, j, "pilot"), [])
-        warn = "project pilot has no toolchain selected: this worker does not run its build"
-        cases = [
-            (CHECK_TEXT.replace("status: ready", "status: blocked"), CHECK_JSON),
-            (CHECK_TEXT.replace("(available)", "(unavailable)"), CHECK_JSON),
-            (CHECK_TEXT.replace("repo-write  verified", "repo-write  refused"), CHECK_JSON),
-            (CHECK_TEXT.replace("status: ready\n", "status: ready\nwarning: %s\n" % warn), dict(CHECK_JSON, warnings=[warn])),
-            (CHECK_TEXT.replace("status: ready\n", "status: ready\nwarning: x\n"), CHECK_JSON),
-            (CHECK_TEXT.replace("verified     verified", "verified     unverified"),
-             dict(CHECK_JSON, projects=[dict(CHECK_JSON["projects"][0], state="unverified")])),
-            (CHECK_TEXT, dict(CHECK_JSON, projects=[])),
-        ]
-        for text, js in cases:
-            self.assertTrue(bringup.same(self.write("t2", text), self.write("j2", js), "pilot"), text)
-        other = dict(CHECK_JSON, warnings=["project other has no toolchain selected"])
-        self.assertEqual(bringup.same(self.write("t3", CHECK_TEXT.replace("status: ready\n",
-                         "status: ready\nwarning: project other has no toolchain selected\n")), self.write("j3", other), "pilot"), [])
+    def test_another_team(self):
+        self.assertTrue(self.check({"name": "other", "members": [{"role": "coordinator"}, {"role": "worker"}]}))
 
 
 class DenyRules(Files):
@@ -184,10 +315,78 @@ class DenyRules(Files):
             ".claude/settings.json lacks 2 of the 30 managed deny rules (first: Bash(rm -rf:*)), so Claude Code"]})))
 
 
+def changed(old, new):
+    assert old in CHECK_TEXT, old
+    return CHECK_TEXT.replace(old, new)
+
+
+def json_with(**kw):
+    d = json.loads(json.dumps(CHECK_JSON))
+    d.update(kw)
+    return d
+
+
+class Same(Files):
+    def check(self, text=CHECK_TEXT, js=None):
+        return bringup.same(self.write("t", text), self.write("j", js if js is not None else CHECK_JSON), "pilot")
+
+    def test_text_and_json(self):
+        self.assertEqual(self.check(), [])
+        warn = "project other has no toolchain selected"
+        self.assertEqual(self.check(changed("status: ready\n", "status: ready\nwarning: %s\n" % warn), json_with(warnings=[warn])), [])
+
+    def test_blocked(self):
+        self.assertTrue(self.check(changed("status: ready", "status: blocked"), json_with(status="blocked")))
+
+    def test_status_differs(self):
+        self.assertTrue(self.check(changed("status: ready", "status: blocked")))
+
+    def test_a_warning_in_the_text_only(self):
+        self.assertTrue(self.check(changed("status: ready\n", "status: ready\nwarning: x\n")))
+
+    def test_a_warning_naming_the_project(self):
+        for warn in ("project pilot has no toolchain selected", "pilot: no toolchain selected",
+                     "no toolchain for https://sim-gitea:3000/operator/pilot.git"):
+            self.assertTrue(self.check(changed("status: ready\n", "status: ready\nwarning: %s\n" % warn),
+                                       json_with(warnings=[warn])), warn)
+
+    def test_the_turn_model_unavailable(self):
+        self.assertTrue(self.check(changed("(available)", "(unavailable)"),
+                                   json_with(turn_model=dict(CHECK_JSON["turn_model"], state="unavailable"))))
+
+    def test_the_turn_model_differs(self):
+        self.assertTrue(self.check(changed("-> aicrew-sim", "-> other-model")))
+
+    def test_a_forge_state_differs(self):
+        self.assertTrue(self.check(changed("repo-write  verified", "repo-write  refused")))
+
+    def test_a_forge_row_missing(self):
+        self.assertTrue(self.check(changed(
+            "sim-gitea:3000               sim-worker               repo-write  verified\n", "")))
+
+    def test_the_project_state_column_missing(self):
+        self.assertTrue(self.check(changed("verified     verified\n", "verified\n")))
+
+    def test_a_project_column_differs(self):
+        self.assertTrue(self.check(changed("write    write    verified", "write    read     verified")))
+
+    def test_an_extra_project_row(self):
+        row = [l for l in CHECK_TEXT.splitlines() if l.startswith("pilot ")][0]
+        self.assertTrue(self.check(changed(row + "\n", row + "\n" + row.replace("pilot ", "other ", 1) + "\n")))
+
+    def test_not_verified(self):
+        self.assertTrue(self.check(changed("verified     verified", "verified     unverified"),
+                                   json_with(projects=[dict(CHECK_JSON["projects"][0], state="unverified")])))
+
+    def test_no_project(self):
+        self.assertTrue(self.check(js=json_with(projects=[])))
+
+
 class Main(unittest.TestCase):
     def test_usage(self):
-        for argv in ([], ["nosuch"], ["granted", "x"], ["join", "a", "b", "c"], ["same", "a", "b", "c", "d"],
-                     ["escalations", "a"], ["merges", "a", "b"]):
+        for argv in ([], ["nosuch"], ["granted", "x"], ["join", "a", "b", "c", "d"], ["same", "a", "b", "c", "d"],
+                     ["escalations", "a"], ["merges", "a", "b"], ["archinit", "a"], ["versions", "a", "b", "c"],
+                     ["invitations", "a", "b", "c"], ["team", "a", "b"]):
             self.assertEqual(bringup.main(argv), 2, argv)
 
 

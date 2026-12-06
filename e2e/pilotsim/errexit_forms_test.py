@@ -127,10 +127,40 @@ class Shapes(unittest.TestCase):
             ('read -r state <<<"ready"\necho "$(false)"', [(2, ["arg"])]),
             ("echo $'it\\'s'\nf || g", [(2, ["cond"])]),
             ("f |\n  read -r a || g", [(1, ["cond"])]),
+            ("f |\n\n  read -r a || g", [(1, ["cond"])]),
             ("f &&\n  read -r a || g", [(1, ["cond"])]),
         ]:
             with self.subTest(src=src):
                 self.assertEqual([(line, fs) for line, fs, _ in ef.hits_text(src + "\n")], want)
+
+    def test_a_here_document_opens_only_where_bash_opens_one(self):
+        # << is a shift inside (( )), and the delimiter is the whole word, its quotes removed: the line
+        # after each, whose only form is cond, is still read.
+        for src in [
+            "bits=$((1 << width))",
+            "(( x = 1 << k ))",
+            'echo "$((1 << k))"',
+            "cat <<END-OF-DATA\nx\nEND-OF-DATA",
+            "cat <<END.X\nx\nEND.X",
+            'cat <<E"ND"\n$(x)\nEND',
+            "x=$(cat <<END-X\na\nEND-X\n)",
+            "f &&\n  cat <<END.X\na\nEND.X",
+        ]:
+            with self.subTest(src=src):
+                want = [(src.count("\n") + 2, ["cond"])]
+                if src.startswith("f &&"):
+                    want = [(1, ["cond"])] + want
+                self.assertEqual([(line, fs) for line, fs, _ in ef.hits_text(src + "\nprobe || recover\n")],
+                                 want)
+
+    def test_a_span_that_never_ends_is_reported_where_it_starts(self):
+        # A here-document without its delimiter, << without a word, or a quote, string or substitution
+        # that never closes runs to the end: its first line is reported as unread, never passed.
+        for src in ["cat <<END\nx", "cat <<", "echo 'x", 'echo "x', "echo $'x", "echo `x", "echo $(x",
+                    "[[ $a << $b ]]"]:
+            with self.subTest(src=src):
+                hits = ef.hits_text("x=1\n" + src + "\nprobe || recover\n")
+                self.assertIn("unread", dict((line, fs) for line, fs, _ in hits).get(2, []))
 
     def test_a_joined_line_counts_from_its_first_line(self):
         hits = ef.hits_text("x=1\nf ||\n  g\n")

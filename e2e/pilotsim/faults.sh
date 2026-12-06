@@ -194,6 +194,9 @@ if [ -e "$f" ]; then tail -n +"$(($1 + 1))" "$f"; fi' sh "$2" |
 # claim` under KEY (a new one when empty) at TASK's current revision: a
 # replay of a proof, not a step. The proof stays in the container, and is
 # removed there; the answer is {"exit": N, "code": aimem's refusal code}.
+# A failed removal or encoding ends the script non-zero, which observe
+# records; a failed session lookup or body rewrite makes the claim itself
+# fail, so its exit and code differ from what the case expects.
 replay_claim() {
   local rev
   rev=$(hubapi GET "/v1/tasks/$TASK" | json_field revision) || return
@@ -208,7 +211,7 @@ python3 -c "import json, sys; b = json.load(open(sys.argv[1])); b[\"expected_rev
 code=0
 AIMEM_STATE_DIR=$4/aimem AIMEM_SOCKET=$4/aimem/aimem.sock AIMEM_TEAM_SESSION=$sf \
   /home/member/.local/bin/aimem reservation claim --task "$1" --key "$key" < "$f.replay" > "$f.out" 2>/dev/null || code=$?
-rm -f "$f" "$f.replay"
+rm -f "$f" "$f.replay" || exit 2
 python3 - "$code" "$f.out" <<"PY"
 import json, sys
 try:
@@ -218,8 +221,7 @@ except (OSError, ValueError, AttributeError):
 print(json.dumps({"exit": int(sys.argv[1]), "code": code}))
 PY
 s=$?
-rm -f "$f.out"
-exit $s' sh "$TASK" "$rev" "$2" "$(mhome "$1")"
+rm -f "$f.out" && exit $s' sh "$TASK" "$rev" "$2" "$(mhome "$1")"
 }
 # pending_key ROLE: the request key of sim-ROLE's recorded step on TASK.
 pending_key() {

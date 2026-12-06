@@ -278,7 +278,14 @@ substitutions too, and reports four forms:
 - `unread`: a line whose `$( )`, `<( )` or `(( ))` the check finds not
   closed inside the line. The check reads the rest of the script without
   that line, and reports the line itself, so a gap in its reading fails
-  the lint instead of hiding the places after it.
+  the lint instead of hiding the places after it. The same holds for a
+  line where text the check does not split into commands starts and never
+  ends: a quote, an ANSI-C string `$'...'` or a backtick that does not
+  close before the end of the file, a here-document whose delimiter line
+  never comes, and a `<<` with no word after it. A here-document opens
+  only where bash opens one, not inside `(( ))` or `$(( ))`, where `<<` is
+  a shift, and its delimiter is the whole word after `<<`, its quotes
+  removed.
 
 It does not report three shapes that are harmless by construction: a test
 in a condition (`[`, `[[`, `test`, `true`, `false`, `:`, `read` or

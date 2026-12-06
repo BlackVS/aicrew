@@ -16,7 +16,8 @@ forms are found:
   list  an assignment whose status is not the substitution's: two or more $( ) in one command of
         assignments, or local, export, declare or readonly NAME=...$( )
   unread  a line whose $( ), <( ) or (( )) does not close inside it: the line is reported, and the rest of
-        the script is read without it
+        the script is read without it; and a line where a quote, a $'...' string, a backtick or a
+        here-document starts and never ends, or a << has no word: there the rest is not read
 
 Three shapes are harmless by construction and are not reported:
   - a test in a condition (`[`, `[[`, test, true, false, :, read or (( ))) with no $( ) in that command;
@@ -28,9 +29,10 @@ entry that no reported place matches, and on an entry whose pattern is not one o
 by file and by the logical line's text with its spaces collapsed, not by line number.
 
 A small tokenizer reads the script: single quotes are literal, double quotes are literal except their
-$( ) and ${ }, comments and here-documents are skipped, continuation lines (a trailing backslash, ||, && or |)
-are joined, and $(( )) is arithmetic, not a command. A command run with & is not reported: its status is
-read at its wait. Each reported place prints FILE:LINE: FORMS: the line, with LINE the first line of the
+$( ) and ${ }, comments and here-documents are skipped (a here-document opens where bash opens one, never
+inside (( )), and ends at its whole delimiter word), continuation lines (a trailing backslash, ||, && or |)
+are joined, and $(( )) and (( )) are arithmetic, not a command. A command run with & is not reported: its
+status is read at its wait. Each reported place prints FILE:LINE: FORMS: the line, with LINE the first line of the
 joined command line."""
 import bisect
 import os
@@ -38,12 +40,43 @@ import re
 import sys
 
 
+META = " \t\n;&|<>()"
+UNREAD = "$( unread"    # the code of a line the check cannot read; closed() is false for it
+
+
+def heredoc_word(src, i):
+    """The word after the << at src[i], as bash reads it: up to an unquoted metacharacter, its quotes
+    removed. Returns (delimiter, quoted), quoted when any part of it is quoted, or None without a word."""
+    i += 3 if src.startswith("<<-", i) else 2
+    while i < len(src) and src[i] in " \t":
+        i += 1
+    tag, quoted = [], False
+    while i < len(src) and src[i] not in META:
+        ch = src[i]
+        if ch == "\\" and i + 1 < len(src):
+            tag.append(src[i + 1])
+            quoted = True
+            i += 2
+        elif ch in "'\"":
+            j = src.find(ch, i + 1)
+            if j < 0:
+                return None
+            tag.append(src[i + 1:j])
+            quoted = True
+            i = j + 1
+        else:
+            tag.append(ch)
+            i += 1
+    return ("".join(tag), quoted) if tag else None
+
+
 def scan_text(src):
     out = []        # (line, forms, text) per logical line
     i, n, line = 0, len(src), 1
-    stack = []      # contexts: "'" '"' "$(" "${" "`"
+    stack = []      # contexts: "'" '"' "$'" "$(" "${" "`" "((" "("
     cur, code, subs, start, ticks = [], [], 0, 1, False
-    heredocs = []
+    heredocs = []   # (delimiter, quoted, the opener's logical line)
+    bad = set()     # logical lines the check cannot read: a span that never ends starts there
 
     def flush():
         nonlocal cur, code, subs, start, ticks
@@ -156,6 +189,12 @@ def scan_text(src):
             continue
         elif src.startswith("${", i):
             stack.append("${")
+        elif src.startswith("((", i) and top in ("", "$("):    # an arithmetic command: << there is a shift
+            stack.append("((")
+            cur.append("((")
+            code.append("((")
+            i += 2
+            continue
         elif ch == "(" and top in ("((", "("):
             stack.append("(")
         elif ch == ")" and top in ("$(", "("):
@@ -173,10 +212,12 @@ def scan_text(src):
             code.append("<<<")
             i += 3
             continue
-        elif src.startswith("<<", i):
-            m = re.match(r"<<-?\s*(['\"]?)([A-Za-z_]\w*)\1", src[i:])
-            if m:
-                heredocs.append((m.group(2), bool(m.group(1))))
+        elif src.startswith("<<", i) and top in ("", "$("):     # never inside (( )): there << is a shift
+            word = heredoc_word(src, i)
+            if word:
+                heredocs.append(word + (start,))
+            else:
+                bad.add(start)      # no word bash would read: reported, never guessed
         if ch == "\n":
             ends = not stack and not "".join(code).rstrip().endswith(("||", "&&", "|"))
             if ends:
@@ -188,7 +229,7 @@ def scan_text(src):
             i += 1
             # Each here-document's body starts after the line that opened it, also inside $( ) or a
             # continued command line, and is skipped.
-            for tag, quoted in heredocs:
+            for tag, quoted, opener in heredocs:
                 while i < n:
                     j = src.find("\n", i)
                     j = n if j < 0 else j
@@ -198,6 +239,8 @@ def scan_text(src):
                         break
                     if not quoted and re.search(r"\$\((?!\()|`", body):  # it runs when the body is read
                         out.append((line - 1, 'echo "$(here-document)"', body.strip(), 1, False))
+                else:
+                    bad.add(opener)     # the body runs to the end: the opener is reported, never a pass
             heredocs = []
             if ends:
                 start = line
@@ -205,7 +248,10 @@ def scan_text(src):
         cur.append(ch)
         code.append(ch)
         i += 1
+    if stack:
+        bad.add(start)          # a quote, string or substitution that never ends runs to the end
     flush()
+    out = [(s, UNREAD, *rest[1:]) if s in bad else (s, *rest) for s, *rest in out]
     return sorted(out, key=lambda o: o[0])
 
 
@@ -265,6 +311,15 @@ def closed(code):
             i += 1
 
 
+def continued(code, i):
+    """Whether the newline at code[i] continues a pipeline: a | before it, past blanks only. (After || or
+    && the next command is conditioned by the operator itself.)"""
+    j = i - 1
+    while j >= 0 and code[j] in " \t\n":
+        j -= 1
+    return j >= 0 and code[j] == "|"
+
+
 def tokens(code):
     """The code's top-level parts: ("text", s, e) spans and ("op", op) separators; a newline is an op."""
     out, i, n, start = [], 0, len(code), 0
@@ -289,8 +344,8 @@ def tokens(code):
         if ch == "&" and (code[i - 1:i] in (">", "<") or code[i + 1:i + 2] == ">"):
             i += 1
             continue
-        if ch == "\n" and code[:i].rstrip().endswith(("|", "&&")):
-            i += 1                  # a pipeline or a list continued on the next line
+        if ch == "\n" and continued(code, i):
+            i += 1                  # a pipeline continued on the next line
             continue
         if ch in "|;&()\n":
             cut(i)

@@ -24,7 +24,8 @@
 # (after its record), when a command fails that the steps do not expect
 # (the runner's ERR trap, as everywhere in the runner), or with
 # AICREW_SIM_QUEUE_STRICT=1, which fails a part whose next task is not
-# offered in time (a test of two in a row, once it works). The PR that
+# offered in time (a test of two in a row, once it works), and queue-late
+# when a member ran a turn while the board was empty. The PR that
 # added this file (#303) lists each exit with its record, each judgement
 # of time with its clock, and the commands run inside a condition.
 
@@ -218,8 +219,8 @@ queue_two() {
 }
 
 # queue_late_steps: queue-late up to its record. Sets LAST (the task whose
-# delivery the record measures from), Q3 and Q3_OFFER, and QSTOP when it
-# stops.
+# delivery the record measures from), Q3 and Q3_OFFER, QWAIT when a member's
+# turn mark moved during the empty wait, and QSTOP when it stops.
 queue_late_steps() {
   local before_c before_w after_c after_w created
   LAST=$Q1
@@ -242,6 +243,10 @@ queue_late_steps() {
   after_c=$(turn_mark coordinator)
   after_w=$(turn_mark worker)
   act "after ${QUEUE_LATE_SECONDS}s with an empty board: coordinator turns ${before_c#* } -> ${after_c#* }, worker turns ${before_w#* } -> ${after_w#* }"
+  # A turn that ended or still runs moves the mark: a model turn spent on an empty board.
+  if [ "$after_c" != "$before_c" ] || [ "$after_w" != "$before_w" ]; then
+    QWAIT="coordinator $before_c -> $after_c, worker $before_w -> $after_w"
+  fi
   if ! Q3=$(qfile q3); then qstop "the operator could not file T3"; return 0; fi
   created=$(python3 "$SIM/queuerecord.py" created "$Q3")
   act "the operator filed T3 $Q3 READY; the board created it at $created"
@@ -260,12 +265,14 @@ queue_late() {
   rm -rf "$QD"
   mkdir -p "$QD"
   : > "$QD/runner.jsonl"
-  QSTOP= LAST= Q3= Q3_OFFER="not reached"
+  QSTOP= LAST= Q3= Q3_OFFER="not reached" QWAIT=
   queue_late_steps
   qrecord "$LAST" "$Q3"
   [ -z "$QSTOP" ] || fail "queue-late stopped: $QSTOP ($QD/record.md)"
   [ -z "$QUEUE_STRICT" ] || [ "$Q3_OFFER" = offered ] ||
     fail "queue-late: the task filed on an empty board: $Q3_OFFER, bound ${QUEUE_OFFER_SECONDS}s from its creation ($QD/record.md)"
+  [ -z "$QUEUE_STRICT" ] || [ -z "$QWAIT" ] ||
+    fail "queue-late: a member ran a turn while the board was empty: $QWAIT ($QD/record.md)"
 }
 
 queue_two

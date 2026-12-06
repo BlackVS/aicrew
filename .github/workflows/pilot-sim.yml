@@ -3,11 +3,12 @@ name: pilot simulation
 # The pilot simulation (docs/E2E-PILOT-SIM.md): nightly on main, by hand on
 # any branch, and on a pull request that carries the label pilot-sim. The
 # stack is too heavy for every push, so it is kept out of the ordinary
-# pull-request run. Three jobs, each on a runner of its own: pilot-sim (the
+# pull-request run. Four jobs, each on a runner of its own: pilot-sim (the
 # cycles and the cases), pilot-sim-upgrade (the upgrade scenario from the
-# previous release, scripts/pilot-sim.sh -upgrade) and
+# previous release, scripts/pilot-sim.sh -upgrade),
 # pilot-sim-upgrade-below-minimum (the same scenario from a home whose aimem
-# is below this tree's minimum, -upgrade -below-minimum).
+# is below this tree's minimum, -upgrade -below-minimum) and pilot-sim-queue
+# (the queue scenario in strict mode, -queue with AICREW_SIM_QUEUE_STRICT=1).
 #
 # The label gate is e2e-real-aimem.yml's: a pull request event runs the job
 # only while the label is on the pull request, and a labeled event only
@@ -198,5 +199,60 @@ jobs:
             ${{ runner.temp }}/pilotsim-upgrade
             !${{ runner.temp }}/pilotsim-upgrade/stage
             !${{ runner.temp }}/pilotsim-upgrade/.known
+          if-no-files-found: warn
+          retention-days: 14
+
+  pilot-sim-queue:
+    name: >-
+      ${{ (github.event_name != 'pull_request' ||
+      (contains(github.event.pull_request.labels.*.name, 'pilot-sim') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'pilot-sim')))
+      && 'pilot-sim-queue' || 'pilot-sim-queue (not requested)' }}
+    # The pattern of pilot-sim above: no job-level if, REQUESTED is the
+    # name's condition, and every step but the first is gated by it.
+    # Strict: a part fails when its next task is not offered within the
+    # scenario's bound, and queue-late when a member ran a turn while the
+    # board was empty (docs/E2E-PILOT-SIM.md, "The queue scenario").
+    env:
+      REQUESTED: >-
+        ${{ github.event_name != 'pull_request' ||
+        (contains(github.event.pull_request.labels.*.name, 'pilot-sim') &&
+        (github.event.action != 'labeled' || github.event.label.name == 'pilot-sim')) }}
+      AICREW_SIM_QUEUE_STRICT: '1'
+    runs-on: ubuntu-latest
+    # The run's own bound (AICREW_SIM_BOUND_MINUTES, 90 by default) stops
+    # it first and still writes the report; this is the backstop.
+    timeout-minutes: 120
+    steps:
+      - name: not requested
+        if: env.REQUESTED != 'true'
+        run: echo "pilot-sim-queue was not requested for this event (label pilot-sim); nothing runs"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.REQUESTED == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        if: env.REQUESTED == 'true'
+        with:
+          go-version: '1.25'
+          cache: true
+      - name: the queue scenario, strict
+        if: env.REQUESTED == 'true'
+        run: bash scripts/pilot-sim.sh -queue -out "$RUNNER_TEMP/pilotsim-queue"
+      - name: the report's summary
+        if: always() && env.REQUESTED == 'true'
+        run: tail -n 1 "$RUNNER_TEMP/pilotsim-queue/report.jsonl" || echo "no report"
+      # The report, the two parts' records (queue-two/record.md and
+      # queue-late/record.md), the logs and the homes; left out as in
+      # pilot-sim.
+      - name: keep the report and the records
+        if: always() && env.REQUESTED == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pilot-sim-queue
+          path: |
+            ${{ runner.temp }}/pilotsim-queue
+            !${{ runner.temp }}/pilotsim-queue/stage
+            !${{ runner.temp }}/pilotsim-queue/.known
           if-no-files-found: warn
           retention-days: 14

@@ -3817,6 +3817,14 @@ every pull request (`release-build`), publishing nothing.
   `e2e (real aimem)`) must be green at its head
   (`docs/E2E-REAL-AIMEM.md`, "In CI"). The label starts the run, and a
   push reruns it.
+- The release-preparation pull request also carries the label
+  `pilot-sim`, and the four jobs of the workflow `pilot simulation`
+  (`docs/E2E-PILOT-SIM.md`, "In CI") must be green at its head:
+  `pilot-sim` (the cycles and the cases), `pilot-sim-upgrade`,
+  `pilot-sim-upgrade-below-minimum` and `pilot-sim-queue` (the queue
+  scenario in strict mode: two tasks in a row, and a task filed on an
+  empty board, each offered within the bound, and no turn while the board
+  is empty).
 - The pilot simulation's upgrade check (`pilot-sim-upgrade`,
   `docs/E2E-PILOT-SIM.md`, "The upgrade scenario") upgrades the previous
   release to the tree under test, and nothing has to be moved after a

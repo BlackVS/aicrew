@@ -234,6 +234,7 @@ H2	e2e/pilotsim/queue.sh	if qoffered "$a"; then Q1=$a Q2=$b; break; fi
 H2	e2e/pilotsim/queue.sh	if qoffered "$b"; then Q1=$b Q2=$a; break; fi
 H2	e2e/pilotsim/queue.sh	if ! Q2_OFFER=$(qwait_offer "$Q2" "$delivered"); then
 H7	e2e/pilotsim/queue.sh	if ! hubapi GET "/v1/tasks/$Q2" > "$QD/t2-cancel.json" || ! CYCLE=q2-cancel hubapi PUT "/v1/tasks/$Q2" "$(python3 "$SIM/cases.py" cancel_body "$QD/t2-cancel.json")" >/dev/null; then
+H2	e2e/pilotsim/queue.sh	wait_quiet "${before[i]}" "${after[i]}" || quiet=
 H2	e2e/pilotsim/queue.sh	if ! Q3=$(qfile q3); then qstop "the operator could not file T3"; return 0; fi
 H2	e2e/pilotsim/queue.sh	if ! Q3_OFFER=$(qwait_offer "$Q3" "$created"); then
 H2	e2e/pilotsim/restart.sh	id=$(dc ps -aq "$1") && [ -n "$id" ] && docker inspect -f '{{.State.StartedAt}}' "$id" 2>/dev/null

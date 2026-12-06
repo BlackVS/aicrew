@@ -302,30 +302,44 @@ not see through a prefix such as `time`: `time { f; g; } || h` is not
 reported.
 
 The check is a heuristic reader, not a Bash parser, and it has known
-limits. In three shapes it opens a quote or an arithmetic span where bash
-opens none, and when a later stray quote (an apostrophe in a comment such
-as `# don't`) closes that span, the lines between are lost without a
-report:
+limits: three shapes it reads otherwise than bash, so that it can lose the
+lines after them without a report.
 
-1. a `#` comment directly after `|`, `&` or a subshell's `)`, such as
-   `f |# it's`: bash starts a comment there, the check does not;
-2. a single quote inside a double-quoted `${ }`, such as
-   `"${x:-it's}"`: bash reads it as a plain character, the check as the
-   start of a quote;
-3. a nested subshell written `((` without a space, such as
-   `((cd x); y)`: bash reads two subshells, the check an arithmetic
-   command that does not close.
+1. A `#` comment directly after `|`, `&` or a subshell's `)`, such as
+   `f |# it's`: bash starts a comment there, the check does not, and a
+   later stray quote (an apostrophe in a comment such as `# don't`) can
+   close the quote it opens.
+2. A nested subshell written `((` without a space, such as `((cd x); y)`:
+   bash reads two subshells, the check an arithmetic command that does
+   not close.
+3. In a here-document with an unquoted delimiter, a line that ends in an
+   odd number of trailing backslashes: bash joins it with the next line
+   before it compares the delimiter, so `a \` followed by `EOF` does not
+   end the body, while the check compares each line and ends it there,
+   then reads the rest of the body as commands.
 
-None of the runner's scripts has these shapes today. For the first two,
-run from the repository's root, each of these prints nothing:
+The lint reports each of them and fails, naming the limit and the line
+(`FILE:LINE: stated limit N, ...`), so a runner script cannot gain one
+unseen. It finds the first on the raw lines, inside quotes, comments and
+here-documents too, and the other two where it opens an arithmetic span
+(`((` or `$((`) or a here-document body; a `((` still open at the end of
+its line is reported, since there it cannot tell. The first also matches
+`$(f)#x`, which bash reads as one word: write a space before such a
+comment, write `( (` for a nested subshell, and quote the delimiter of a
+here-document whose lines end in a backslash. That none of the runner's
+scripts has these shapes is the lint itself, run from the repository's
+root:
 
 ```sh
-grep -nE '[|&)]#' scripts/pilot-sim.sh e2e/pilotsim/*.sh
-grep -nE "\"[^\"]*[$][{][^}]*'" scripts/pilot-sim.sh e2e/pilotsim/*.sh
+python3 e2e/pilotsim/errexit_forms.py --baseline e2e/pilotsim/errexit_baseline.tsv
 ```
 
-Write a space before such a comment, keep apostrophes out of a quoted
-`${ }`, and write `( (` for a nested subshell.
+A single quote inside a double-quoted `${ }`, such as `"${y:-'a'}"`, is
+not a limit: the runner's scripts are bash, and bash pairs such quotes
+(5.2.37 and 5.3.9 were run; an unpaired one, `"${y:-it's}"`, is a syntax
+error there), as the reader does, also when the quote spans lines.
+`errexit_forms_test.py` holds each limit with a sample and a near miss,
+and the paired quotes with `${ :-}`, `${ #}` and `${ /}`.
 
 Every other place it reports in the runner's scripts (`scripts/pilot-sim.sh`
 and `cases.sh`, `faults.sh`, `queue.sh`, `restart.sh` and

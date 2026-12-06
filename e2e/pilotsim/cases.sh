@@ -161,7 +161,7 @@ architect_merges() {
   local merges
   merges=$(docline architect-merges) || fail "docs/BRING-UP.md: no line for step architect-merges"
   arch sh -c "$merges" > "$CYC/merges-waiting.json" || fail "case E1: aicrew merges from the seat"
-  python3 "$SIM/bringup.py" merges "$CYC/merges-waiting.json" "$TASK" "$PULL" ||
+  python3 "$SIM/bringup.py" merges "$CYC/merges-waiting.json" "$TASK" "https://sim-gitea:3000/operator/pilot/pulls/$PULL" ||
     fail "case E1: the seat's merges list does not name the attempt that waits ($CYC/merges-waiting.json)"
   asserted architect-session-start
 }

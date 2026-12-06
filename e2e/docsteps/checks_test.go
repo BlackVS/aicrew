@@ -53,6 +53,13 @@ func TestHasTest(t *testing.T) {
 			t.Errorf("%q: %v, want %v", x.src, got, x.want)
 		}
 	}
+	// go test runs only the tests of *_test.go files.
+	src := []byte("package p\nimport \"testing\"\nfunc TestA(t *testing.T) {}\n")
+	for _, path := range []string{"x.go", "dir/x_test.go/y.go", "x_test.go.orig"} {
+		if hasTest(path, src, "TestA") {
+			t.Errorf("%s: the test counts, and go test does not run it", path)
+		}
+	}
 }
 
 // The runs are read from each docsteps_verify call, and ${VAR:+TEXT}

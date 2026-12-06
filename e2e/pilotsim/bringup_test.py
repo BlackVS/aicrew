@@ -8,6 +8,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from datetime import datetime
 
 import bringup
 
@@ -27,8 +28,19 @@ INVITATIONS = [
     {"id": "i-3", "team_name": "other", "label": "independent", "state": "redeemed"},
 ]
 
+SINCE = datetime(2026, 12, 6, 19, 50)
+
 COMMIT = "a8442b5c819884881f75578bc0f07834b7d61239"
 AGENT = "aicrew-agent v0.0.0-20261206195545-a8442b5c8198 (a8442b5c8198)"
+# go version -m of the staged agent, as it prints it.
+BUILD = ("x/aicrew-agent: go1.26.0\n"
+         "\tpath\tgithub.com/BlackVS/aicrew/cmd/aicrew-agent\n"
+         "\tmod\tgithub.com/BlackVS/aicrew\tv0.0.0-20261206195545-a8442b5c8198\t\n"
+         "\tbuild\t-trimpath=true\n"
+         "\tbuild\tvcs=git\n"
+         "\tbuild\tvcs.revision=a8442b5c819884881f75578bc0f07834b7d61239\n"
+         "\tbuild\tvcs.time=2026-12-06T19:55:45Z\n"
+         "\tbuild\tvcs.modified=false\n")
 
 JOIN = """status: ready
 agent: a-1  team: t-1
@@ -45,11 +57,15 @@ ARCH = """aicrew: the architect directory is ready; start Claude Code in /home/s
 aicrew: put the architect credential in /home/sessiond/aicrew/architect/creds/aicrew.architect: aicrew architect credential issue --label LABEL --output /home/sessiond/aicrew/architect/creds/aicrew.architect
 """
 
+PULLS = "https://sim-gitea:3000/operator/pilot/pulls/"
 MERGE = {"task": {"task_id": "t-1"}, "result_ref": "https://sim-gitea:3000/operator/pilot/pulls/6",
          "pull": {"number": 6, "url": "https://sim-gitea:3000/operator/pilot/pulls/6", "state": "open"}}
 
 CHECK_TEXT = """status: ready
 aicrew-agent: v0.0.0-20261206195545-a8442b5c8198
+aicrew (operator CLI): v0.0.0-20261206195545-a8442b5c8198 (same)
+aimem: aimem v0.11.5 (supported)
+ai-skills: 1.43.0 (supported)
 claude: 2.1.286 (Claude Code) (supported), aimem MCP connected
 turn model: (the client's default) -> aicrew-sim (available)
 forge host                   account                  purpose     state
@@ -58,16 +74,37 @@ project              repository                                   host          
 pilot                https://sim-gitea:3000/operator/pilot.git    sim-gitea:3000           sim-worker           write    write    verified     verified
 automations (the release's defaults; no open attempt names a process pin):
   name                     runs at                      source     commit
+  review-request           after-push, forge.changed    release    release v0.0.0-20261206195545-a8442b5c8198
+  ci-rerun                 ci-failed                    release    release v0.0.0-20261206195545-a8442b5c8198
 notice: this home runs under an OS user
 service: unavailable (no supported service manager: systemctl not found)
+to do: start the member in a terminal with: aicrew-agent serve --home /home/member/aicrew/agents/worker
 """
 
+# The JSON report of the same check, as check --json prints it (fields the
+# text does not print included).
 CHECK_JSON = {
     "status": "ready",
-    "turn_model": {"configured": "", "resolved": "aicrew-sim", "state": "available"},
+    "aicrew_agent": {"version": "v0.0.0-20261206195545-a8442b5c8198", "commit": COMMIT, "go": "go1.25.14"},
+    "components": [
+        {"name": "aimem", "found": "aimem v0.11.5", "state": "supported", "required": "0.11.0 or later"},
+        {"name": "ai-skills", "found": "1.43.0", "state": "supported", "required": "1.26.1 or later",
+         "detail": "installed in /home/member/aicrew/agents/worker/.claude/skills"}],
+    "clients": [{"name": "claude", "found": "2.1.286 (Claude Code)", "state": "supported", "required": "2.1.283 or later",
+                 "path": "/usr/local/bin/claude", "aimem_mcp": "connected"}],
     "forge": [{"host": "sim-gitea:3000", "account": "sim-worker", "purpose": "repo-write", "state": "verified"}],
     "projects": [{"project": "pilot", "repository": "https://sim-gitea:3000/operator/pilot.git", "host": "sim-gitea:3000",
                   "account": "sim-worker", "required": "write", "access": "write", "token": "verified", "state": "verified"}],
+    "automations": {"entries": [
+        {"name": "review-request", "source": "release", "script": "review-request.star", "point": "after-push",
+         "events": ["forge.changed"], "commit": "release v0.0.0-20261206195545-a8442b5c8198", "digest": "fca5e279043b8452"},
+        {"name": "ci-rerun", "source": "release", "script": "ci-rerun.star", "point": "ci-failed",
+         "commit": "release v0.0.0-20261206195545-a8442b5c8198", "digest": "0b1c2d3e4f5a6b7c"}]},
+    "operator_cli": {"path": "/home/member/.local/bin/aicrew", "version": "v0.0.0-20261206195545-a8442b5c8198", "state": "same"},
+    "turn_model": {"configured": "", "resolved": "aicrew-sim", "state": "available"},
+    "notices": ["this home runs under an OS user"],
+    "service": {"state": "unavailable", "detail": "no supported service manager: systemctl not found",
+                "to_do": "start the member in a terminal with: aicrew-agent serve --home /home/member/aicrew/agents/worker"},
 }
 
 
@@ -95,8 +132,22 @@ class Granted(Files):
 
 
 class Access(Files):
-    def check(self, text, users=("crew-worker", "crew-coordinator")):
-        return bringup.access(self.write("a", text), list(users))
+    def check(self, text, users=("crew-worker", "crew-coordinator"), since=SINCE):
+        return bringup.access(self.write("a", text), since, list(users))
+
+    def test_an_expired_token(self):
+        self.assertTrue(self.check(ACCESS.replace("crew-worker (user, 2027-03-06 19:58Z)",
+                                                  "crew-worker (user, 2000-03-06 19:58Z)")))
+
+    def test_a_token_that_expires_before_the_run_started(self):
+        self.assertTrue(self.check(ACCESS, since=datetime(2027, 3, 6, 19, 58)))
+        self.assertEqual(self.check(ACCESS, since=datetime(2027, 3, 6, 19, 57)), [])
+
+    def test_a_token_of_another_kind(self):
+        self.assertTrue(self.check(ACCESS.replace("crew-worker (user,", "crew-worker (agent,")))
+
+    def test_the_start_as_the_run_passes_it(self):
+        self.assertEqual(bringup.utc("2026-12-06T19:50:07Z"), datetime(2026, 12, 6, 19, 50, 7))
 
     def test_users_and_their_tokens(self):
         self.assertEqual(self.check(ACCESS), [])
@@ -148,22 +199,35 @@ class Invitations(Files):
 
 
 class Versions(Files):
-    def check(self, agent=AGENT, aimem="aimem v0.11.5", client="2.1.286 (Claude Code)", commit=COMMIT):
+    def check(self, agent=AGENT, aimem="aimem v0.11.5", client="2.1.286 (Claude Code)", commit=COMMIT, build=BUILD):
         self.write("agent-version.out", agent + "\n")
         self.write("aimem-version.out", aimem + "\n")
         self.write("client-version.out", client + "\n")
-        return bringup.versions(self.dir, "0.11.5", "2.1.286", commit)
+        return bringup.versions(self.dir, "0.11.5", "2.1.286", commit, self.write("build.txt", build))
 
     def test_the_builds(self):
         self.assertEqual(self.check(), [])
-        self.assertEqual(self.check(agent="aicrew-agent v0.11.8-0.20261206195545-a8442b5c8198+dirty (a8442b5c8198, modified)"), [])
+        dirty = BUILD.replace("a8442b5c8198\t", "a8442b5c8198+dirty\t").replace("vcs.modified=false", "vcs.modified=true")
+        self.assertEqual(self.check(agent="aicrew-agent v0.0.0-20261206195545-a8442b5c8198+dirty (a8442b5c8198, modified)",
+                                    build=dirty), [])
+        tagged = BUILD.replace("v0.0.0-20261206195545-a8442b5c8198", "v0.11.8-0.20261206195545-a8442b5c8198")
+        self.assertEqual(self.check(agent="aicrew-agent v0.11.8-0.20261206195545-a8442b5c8198 (a8442b5c8198)",
+                                    build=tagged), [])
 
     def test_a_wrong_agent_version(self):
         self.assertTrue(self.check(agent="aicrew-agent v9.9.9 (a8442b5c8198)"))
         self.assertTrue(self.check(agent="aicrew-agent v0.11.7 (7a537f8526c0)"))
 
+    def test_a_wrong_version_of_the_same_commit(self):
+        self.assertTrue(self.check(agent="aicrew-agent v9.9.9-20261206195545-a8442b5c8198 (a8442b5c8198)"))
+        self.assertTrue(self.check(agent="aicrew-agent v0.0.0-20261206000000-a8442b5c8198 (a8442b5c8198)"))
+        self.assertTrue(self.check(agent="aicrew-agent v0.0.0-20261206195545-a8442b5c8198 (a8442b5c8198, modified)"))
+
     def test_another_builds_agent(self):
         self.assertTrue(self.check(agent="aicrew-agent v0.0.0-20261206195545-bad48a6c09dc (bad48a6c09dc)"))
+
+    def test_a_staged_agent_of_another_commit(self):
+        self.assertTrue(self.check(commit="bad48a6c09dc4d0e8a0b7e4c0f3d2a1b0c9d8e7f"))
 
     def test_a_wrong_client_version(self):
         self.assertTrue(self.check(client="9.9.9 (Claude Code)"))
@@ -175,12 +239,22 @@ class Versions(Files):
         self.assertTrue(self.check(client="2.1.286 (Claude Code)\n2.1.287 (Claude Code)"))
 
     def test_the_build_unknown(self):
-        self.assertTrue(any("not known" in e for e in self.check(commit="")))
+        self.assertTrue(any("not the run's" in e for e in self.check(commit="")))
+        self.assertTrue(self.check(build=""))
 
 
 class Join(Files):
-    def check(self, text=JOIN, skills=SKILLS, account="sim-worker"):
-        return bringup.join(self.write("j", text), "sim-gitea:3000", account, "pilot", self.write("s", skills))
+    def check(self, text=JOIN, skills=SKILLS, account="sim-worker", release="1.43.0"):
+        return bringup.join(self.write("j", text), "sim-gitea:3000", account, "pilot", self.write("s", skills), release)
+
+    def test_a_skill_of_another_release(self):
+        self.assertTrue(self.check(release="1.44.0"))
+        self.assertTrue(self.check(JOIN.replace("verify-delivery 1.43.0", "verify-delivery 1.42.0")))
+
+    def test_a_skill_from_another_source_or_for_another_client(self):
+        self.assertTrue(self.check(JOIN.replace("verify-delivery 1.43.0 (release)", "verify-delivery 1.43.0 (local)")))
+        self.assertTrue(self.check(JOIN.replace("(release) for claude: .claude/skills/verify-delivery",
+                                                "(release) for codex: .claude/skills/verify-delivery")))
 
     def test_the_report(self):
         self.assertEqual(self.check(), [])
@@ -236,6 +310,15 @@ class ArchInit(Files):
         self.assertTrue(self.check(ARCH.replace("--output /home/sessiond/aicrew/architect/creds/aicrew.architect",
                                                 "--output /tmp/aicrew.architect")))
 
+    def test_another_file_in_creds(self):
+        self.assertTrue(self.check(ARCH.replace("creds/aicrew.architect", "creds/other.architect")))
+
+    def test_the_file_is_the_seats(self):
+        # The file the checker names is the one the seat reads.
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+        with open(os.path.join(root, bringup.ARCH_SOURCE)) as f:
+            self.assertIn('const CredentialFile = "%s"\n' % bringup.ARCH_CREDENTIAL, f.read())
+
     def test_swapped(self):
         a, b = ARCH.splitlines()
         self.assertTrue(self.check(b + "\n" + a + "\n"))
@@ -246,7 +329,7 @@ class ArchInit(Files):
 
 class Merges(Files):
     def check(self, rows, pull="6"):
-        return bringup.merges(self.write("m", rows), "t-1", pull)
+        return bringup.merges(self.write("m", rows), "t-1", PULLS + pull)
 
     def test_the_task_and_its_pull_request(self):
         self.assertEqual(self.check([MERGE, {"task": {"task_id": "t-2"}}]), [])
@@ -262,19 +345,30 @@ class Merges(Files):
         self.assertTrue(self.check([bare]))
 
     def test_a_result_of_another_pull_request(self):
-        other = dict(MERGE, result_ref="https://sim-gitea:3000/operator/pilot/pulls/7")
+        other = dict(MERGE, result_ref=PULLS + "7")
         del other["pull"]
         self.assertTrue(self.check([other]))
 
+    def test_the_same_number_in_another_repository(self):
+        other = dict(MERGE, result_ref="https://sim-gitea:3000/operator/fixture/pulls/6")
+        self.assertTrue(self.check([other]))
+        del other["pull"]
+        self.assertTrue(self.check([other]))
+        self.assertTrue(self.check([dict(MERGE, pull=dict(MERGE["pull"], url="https://sim-gitea:3000/operator/fixture/pulls/6"))]))
+
     def test_a_pull_detail_of_another_number(self):
         self.assertTrue(self.check([dict(MERGE, pull=dict(MERGE["pull"], number=7))]))
+
+    def test_a_pull_request_that_no_longer_waits(self):
+        for state in ("closed", "merged"):
+            self.assertTrue(self.check([dict(MERGE, pull=dict(MERGE["pull"], state=state))]), state)
 
     def test_listed_twice(self):
         self.assertTrue(self.check([MERGE, MERGE]))
 
     def test_not_listed(self):
         self.assertTrue(self.check([]))
-        self.assertTrue(bringup.merges(self.write("n", "null"), "t-1", "6"))
+        self.assertTrue(bringup.merges(self.write("n", "null"), "t-1", PULLS + "6"))
 
 
 class Escalations(Files):
@@ -294,17 +388,40 @@ class Escalations(Files):
 
 
 class Team(Files):
-    def check(self, d):
-        return bringup.team(self.write("t", d), "crew", ["coordinator", "worker"])
+    def check(self, d, joins=None):
+        if joins is None:
+            joins = {"coordinator": JOIN.replace("a-1", "a-0"), "worker": JOIN}
+        return bringup.team(self.write("t", d), "crew", ["%s=%s" % (r, self.write(r, j)) for r, j in joins.items()])
 
-    def test_the_roles(self):
-        self.assertEqual(self.check({"name": "crew", "members": [{"role": "coordinator"}, {"role": "worker"}]}), [])
+    def team(self, **kw):
+        d = {"id": "t-1", "name": "crew", "members": [{"agent_id": "a-0", "role": "coordinator"},
+                                                       {"agent_id": "a-1", "role": "worker"},
+                                                       {"agent_id": "a-2", "role": "independent"}]}
+        d.update(kw)
+        return d
+
+    def test_the_members_that_joined(self):
+        self.assertEqual(self.check(self.team()), [])
 
     def test_a_role_missing(self):
-        self.assertTrue(self.check({"name": "crew", "members": [{"role": "coordinator"}, {"role": "independent"}]}))
+        self.assertTrue(self.check(self.team(members=[{"agent_id": "a-0", "role": "coordinator"},
+                                                      {"agent_id": "a-1", "role": "independent"}])))
 
     def test_another_team(self):
-        self.assertTrue(self.check({"name": "other", "members": [{"role": "coordinator"}, {"role": "worker"}]}))
+        self.assertTrue(self.check(self.team(name="other")))
+        self.assertTrue(self.check(self.team(id="t-2")))
+
+    def test_another_agent_in_the_role(self):
+        self.assertTrue(self.check(self.team(members=[{"agent_id": "a-0", "role": "coordinator"},
+                                                      {"agent_id": "a-9", "role": "worker"}])))
+
+    def test_two_members_of_a_role(self):
+        self.assertTrue(self.check(self.team(members=[{"agent_id": "a-0", "role": "coordinator"},
+                                                      {"agent_id": "a-1", "role": "worker"},
+                                                      {"agent_id": "a-3", "role": "worker"}])))
+
+    def test_a_join_report_without_its_agent(self):
+        self.assertTrue(self.check(self.team(), {"coordinator": "status: ready\n", "worker": JOIN}))
 
 
 class DenyRules(Files):
@@ -358,6 +475,26 @@ class Same(Files):
     def test_status_differs(self):
         self.assertTrue(self.check(changed("status: ready", "status: blocked")))
 
+    def test_a_line_the_json_does_not_give(self):
+        # The same report: every line the text prints is the JSON's.
+        for old, new in (("aimem: aimem v0.11.5", "aimem: aimem v0.11.4"),
+                         ("v0.0.0-20261206195545-a8442b5c8198 (same)", "v0.0.0-20261206195545-a8442b5c8198 (older)"),
+                         ("ci-failed                    release", "ci-failed                    process"),
+                         ("notice: this home runs under an OS user", "notice: this home runs under another OS user"),
+                         ("service: unavailable", "service: running"),
+                         ("--home /home/member/aicrew/agents/worker", "--home /home/member/aicrew/agents/other")):
+            self.assertTrue(self.check(changed(old, new)), new)
+        self.assertTrue(self.check(CHECK_TEXT + "notice: one more\n"))
+        self.assertTrue(self.check(changed("  ci-rerun ", "  other ").replace("ci-rerun", "other")))
+
+    def test_a_json_field_the_text_does_not_print(self):
+        js = json_with(aicrew_agent=dict(CHECK_JSON["aicrew_agent"], go="go1.26.0"))
+        self.assertEqual(self.check(js=js), [])
+
+    def test_ready_and_a_blocked_line(self):
+        self.assertTrue(self.check(CHECK_TEXT + "status: blocked\n"))
+        self.assertTrue(self.check(changed("status: ready\n", "status: blocked\nstatus: ready\n")))
+
     def test_a_warning_in_the_text_only(self):
         self.assertTrue(self.check(changed("status: ready\n", "status: ready\nwarning: x\n")))
 
@@ -401,9 +538,10 @@ class Same(Files):
 
 class Main(unittest.TestCase):
     def test_usage(self):
-        for argv in ([], ["nosuch"], ["granted", "x"], ["join", "a", "b", "c", "d"], ["same", "a", "b", "c", "d"],
-                     ["escalations", "a"], ["merges", "a", "b"], ["archinit", "a"], ["versions", "a", "b", "c"],
-                     ["invitations", "a", "b", "c"], ["team", "a", "b"]):
+        for argv in ([], ["nosuch"], ["granted", "x"], ["join", "a", "b", "c", "d", "e"], ["same", "a", "b", "c", "d"],
+                     ["escalations", "a"], ["merges", "a", "b"], ["archinit", "a"], ["versions", "a", "b", "c", "d"],
+                     ["invitations", "a", "b", "c"], ["team", "a", "b"], ["access", "a", "b"],
+                     ["join", "a", "b", "c", "d", "e", "f", "g"], ["versions", "a", "b", "c", "d", "e", "f"]):
             self.assertEqual(bringup.main(argv), 2, argv)
 
 

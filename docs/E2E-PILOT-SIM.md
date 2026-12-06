@@ -469,13 +469,16 @@ check its scenario declares (`docstep asserted`), and `go test
 ./e2e/docsteps` fails on a sentence without a marker, on a marker that
 nothing asserts and that is not exempt with a reason, on an exemption
 without a reason, on a named test that Go does not find (a test in a
-comment included), and on a scenario that no run verifies: the scenarios
+comment, or in a file whose name does not end in `_test.go`, included), and on a scenario that no run verifies: the scenarios
 are those the scripts' `docsteps_verify` calls name. Each check of
 `bringup.py` compares the output with the value the run knows (the team,
-the labels, this tree's build, the client the image installs, the skills
-in the member's home, the architect directory, the pull request that
-waits), and `bringup_test.py` gives each clause a well-formed wrong
-output.
+the labels, the run's start, the staged agent's build as `go version -m`
+reads it, the client the image installs, the skills in the member's home
+and the ai-skills release, the architect directory and the credential
+file the seat reads, the pull request that waits and its repository, the
+agent each join names), check's text is compared line by line with the
+report its `--json` gives, and `bringup_test.py` gives each clause a
+well-formed wrong output.
 
 The simulation uses the document's names: the team `crew`, aicrewd's hub
 alias and the members' `main`, the aimem users `crew-coordinator`,

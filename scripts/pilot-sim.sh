@@ -148,6 +148,9 @@ export PILOTSIM_OFFERED_NUDGES=0
 # (cycle.py).
 PILOTSIM_BUILD_COMMIT=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)
 export PILOTSIM_BUILD_COMMIT
+# The run's start: the members' tokens are issued after it, and live
+# tokens expire after it (bringup.py access).
+PILOTSIM_STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 # An earlier run's report and snapshots go: each snapshot is taken once.
 rm -rf "$OUT/docsteps.ran" "$OUT/checks.ran" "$OUT/lines-"* "$OUT/events.jsonl" "$OUT/report.jsonl" "$OUT/homes" "$OUT"/cycle-* "$OUT"/case-* "$OUT"/upgrade-*
 # ev TYPE KEY=VALUE...: one event of the run's report.
@@ -194,6 +197,8 @@ stage() {
   build "$tree/aicrewd/prebuilt/aicrewd" ./cmd/aicrewd
   build "$tree/aicrewd/prebuilt/aicrew" ./cmd/aicrew
   build "$tree/member/prebuilt/aicrew-agent" ./cmd/aicrew-agent
+  # What Go stamped in it: the version line its members print (bringup.py versions).
+  go version -m "$tree/member/prebuilt/aicrew-agent" > "$OUT/agent-build.txt" || fail "go version -m of the staged aicrew-agent"
   build "$tree/member/prebuilt/aicrew" ./cmd/aicrew
   build "$STAGE/member/claude" ./e2e/pilotsim/cmd/aicrew-simclient
   build "$STAGE/ca/simca" ./e2e/pilotsim/cmd/simca
@@ -573,11 +578,13 @@ member_reports() {
   for id in agent-version aimem-version client-version join; do
     dc exec -T -u member "sim-$role" cat "/sim/in/$id.out" > "$d/$id.out" || fail "sim-$role: what step $id printed"
   done
-  python3 "$SIM/bringup.py" versions "$d" "$PILOTSIM_MEMBER_AIMEM_VERSION" "$PILOTSIM_CLIENT_VERSION" "$PILOTSIM_BUILD_COMMIT" ||
+  python3 "$SIM/bringup.py" versions "$d" "$PILOTSIM_MEMBER_AIMEM_VERSION" "$PILOTSIM_CLIENT_VERSION" "$PILOTSIM_BUILD_COMMIT" \
+    "$OUT/agent-build.txt" ||
     fail "sim-$role: the versions of step 5 ($d)"
   dc exec -T -u member "sim-$role" ls "$(mhome "$role")/.claude/skills" > "$d/skills.txt" ||
     fail "sim-$role: the skills in its home"
-  python3 "$SIM/bringup.py" join "$d/join.out" sim-gitea:3000 "sim-$role" "$PROJECT" "$d/skills.txt" ||
+  python3 "$SIM/bringup.py" join "$d/join.out" sim-gitea:3000 "sim-$role" "$PROJECT" "$d/skills.txt" \
+    "$PILOTSIM_AISKILLS_VERSION" ||
     fail "sim-$role: join's report ($d/join.out, the home's skills $d/skills.txt)"
   mcheck_text "$role" > "$d/check.txt" || fail "aicrew-agent check is not green in sim-$role (report: $d/check.txt)"
   python3 "$SIM/bringup.py" same "$d/check.txt" "$OUT/check-$role.json" "$PROJECT" ||
@@ -900,7 +907,7 @@ for role in coordinator worker indep; do
   dc exec -T -u member "$svc" touch /sim/in/ready
 done
 doc hub /home/aimem access-list > "$OUT/access-list.txt" || fail "aimem access list"
-python3 "$SIM/bringup.py" access "$OUT/access-list.txt" crew-coordinator crew-worker crew-independent ||
+python3 "$SIM/bringup.py" access "$OUT/access-list.txt" "$PILOTSIM_STARTED" crew-coordinator crew-worker crew-independent ||
   fail "aimem access list does not show each member's user with its token ($OUT/access-list.txt)"
 asserted member-user-token
 doc op $OPS_HOME invitation-list > "$OUT/invitation-list.json" || fail "aicrew invitation list"
@@ -957,7 +964,8 @@ if [ -z "$UPGRADE" ]; then
     fail "aicrew invitation list after the joins ($OUT/invitation-list-joined.json)"
   asserted join-report forge-token-deferred preflight-exit tool-versions
   doc op $OPS_HOME team-show > "$OUT/team-show-joined.json" || fail "aicrew team show after the joins"
-  python3 "$SIM/bringup.py" team "$OUT/team-show-joined.json" "$TEAM" coordinator worker ||
+  python3 "$SIM/bringup.py" team "$OUT/team-show-joined.json" "$TEAM" \
+    coordinator="$OUT/lines-coordinator/join.out" worker="$OUT/lines-worker/join.out" ||
     fail "aicrew team show does not list the coordinator and the worker ($OUT/team-show-joined.json)"
   asserted team-ready toolchain-shown
 fi

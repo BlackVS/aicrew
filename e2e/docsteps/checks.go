@@ -82,8 +82,12 @@ func SimulationRuns(root string) ([]string, error) {
 }
 
 // hasTest says whether the Go file src declares the top-level test
-// function name, as go test finds it: func Name(t *testing.T).
+// function name, as go test finds it: in a file named *_test.go,
+// func Name(t *testing.T).
 func hasTest(path string, src []byte, name string) bool {
+	if !strings.HasSuffix(filepath.Base(path), "_test.go") {
+		return false
+	}
 	f, err := parser.ParseFile(token.NewFileSet(), path, src, parser.SkipObjectResolution)
 	if err != nil {
 		return false

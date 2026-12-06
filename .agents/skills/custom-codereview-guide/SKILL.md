@@ -25,9 +25,9 @@ failure of its command:
   installers;
 - an operator's command of `aicrew`, `aicrew-agent` or `aicrewd`.
 
-A compound-fault state needs two or more independent faults (a
-process stopped at one exact point for longer than a stated time counts as
-one), or an object no command of aicrew makes. It blocks only when it does
+A compound-fault state needs two or more independent faults, or a process
+stopped at one exact point for longer than a stated time, or an object no
+command of aicrew makes. It blocks only when it does
 not fail safe. When it fails safe it is a FOLLOW_UP naming the state and the
 evidence. An unsafe one that needs more than two independent faults does not
 block either: it is a FOLLOW_UP with the `OWNER-RISK:` line.

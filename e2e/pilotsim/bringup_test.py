@@ -314,6 +314,23 @@ class DenyRules(Files):
         self.assertTrue(bringup.denyrules(self.write("c", {"notices": [
             ".claude/settings.json lacks 2 of the 30 managed deny rules (first: Bash(rm -rf:*)), so Claude Code"]})))
 
+    def test_the_phrase_is_the_products(self):
+        # The notice's words, as the product's format has them: a rewording
+        # there fails here instead of turning the check off.
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+        with open(os.path.join(root, bringup.DENY_SOURCE)) as f:
+            src = f.read()
+        fmt = bringup.DENY_NOTICE[0] + "%d of the %d" + bringup.DENY_NOTICE[1]
+        self.assertIn('c.notice(fmt.Sprintf("' + fmt, src)
+        # The format, filled in, is what the checker finds.
+        notice = fmt.replace("%d", "2", 1).replace("%d", "30", 1) + "Bash(rm -rf:*)), so Claude Code"
+        self.assertTrue(bringup.denyrules(self.write("d", {"notices": [notice]})))
+
+    def test_a_reworded_notice_is_not_the_products(self):
+        # What the architect's break-it pass used: the checker does not find
+        # it, and the test above is what keeps the phrase the product's.
+        self.assertEqual(bringup.denyrules(self.write("e", {"notices": ["the deny rules aicrew manages are missing"]})), [])
+
 
 def changed(old, new):
     assert old in CHECK_TEXT, old

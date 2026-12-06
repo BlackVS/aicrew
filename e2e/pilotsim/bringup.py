@@ -191,9 +191,18 @@ def team(path, name, roles):
     return errs + ["no member of role %s: %r" % (r, have) for r in roles if r not in have]
 
 
+# The notice check gives when .claude/settings.json lacks managed deny
+# rules: its start and the words after the counts, as the format in
+# checker.checkDenyRules in internal/agent/check_installation.go writes
+# them. bringup_test.py fails when that source no longer has them.
+DENY_SOURCE = "internal/agent/check_installation.go"
+DENY_NOTICE = (".claude/settings.json lacks ", " managed deny rules (first: ")
+
+
 def denyrules(js):
     notices = load(js).get("notices") or []
-    return ["a notice of missing deny rules: %s" % n for n in notices if "managed deny rules" in n]
+    return ["a notice of missing deny rules: %s" % n for n in notices
+            if n.startswith(DENY_NOTICE[0]) and DENY_NOTICE[1] in n]
 
 
 def table(out, columns):

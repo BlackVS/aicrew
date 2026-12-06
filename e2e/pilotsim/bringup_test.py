@@ -138,6 +138,11 @@ class Escalations(Files):
         p = self.write("g", [{"id": "e-0"}, {"id": "e-1"}])
         self.assertEqual(bringup.escalations(p, "e-1"), [])
         self.assertTrue(bringup.escalations(p, "e-2"))
+        full = self.write("g", [{"id": "01a24c9d-429a-7868-bd9f-abd01bc99bb5"}, {"id": "01a24c9d-4290-0000"}])
+        self.assertEqual(bringup.escalations(full, "01a24c9d-429a"), [])
+        self.assertEqual(bringup.escalations(full, "01a24c9d-429a-7868-bd9f-abd01bc99bb5"), [])
+        self.assertTrue(bringup.escalations(full, "01a24c9d-42"))
+        self.assertTrue(bringup.escalations(full, "01a24c9d"))
         self.assertTrue(bringup.escalations(self.write("e", []), "e-1"))
         self.assertTrue(bringup.escalations(self.write("f", "null"), "e-1"))
 

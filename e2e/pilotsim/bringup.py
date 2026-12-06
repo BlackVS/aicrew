@@ -21,7 +21,8 @@ sentence's check; task 01a22d8d-fe1d).
   bringup.py merges JSON TASK PULL  aicrew merges lists task TASK's attempt, with
                                     pull request PULL where it names one
                                     (architect-session-start)
-  bringup.py escalations JSON ID    aicrew escalations list --open lists ID
+  bringup.py escalations JSON ID    aicrew escalations list --open lists ID, a full
+                                    id or the short form wait prints, once
                                     (architect-session-start)
   bringup.py team JSON ROLE...      aicrew team show lists a member of each ROLE
                                     (team-ready)
@@ -135,7 +136,8 @@ def merges(path, task, pull):
 def escalations(path, esc):
     with open(path) as f:
         ids = [e.get("id") for e in json.load(f) or []]
-    return [] if esc in ids else ["escalation %s is not listed: %r" % (esc, ids)]
+    found = [i for i in ids if i == esc or (i or "").startswith(esc + "-")]
+    return [] if len(found) == 1 else ["escalation %s is listed %d times: %r" % (esc, len(found), ids)]
 
 
 def team(path, roles):

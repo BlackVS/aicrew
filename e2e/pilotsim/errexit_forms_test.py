@@ -94,6 +94,10 @@ class Shapes(unittest.TestCase):
             ("fn() {\n  f\n}\nfn || h", [(4, ["cond"])]),
             ("{ f\n  done\n  g; } || k", [(1, ["cond"]), (3, ["cond"])]),  # a closer with no opener closes nothing
             ("case $x in\n  a)\n    f ;;\nesac || h", [(3, ["cond"])]),     # a pattern is not a command
+            ("! (\n  f\n)\ng", [(2, ["cond"])]),                              # a ! before a subshell
+            ("if {\n  for x in a; do\n    f\n  done\n  g\n}; then\n  h\nfi\nk",
+             [(2, ["cond"]), (3, ["cond"]), (5, ["cond"])]),                 # a loop inside a condition
+            ("if for x in a; do\n  f\ndone\n  g\nthen\n  h\nfi\nk", [(2, ["cond"]), (4, ["cond"])]),  # and after it
         ]:
             with self.subTest(src=src):
                 self.assertEqual([(line, fs) for line, fs, _ in ef.hits_text(src + "\n")], want)

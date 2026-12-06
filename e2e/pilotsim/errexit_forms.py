@@ -292,7 +292,8 @@ def commands(code):
     ( ) subshell, if, a loop or case) that itself stands in such a place; pipelines' members included."""
     parts, cmds, in_cond = tokens(code), [], False
     pipe, pipe_cond, closed = [], False, []
-    groups = []         # open compound commands: [closing word, first command, negated, the outer pipeline]
+    groups = []         # open compound commands: [closing word, first command, negated, the outer state]
+    bang = False        # a ! alone before a ( subshell
     pattern = False     # reading a case arm's pattern, up to its )
 
     def end_pipeline(op):
@@ -311,18 +312,20 @@ def commands(code):
     def open_group(closer, negated):
         # The compound command is one member of the pipeline it stands in: that pipeline waits for it.
         nonlocal pipe, pipe_cond, closed
-        groups.append([closer, len(cmds), negated, (pipe, pipe_cond, closed)])
+        if not pipe and in_cond:
+            pipe_cond = True
+        groups.append([closer, len(cmds), negated, (pipe, pipe_cond, closed, in_cond)])
         pipe, pipe_cond, closed = [], False, []
 
     def close(word):
-        nonlocal pipe, pipe_cond, closed
+        nonlocal pipe, pipe_cond, closed, in_cond
         if all(g[0] != word for g in groups):
             return                      # a closer with no opener: leave the open ones as they are
         while groups:
             closer, s, neg, outer = groups.pop()
             if closer == word:
                 end_pipeline("")
-                pipe, pipe_cond, closed = outer
+                pipe, pipe_cond, closed, in_cond = outer
                 closed.append((s, len(cmds)))
                 if neg:
                     for k in range(s, len(cmds)):
@@ -337,8 +340,10 @@ def commands(code):
                     pattern = False
                 continue
             if op == "(":
-                open_group(")", False)
+                open_group(")", bang)
+                bang = False
                 continue
+            bang = False
             if op == ")":
                 close(")")
                 continue
@@ -352,13 +357,13 @@ def commands(code):
             if not re.match(r"^esac(\s|$)", text):
                 continue                # a case pattern, not a command
             pattern = False
-        negated = False
+        negated, bang = bang, False
         while text:
             m = re.match(r"^(\S+)(\s+|$)", text)
             word = m.group(1)
             if word in ("if", "while", "until"):
-                in_cond = True
                 open_group(OPENERS[word], negated)
+                in_cond = True
             elif word == "elif":
                 in_cond = True
             elif word in KEYWORDS_BODY:
@@ -373,6 +378,7 @@ def commands(code):
                 break
             text = text[m.end():]
         if not text:
+            bang = negated and word == "!"
             continue
         if word in ("for", "case"):
             cmds.append([text, False, "", part[1]])   # a for list or a case word: only its substitutions

@@ -288,7 +288,9 @@ named in its list `CANNOT_FAIL` (`date`, `dirname`, `pwd`, `printf`, and
 the runner's `mhome` and `reservation_path`). It reads lines, not function
 bodies: a function that runs inside `$( )` runs without errexit, so each of
 its steps but the last returns on its own failure (`|| return`), which the
-check cannot see.
+check cannot see. It reads a command's first word as its name, so it does
+not see through a prefix such as `time`: `time { f; g; } || h` is not
+reported.
 
 Every other place it reports in the runner's scripts (`scripts/pilot-sim.sh`
 and `cases.sh`, `faults.sh`, `queue.sh`, `restart.sh` and

@@ -290,8 +290,8 @@ def odd_backslashes(body):
 LIMITS = {
     1: "a # directly after |, & or ) (bash starts a comment there, the check does not)",
     2: "a (( that does not close as arithmetic on its line (bash can read it as nested subshells)",
-    3: "a line ending in a backslash in a here-document with an unquoted delimiter (bash joins it before it "
-       "compares the delimiter, the check does not)",
+    3: "a line ending in an odd number of trailing backslashes in a here-document with an unquoted delimiter "
+       "(bash joins it before it compares the delimiter, the check does not)",
 }
 SHAPE1 = re.compile(r"[|&)]#")
 

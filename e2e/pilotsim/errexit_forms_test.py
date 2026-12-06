@@ -7,6 +7,7 @@ SHAPES is the check's table: each shape with one line it reports (and the forms 
 line it does not. The pull request's description carries the same table.
 """
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -207,6 +208,7 @@ PAIRED = ["x=\"${y:-'a'}\"", "echo \"${u:-a\nb'c'}\"", "echo \"${y#'a'}\"", "ech
 class StatedLimits(unittest.TestCase):
     def lint(self, script):
         d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
         s, b = os.path.join(d, "s.sh"), os.path.join(d, "base.tsv")
         with open(s, "w", encoding="utf-8", newline="\n") as f:
             f.write(script + "\n")

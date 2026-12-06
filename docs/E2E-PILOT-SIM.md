@@ -312,11 +312,11 @@ lines after them without a report.
 2. A nested subshell written `((` without a space, such as `((cd x); y)`:
    bash reads two subshells, the check an arithmetic command that does
    not close.
-3. In a here-document with an unquoted delimiter, a line that ends in a
-   backslash: bash joins it with the next line before it compares the
-   delimiter, so `a \` followed by `EOF` does not end the body, while the
-   check compares each line and ends it there, then reads the rest of the
-   body as commands.
+3. In a here-document with an unquoted delimiter, a line that ends in an
+   odd number of trailing backslashes: bash joins it with the next line
+   before it compares the delimiter, so `a \` followed by `EOF` does not
+   end the body, while the check compares each line and ends it there,
+   then reads the rest of the body as commands.
 
 The lint reports each of them and fails, naming the limit and the line
 (`FILE:LINE: stated limit N, ...`), so a runner script cannot gain one

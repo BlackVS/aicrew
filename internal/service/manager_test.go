@@ -99,17 +99,42 @@ type fakeBackend struct {
 	running   map[string]func() // the service's serve hold
 	calls     []string
 	stopKeeps bool // Stop leaves the serve running (as a task's End does)
+	held      map[string]bool
+	holdErr   error // Hold fails, as an interrupted stop leaves it
 }
 
 func newFake(home string) *fakeBackend {
-	return &fakeBackend{home: home, installed: map[string]Spec{}, running: map[string]func(){}}
+	return &fakeBackend{home: home, installed: map[string]Spec{}, running: map[string]func(){}, held: map[string]bool{}}
+}
+
+// boot is the host's boot or the member's login: the manager starts every
+// installed service that is not held.
+func (f *fakeBackend) boot(ctx context.Context) {
+	for name := range f.installed {
+		if !f.held[name] {
+			_ = f.Start(ctx, name)
+		}
+	}
 }
 
 func (f *fakeBackend) Kind() string { return "fake" }
 func (f *fakeBackend) log(s string) { f.mu.Lock(); f.calls = append(f.calls, s); f.mu.Unlock() }
 func (f *fakeBackend) Install(_ context.Context, s Spec) error {
-	f.log("install " + s.Name)
+	if s.Held {
+		f.log("install-held " + s.Name)
+	} else {
+		f.log("install " + s.Name)
+	}
 	f.installed[s.Name] = s
+	f.held[s.Name] = s.Held
+	return nil
+}
+func (f *fakeBackend) Hold(_ context.Context, name string) error {
+	f.log("hold " + name)
+	if f.holdErr != nil {
+		return f.holdErr
+	}
+	f.held[name] = true
 	return nil
 }
 func (f *fakeBackend) Start(_ context.Context, name string) error {
@@ -137,6 +162,7 @@ func (f *fakeBackend) Stop(_ context.Context, name string) error {
 func (f *fakeBackend) Remove(ctx context.Context, name string) error {
 	f.log("remove " + name)
 	delete(f.installed, name)
+	delete(f.held, name)
 	return nil
 }
 func (f *fakeBackend) State(_ context.Context, name string) (bool, bool, error) {
@@ -149,6 +175,11 @@ func (f *fakeBackend) OrphansServe() bool             { return f.orphans }
 
 func newManager(t *testing.T, home string) (*Manager, *fakeBackend) {
 	f := newFake(home)
+	t.Cleanup(func() {
+		for _, release := range f.running {
+			release()
+		}
+	})
 	return &Manager{Backend: f, Registry: Registry{Path: filepath.Join(t.TempDir(), "services.json")},
 		StopWait: 2 * time.Second, poll: 10 * time.Millisecond}, f
 }
@@ -176,7 +207,7 @@ func TestManagerLifecycle(t *testing.T) {
 	if e, ok, _ := m.Registry.Lookup(home); !ok || e.Name != spec.Name || e.Label != "sol" {
 		t.Fatalf("registry: %+v %v", e, ok)
 	}
-	if st, err = m.Stop(ctx, home, "sol"); err != nil || st.Active || st.State() != "stopped" {
+	if st, err = m.Stop(ctx, home, "sol"); err != nil || st.Active || st.State() != "stopped by a person" {
 		t.Fatalf("stopped: %+v %v", st, err)
 	}
 	if _, serving, _ := Serving(home); serving {
@@ -195,7 +226,7 @@ func TestManagerLifecycle(t *testing.T) {
 	if _, ok, _ := m.Registry.Lookup(home); ok {
 		t.Fatal("the registry still lists an uninstalled home")
 	}
-	want := "install X|start X|stop X|install X|start X|stop X|remove X"
+	want := "install X|start X|stop X|hold X|install X|start X|stop X|remove X"
 	if got := strings.ReplaceAll(strings.Join(f.calls, "|"), spec.Name, "X"); got != want {
 		t.Fatalf("calls %s\nwant  %s", got, want)
 	}

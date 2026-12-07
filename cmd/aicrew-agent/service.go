@@ -16,6 +16,7 @@ import (
 )
 
 const serviceUsage = `usage: aicrew-agent service install|uninstall|start|stop|restart|status (--home DIR | --all) [--json]
+       aicrew-agent service stop|start --all --upgrade [--json]
 
 The member's turn loop (aicrew-agent serve) as a service of this account: a
 systemd user unit, a launchd agent or a logon task, one per home in turns
@@ -25,12 +26,18 @@ mode. It starts at login and after a failure, and outlives the terminal.
              this for a home in turns mode); rerun to refresh it
   uninstall  stop and remove it
   start      refresh and start an installed service
-  stop       stop it; it starts again at the next login
+  stop       stop it and keep it stopped: not at boot or login, not by join
+             or the member installer, until start, restart or install
   restart    stop, then start
-  status     installed, running, or a serve started by hand
+  status     installed, running, stopped by a person, or a serve started
+             by hand
 
 --all acts on every home with a service (not install). A serve started by
-hand is reported and never duplicated: stop it, then start the service.`
+hand is reported and never duplicated: stop it, then start the service.
+
+--upgrade is the member installer's pair around its swap: stop stops only
+the services that run, and start starts again only those, unless a person
+stopped one since. Each prints only the services it stopped or started.`
 
 // newServiceManager is this platform's service manager; tests replace it.
 var newServiceManager = func(getenv func(string) string) (*service.Manager, error) {
@@ -88,10 +95,11 @@ func serviceCmd(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 	fs.SetOutput(io.Discard)
 	home := fs.String("home", "", "the agent home")
 	all := fs.Bool("all", false, "every home with a service")
+	upgrade := fs.Bool("upgrade", false, "the member installer's stop and start around its swap")
 	asJSON := fs.Bool("json", false, "print JSON")
 	known := map[string]bool{"install": true, "uninstall": true, "start": true, "stop": true, "restart": true, "status": true}
 	if err := fs.Parse(args[1:]); err != nil || !known[verb] || fs.NArg() != 0 || (*home == "") == !*all ||
-		(*all && verb == "install") {
+		(*all && verb == "install") || (*upgrade && (!*all || (verb != "stop" && verb != "start"))) {
 		fmt.Fprintln(stderr, serviceUsage)
 		return exitUsage
 	}
@@ -121,7 +129,17 @@ func serviceCmd(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 	rc := exitOK
 	var report []service.Status
 	for _, h := range homes {
-		st, err := serviceAct(ctx, m, verb, h, getenv)
+		var st service.Status
+		var err error
+		if *upgrade {
+			var acted bool
+			st, acted, err = serviceUpgradeAct(ctx, m, verb, h, getenv)
+			if !acted {
+				st.Name = ""
+			}
+		} else {
+			st, err = serviceAct(ctx, m, verb, h, getenv)
+		}
 		if st.Name != "" {
 			report = append(report, st)
 		}
@@ -168,9 +186,25 @@ func serviceAct(ctx context.Context, m *service.Manager, verb, home string, gete
 	case "install":
 		return m.Install(ctx, spec)
 	case "restart":
-		if st, err := m.Stop(ctx, home, label); err != nil {
-			return st, err
-		}
+		return m.Restart(ctx, spec)
 	}
 	return m.Start(ctx, spec)
+}
+
+// serviceUpgradeAct is the member installer's stop or start around its
+// swap; acted says whether the home's service was stopped or started.
+func serviceUpgradeAct(ctx context.Context, m *service.Manager, verb, home string, getenv func(string) string) (service.Status, bool, error) {
+	label := agent.HomeLabel(home)
+	if verb == "stop" {
+		return m.StopForUpgrade(ctx, home, label)
+	}
+	if e, ok, err := m.Registry.Lookup(home); err != nil || !ok || !e.StoppedForUpgrade {
+		return service.Status{}, false, err
+	}
+	spec, err := serviceSpec(home, getenv)
+	if err != nil {
+		st, _ := m.Status(ctx, home, label)
+		return st, true, err
+	}
+	return m.StartAfterUpgrade(ctx, spec)
 }

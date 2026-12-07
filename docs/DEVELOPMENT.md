@@ -2045,12 +2045,20 @@ installed binary. Upgrades keep the path, and the hooks keep working.
 
 **The members' services: stop, swap, start.** When the one-liner replaces
 `aicrew-agent`, the new binary, still in the temporary directory after its
-checksum passed, runs `aicrew-agent service stop --all` before the swap, and
-the installed one runs `aicrew-agent service start --all` after it, which
-also rewrites each definition with the installed path. The script prints
-the services it stopped. A machine with no service, a release that is
-already current, or `AICREW_NO_SERVICE=1` leaves them alone. A swap that
-fails starts them again on the binary that stayed.
+checksum passed, runs `aicrew-agent service stop --all --upgrade` before the
+swap: it stops only the services that run, and marks each in the service
+registry as stopped for the upgrade. The installed binary runs
+`aicrew-agent service start --all --upgrade` after the swap: it starts the
+marked services again, unless a person stopped one since, and rewrites each
+definition with the installed path. A service that was not running, one a
+person stopped with `aicrew-agent service stop` included, stays stopped. The
+script prints the services it stopped. The marks outlive a run that was
+interrupted between the two, and the next run starts those services. A
+machine with no service, a release that is already current, or
+`AICREW_NO_SERVICE=1` leaves them alone. A swap that fails starts them
+again on the binary that stayed; where that binary is older than the
+`--upgrade` form, it refuses the command, the script warns, and the
+services it stopped stay stopped and marked until the next run.
 
 Knobs:
 - `AICREW_BIN_DIR`: another bin directory, for example to upgrade a binary

@@ -47,6 +47,9 @@ type Spec struct {
 	// it its own (systemd, launchd): serve finds claude and aimem on it. ""
 	// leaves the manager's.
 	Path string
+	// Held registers it not to start at boot or login: a person stopped
+	// it, and it stays stopped until a person starts it.
+	Held bool
 }
 
 // NewSpec is the service that runs `exe serve --home HOME --log LOG` for

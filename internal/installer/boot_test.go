@@ -515,8 +515,8 @@ func TestBootShPrebuiltRestartsTheServices(t *testing.T) {
 	run(prebuiltDir(t, stubRelease(t, "v0.0.2"), byName, ""))
 	b, _ := os.ReadFile(stubLog)
 	got := strings.Split(strings.TrimSpace(string(b)), "\n")
-	if len(got) != 2 || strings.HasPrefix(got[0], "v0.0.2 bin ") || !strings.HasSuffix(got[0], " service stop --all") ||
-		got[1] != "v0.0.2 bin service start --all" {
+	if len(got) != 2 || strings.HasPrefix(got[0], "v0.0.2 bin ") || !strings.HasSuffix(got[0], " service stop --all --upgrade") ||
+		got[1] != "v0.0.2 bin service start --all --upgrade" {
 		t.Fatalf("a prebuilt upgrade with a service: %q", got)
 	}
 }
@@ -555,10 +555,13 @@ func stubRelease(t *testing.T, version string) string {
 	return dir
 }
 
-// The boot script stops the members' services with the new aicrew-agent,
-// still in its temporary directory, before the swap, and starts them again
-// with the installed one after it; with no service stopped it starts none,
-// and AICREW_NO_SERVICE=1 or a current release leaves them alone.
+// The boot script stops the members' services that run with the new
+// aicrew-agent, still in its temporary directory, before the swap, and
+// starts again with the installed one after it the ones it stopped
+// (service stop and start --all --upgrade). Which ones is the registry's,
+// so the start runs also when this run stopped none: an interrupted run's
+// are started then. AICREW_NO_SERVICE=1 or a current release leaves them
+// alone.
 func TestBootRestartsTheServices(t *testing.T) {
 	home, tmp := t.TempDir(), t.TempDir()
 	bin := filepath.Join(home, "bin")
@@ -592,15 +595,15 @@ func TestBootRestartsTheServices(t *testing.T) {
 	}
 
 	run(stubRelease(t, "v0.0.1"), "v0.0.1")
-	if got := read(); len(got) != 1 || !strings.HasPrefix(got[0], "v0.0.1 ") || strings.HasPrefix(got[0], "v0.0.1 bin ") ||
-		!strings.HasSuffix(got[0], " service stop --all") {
+	if got := read(); len(got) != 2 || !strings.HasPrefix(got[0], "v0.0.1 ") || strings.HasPrefix(got[0], "v0.0.1 bin ") ||
+		!strings.HasSuffix(got[0], " service stop --all --upgrade") || got[1] != "v0.0.1 bin service start --all --upgrade" {
 		t.Fatalf("a first install with no service: %q", got)
 	}
 
 	out := run(stubRelease(t, "v0.0.2"), "v0.0.2", "STUB_SERVICES=1")
 	got := read()
-	if len(got) != 2 || strings.HasPrefix(got[0], "v0.0.2 bin ") || !strings.HasSuffix(got[0], " service stop --all") ||
-		got[1] != "v0.0.2 bin service start --all" {
+	if len(got) != 2 || strings.HasPrefix(got[0], "v0.0.2 bin ") || !strings.HasSuffix(got[0], " service stop --all --upgrade") ||
+		got[1] != "v0.0.2 bin service start --all --upgrade" {
 		t.Fatalf("an upgrade with a service: %q", got)
 	}
 	if !strings.Contains(out, "stopped for the upgrade:") || !strings.Contains(out, "aicrew-member-sol-0a1b2c3d: stopped") {

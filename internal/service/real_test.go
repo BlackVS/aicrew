@@ -123,16 +123,70 @@ func TestRealService(t *testing.T) {
 	if _, err := HoldServe(home); !errors.As(err, &se) || se.PID != st.ServePID {
 		t.Fatalf("a second serve beside the service's (pid %d): %v", st.ServePID, err)
 	}
+	if !startsAtLogin(t, b, spec.Name) {
+		t.Fatal("an installed service does not start at boot or login")
+	}
 	if _, err := m.Stop(ctx, home, "realtest"); err != nil {
 		t.Fatal(err)
 	}
 	running(false)
+	// A person's stop holds it at boot and login, and join's own service
+	// step (Ensure) refreshes it and leaves it stopped (task 01a21287-1023).
+	// A real reboot is not run: the manager's own enablement stands for it.
+	if startsAtLogin(t, b, spec.Name) {
+		t.Fatal("a service a person stopped still starts at boot or login")
+	}
+	st, err = m.Ensure(ctx, spec)
+	if err != nil || st.Active || !st.StoppedByPerson || st.State() != "stopped by a person" {
+		t.Fatalf("join's service step on a stopped service: %+v %v", st, err)
+	}
+	time.Sleep(2 * time.Second)
+	running(false)
+	if startsAtLogin(t, b, spec.Name) {
+		t.Fatal("join's service step enabled a service a person stopped")
+	}
 	if _, err := m.Start(ctx, spec); err != nil {
 		t.Fatal(err)
 	}
 	running(true)
+	if !startsAtLogin(t, b, spec.Name) {
+		t.Fatal("a person's start left the service held")
+	}
 	st, err = m.Uninstall(ctx, home, "realtest")
 	if err != nil || st.Installed || st.Active || st.ServePID != 0 {
 		t.Fatalf("uninstalled: %+v %v", st, err)
 	}
+}
+
+// startsAtLogin asks the real manager whether it starts the service at
+// boot or login: systemd's enablement, launchd's disable override, the
+// task's Enabled setting.
+func startsAtLogin(t *testing.T, b Backend, name string) bool {
+	t.Helper()
+	ctx := context.Background()
+	switch b := b.(type) {
+	case *Systemd:
+		out, _ := b.Run(ctx, "systemctl", "--user", "is-enabled", b.unit(name))
+		return strings.TrimSpace(out) == "enabled"
+	case *Launchd:
+		out, err := b.Run(ctx, "launchctl", "print-disabled", b.domain())
+		if err != nil {
+			t.Fatalf("launchctl print-disabled: %v %s", err, out)
+		}
+		for _, l := range strings.Split(out, "\n") {
+			if strings.Contains(l, `"`+launchdLabel(name)+`"`) {
+				return !strings.Contains(l, "disabled") && !strings.Contains(l, "true")
+			}
+		}
+		return true
+	case *Task:
+		script := `(Get-ScheduledTask -TaskPath '\aicrew\' -TaskName '` + name + `').Settings.Enabled`
+		out, err := b.Run(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
+		if err != nil {
+			t.Fatalf("the task's Enabled setting: %v %s", err, out)
+		}
+		return strings.EqualFold(strings.TrimSpace(out), "True")
+	}
+	t.Fatalf("no enablement probe for %s", b.Kind())
+	return false
 }

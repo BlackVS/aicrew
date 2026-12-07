@@ -23,15 +23,18 @@ type Manager struct {
 
 // Status is a home's service as it stands.
 type Status struct {
-	Name      string   `json:"name"`
-	Home      string   `json:"home"`
-	Kind      string   `json:"manager"`
-	Installed bool     `json:"installed"`
-	Active    bool     `json:"running"`
-	ServePID  int      `json:"serve_pid,omitempty"`  // the service's serve
-	HandPID   int      `json:"hand_pid,omitempty"`   // a serve started by hand
-	HandServe bool     `json:"hand_serve,omitempty"` // a serve started by hand runs (its PID may be unknown)
-	Notes     []string `json:"notes,omitempty"`
+	Name      string `json:"name"`
+	Home      string `json:"home"`
+	Kind      string `json:"manager"`
+	Installed bool   `json:"installed"`
+	Active    bool   `json:"running"`
+	ServePID  int    `json:"serve_pid,omitempty"`  // the service's serve
+	HandPID   int    `json:"hand_pid,omitempty"`   // a serve started by hand
+	HandServe bool   `json:"hand_serve,omitempty"` // a serve started by hand runs (its PID may be unknown)
+	// StoppedByPerson: a person stopped it, and it stays stopped until a
+	// person starts it (Entry.StoppedByPerson).
+	StoppedByPerson bool     `json:"stopped_by_person,omitempty"`
+	Notes           []string `json:"notes,omitempty"`
 }
 
 // State is the status in one word or phrase, as check and status print it.
@@ -43,6 +46,8 @@ func (s Status) State() string {
 		return "started by hand"
 	case !s.Installed:
 		return "not installed"
+	case !s.Active && s.StoppedByPerson:
+		return "stopped by a person"
 	case s.Active && s.ServePID != 0:
 		return fmt.Sprintf("running, pid %d", s.ServePID)
 	case s.Active:
@@ -112,6 +117,11 @@ func (m *Manager) status(ctx context.Context, home, name string) (Status, error)
 		return st, err
 	}
 	st.Installed, st.Active = installed, active
+	e, ok, err := m.Registry.Lookup(home)
+	if err != nil {
+		return st, err
+	}
+	st.StoppedByPerson = ok && e.StoppedByPerson
 	pid, serving, err := Serving(home)
 	if err != nil {
 		return st, err
@@ -127,9 +137,48 @@ func (m *Manager) status(ctx context.Context, home, name string) (Status, error)
 
 // Install writes and registers the home's service and starts it, or
 // refreshes and starts an installed one: the definition is rendered again
-// from spec, so a moved binary or a new PATH takes effect. A serve started
-// by hand is reported, and nothing is changed.
+// from spec, so a moved binary or a new PATH takes effect. It is a person's
+// command (service install, start, restart): it ends a stop by a person.
+// A serve started by hand is reported, and nothing is changed.
 func (m *Manager) Install(ctx context.Context, spec Spec) (Status, error) {
+	spec.Held = false
+	st, err := m.register(ctx, spec, Entry{})
+	if err != nil {
+		return st, err
+	}
+	var notes []string
+	if err := m.Backend.Start(ctx, spec.Name); errors.Is(err, ErrNoLoginSession) {
+		notes = append(notes, err.Error())
+	} else if err != nil {
+		return st, err
+	}
+	st, err = m.status(ctx, spec.Home, spec.Name)
+	st.Notes = append(notes, m.Backend.Notes(ctx)...)
+	return st, err
+}
+
+// Ensure is join's service step: Install, except for a home whose service
+// a person stopped. That one's definition is refreshed and stays held, and
+// it is not started: the person starts it.
+func (m *Manager) Ensure(ctx context.Context, spec Spec) (Status, error) {
+	e, ok, err := m.Registry.Lookup(spec.Home)
+	if err != nil {
+		return Status{}, err
+	}
+	if !ok || !e.StoppedByPerson {
+		return m.Install(ctx, spec)
+	}
+	spec.Held = true
+	st, err := m.register(ctx, spec, Entry{StoppedByPerson: true})
+	if err != nil {
+		return st, err
+	}
+	return m.status(ctx, spec.Home, spec.Name)
+}
+
+// register writes the home's definition, renaming its service after a
+// label change, and records the entry with marks' marks.
+func (m *Manager) register(ctx context.Context, spec Spec, marks Entry) (Status, error) {
 	old, had, err := m.Registry.Lookup(spec.Home)
 	if err != nil {
 		return Status{}, err
@@ -159,22 +208,12 @@ func (m *Manager) Install(ctx context.Context, spec Spec) (Status, error) {
 	if err := m.Backend.Install(ctx, spec); err != nil {
 		return st, err
 	}
-	if err := m.Registry.Put(Entry{Home: spec.Home, Label: spec.Label, Name: spec.Name}); err != nil {
-		return st, err
-	}
-	var notes []string
-	if err := m.Backend.Start(ctx, spec.Name); errors.Is(err, ErrNoLoginSession) {
-		notes = append(notes, err.Error())
-	} else if err != nil {
-		return st, err
-	}
-	st, err = m.status(ctx, spec.Home, spec.Name)
-	st.Notes = append(notes, m.Backend.Notes(ctx)...)
-	return st, err
+	marks.Home, marks.Label, marks.Name = spec.Home, spec.Label, spec.Name
+	return st, m.Registry.Put(marks)
 }
 
 // Start starts an installed service, refreshing its definition from spec
-// first, as Install does.
+// first, as Install does, and ends a stop by a person.
 func (m *Manager) Start(ctx context.Context, spec Spec) (Status, error) {
 	if _, ok, err := m.Registry.Lookup(spec.Home); err != nil {
 		return Status{}, err
@@ -185,16 +224,100 @@ func (m *Manager) Start(ctx context.Context, spec Spec) (Status, error) {
 	return m.Install(ctx, spec)
 }
 
-// Stop stops the home's service and waits for its serve to end. A serve
-// started by hand is left running and reported in the status.
+// Restart stops the service without marking it, then starts it as Start
+// does: a person's restart ends a stop by a person, too.
+func (m *Manager) Restart(ctx context.Context, spec Spec) (Status, error) {
+	if _, ok, err := m.Registry.Lookup(spec.Home); err != nil {
+		return Status{}, err
+	} else if !ok {
+		st, _ := m.status(ctx, spec.Home, spec.Name)
+		return st, ErrNotInstalled
+	}
+	name, err := m.name(spec.Home, spec.Label)
+	if err != nil {
+		return Status{}, err
+	}
+	if err := m.stop(ctx, spec.Home, name); err != nil {
+		st, _ := m.status(ctx, spec.Home, name)
+		return st, err
+	}
+	return m.Install(ctx, spec)
+}
+
+// StopForUpgrade is the installer's stop before its swap: a running
+// service is marked as stopped for the upgrade, then stopped; any other is
+// left as it is. stopped says whether this call stopped it.
+func (m *Manager) StopForUpgrade(ctx context.Context, home, label string) (st Status, stopped bool, err error) {
+	name, err := m.name(home, label)
+	if err != nil {
+		return Status{}, false, err
+	}
+	if _, active, err := m.Backend.State(ctx, name); err != nil || !active {
+		st, _ := m.status(ctx, home, name)
+		return st, false, err
+	}
+	// The mark first: an installer interrupted after it still starts the
+	// service again on its next run.
+	if _, err := m.Registry.Update(home, func(e *Entry) { e.StoppedForUpgrade = true }); err != nil {
+		return Status{}, false, err
+	}
+	if err := m.stop(ctx, home, name); err != nil {
+		st, _ := m.status(ctx, home, name)
+		return st, false, err
+	}
+	st, err = m.status(ctx, home, name)
+	return st, true, err
+}
+
+// StartAfterUpgrade is the installer's start after its swap: a service that
+// StopForUpgrade stopped is started as Install does, unless a person
+// stopped it since; the mark goes either way. started says whether it was.
+func (m *Manager) StartAfterUpgrade(ctx context.Context, spec Spec) (st Status, started bool, err error) {
+	e, ok, err := m.Registry.Lookup(spec.Home)
+	if err != nil || !ok || !e.StoppedForUpgrade {
+		return Status{}, false, err
+	}
+	if e.StoppedByPerson {
+		if _, err := m.Registry.Update(spec.Home, func(e *Entry) { e.StoppedForUpgrade = false }); err != nil {
+			return Status{}, false, err
+		}
+		st, err := m.status(ctx, spec.Home, e.Name)
+		return st, false, err
+	}
+	st, err = m.Install(ctx, spec)
+	return st, err == nil, err
+}
+
+// Stop is a person's stop: it marks the home's service as stopped by a
+// person, stops it, waits for its serve to end, and holds it from starting
+// at boot or login. The mark comes first, so a stop interrupted after it
+// still keeps the service from being started by join or the installer, and
+// join holds it again. A serve started by hand is left running and
+// reported in the status.
 func (m *Manager) Stop(ctx context.Context, home, label string) (Status, error) {
 	name, err := m.name(home, label)
+	if err != nil {
+		return Status{}, err
+	}
+	registered, err := m.Registry.Update(home, func(e *Entry) { e.StoppedByPerson, e.StoppedForUpgrade = true, false })
 	if err != nil {
 		return Status{}, err
 	}
 	if err := m.stop(ctx, home, name); err != nil {
 		st, _ := m.status(ctx, home, name)
 		return st, err
+	}
+	// The hold after the stop: a held Windows task may no longer report
+	// itself running, and the stop goes by that report.
+	if registered {
+		if installed, _, err := m.Backend.State(ctx, name); err != nil {
+			return Status{}, err
+		} else if installed {
+			if err := m.Backend.Hold(ctx, name); err != nil {
+				st, _ := m.status(ctx, home, name)
+				return st, err
+			}
+		}
 	}
 	return m.status(ctx, home, name)
 }

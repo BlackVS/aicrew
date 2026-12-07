@@ -2,8 +2,8 @@
 // TestBootRestartsTheServices. `version` prints the version it was built
 // with (-X main.version). `service ...` appends its version, the name of
 // the directory it runs from and its arguments to the file STUB_LOG names,
-// and, for `service stop --all` with STUB_SERVICES=1, prints a stopped
-// service as aicrew-agent does.
+// and, for `service stop --all --upgrade` with STUB_SERVICES=1, prints a
+// stopped service as aicrew-agent does.
 package main
 
 import (
@@ -32,7 +32,7 @@ func main() {
 		}
 		fmt.Fprintf(f, "%s %s %s\n", version, filepath.Base(filepath.Dir(exe)), strings.Join(args, " "))
 		f.Close()
-		if strings.Join(args, " ") == "service stop --all" && os.Getenv("STUB_SERVICES") == "1" {
+		if strings.Join(args, " ") == "service stop --all --upgrade" && os.Getenv("STUB_SERVICES") == "1" {
 			fmt.Println("aicrew-member-sol-0a1b2c3d: stopped (stub, /h/sol)")
 		}
 		return

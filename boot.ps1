@@ -191,25 +191,29 @@ function Get-AgentVersion([string]$Exe) {
   return ''
 }
 # The members' services (aicrew-agent service): stop, swap, start. The new
-# aicrew-agent, still in the temporary directory, stops every registered
-# home's service before the swap; the installed one starts them again after
-# it, rewriting each definition with its own path. A home with no service,
-# or AICREW_NO_SERVICE=1, is left alone. Stop-MemberServices answers whether
-# any service was stopped, and so must be started again.
+# aicrew-agent, still in the temporary directory, stops each registered
+# home's service that runs before the swap, and marks it in the registry as
+# stopped for the upgrade; the installed one starts the marked ones again
+# after it, rewriting each definition with its own path. A service that was
+# not running, one a person stopped included, stays stopped. The mark
+# outlives an interrupted run, whose next run starts them. A home with no
+# service, or AICREW_NO_SERVICE=1, is left alone. Stop-MemberServices
+# answers whether the start must run after the swap.
 function Stop-MemberServices([string]$NewExe) {
   if ($env:AICREW_NO_SERVICE -eq '1') { return $false }
-  $out = @(& $NewExe service stop --all)
+  $out = @(& $NewExe service stop --all --upgrade)
   if ($LASTEXITCODE -ne 0) {
     Write-Warning "not every member's service stopped; the swap goes on, and each is started again after it."
   }
   $lines = @($out | Where-Object { $_ })
-  if ($lines.Count -eq 0) { return $false }
-  Write-Host 'stopped for the upgrade:'
-  $lines | ForEach-Object { Write-Host $_ }
+  if ($lines.Count -gt 0) {
+    Write-Host 'stopped for the upgrade:'
+    $lines | ForEach-Object { Write-Host $_ }
+  }
   return $true
 }
 function Start-MemberServices([string]$BinDir) {
-  & (Join-Path $BinDir 'aicrew-agent.exe') service start --all | ForEach-Object { Write-Host $_ }
+  & (Join-Path $BinDir 'aicrew-agent.exe') service start --all --upgrade | ForEach-Object { Write-Host $_ }
   if ($LASTEXITCODE -ne 0) {
     Write-Warning "not every member's service started; see: aicrew-agent service status --all"
   }

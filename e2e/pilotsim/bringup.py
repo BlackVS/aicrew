@@ -73,7 +73,10 @@ def load(path):
 
 def granted(path, team):
     want = "every project is granted to team %s" % team
-    return [] if want in lines(path) else ["no line %r in team setup's rerun" % want]
+    out = lines(path)
+    said = [l for l in out if "granted to team" in l]
+    # cmd/aicrew/teamsetup.go prints it last, and only when every project is granted.
+    return [] if said == [want] and out[-1] == want else ["the rerun's grant lines are %r, not %r last" % (said, want)]
 
 
 def access(path, since, users):
@@ -89,6 +92,9 @@ def access(path, since, users):
         rows[f[0]] = (f[1], f[3])
     errs = []
     for u in users:
+        n = sum(1 for l in out if l.split()[:1] == [u])
+        if n > 1:
+            errs.append("%s is listed %d times" % (u, n))
         if u not in rows:
             errs.append("%s is not listed" % u)
             continue
@@ -166,18 +172,25 @@ INSTALLED = re.compile(r"  installed (\S+) \S+ \(\S+\) for \S+: \.claude/skills/
 def join(path, host, account, project, installed, skills):
     out = lines(path)
     errs = []
-    if not out or out[0] != "status: ready":
-        errs.append("the report does not start with 'status: ready': %r" % out[:1])
-    if not any(l.startswith("forge %s: provisioned, account %s," % (host, account)) for l in out):
-        errs.append("no line naming forge %s provisioned for %s" % (host, account))
+    status = [l for l in out if l.startswith("status: ")]
+    if not out or out[0] != "status: ready" or status != ["status: ready"]:
+        errs.append("the report's status lines are %r, not 'status: ready' first and alone" % status)
+    # join prints a reason only for a blocked report (internal/agent/join.go).
+    errs += ["the report gives a blocker's %r" % l for l in out if l.startswith("reason: ")]
+    forge = [l for l in out if l.startswith("forge %s:" % host)]
+    if len(forge) != 1 or not forge[0].startswith("forge %s: provisioned, account %s," % (host, account)):
+        errs.append("the lines on forge %s are %r, not one provisioned for %s" % (host, forge, account))
     head = "skills: from the hub for project %s, " % project
     at = [n for n, l in enumerate(out) if l.startswith("skills: ")]
     if len(at) != 1 or not out[at[0]].startswith(head):
         return errs + ["the skills: lines are not one line %r: %r" % (head, [out[n] for n in at])]
     named = []
-    for l in out[at[0] + 1:]:
+    for n, l in enumerate(out[at[0] + 1:], at[0] + 1):
         m = INSTALLED.fullmatch(l)
         if not m:
+            stray = [x for x in out[n:] if x.startswith("  installed ")]
+            if stray:
+                errs.append("installed lines after the skills: lines: %r" % stray)
             break
         want = "  installed %s %s (release) for claude: .claude/skills/%s" % (m.group(1), skills, m.group(1))
         if l != want:
@@ -223,9 +236,13 @@ def merges(path, task, url):
 
 
 def escalations(path, esc):
-    ids = [e.get("id") for e in load(path) or []]
-    found = [i for i in ids if i == esc or (i or "").startswith(esc + "-")]
-    return [] if len(found) == 1 else ["escalation %s is listed %d times: %r" % (esc, len(found), ids)]
+    listed = load(path) or []
+    ids = [e.get("id") for e in listed]
+    found = [e for e in listed if e.get("id") == esc or (e.get("id") or "").startswith(esc + "-")]
+    if len(found) != 1:
+        return ["escalation %s is listed %d times: %r" % (esc, len(found), ids)]
+    # An answered escalation carries its answer (internal/store/escalations.go).
+    return [] if "answer" not in found[0] else ["escalation %s is answered: %r" % (esc, found[0]["answer"])]
 
 
 JOINED = re.compile(r"agent: (\S+)  team: (\S+)")
@@ -238,7 +255,8 @@ def team(path, name, joins):
     errs = [] if d.get("name") == name else ["the team is %r, not %s" % (d.get("name"), name)]
     for j in joins:
         role, report = j.split("=", 1)
-        m = [JOINED.fullmatch(l) for l in lines(report)[1:2]]
+        said = [l for l in lines(report) if l.startswith("agent: ")]
+        m = [JOINED.fullmatch(l) for l in lines(report)[1:2] if said == [l]]
         if not m or not m[0]:
             errs.append("the join report %s names no agent and team" % report)
             continue
@@ -248,6 +266,9 @@ def team(path, name, joins):
         have = [x.get("agent_id") for x in d.get("members") or [] if x.get("role") == role]
         if have != [agent]:
             errs.append("the members of role %s are %r, not the one that joined, %s" % (role, have, agent))
+        roles = [x.get("role") for x in d.get("members") or [] if x.get("agent_id") == agent]
+        if roles != [role]:
+            errs.append("%s is a member as %r, not only as %s" % (agent, roles, role))
     return errs
 
 
@@ -329,6 +350,13 @@ def same(text, js, project):
     status = [l for l in out if l.startswith("status: ")]
     if d.get("status") != "ready" or status != ["status: ready"]:
         errs.append("status: text %r, JSON %r, not ready" % (status, d.get("status")))
+    # A blocker sets reason, and a client's missing skills are one
+    # (checker.block in internal/agent/check.go); the text prints neither.
+    if "reason" in d:
+        errs.append("the JSON gives a blocker's reason: %r" % d["reason"])
+    for c in d.get("clients") or []:
+        if c.get("missing_skills"):
+            errs.append("client %s misses the skills %r" % (c.get("name"), c["missing_skills"]))
     want = render(d)
     if out != want:
         n = next((i for i, (a, b) in enumerate(zip(out, want)) if a != b), min(len(out), len(want)))

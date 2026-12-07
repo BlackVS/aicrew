@@ -478,7 +478,9 @@ and the ai-skills release, the architect directory and the credential
 file the seat reads, the pull request that waits and its repository, the
 agent each join names), check's text is compared line by line with the
 report its `--json` gives, and `bringup_test.py` gives each clause a
-well-formed wrong output.
+well-formed wrong output: a value changed, a line or row added beside the
+right one, or a field the product sets as a state (an escalation's answer,
+a blocker's reason).
 
 The simulation uses the document's names: the team `crew`, aicrewd's hub
 alias and the members' `main`, the aimem users `crew-coordinator`,

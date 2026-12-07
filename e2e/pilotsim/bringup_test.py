@@ -130,6 +130,13 @@ class Granted(Files):
     def test_no_line(self):
         self.assertTrue(bringup.granted(self.write("o", "granted: pilot\n"), "crew"))
 
+    def test_another_grant_line_after_it(self):
+        self.assertTrue(bringup.granted(self.write(
+            "o", "every project is granted to team crew\nevery project is granted to team crex\n"), "crew"))
+
+    def test_not_the_last_line(self):
+        self.assertTrue(bringup.granted(self.write("o", "every project is granted to team crew\ngranted: pilot\n"), "crew"))
+
 
 class Access(Files):
     def check(self, text, users=("crew-worker", "crew-coordinator"), since=SINCE):
@@ -164,6 +171,12 @@ class Access(Files):
     def test_another_users_token(self):
         self.assertTrue(self.check(ACCESS.replace("crew-worker (user, 2027-03-06 19:58Z)",
                                                   "crew-coordinator (user, 2027-03-06 19:58Z)")))
+
+    def test_a_user_listed_twice(self):
+        # The architect's field pass: a disabled row, then an enabled one.
+        row = "crew-worker       enabled  -       crew-worker (user, 2027-03-06 19:58Z)\n"
+        self.assertTrue(self.check(ACCESS.replace(row, row.replace("enabled ", "disabled") + row)))
+        self.assertTrue(self.check(ACCESS + row.replace("enabled ", "disabled")))
 
     def test_a_user_only_in_the_project_table(self):
         self.assertTrue(self.check(ACCESS.replace("pilot    (none)", "crew-independent    (none)"), ["crew-independent"]))
@@ -264,6 +277,21 @@ class Join(Files):
 
     def test_ready_only_further_down(self):
         self.assertTrue(self.check(JOIN.replace("status: ready\n", "status: blocked\n", 1) + "status: ready\n"))
+
+    def test_ready_and_a_blocked_line(self):
+        # The architect's field pass: ready first, blocked further down.
+        self.assertTrue(self.check(JOIN + "status: blocked\n"))
+
+    def test_a_blockers_reason(self):
+        self.assertTrue(self.check(JOIN.replace("status: ready\n", "status: ready\nreason: claude_skills\n")))
+
+    def test_another_line_on_the_forge(self):
+        line = "forge sim-gitea:3000: provisioned, account sim-worker, creds/sim-gitea-3000.sim-worker.repo-write\n"
+        self.assertTrue(self.check(JOIN.replace(line, line + line.replace("provisioned", "failed"))))
+        self.assertTrue(self.check(JOIN + line.replace("sim-worker,", "sim-other,")))
+
+    def test_an_installed_line_after_the_skills_lines(self):
+        self.assertTrue(self.check(JOIN + "  installed verify-delivery 1.42.0 (release) for claude: .claude/skills/verify-delivery\n"))
 
     def test_another_account(self):
         self.assertTrue(self.check(account="sim-coordinator"))
@@ -386,6 +414,12 @@ class Escalations(Files):
         self.assertTrue(bringup.escalations(full, "01a24c9d-42"))
         self.assertTrue(bringup.escalations(full, "01a24c9d"))
 
+    def test_answered(self):
+        # The architect's field pass: the product marks an answered
+        # escalation by its answer (internal/store/escalations.go).
+        p = self.write("a", [{"id": "e-1", "answer": {"decision": "x", "rationale": "y"}}])
+        self.assertTrue(bringup.escalations(p, "e-1"))
+
 
 class Team(Files):
     def check(self, d, joins=None):
@@ -422,6 +456,14 @@ class Team(Files):
 
     def test_a_join_report_without_its_agent(self):
         self.assertTrue(self.check(self.team(), {"coordinator": "status: ready\n", "worker": JOIN}))
+
+    def test_a_join_report_with_two_agent_lines(self):
+        self.assertTrue(self.check(self.team(), {"coordinator": JOIN.replace("a-1", "a-0"),
+                                                 "worker": JOIN.replace("agent: a-1  team: t-1\n",
+                                                                        "agent: a-1  team: t-1\nagent: a-2  team: t-1\n")}))
+
+    def test_the_agent_in_another_role_too(self):
+        self.assertTrue(self.check(self.team(members=self.team()["members"] + [{"agent_id": "a-1", "role": "independent"}])))
 
 
 class DenyRules(Files):
@@ -494,6 +536,12 @@ class Same(Files):
     def test_ready_and_a_blocked_line(self):
         self.assertTrue(self.check(CHECK_TEXT + "status: blocked\n"))
         self.assertTrue(self.check(changed("status: ready\n", "status: blocked\nstatus: ready\n")))
+
+    def test_a_blocker_the_text_does_not_print(self):
+        # checker.block sets reason; a client's missing skills are a blocker.
+        self.assertTrue(self.check(js=json_with(reason="claude_skills")))
+        clients = [dict(CHECK_JSON["clients"][0], missing_skills=["oh-code-review"])] + CHECK_JSON["clients"][1:]
+        self.assertTrue(self.check(js=json_with(clients=clients)))
 
     def test_a_warning_in_the_text_only(self):
         self.assertTrue(self.check(changed("status: ready\n", "status: ready\nwarning: x\n")))

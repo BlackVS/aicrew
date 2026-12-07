@@ -154,7 +154,7 @@ release, as 0.11.1 to 0.11.7 were. It is tested with aimem 0.11.5, ai-skills
   recorded beside its value, and a lint holds the places errexit does not
   see** (01a24057-effd, #306). Simulation only.
 - **ci: the labelled simulation runs the queue scenario in strict mode, which
-  also fails on a turn while the board is empty** (01a24b0c-a459, #307). CI
+  also fails on a turn while the board is empty** (01a24174-0a2f, #307). CI
   only.
 - **sim: the errexit lint reports its stated limits itself, adds the
   backslash-continued here-document line, and drops a limit bash does not

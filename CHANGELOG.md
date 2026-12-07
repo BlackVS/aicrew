@@ -141,8 +141,12 @@ release, as 0.11.1 to 0.11.7 were. It is tested with aimem 0.11.5, ai-skills
   per-home lock that orders a person's stop and the installer's start. That
   is a mixed-version state, which the fault model leaves unguarded, as it
   does a downgrade.
-- **launchd's hold with no login session** is not observed on a pull
-  request's CI; the macOS nightly is the only place it runs.
+- **launchd's hold with no login session** is observed by no real-service
+  test, on a pull request or in the macOS nightly: `TestRealService` skips
+  when the runner has no login session, before its stop and its check of the
+  hold. `TestBackendsHold`, with a fake `launchctl`, shows only the command
+  the hold runs (`launchctl disable gui/UID/LABEL`), not that launchd keeps
+  it without a login session.
 - **Some printed commands compose a home's path as it is**, such as the
   hand-started serve's error and check's to-do lines. For a home with a space
   such a line does not paste as one argument. Task 01a251f7-15f2 changes

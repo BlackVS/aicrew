@@ -91,3 +91,88 @@ func TestAStateThatCouldNotBeRead(t *testing.T) {
 		}
 	})
 }
+
+// A read after a command's first one that could not be read: each error
+// says what it left, where the command had already acted (#317, return 1:
+// B1, C1, C2).
+func TestALaterStateThatCouldNotBeRead(t *testing.T) {
+	bus := errors.New("systemctl --user is-active: Failed to connect to user scope bus")
+	ctx := context.Background()
+	setup := func(t *testing.T) (*Manager, *fakeBackend, string, Spec) {
+		t.Helper()
+		home := newHome(t)
+		m, f := newManager(t, home)
+		spec := NewSpec(home, "sol", "/bin/aicrew-agent", "")
+		if _, err := m.Install(ctx, spec); err != nil {
+			t.Fatal(err)
+		}
+		return m, f, home, spec
+	}
+	fail := func(f *fakeBackend, n int) { f.stateErr, f.stateErrAt = bus, n }
+
+	t.Run("the installer's stop, its stop's read", func(t *testing.T) {
+		m, f, home, _ := setup(t)
+		fail(f, 2)
+		_, stopped, err := m.StopForUpgrade(ctx, home, "sol")
+		if !errors.Is(err, bus) || stopped || !strings.Contains(err.Error(), "runs the previous binary until it is restarted") {
+			t.Fatalf("StopForUpgrade = %v %v", stopped, err)
+		}
+		// The flag was written before the read; the start finds the
+		// service running and clears it, as for any failed upgrade stop.
+		if e, ok, err := m.Registry.Lookup(home); err != nil || !ok || !e.StoppedForUpgrade {
+			t.Fatalf("the flag: %v %+v %v", ok, e, err)
+		}
+		if !running(t, m, home) {
+			t.Fatal("the service stopped")
+		}
+	})
+
+	t.Run("a person's stop, its hold's read", func(t *testing.T) {
+		m, f, home, spec := setup(t)
+		fail(f, 2)
+		_, err := m.Stop(ctx, home, "sol")
+		if !errors.Is(err, bus) || !strings.Contains(err.Error(), "not held: it starts again at the next boot or login") {
+			t.Fatalf("Stop = %v", err)
+		}
+		if running(t, m, home) || f.held[spec.Name] {
+			t.Fatalf("stopped and not held: running %v, held %v", running(t, m, home), f.held[spec.Name])
+		}
+		if _, err := m.Stop(ctx, home, "sol"); err != nil || !f.held[spec.Name] {
+			t.Fatalf("the rerun of the stop: %v, held %v", err, f.held[spec.Name])
+		}
+	})
+
+	t.Run("a person's restart, its install's read", func(t *testing.T) {
+		m, f, home, spec := setup(t)
+		fail(f, 2)
+		_, err := m.Restart(ctx, spec)
+		if !errors.Is(err, bus) || !strings.Contains(err.Error(), "stopped for the restart and not started again") {
+			t.Fatalf("Restart = %v", err)
+		}
+		if running(t, m, home) {
+			t.Fatal("the service runs")
+		}
+	})
+
+	t.Run("a restart of a service that was not running", func(t *testing.T) {
+		m, f, _, spec := setup(t)
+		if err := f.Stop(ctx, spec.Name); err != nil {
+			t.Fatal(err)
+		}
+		fail(f, 2)
+		if _, err := m.Restart(ctx, spec); !errors.Is(err, bus) || strings.Contains(err.Error(), "stopped for the restart") {
+			t.Fatalf("Restart = %v, want the read's error alone", err)
+		}
+	})
+
+	t.Run("a restart whose read after its start fails", func(t *testing.T) {
+		m, f, home, spec := setup(t)
+		fail(f, 3)
+		if _, err := m.Restart(ctx, spec); !errors.Is(err, bus) || strings.Contains(err.Error(), "not started again") {
+			t.Fatalf("Restart = %v, want the read's error alone", err)
+		}
+		if !running(t, m, home) {
+			t.Fatal("the restart did not start it")
+		}
+	})
+}

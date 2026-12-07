@@ -101,10 +101,10 @@ func TestSystemdBackend(t *testing.T) {
 		s := &script{rules: []rule{{prefix: "systemctl --user is-active", out: out, fail: out != "active\n"}}}
 		b := &Systemd{Run: s.run, Dir: t.TempDir()}
 		_ = b.Install(ctx, spec)
-		_, act, _ := b.State(ctx, spec.Name)
+		_, act, serr := b.State(ctx, spec.Name)
 		stopping, err := b.Stopping(ctx, spec.Name)
-		if got := [2]bool{act, stopping}; got != want || err != nil {
-			t.Errorf("is-active %q: active, stopping %v (%v), want %v", out, got, err, want)
+		if got := [2]bool{act, stopping}; got != want || serr != nil || err != nil {
+			t.Errorf("is-active %q: active, stopping %v (%v, %v), want %v", out, got, serr, err, want)
 		}
 	}
 	// A systemctl that failed without a state word is an error for both

@@ -2063,11 +2063,15 @@ cleared, and it is not listed. A systemd unit still on its way down (a stop
 ended before the unit stopped) is not running in that sense: the start
 waits for the stop to finish, starts it, and lists it. A systemd state that
 could not be read (`systemctl --user` without the user bus, as over ssh
-with no login session) is an error, not "not running": the stop neither
-flags nor stops that service, says that it runs the previous binary until
-it is restarted, and exits 1, and the script warns and goes on with the
-swap. `service status`, `stop`, `restart` and `uninstall` report the same
-error and change nothing. The start runs at the end of every run, whatever happened: after a
+with no login session) is an error, not "not running": the stop does not
+stop that service, says that it runs the previous binary until it is
+restarted, and exits 1, and the script warns and goes on with the swap.
+`service status`, `stop`, `restart` and `uninstall` report the same error.
+A person's stop keeps the mark it writes first, and its rerun completes
+it. A stop or restart that had already acted says what it left: a stopped
+service not held (it starts again at the next boot or login), or one not
+started again. A command whose own action was done can still report the
+error of the read after it. The start runs at the end of every run, whatever happened: after a
 failed download or swap, and also when both binaries are already current,
 so the next run starts what an interrupted one stopped. With no flagged
 service it starts nothing. It also holds again every service a person

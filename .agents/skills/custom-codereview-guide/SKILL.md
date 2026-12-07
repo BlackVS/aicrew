@@ -139,9 +139,14 @@ restart and uninstall already failed at their next systemctl call, or with
 the hand-serve refusal.
 
 `Systemd.State` and `Systemd.Stopping` now read is-active through one
-function: a failure without a word of `systemdStates` is an error. Every
-caller reports it before writing anything, except a person's stop, whose
-mark comes first by design; its rerun completes it.
+function: a failure without a word of `systemdStates` is an error. A
+command's first read fails before it writes anything, except a person's
+stop, whose mark comes first by design; its rerun completes it. A later
+read fails after what the command already did: the installer's stop has
+written its flag, a person's stop has stopped the unit, and a restart has
+stopped it. Those errors say what they left (the previous binary, not held,
+not started again). A read after a completed action only reports a false
+failure. PR #317's description has the table of every read.
 
 Consequence for review:
 - A finding that a caller of the systemd state read acts on "not running"

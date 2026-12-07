@@ -106,6 +106,9 @@ type fakeBackend struct {
 	// down: services on their way down (systemd's deactivating), a stop
 	// ended early. They still run; a start waits for the stop, then starts.
 	down map[string]bool
+	// downAfter, when set, finishes the stop of a service on its way down
+	// after that many reads of its state (State or Stopping).
+	downAfter int
 	// onInstall, onStop and onHold run as those calls begin: a test pauses a
 	// command there.
 	onInstall, onStop, onHold func()
@@ -201,11 +204,29 @@ func (f *fakeBackend) Remove(ctx context.Context, name string) error {
 func (f *fakeBackend) State(_ context.Context, name string) (bool, bool, error) {
 	_, inst := f.installed[name]
 	_, run := f.running[name]
+	f.read(name)
 	return inst, run, nil
 }
 func (f *fakeBackend) Stopping(_ context.Context, name string) bool {
 	_, run := f.running[name]
-	return run && f.down[name]
+	stopping := run && f.down[name]
+	f.read(name)
+	return stopping
+}
+
+// read counts a read of the service's state, and finishes its stop once
+// downAfter reads have been made.
+func (f *fakeBackend) read(name string) {
+	if f.downAfter == 0 || !f.down[name] {
+		return
+	}
+	if f.downAfter--; f.downAfter == 0 {
+		if r := f.running[name]; r != nil {
+			r()
+		}
+		delete(f.running, name)
+		delete(f.down, name)
+	}
 }
 func (f *fakeBackend) Notes(context.Context) []string { return []string{"a note"} }
 func (f *fakeBackend) OrphansServe() bool             { return f.orphans }

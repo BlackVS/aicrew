@@ -407,4 +407,24 @@ func TestAnUpgradeStartOfAServiceOnItsWayDown(t *testing.T) {
 			}
 		})
 	}
+	// The unit goes down between the start's two reads of its state: on its
+	// way down at the first, down at the second. It is started.
+	t.Run("down between the reads", func(t *testing.T) {
+		ctx := context.Background()
+		home := newHome(t)
+		m, f := newManager(t, home)
+		spec := NewSpec(home, "sol", "/bin/aicrew-agent", "")
+		if _, err := m.Install(ctx, spec); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Registry.Update(home, func(e *Entry) { e.StoppedForUpgrade = true }); err != nil {
+			t.Fatal(err)
+		}
+		f.down[spec.Name], f.downAfter = true, 1
+		st, started, err := m.StartAfterUpgrade(ctx, home, "sol", specOf(spec))
+		e, ok, _ := m.Registry.Lookup(home)
+		if err != nil || !started || st.Name == "" || !ok || e.StoppedForUpgrade || !running(t, m, home) {
+			t.Fatalf("down between the reads: %+v %v %v entry %v flag %v", st, started, err, ok, e.StoppedForUpgrade)
+		}
+	})
 }

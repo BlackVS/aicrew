@@ -398,11 +398,14 @@ func (m *Manager) StartAfterUpgrade(ctx context.Context, home, label string, spe
 	// Already running: a run interrupted after its start, or a stop of
 	// StopForUpgrade that failed. It is left as it is and not listed. A
 	// unit on its way down (a stop ended early) is started as a stopped
-	// one is: the backend's start waits for the stop, then starts it.
-	if _, active, err := m.Backend.State(ctx, e.Name); err != nil {
-		return Status{}, false, err
-	} else if active && !m.stopping(ctx, e.Name) {
-		return Status{}, false, clear()
+	// one is: the backend's start waits for the stop, then starts it. That
+	// is read first: a unit down by the second read is then started too.
+	if !m.stopping(ctx, e.Name) {
+		if _, active, err := m.Backend.State(ctx, e.Name); err != nil {
+			return Status{}, false, err
+		} else if active {
+			return Status{}, false, clear()
+		}
 	}
 	s, err := spec()
 	if err != nil {

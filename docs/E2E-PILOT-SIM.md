@@ -450,6 +450,38 @@ placeholders. A scenario declares the ids it runs
 did not run one of them; `go test ./e2e/docsteps` checks that the
 scenarios together run every marked line but the exemptions below, and
 parses every `aicrew` and `aicrew-agent` line with this tree's binaries.
+
+The document's "Check:" sentences are asserted the same way. Each carries a
+check marker right after the word (`Check: <!-- check: ID -->`), and
+`e2e/docsteps/checks.json` names the scenarios that assert it, the Go
+tests that assert a part no scenario can reach (a conflict in the rerun of
+join, a failing preflight, step 8's Windows lines), or its exemption with
+the reason. The one exemption is `service-running`, step 7's `service
+status`: the simulation's members run without a service manager (below).
+The runner records a check in `OUT/checks.ran` once its assertion held,
+mostly through `e2e/pilotsim/bringup.py` on what the document's line
+printed; a member keeps what each of its lines printed in `/sim/in/ID.out`
+(`member/doclines.sh`). The upgrade scenarios bring the team up with the
+previous release, which the document does not describe, so they declare
+only the checks of the hub's aimem and of the upgrade's rerun of join,
+which is this tree's. A full run fails at its end when it did not assert a
+check its scenario declares (`docstep asserted`), and `go test
+./e2e/docsteps` fails on a sentence without a marker, on a marker that
+nothing asserts and that is not exempt with a reason, on an exemption
+without a reason, on a named test that `go test ./...` does not run on
+a pull request's systems, Linux and Windows (`go list` says which files), and on a scenario that no run verifies: the scenarios
+are those the scripts' `docsteps_verify` calls name. Each check of
+`bringup.py` compares the output with the value the run knows (the team,
+the labels, the run's start, the staged agent's build as `go version -m`
+reads it, the client the image installs, the skills in the member's home
+and the ai-skills release, the architect directory and the credential
+file the seat reads, the pull request that waits and its repository, the
+agent each join names), check's text is compared line by line with the
+report its `--json` gives, and `bringup_test.py` gives each clause a
+well-formed wrong output: a value changed, a line or row added beside the
+right one, or a field the product sets as a state (an escalation's answer,
+a blocker's reason).
+
 The simulation uses the document's names: the team `crew`, aicrewd's hub
 alias and the members' `main`, the aimem users `crew-coordinator`,
 `crew-worker` and `crew-independent`, and each member home at join's
@@ -517,7 +549,7 @@ Each difference is in one place in the scripts, named in the table.
 | aimem-timed is `/usr/local/bin/aimem`, ahead of the real aimem on PATH | `member/Dockerfile`, `member/aimem-timed` | join in the document's form records no aimem command, and the fault cases' gates need the wrapper |
 | sim-indep joins with the document's pinned alternative (`spki_sha256`) | `member_lines` in `scripts/pilot-sim.sh` | one scenario runs the alternative the document marks |
 | the below-minimum run's first join is the simulation's own | `member/member.sh` | its start, aicrew v0.11.0, predates the document's form (no preflight); it runs no member line of the document |
-| aicrew-agent check runs with `--json` | `mcheck` in `scripts/pilot-sim.sh` | the runner reads the report; the flag is document text (step 9) |
+| aicrew-agent check runs with `--json`, and once more as written to compare the two | `mcheck` and `mcheck_text` in `scripts/pilot-sim.sh` | the runner reads the report; the flag is document text (step 9) |
 | step 8's architect machine is sim-architect, its user the image's `sessiond`, and the operator's SSH login the image's `ops` | `e2e/pilotsim/aicrewd/Dockerfile`, `architect_init` in `e2e/pilotsim/cases.sh` | sim-architect runs aicrewd's image for its `aicrew`; the login exists only for the carrying ([The escalation case](#the-escalation-case)) |
 | step 8 runs with the document's pinned alternative (`spki_sha256`) | `architect_init` in `e2e/pilotsim/cases.sh` | sim-architect has no simulation CA in its system trust |
 

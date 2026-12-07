@@ -51,6 +51,13 @@ class Rerun(unittest.TestCase):
     def test_real_older(self):
         self.assertEqual(self.errs(*fixture("older")), [])
 
+    def test_restart_instruction(self):
+        rep, before, after = fixture("older")
+        rep["instruction"] = "restart it"
+        self.assertFails(self.errs(rep, before, after), "crew-submit.md replaced without the instruction")
+        del rep["instruction"]
+        self.assertFails(self.errs(rep, before, after), "replaced without the instruction")
+
     def test_omitted_row(self):
         rep, before, after = fixture("older")
         rep["changes"] = [c for c in rep["changes"] if c["path"] != "docs/ROLES.md"]

@@ -116,7 +116,7 @@ On aicrewd's host, `AICREW_OPERATOR_TOKEN_FILE` is
 `~/aicrew/etc/operator.token`. The flags are `--url`,
 `--tls-trust-mode`, `--tls-trust-value` and `--token-file`. The commands
 of this page show neither: they assume the variables.
-Check: `aicrew status` <!-- run: status --> answers.
+Check: <!-- check: status-answers --> `aicrew status` <!-- run: status --> answers.
 
 **aimem's admin commands run on the hub's host, as the hub's service
 user.** They reach the hub in two ways:
@@ -193,7 +193,7 @@ listener" (seen on 2026-11-19, when the printed line had neither flag).
 The operator then runs `aicrew team setup` again with the same
 arguments.
 
-Check: the rerun exits 0 and prints
+Check: <!-- check: setup-rerun-granted --> the rerun exits 0 and prints
 `every project is granted to team crew`. A `granted:` project followed by
 `has no repository on the hub` or `has no selected process on the hub`
 still needs that done on the hub first; rerun after it until neither line
@@ -227,7 +227,7 @@ record the team, and `HOME/logs/serve.log` then holds `msg="the team's
 projects were not recorded"` with the cause in its `error=` field.
 Restart the service again once that cause is gone.
 
-Check: `aicrew team show --team-name crew` <!-- run: team-show --> names `dev-go` for the project
+Check: <!-- check: toolchain-shown --> `aicrew team show --team-name crew` <!-- run: team-show --> names `dev-go` for the project
 under `toolchains`. After step 6, the worker's `aicrew-agent check --home HOME`
 says `ready` with no warning that names the project just selected. A team
 with several projects keeps a warning for each project without a
@@ -246,7 +246,7 @@ aimem skills import --from-archive aiskills-1.43.0.tar.gz
 ```
 
 The archive and SHA256SUMS are the assets of that ai-skills release, or
-the same files from an aiforge export in a closed network. Check:
+the same files from an aiforge export in a closed network. Check: <!-- check: skills-listed -->
 `aimem skills list --hub` <!-- run: skills-list --> on the hub's host names the release set.
 
 **A new team works as soon as a member joins.** A coordinator that joins
@@ -276,7 +276,7 @@ aimem access token-issue-user --user-name crew-worker --label crew-worker --expi
 (`+90d`). The member's aimem user gets no grant of its own: the hub serves it under
 the team's grant (step 6, "The skills").
 
-Check: `user-add` prints the user's ID, which step 4's `--expect-user`
+Check: <!-- check: member-user-token --> `user-add` prints the user's ID, which step 4's `--expect-user`
 needs. `aimem access list` <!-- run: access-list --> shows the users and their live tokens; there is
 no separate user list. The token file is owner-only.
 
@@ -326,7 +326,7 @@ one machine account, and the first team's two members shared one. Each
 member still has its own token, and the automations of a pull request run
 with the token of the member whose attempt it belongs to.
 
-Check: none until step 6, where `join --cred` asks the forge who the token
+Check: <!-- check: forge-token-deferred --> none until step 6, where `join --cred` asks the forge who the token
 authenticates as before writing it, and then `check`, which reads the
 token's own rights where the forge shows them ("What `check` reads of the
 token" below).
@@ -343,7 +343,7 @@ code is written only to `--output` and is never an argument later. Give it
 privately to whoever runs `join`. It lives 24 hours by default and at most
 72 (`--expires 72h`); a bring-up spread over days issues it last, or again.
 
-Check: `aicrew invitation list --team-name crew` <!-- run: invitation-list --> shows its state.
+Check: <!-- check: invitation-state --> `aicrew invitation list --team-name crew` <!-- run: invitation-list --> shows its state.
 
 ### 5. The tools (member host, as the member's user)
 
@@ -379,8 +379,8 @@ npm install -g @anthropic-ai/claude-code@2.1.286
 
 Then the person logs the client in: `claude`, and its login flow.
 
-Check: `aicrew-agent version` <!-- run: agent-version -->, `aimem version` <!-- run: aimem-version --> and `claude --version` <!-- run: client-version --> print
-v0.11.7, v0.11.5 and 2.1.286.
+Check: <!-- check: tool-versions --> `aicrew-agent version` <!-- run: agent-version -->, `aimem version` <!-- run: aimem-version --> and `claude --version` <!-- run: client-version --> print
+the versions the lines above install, v0.11.7, v0.11.5 and 2.1.286.
 
 ### 6. Join (member host)
 
@@ -417,7 +417,7 @@ shell's `CLAUDE*` and `ANTHROPIC_*` variables (except
 switch makes `claude auth status` report a login on its own. For
 `--client opencode` the line is `no_check`.
 
-Check: the preflight exits 0. It exits 1 with the line that failed.
+Check: <!-- check: preflight-exit --> the preflight exits 0. It exits 1 with the line that failed.
 
 Then join, on a terminal, so the code is read at a hidden prompt:
 
@@ -488,7 +488,7 @@ Join then installs no service. Install the tool (the host table above),
 then rerun join from a shell that finds it:
 `aicrew-agent join --home HOME`. The rerun installs the service, which runs with that shell's PATH.
 
-Check: join's report is `ready`, and its `skills:` lines name what it
+Check: <!-- check: join-report --> join's report is `ready`, and its `skills:` lines name what it
 installed. Its forge table shows the host `provisioned`, and `aicrew
 invitation list` shows step 4's invitation redeemed. On 2026-11-20 both
 members' joins with v0.11.2 ended `ready` in about eleven seconds, with
@@ -537,7 +537,7 @@ Whether a user may turn lingering on for itself depends on the system's
 policy; where it may not, a person with root does. Without it, the member
 stops at the last logout.
 
-Check: `service status` says `running`.
+Check: <!-- check: service-running --> `service status` says `running`.
 
 ### 8. The team's architect (operator and the architect's machine)
 
@@ -576,7 +576,7 @@ With a pinned key instead of the system's roots, both take
 `--tls-trust-mode spki_sha256 --tls-trust-value sha256-PIN` <!-- run-alt: architect-init architect-status -->,
 as in step 6.
 
-Check: it prints "the architect directory is ready", then the line that
+Check: <!-- check: architect-init-lines --> it prints "the architect directory is ready", then the line that
 names where the architect credential goes. Its `creds/` is
 owner-only: on Linux and macOS mode 700, on Windows a protected access
 list of the user, SYSTEM and Administrators, which the files in it
@@ -605,7 +605,7 @@ the architect's machine. In this order:
    aicrew architect credential issue --label planning --output ~/aicrew/etc/architect-planning.token
    ```
 
-   Check: its JSON names that output, and
+   Check: <!-- check: architect-credential-issued --> its JSON names that output, and
    `aicrew architect credential list` <!-- run: architect-credential-list -->
    lists the label `planning`.
    `stat -c '%a %U' ~/aicrew/etc/architect-planning.token` <!-- run: architect-file-rights -->
@@ -633,7 +633,7 @@ the architect's machine. In this order:
    scp AICREWD_HOST:architect-planning.token $HOME\aicrew\architect\creds\aicrew.architect; if ($?) { ssh AICREWD_HOST rm architect-planning.token }
    ```
 
-   Check: on Linux `stat -c %a ~/aicrew/architect/creds/aicrew.architect` <!-- run: architect-carried-rights -->
+   Check: <!-- check: architect-carried-rights --> on Linux `stat -c %a ~/aicrew/architect/creds/aicrew.architect` <!-- run: architect-carried-rights -->
    prints `600` (on macOS `stat -f %Lp`). On Windows
    `icacls $HOME\aicrew\architect\creds\aicrew.architect` lists only the
    user, `NT AUTHORITY\SYSTEM` and `BUILTIN\Administrators`, each
@@ -659,7 +659,7 @@ ends it. Then issue a new one.
 aicrew status --url https://AICREWD:PORT --tls-trust-mode ca_dns --tls-trust-value AICREWD --token-file ~/aicrew/architect/creds/aicrew.architect
 ```
 
-Check: it lists the team's members, as from the operator's seat. On
+Check: <!-- check: architect-status-members --> it lists the team's members, as from the operator's seat. On
 Windows the same line names `$HOME\aicrew\architect\creds\aicrew.architect`.
 
 **The operator credential is not here** (two machines, architect's
@@ -680,7 +680,7 @@ once for permission: the person answers. The directory's settings give
 the session the connection and its credential's path, so its `aicrew`
 commands take no flags.
 
-Check: the session's first context holds the start hook's list of open
+Check: <!-- check: architect-session-start --> the session's first context holds the start hook's list of open
 escalations, empty on a new team. `/arch-status` answers with each
 member, from `aicrew status`, and `/arch-merges` with the pull requests
 that wait for the merge, from `aicrew merges` <!-- run: architect-merges -->.
@@ -694,7 +694,7 @@ credential.
 If the team was paused in step 1, resume it when every member is
 `ready`: `aicrew team resume --team-name crew` <!-- run: team-resume -->.
 
-Check: `aicrew team show --team-name crew` lists the coordinator and the
+Check: <!-- check: team-ready --> `aicrew team show --team-name crew` lists the coordinator and the
 worker. `aicrew-agent check --home HOME` on each host has no `blocked`
 line, and on the worker's host no warning for a project whose toolchain
 was selected. Its `turn model:` line
@@ -730,7 +730,7 @@ An upgrade is three steps on each member's host, in this order:
    home: `aicrew-agent service restart --home HOME`. The rerun does not
    restart a service that is already running.
 
-Check: when the release changed a managed file, the rerun's report is
+Check: <!-- check: rerun-after-upgrade --> when the release changed a managed file, the rerun's report is
 `restart_required`, with the instruction "managed guidance changed:
 restart any client already open in this home", and its `changes` list
 `update` for `docs/ROLES.md` and each other managed file the release
@@ -762,7 +762,7 @@ is edited by hand. In this order:
    read the record from before it and print no line.
 2. The operator selects the toolchain, as in step 1:
    `aicrew team toolchain --team-name crew --project PROJECT --toolchain dev-go`.
-   Check: `aicrew team show --team-name crew` names it.
+   Check: <!-- check: toolchain-added --> `aicrew team show --team-name crew` names it.
 3. On the worker's host, the service restarts, so that its launcher
    records the selection: `aicrew-agent service restart --home HOME`.
    Wait until `HOME/logs/serve.log` has `msg="the turn loop runs"` from
@@ -837,7 +837,7 @@ It lists each member under `members`:
 - `stalled` is true for an attempt that has not changed for longer than
   aicrewd's stall window and waits for no merge and no answer.
 
-Check: the command exits 0 and names the coordinator and the worker.
+Check: <!-- check: team-state-shown --> the command exits 0 and names the coordinator and the worker.
 `paused` at the top says the team is paused, with its reason.
 
 **An escalation.** A question the coordinator cannot settle within its
@@ -869,7 +869,7 @@ aicrew escalations answer --id ESCALATION --decision "DECISION" --rationale "RAT
 A good decision is one the coordinator can act on without asking again:
 it names one of the options, or what to do instead, in a sentence. The
 rationale says why, with the facts it rests on: the coordinator reads both.
-Check: the answer prints the escalation with its
+Check: <!-- check: escalation-answered --> the answer prints the escalation with its
 `answer`, and `aicrew escalations list --open` no longer lists it. The
 coordinator and the worker act on it in their next turns: the attempt
 leaves `blocked` in the team's state.
@@ -882,7 +882,7 @@ sessions, for example while the operator looks at something by hand:
 aicrew team pause --team-name crew --reason "REASON"
 ```
 
-and `aicrew team resume --team-name crew` lets them go on. Check: the
+and `aicrew team resume --team-name crew` lets them go on. Check: <!-- check: pause-resume --> the
 team's state shows `paused` with the reason, and no longer after the
 resume.
 

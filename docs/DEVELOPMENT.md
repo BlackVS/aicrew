@@ -71,6 +71,7 @@ python3 e2e/pilotsim/cycle_test.py     # the simulation's rule for who submits, 
 python3 e2e/pilotsim/rerun_test.py     # the upgrade's rerun of join, from the home's files
 python3 e2e/pilotsim/queuerecord_test.py  # the queue scenario's record
 python3 e2e/pilotsim/errexit_forms_test.py  # the check of failed commands errexit does not see
+python3 e2e/pilotsim/bringup_test.py   # the checks of docs/BRING-UP.md's "Check:" sentences on what its lines printed
 ```
 
 CI check names: `repo-checks`, `go-lint`, `go-test (ubuntu-latest)`,

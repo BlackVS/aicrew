@@ -471,6 +471,28 @@ func TestLine(t *testing.T) {
 	}
 }
 
+// A member's value for the per= word is put in as it is: in capitals, even
+// the name of a placeholder that has a value, or with a braced variable,
+// it is not read again as a placeholder (task 01a22d8d-fe1d, part 2).
+func TestLinePerValueLiteral(t *testing.T) {
+	d, err := Parse([]byte("<!-- run: join per=worker -->\n```sh\naicrew-agent join --label worker --home HOME/worker --url https://AICREWD:PORT\n```\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := map[string]string{"HOME": "/h", "AICREWD": "a.example", "PORT": "9443"}
+	for per, want := range map[string]string{
+		"WORKER":      "aicrew-agent join --label WORKER --home /h/WORKER --url https://a.example:9443",
+		"PORT":        "aicrew-agent join --label PORT --home /h/PORT --url https://a.example:9443",
+		"${MEMBER}":   "aicrew-agent join --label '${MEMBER}' --home '/h/${MEMBER}' --url https://a.example:9443",
+		"coordinator": "aicrew-agent join --label coordinator --home /h/coordinator --url https://a.example:9443",
+	} {
+		got, err := d.Line("join", Options{Values: v, Per: per})
+		if err != nil || got != want {
+			t.Errorf("per %q: %q, %v; want %q", per, got, err, want)
+		}
+	}
+}
+
 // The document's skills import names the ai-skills release this tree is
 // tested with, which the simulation imports.
 func TestSkillsImportVersion(t *testing.T) {

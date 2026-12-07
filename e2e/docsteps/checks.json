@@ -1,0 +1,21 @@
+{
+  "scenarios": {
+    "pilot-sim": [
+      "status-answers", "setup-rerun-granted", "toolchain-shown", "toolchain-added", "skills-listed", "member-user-token", "invitation-state",
+      "tool-versions", "preflight-exit", "join-report", "forge-token-deferred", "team-ready",
+      "architect-init-lines", "architect-credential-issued", "architect-carried-rights", "architect-status-members", "architect-session-start",
+      "team-state-shown", "escalation-answered", "pause-resume"
+    ],
+    "pilot-sim-upgrade": ["skills-listed", "member-user-token", "rerun-after-upgrade"],
+    "pilot-sim-upgrade-below-minimum": ["skills-listed", "member-user-token", "rerun-after-upgrade"]
+  },
+  "tests": {
+    "preflight-exit": ["cmd/aicrew-agent/preflight_test.go TestPreflightCommand"],
+    "rerun-after-upgrade": ["internal/agent/join_test.go TestJoinRerunLinkedHome"],
+    "architect-init-lines": ["e2e/docsteps/architect_windows_test.go TestWindowsArchitectInit"],
+    "architect-carried-rights": ["e2e/docsteps/architect_windows_test.go TestWindowsArchitectCarry"]
+  },
+  "exempt": {
+    "service-running": "The simulation's members run without a service manager for a user (AICREW_NO_SERVICE), so no scenario can run aicrew-agent service status; docs/E2E-PILOT-SIM.md names this difference."
+  }
+}

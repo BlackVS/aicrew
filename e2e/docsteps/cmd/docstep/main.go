@@ -4,10 +4,13 @@
 //
 //	docstep line -doc FILE -id ID [-set NAME=VALUE]... [-add TEXT]... [-per WORD] [-alt]
 //	docstep verify -scenarios FILE -scenario NAME -ran FILE
+//	docstep asserted -checks FILE -scenario NAME -ran FILE
 //
 // line prints the step's line with its placeholders filled. verify reads
 // the ids the run recorded in -ran, one per line, and fails naming each id
-// the scenario declares in -scenarios and did not run.
+// the scenario declares in -scenarios and did not run. asserted does the
+// same for the document's "Check:" sentences: it fails naming each check
+// the scenario declares in -checks (checks.json) and -ran does not record.
 package main
 
 import (
@@ -29,7 +32,7 @@ func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: docstep line|verify ...")
+		fmt.Fprintln(stderr, "usage: docstep line|verify|asserted ...")
 		return 2
 	}
 	fs := flag.NewFlagSet("docstep "+args[0], flag.ContinueOnError)
@@ -104,7 +107,34 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		return 0
+	case "asserted":
+		checks := fs.String("checks", "", "the checks' declarations")
+		name := fs.String("scenario", "", "the scenario")
+		ran := fs.String("ran", "", "the checks the run recorded as asserted")
+		if fs.Parse(args[1:]) != nil || *checks == "" || *name == "" || *ran == "" || fs.NArg() != 0 {
+			return 2
+		}
+		c, err := docsteps.LoadChecks(*checks)
+		if err != nil {
+			fmt.Fprintln(stderr, "docstep:", err)
+			return 1
+		}
+		raw, err := os.ReadFile(*ran)
+		if err != nil && !os.IsNotExist(err) {
+			fmt.Fprintln(stderr, "docstep:", err)
+			return 1
+		}
+		missing, err := c.Missing(*name, string(raw))
+		if err != nil {
+			fmt.Fprintln(stderr, "docstep:", err)
+			return 1
+		}
+		if len(missing) > 0 {
+			fmt.Fprintf(stderr, "docstep: scenario %s did not assert the document's checks %s\n", *name, strings.Join(missing, ", "))
+			return 1
+		}
+		return 0
 	}
-	fmt.Fprintln(stderr, "usage: docstep line|verify ...")
+	fmt.Fprintln(stderr, "usage: docstep line|verify|asserted ...")
 	return 2
 }

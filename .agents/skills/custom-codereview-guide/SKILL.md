@@ -122,3 +122,35 @@ Consequence for review: a finding that a route stores invalid UTF-8 because
 the server does not check it is REJECTED-RUNTIME. `validText` guards the
 store API, for callers other than the HTTP server, and NUL. The handoff's
 only client is the member's own launcher, which sends its own text.
+
+### A service state that could not be read (observed 2026-12-07, PR #317)
+
+`systemctl --user is-active` exits non-zero for every state but `active`
+and names the state either way. Without the user bus (`XDG_RUNTIME_DIR` and
+`DBUS_SESSION_BUS_ADDRESS` unset, as over ssh with no login session) it
+exits 1 and prints `Failed to connect to user scope bus via local
+transport: ...`, which is no state word.
+
+Probe (a disposable home on a systemd 259 host, with a running unit; only
+the commands' environment lacked the bus): `aicrew-agent service status`
+said "started by hand" with exit 0, and `service stop --all --upgrade`
+exited 0 without flagging or stopping the running unit. A person's stop,
+restart and uninstall already failed at their next systemctl call, or with
+the hand-serve refusal.
+
+`Systemd.State` and `Systemd.Stopping` now read is-active through one
+function: a failure without a word of `systemdStates` is an error. Every
+caller reports it before writing anything, except a person's stop, whose
+mark comes first by design; its rerun completes it.
+
+Consequence for review:
+- A finding that a caller of the systemd state read acts on "not running"
+  after a failed systemctl call is answered by this read.
+- A new state word belongs in `systemdStates`, the one list, and not in a
+  caller.
+- launchd's `State` reads any failure of `launchctl print` as "not loaded".
+  `launchctl print` also fails for an agent that is merely not loaded, so
+  the source cannot tell the two apart, and no host has observed it. A
+  finding there must bring a probe on a Mac first.
+- The task scheduler's `State` already returns an error when PowerShell
+  fails.

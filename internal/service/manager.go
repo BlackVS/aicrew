@@ -122,7 +122,9 @@ func (m *Manager) status(ctx context.Context, home, name string) (Status, error)
 	st := Status{Name: name, Home: home, Kind: m.Backend.Kind()}
 	installed, active, err := m.Backend.State(ctx, name)
 	if err != nil {
-		return st, err
+		// No state line: a state that could not be read is not "not
+		// installed" or "stopped".
+		return Status{}, err
 	}
 	st.Installed, st.Active = installed, active
 	e, ok, err := m.Registry.Lookup(home)
@@ -341,9 +343,12 @@ func (m *Manager) StopForUpgrade(ctx context.Context, home, label string) (st St
 	if err != nil {
 		return Status{}, false, err
 	}
-	if _, active, err := m.Backend.State(ctx, name); err != nil || !active {
+	if _, active, err := m.Backend.State(ctx, name); err != nil {
+		// Not flagged and not stopped: the swap goes on under it.
+		return Status{}, false, fmt.Errorf("%w; the service was not stopped for the upgrade: if it runs, it runs the previous binary until it is restarted (aicrew-agent service restart --home %s)", err, home)
+	} else if !active {
 		st, _ := m.status(ctx, home, name)
-		return st, false, err
+		return st, false, nil
 	}
 	// The flag first: an installer interrupted after it still starts the
 	// service again on its next run.

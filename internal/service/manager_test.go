@@ -110,8 +110,8 @@ type fakeBackend struct {
 	// after that many reads of its state (State or Stopping).
 	downAfter int
 	// stoppingErr fails the next Stopping read once, as a systemctl that
-	// could not reach the user bus.
-	stoppingErr error
+	// could not reach the user bus; stateErr fails the next State read.
+	stoppingErr, stateErr error
 	// onInstall, onStop and onHold run as those calls begin: a test pauses a
 	// command there.
 	onInstall, onStop, onHold func()
@@ -205,6 +205,10 @@ func (f *fakeBackend) Remove(ctx context.Context, name string) error {
 	return nil
 }
 func (f *fakeBackend) State(_ context.Context, name string) (bool, bool, error) {
+	if err := f.stateErr; err != nil {
+		f.stateErr = nil
+		return false, false, err
+	}
 	_, inst := f.installed[name]
 	_, run := f.running[name]
 	f.read(name)

@@ -830,20 +830,20 @@ func (j *joiner) prepare(ctx context.Context, redeemed bool) (JoinReport, error)
 // member's service, which join installed.
 func StartCommand(home string, clients []string) string {
 	if ReadWakeSettings(home).Mode == WakeTurns {
-		return serviceStartCommand(quoteArg(home))
+		return serviceStartCommand(ShellArg(home))
 	}
 	client := "<client>"
 	if len(clients) > 0 {
 		client = clients[0]
 	}
-	return startCommand(client, quoteArg(home))
+	return startCommand(client, ShellArg(home))
 }
 
 // ServiceCommand starts a member whose home is in turns mode: its turn
 // loop as a service of the member's account (DEVELOPMENT, "Starting a
 // member"). join runs it itself unless asked not to.
 func ServiceCommand(home string) string {
-	return "aicrew-agent service install --home " + quoteArg(home)
+	return "aicrew-agent service install --home " + ShellArg(home)
 }
 
 func startCommand(client, home string) string {
@@ -862,13 +862,6 @@ func HomeClients(home string) []string {
 		return nil
 	}
 	return d.clients()
-}
-
-func quoteArg(s string) string {
-	if strings.ContainsAny(s, " \t\"'") {
-		return `"` + s + `"`
-	}
-	return s
 }
 
 // joinState is the nonsecret recovery record of a redemption in progress,

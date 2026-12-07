@@ -103,7 +103,7 @@ var checkService = func(ctx context.Context, home string) serviceCheck {
 	m, err := newServiceManager(os.Getenv)
 	if err != nil {
 		return serviceCheck{State: "unavailable", Detail: err.Error(),
-			ToDo: "start the member in a terminal with: aicrew-agent serve --home " + abs}
+			ToDo: "start the member in a terminal with: aicrew-agent serve --home " + agent.ShellArg(abs)}
 	}
 	return serviceCheckOf(m.Status(ctx, abs, agent.HomeLabel(abs)))
 }
@@ -115,11 +115,11 @@ func serviceCheckOf(st service.Status, err error) serviceCheck {
 	c := serviceCheck{State: st.State(), Status: &st}
 	switch {
 	case st.HandServe:
-		c.ToDo = "stop the serve started by hand, then: aicrew-agent service start --home " + st.Home
+		c.ToDo = "stop the serve started by hand, then: aicrew-agent service start --home " + agent.ShellArg(st.Home)
 	case !st.Installed:
 		c.ToDo = agent.ServiceCommand(st.Home)
 	case !st.Active:
-		c.ToDo = "aicrew-agent service start --home " + st.Home
+		c.ToDo = "aicrew-agent service start --home " + agent.ShellArg(st.Home)
 	}
 	return c
 }

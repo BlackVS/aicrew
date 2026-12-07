@@ -81,7 +81,7 @@ func serviceSpec(home string, getenv func(string) string) (service.Spec, error) 
 	}
 	if agent.ReadWakeSettings(abs).Mode != agent.WakeTurns {
 		return service.Spec{}, errors.New("this home is in stop-hook mode: its member runs `aicrew-agent run` in a " +
-			"terminal. For the service, put it in turns mode first: aicrew-agent join --home " + abs + " --wake turns")
+			"terminal. For the service, put it in turns mode first: aicrew-agent join --home " + agent.ShellArg(abs) + " --wake turns")
 	}
 	exe, err := serviceExecutable()
 	if err != nil {

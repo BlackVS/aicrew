@@ -598,7 +598,7 @@ func approvalNotice(home string) string {
 			"turn in print mode, which asks neither to trust the folder nor to approve the server. Nothing is to be accepted"
 	}
 	return fmt.Sprintf("Claude Code asks at an interactive start in this home (`%s`) to trust the folder and to "+
-		"approve the project MCP server aimem: the person who starts it so accepts both", startCommand("claude", quoteArg(home)))
+		"approve the project MCP server aimem: the person who starts it so accepts both", startCommand("claude", ShellArg(home)))
 }
 
 // checkTurnModel probes the turn model of a turns home (modelprobe.go). The

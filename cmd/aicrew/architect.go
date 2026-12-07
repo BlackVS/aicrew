@@ -73,8 +73,8 @@ func runArchitect(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	}
 	fmt.Fprintf(stderr, "aicrew: the architect directory is ready; start Claude Code in %s\n", rep.Dir)
 	if *crewURL != "" {
-		fmt.Fprintf(stderr, "aicrew: put the architect credential in %s: aicrew architect credential issue --label LABEL --output %s\n",
-			rep.CredentialFile, rep.CredentialFile)
+		fmt.Fprintf(stderr, "aicrew: put the architect credential in %s: `aicrew architect credential issue --label LABEL --output FILE`, FILE being that file\n",
+			rep.CredentialFile)
 	}
 	return 0
 }

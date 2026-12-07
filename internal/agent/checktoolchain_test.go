@@ -55,7 +55,7 @@ func TestCheckToolchains(t *testing.T) {
 	for _, want := range []string{"project aicrew has no toolchain selected",
 		"`aicrew team toolchain --team team-7 --project aicrew --toolchain dev-go`",
 		// A stop-hook home's member starts again through its client.
-		"stop the member's client and start it again: `aicrew-agent run --client claude --home " + shellArg(e.home) + "`"} {
+		"stop the member's client and start it again: `aicrew-agent run --client claude --home " + ShellArg(e.home) + "`"} {
 		if !strings.Contains(rep.Warnings[0], want) {
 			t.Errorf("the warning lacks %q: %s", want, rep.Warnings[0])
 		}
@@ -66,8 +66,8 @@ func TestCheckToolchains(t *testing.T) {
 	rep = e.check(t)
 	if rep.Status != JoinBlocked || rep.Reason != ReasonToolchainToolMissing || len(rep.Warnings) != 0 ||
 		len(rep.Instructions) != 1 || !strings.Contains(rep.Instructions[0], "install `go` on this host") ||
-		!strings.Contains(rep.Instructions[0], "if join ended blocked, rerun it, `aicrew-agent join --home "+shellArg(e.home)+"`") ||
-		!strings.Contains(rep.Instructions[0], "aicrew-agent run --client claude --home "+shellArg(e.home)) {
+		!strings.Contains(rep.Instructions[0], "if join ended blocked, rerun it, `aicrew-agent join --home "+ShellArg(e.home)+"`") ||
+		!strings.Contains(rep.Instructions[0], "aicrew-agent run --client claude --home "+ShellArg(e.home)) {
 		t.Fatalf("tool missing: %+v", rep)
 	}
 
@@ -98,8 +98,8 @@ func TestCheckToolchainsRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	for mode, want := range map[string]string{
-		WakeTurns:    "restart the worker's service: `aicrew-agent service restart --home " + shellArg(home) + "`",
-		WakeStopHook: "stop the member's client and start it again: `aicrew-agent run --client claude --home " + shellArg(home) + "`",
+		WakeTurns:    "restart the worker's service: `aicrew-agent service restart --home " + ShellArg(home) + "`",
+		WakeStopHook: "stop the member's client and start it again: `aicrew-agent run --client claude --home " + ShellArg(home) + "`",
 	} {
 		writeAgentDoc(t, home, map[string]any{"clients": []string{"claude"}, "wake": map[string]any{"mode": mode}})
 		doc, ok, err := readAgentDoc(home)
@@ -111,7 +111,7 @@ func TestCheckToolchainsRestart(t *testing.T) {
 			t.Errorf("%s: %s", mode, got)
 		}
 	}
-	if q := shellArg(home); q == home {
+	if q := ShellArg(home); q == home {
 		t.Fatalf("a home with a space is not quoted: %s", q)
 	}
 }

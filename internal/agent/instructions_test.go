@@ -48,7 +48,7 @@ func TestSkillsInstructionNamesNoForgeURL(t *testing.T) {
 			if forgeText.MatchString(s) || strings.Contains(s, "<") {
 				t.Fatalf("%s %q names a forge or a placeholder: %s", g, found, s)
 			}
-			for _, want := range []string{"`aicrew-agent join --home " + shellArg(home) + "`", "inside the team's conversation",
+			for _, want := range []string{"`aicrew-agent join --home " + ShellArg(home) + "`", "inside the team's conversation",
 				"aimem " + skillsTeamAimem + " or later", "oh-code-review", "the hub's administrator imported"} {
 				if !strings.Contains(s, want) {
 					t.Fatalf("%s %q lacks %q: %s", g, found, want, s)
@@ -346,14 +346,14 @@ func TestSkillsCommandRunsWithAQuotedHome(t *testing.T) {
 // The quoting decision for each platform, without running a shell.
 func TestShellArgQuotesABackslashForPOSIX(t *testing.T) {
 	withGOOS(t, "linux")
-	if got := shellArg(`/tmp/team\west`); got != `'/tmp/team\west'` {
+	if got := ShellArg(`/tmp/team\west`); got != `'/tmp/team\west'` {
 		t.Fatalf("POSIX: %s", got)
 	}
-	if got := shellArg("/tmp/team\nwest"); got != "'/tmp/team\nwest'" {
+	if got := ShellArg("/tmp/team\nwest"); got != "'/tmp/team\nwest'" {
 		t.Fatalf("POSIX, a line break: %q", got)
 	}
 	withGOOS(t, "windows")
-	if got := shellArg(`C:\agents\worker`); got != `C:\agents\worker` {
+	if got := ShellArg(`C:\agents\worker`); got != `C:\agents\worker` {
 		t.Fatalf("PowerShell: %s", got)
 	}
 }

@@ -77,7 +77,7 @@ func (e *HandStartedError) Error() string {
 		who += fmt.Sprintf(" (pid %d)", e.PID)
 	}
 	return who + " is running for " + e.Home + "; stop it (Ctrl-C in its terminal), then run " +
-		"`aicrew-agent service start --home " + e.Home + "`: from then on the service runs it"
+		"`aicrew-agent service start` for the home " + e.Home + ": from then on the service runs it"
 }
 
 // ErrNotInstalled is the answer for a home without a service.

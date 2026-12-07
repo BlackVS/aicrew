@@ -323,7 +323,7 @@ func TestManagerRefusesBesideAServeStartedByHand(t *testing.T) {
 	if !errors.As(err, &hs) || hs.PID != os.Getpid() {
 		t.Fatalf("install beside a hand-started serve: %v", err)
 	}
-	if !strings.Contains(err.Error(), "started by hand") || !strings.Contains(err.Error(), "aicrew-agent service start --home "+home) {
+	if !strings.Contains(err.Error(), "started by hand") || !strings.Contains(err.Error(), "`aicrew-agent service start` for the home "+home+": ") || strings.Contains(err.Error(), "--home") {
 		t.Fatal(err)
 	}
 	if !st.HandServe || st.State() != "started by hand, pid "+strconv.Itoa(os.Getpid()) {

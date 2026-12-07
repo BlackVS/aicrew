@@ -184,7 +184,7 @@ func TestServiceCommandReportsAServeStartedByHand(t *testing.T) {
 	var out, errb bytes.Buffer
 	code := serviceCmd(context.Background(), []string{"install", "--home", home}, &out, &errb, pathEnv)
 	if code != exitFailed || !strings.Contains(out.String(), ": started by hand, pid ") ||
-		!strings.Contains(errb.String(), "aicrew-agent service start --home "+home) || len(f.installed) != 0 {
+		!strings.Contains(errb.String(), "`aicrew-agent service start` for the home "+home+": ") || len(f.installed) != 0 {
 		t.Fatalf("exit %d\n%s\n%s", code, out.String(), errb.String())
 	}
 }

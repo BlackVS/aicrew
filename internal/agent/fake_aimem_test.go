@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/BlackVS/aicrew/internal/shelltest"
 	"time"
 )
 
@@ -17,6 +19,8 @@ import (
 // set and aimem's arguments, it plays aimem's client commands against files
 // under that root and records every call in calls.log.
 func TestMain(m *testing.M) {
+	// A printed command as a shell runs it (TestPrintedCommandsParseBack).
+	shelltest.Main()
 	if code, ok := probeMain(os.Args[1:]); ok {
 		os.Exit(code)
 	}

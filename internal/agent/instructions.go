@@ -151,11 +151,15 @@ func skillsInstruction(c supportedComponent, found string, skills []string, home
 		need, strings.Join(skills, ", "), joinRerun(home), skillsTeamAimem)
 }
 
-// shellArg quotes s, when it needs it, for the shell a printed command is
+// ShellArg quotes s, when it needs it, for the shell a printed command is
 // pasted into: PowerShell on Windows, a POSIX shell elsewhere.
-func shellArg(s string) string {
+func ShellArg(s string) string {
 	special := " \t'\"$`&;|()<>{}#*?[]~!"
-	if goos != "windows" {
+	if goos == "windows" {
+		// PowerShell reads a bare comma as an array, two arguments, and a
+		// leading @ as splatting (TestShellArgParsesBack).
+		special += ",@"
+	} else {
 		// A POSIX shell drops an unquoted backslash, and a line break ends
 		// the command; PowerShell keeps a backslash, and every Windows path
 		// holds one.

@@ -193,7 +193,7 @@ func (f *ForgePR) target(ctx context.Context) (pullTarget, error) {
 	}
 	if !forge.Kind(e.Kind).Valid() {
 		return pullTarget{}, fmt.Errorf("agent.json records no forge dialect for %s: provision the credential again "+
-			"with aicrew-agent join --home %s --cred %s=FILE", host, quoteArg(f.Home), host)
+			"with `aicrew-agent join --cred %s=FILE` for the home %s", host, host, f.Home)
 	}
 	t := pullTarget{host: host, path: path, entry: e, token: tok}
 	if t.holds(path) {

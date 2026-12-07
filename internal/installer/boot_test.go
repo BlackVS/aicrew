@@ -619,3 +619,64 @@ func TestBootRestartsTheServices(t *testing.T) {
 		t.Fatalf("AICREW_NO_SERVICE=1 touched the services: %q", got)
 	}
 }
+
+// A swap that fails on the first upgrade to the --upgrade form leaves the
+// older aicrew-agent, which refuses `service start --all --upgrade`: the
+// script then starts each home the new binary's stop printed with
+// `service start --home HOME`, which every release knows (task
+// 01a21287-1023). The write fails on a bin directory the account may not
+// add a file to: the copy beside the target on Linux and macOS, the
+// rename aside on Windows, as a locked file would.
+func TestBootStartsWhatItStoppedAfterAFailedSwap(t *testing.T) {
+	home, tmp := t.TempDir(), t.TempDir()
+	bin := filepath.Join(home, "bin")
+	stubLog := filepath.Join(t.TempDir(), "service.log")
+	var boot func(home, binDir, tmp string, env ...string) bootRun
+	switch runtime.GOOS {
+	case "windows":
+		if runtime.GOARCH != "amd64" {
+			t.Skip("boot.ps1 installs the windows/amd64 release only")
+		}
+		if _, err := exec.LookPath("powershell.exe"); err != nil {
+			t.Skip("no powershell.exe")
+		}
+		boot = bootPs1
+	default:
+		shellOnly(t)
+		if os.Geteuid() == 0 {
+			t.Skip("root writes into a read-only directory")
+		}
+		boot = bootSh
+	}
+	env := []string{"STUB_LOG=" + stubLog, "STUB_NO_UPGRADE=v0.0.1"}
+	if out, code := boot(home, bin, tmp, env...)(t, stubRelease(t, "v0.0.1"), "v0.0.1"); code != 0 {
+		t.Fatalf("install v0.0.1: exit %d:\n%s", code, out)
+	}
+	os.Remove(stubLog)
+
+	if runtime.GOOS == "windows" {
+		user := os.Getenv("USERDOMAIN") + `\` + os.Getenv("USERNAME")
+		if out, err := exec.Command("icacls", bin, "/deny", user+":(WD)").CombinedOutput(); err != nil {
+			t.Fatalf("icacls: %v %s", err, out)
+		}
+		t.Cleanup(func() { _ = exec.Command("icacls", bin, "/remove:d", user).Run() })
+	} else {
+		if err := os.Chmod(bin, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(bin, 0o755) })
+	}
+	out, code := boot(home, bin, tmp, append(env, "STUB_SERVICES=1")...)(t, stubRelease(t, "v0.0.2"), "v0.0.2")
+	if code == 0 || !strings.Contains(out, "cannot write") {
+		t.Fatalf("the swap did not fail: exit %d:\n%s", code, out)
+	}
+	b, _ := os.ReadFile(stubLog)
+	got := strings.Split(strings.TrimSpace(string(b)), "\n")
+	if len(got) != 3 || !strings.HasPrefix(got[0], "v0.0.2 ") || !strings.HasSuffix(got[0], " service stop --all --upgrade") ||
+		got[1] != "v0.0.1 bin service start --all --upgrade" || got[2] != "v0.0.1 bin service start --home /h/sol" {
+		t.Fatalf("after the failed swap: %q\n%s", got, out)
+	}
+	if strings.Contains(out, "usage:") || strings.Contains(out, "not every member's service started") {
+		t.Fatalf("the older binary's refusal reached the output:\n%s", out)
+	}
+}

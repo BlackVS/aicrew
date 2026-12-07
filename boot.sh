@@ -252,9 +252,12 @@ stage_release() {
 # stopped for the upgrade; the installed one starts the marked ones again
 # after it, rewriting each definition with its own path. A service that was
 # not running, one a person stopped included, stays stopped. The mark
-# outlives an interrupted run, whose next run starts them. A home with no
-# service, or AICREW_NO_SERVICE=1, is left alone.
+# outlives an interrupted run, whose next run starts them. After a failed
+# swap the binary that stayed starts them; one older than the --upgrade
+# form starts each home the stop printed. A home with no service, or
+# AICREW_NO_SERVICE=1, is left alone.
 SVC_RAN=""
+SVC_STOPPED=""
 svc_stop_all() {
   [ "${AICREW_NO_SERVICE:-}" != 1 ] || return 0
   SVC_RAN=1
@@ -263,9 +266,23 @@ svc_stop_all() {
   [ -z "$SVC_STOPPED" ] || printf 'stopped for the upgrade:\n%s\n' "$SVC_STOPPED"
 }
 svc_start_all() {
+  local out rc=0
   [ -n "$SVC_RAN" ] || return 0
   SVC_RAN=""
-  "$BIN_DIR/aicrew-agent" service start --all --upgrade ||
+  out=$("$BIN_DIR/aicrew-agent" service start --all --upgrade 2>&1) || rc=$?
+  if [ "$rc" = 2 ]; then
+    # A usage error: the aicrew-agent that stayed after a failed swap is
+    # older than the --upgrade form, so no person's stop is marked yet.
+    # Start each home the stop printed ("NAME: STATE (MANAGER, HOME)").
+    rc=0
+    out=$(printf '%s\n' "${SVC_STOPPED:-}" | sed -n 's/^[^ :][^:]*: [^(]*([a-z]*, \(.*\))$/\1/p' | (
+      rc=0
+      while IFS= read -r home; do "$BIN_DIR/aicrew-agent" service start --home "$home" 2>&1 || rc=1; done
+      exit $rc
+    )) || rc=$?
+  fi
+  [ -z "$out" ] || printf '%s\n' "$out"
+  [ "$rc" = 0 ] ||
     echo "warning: not every member's service started; see: aicrew-agent service status --all" >&2
 }
 # END install-agent

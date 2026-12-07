@@ -2056,9 +2056,11 @@ script prints the services it stopped. The marks outlive a run that was
 interrupted between the two, and the next run starts those services. A
 machine with no service, a release that is already current, or
 `AICREW_NO_SERVICE=1` leaves them alone. A swap that fails starts them
-again on the binary that stayed; where that binary is older than the
-`--upgrade` form, it refuses the command, the script warns, and the
-services it stopped stay stopped and marked until the next run.
+again on the binary that stayed. Where that binary is older than the
+`--upgrade` form, it refuses that form with a usage error, and the script
+starts each home the stop printed with `aicrew-agent service start --home
+HOME`, which every release knows; such a binary has no person's stop
+marked.
 
 Knobs:
 - `AICREW_BIN_DIR`: another bin directory, for example to upgrade a binary

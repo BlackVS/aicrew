@@ -3,7 +3,9 @@
 // with (-X main.version). `service ...` appends its version, the name of
 // the directory it runs from and its arguments to the file STUB_LOG names,
 // and, for `service stop --all --upgrade` with STUB_SERVICES=1, prints a
-// stopped service as aicrew-agent does.
+// stopped service as aicrew-agent does. The version STUB_NO_UPGRADE names
+// stands for a release before the --upgrade form: it refuses that form with
+// a usage error, as an older aicrew-agent does.
 package main
 
 import (
@@ -32,6 +34,10 @@ func main() {
 		}
 		fmt.Fprintf(f, "%s %s %s\n", version, filepath.Base(filepath.Dir(exe)), strings.Join(args, " "))
 		f.Close()
+		if version == os.Getenv("STUB_NO_UPGRADE") && strings.Contains(strings.Join(args, " "), "--upgrade") {
+			fmt.Fprintln(os.Stderr, "usage: aicrew-agent service (stub without --upgrade)")
+			os.Exit(2)
+		}
 		if strings.Join(args, " ") == "service stop --all --upgrade" && os.Getenv("STUB_SERVICES") == "1" {
 			fmt.Println("aicrew-member-sol-0a1b2c3d: stopped (stub, /h/sol)")
 		}

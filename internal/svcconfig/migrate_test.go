@@ -34,6 +34,10 @@ func writeConfig(t *testing.T, raw string) string {
 	if err := os.WriteFile(path, []byte(raw), 0o640); err != nil {
 		t.Fatal(err)
 	}
+	// 0640 whatever the host's umask, which narrows WriteFile's mode.
+	if err := os.Chmod(path, 0o640); err != nil {
+		t.Fatal(err)
+	}
 	return path
 }
 
@@ -113,7 +117,9 @@ func TestMigrateLegacy(t *testing.T) {
 		if info, _ := os.Stat(path); info.Mode().Perm() != 0o640 {
 			t.Fatalf("mode = %v", info.Mode())
 		}
-		if info, _ := os.Stat(backup); info.Mode().Perm() != 0o640 {
+		// The backup gets the file's mode as the process's umask narrows
+		// it: never wider than the file, and readable by its owner.
+		if info, _ := os.Stat(backup); info.Mode().Perm()&^0o640 != 0 || info.Mode().Perm()&0o400 == 0 {
 			t.Fatalf("backup mode = %v", info.Mode())
 		}
 	}

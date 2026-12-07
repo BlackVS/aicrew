@@ -307,6 +307,7 @@ func TestNewChecksOperatorToken(t *testing.T) {
 		os.Chmod(weak, 0o600)
 		shared := filepath.Join(dir, "shared")
 		os.WriteFile(shared, []byte(tok+"\n"), 0o644)
+		os.Chmod(shared, 0o644) // shared whatever the host's umask
 		cases["shared"] = shared
 		cases["malformed"] = weak
 	}

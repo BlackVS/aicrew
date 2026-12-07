@@ -103,13 +103,22 @@ type fakeBackend struct {
 	holdErr   error // Hold fails, as an interrupted stop leaves it
 	stopErr   error // Stop fails once and leaves the service running
 	startErr  error // Start fails once, as an interrupted start leaves it
+	// down: services on their way down (systemd's deactivating), a stop
+	// ended early. They still run; a start waits for the stop, then starts.
+	down map[string]bool
+	// downAfter, when set, finishes the stop of a service on its way down
+	// after that many reads of its state (State or Stopping).
+	downAfter int
+	// stoppingErr fails the next Stopping read once, as a systemctl that
+	// could not reach the user bus.
+	stoppingErr error
 	// onInstall, onStop and onHold run as those calls begin: a test pauses a
 	// command there.
 	onInstall, onStop, onHold func()
 }
 
 func newFake(home string) *fakeBackend {
-	return &fakeBackend{home: home, installed: map[string]Spec{}, running: map[string]func(){}, held: map[string]bool{}}
+	return &fakeBackend{home: home, installed: map[string]Spec{}, running: map[string]func(){}, held: map[string]bool{}, down: map[string]bool{}}
 }
 
 // boot is the host's boot or the member's login: the manager starts every
@@ -154,6 +163,14 @@ func (f *fakeBackend) Start(_ context.Context, name string) error {
 		f.startErr = nil
 		return err
 	}
+	if f.down[name] {
+		// The stop finishes first, then the start runs.
+		if r := f.running[name]; r != nil {
+			r()
+		}
+		delete(f.running, name)
+		delete(f.down, name)
+	}
 	if _, ok := f.running[name]; ok {
 		return nil
 	}
@@ -190,7 +207,33 @@ func (f *fakeBackend) Remove(ctx context.Context, name string) error {
 func (f *fakeBackend) State(_ context.Context, name string) (bool, bool, error) {
 	_, inst := f.installed[name]
 	_, run := f.running[name]
+	f.read(name)
 	return inst, run, nil
+}
+func (f *fakeBackend) Stopping(_ context.Context, name string) (bool, error) {
+	if err := f.stoppingErr; err != nil {
+		f.stoppingErr = nil
+		return false, err
+	}
+	_, run := f.running[name]
+	stopping := run && f.down[name]
+	f.read(name)
+	return stopping, nil
+}
+
+// read counts a read of the service's state, and finishes its stop once
+// downAfter reads have been made.
+func (f *fakeBackend) read(name string) {
+	if f.downAfter == 0 || !f.down[name] {
+		return
+	}
+	if f.downAfter--; f.downAfter == 0 {
+		if r := f.running[name]; r != nil {
+			r()
+		}
+		delete(f.running, name)
+		delete(f.down, name)
+	}
 }
 func (f *fakeBackend) Notes(context.Context) []string { return []string{"a note"} }
 func (f *fakeBackend) OrphansServe() bool             { return f.orphans }

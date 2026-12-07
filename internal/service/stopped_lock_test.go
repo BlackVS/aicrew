@@ -337,6 +337,9 @@ func TestAnUpgradeStartOfARunningFlaggedService(t *testing.T) {
 			if !running(t, m, home) {
 				t.Fatal("the service does not run before the start")
 			}
+			if e, ok, err := m.Registry.Lookup(home); err != nil || !ok || !e.StoppedForUpgrade {
+				t.Fatalf("before the start: entry %v, %+v, %v", ok, e, err)
+			}
 			f.calls = nil
 			st, started, err := m.StartAfterUpgrade(ctx, home, "sol", specOf(spec))
 			if err != nil || started || st.Name != "" {
@@ -347,12 +350,109 @@ func TestAnUpgradeStartOfARunningFlaggedService(t *testing.T) {
 					t.Fatalf("the start acted on a running service: %v", f.calls)
 				}
 			}
-			if e, _, _ := m.Registry.Lookup(home); e.StoppedForUpgrade {
-				t.Fatal("the flag outlived the start")
+			if e, ok, err := m.Registry.Lookup(home); err != nil || !ok || e.StoppedForUpgrade {
+				t.Fatalf("after the start: entry %v, %+v, %v", ok, e, err)
 			}
 			if !running(t, m, home) {
 				t.Fatal("the service stopped")
 			}
 		})
 	}
+}
+
+// A flagged service on its way down (systemd's deactivating: the
+// installer's stop was ended before its unit had stopped), met by the
+// installer's start at once: the start waits for the stop and starts it,
+// lists it, and clears the flag after the start. A failed start keeps the
+// flag for the next run, and nothing is listed.
+func TestAnUpgradeStartOfAServiceOnItsWayDown(t *testing.T) {
+	for _, startFails := range []bool{false, true} {
+		t.Run(map[bool]string{false: "started", true: "the start fails"}[startFails], func(t *testing.T) {
+			ctx := context.Background()
+			home := newHome(t)
+			m, f := newManager(t, home)
+			spec := NewSpec(home, "sol", "/bin/aicrew-agent", "")
+			if _, err := m.Install(ctx, spec); err != nil {
+				t.Fatal(err)
+			}
+			// The installer's stop wrote the flag; its unit was still going
+			// down when the stopping command was ended.
+			if _, err := m.Registry.Update(home, func(e *Entry) { e.StoppedForUpgrade = true }); err != nil {
+				t.Fatal(err)
+			}
+			f.down[spec.Name] = true
+			if startFails {
+				f.startErr = errors.New("start failed")
+			}
+			f.calls = nil
+			st, started, err := m.StartAfterUpgrade(ctx, home, "sol", specOf(spec))
+			e, ok, lerr := m.Registry.Lookup(home)
+			if lerr != nil || !ok {
+				t.Fatalf("the entry: %v %v", ok, lerr)
+			}
+			if startFails {
+				if err == nil || started || !e.StoppedForUpgrade {
+					t.Fatalf("a failed start: %+v %v %v flag %v", st, started, err, e.StoppedForUpgrade)
+				}
+				return
+			}
+			if err != nil || !started || st.Name == "" || !st.Active || e.StoppedForUpgrade {
+				t.Fatalf("the start of a service on its way down: %+v %v %v flag %v", st, started, err, e.StoppedForUpgrade)
+			}
+			if got := strings.Join(f.calls, ","); !strings.Contains(got, "install "+spec.Name) || !strings.Contains(got, "start "+spec.Name) {
+				t.Fatalf("calls: %v", f.calls)
+			}
+			if !running(t, m, home) {
+				t.Fatal("not running after the start")
+			}
+		})
+	}
+	// The first read fails (review 1's W1), while the unit is on its way
+	// down: the error is reported, nothing is started or listed, and the
+	// flag stays for the next run.
+	t.Run("the first read fails", func(t *testing.T) {
+		ctx := context.Background()
+		home := newHome(t)
+		m, f := newManager(t, home)
+		spec := NewSpec(home, "sol", "/bin/aicrew-agent", "")
+		if _, err := m.Install(ctx, spec); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Registry.Update(home, func(e *Entry) { e.StoppedForUpgrade = true }); err != nil {
+			t.Fatal(err)
+		}
+		f.down[spec.Name] = true
+		f.stoppingErr = errors.New("Failed to connect to user scope bus")
+		f.calls = nil
+		st, started, err := m.StartAfterUpgrade(ctx, home, "sol", specOf(spec))
+		e, ok, _ := m.Registry.Lookup(home)
+		if err == nil || started || st.Name != "" || !ok || !e.StoppedForUpgrade {
+			t.Fatalf("a failed read: %+v %v %v entry %v flag %v", st, started, err, ok, e.StoppedForUpgrade)
+		}
+		for _, c := range f.calls {
+			if strings.HasPrefix(c, "install ") || strings.HasPrefix(c, "start ") {
+				t.Fatalf("acted after a failed read: %v", f.calls)
+			}
+		}
+	})
+	// The unit goes down between the start's two reads of its state: on its
+	// way down at the first, down at the second. It is started.
+	t.Run("down between the reads", func(t *testing.T) {
+		ctx := context.Background()
+		home := newHome(t)
+		m, f := newManager(t, home)
+		spec := NewSpec(home, "sol", "/bin/aicrew-agent", "")
+		if _, err := m.Install(ctx, spec); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Registry.Update(home, func(e *Entry) { e.StoppedForUpgrade = true }); err != nil {
+			t.Fatal(err)
+		}
+		f.down[spec.Name], f.downAfter = true, 1
+		st, started, err := m.StartAfterUpgrade(ctx, home, "sol", specOf(spec))
+		e, ok, _ := m.Registry.Lookup(home)
+		if err != nil || !started || st.Name == "" || !ok || e.StoppedForUpgrade || !running(t, m, home) {
+			t.Fatalf("down between the reads: %+v %v %v entry %v flag %v", st, started, err, ok, e.StoppedForUpgrade)
+		}
+	})
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -48,16 +49,124 @@ func TestHasTest(t *testing.T) {
 		{"package p\nimport \"testing\"\nfunc TestA(b *testing.B) {}\n", false},
 		{"package p\nfunc TestA(t *T) {}\n", false},
 		{"package p\nfunc TestA(t *testing.T) {\n", false},
+		{"package p\nimport \"testing\"\nfunc TestA(t *testing.T) error { return nil }\n", false},
+		{"package p\nimport \"testing\"\nfunc TestA[X any](t *testing.T) {}\n", false},
+		{"package p\nimport \"testing\"\nfunc TestA(t, u *testing.T) {}\n", false},
 	} {
 		if got := hasTest("x_test.go", []byte(x.src), "TestA"); got != x.want {
 			t.Errorf("%q: %v, want %v", x.src, got, x.want)
 		}
 	}
-	// go test runs only the tests of *_test.go files.
-	src := []byte("package p\nimport \"testing\"\nfunc TestA(t *testing.T) {}\n")
-	for _, path := range []string{"x.go", "dir/x_test.go/y.go", "x_test.go.orig"} {
-		if hasTest(path, src, "TestA") {
-			t.Errorf("%s: the test counts, and go test does not run it", path)
+	// go test's rule for the name: "Test", or a character after it that is
+	// not a lower-case letter.
+	for name, want := range map[string]bool{"Test": true, "TestA": true, "Test_a": true, "Test1": true,
+		"Testa": false, "Testbringup": false, "Testé": false, "Tes": false} {
+		src := "package p\nimport \"testing\"\nfunc " + name + "(t *testing.T) {}\n"
+		if got := hasTest("x_test.go", []byte(src), name); got != want {
+			t.Errorf("%s: %v, want %v", name, got, want)
+		}
+	}
+}
+
+// The test files are the ones go list gives for go test ./... on CI's
+// systems: Go's rules for file and directory names, build constraints,
+// file-name suffixes and modules decide.
+func TestGoTestFiles(t *testing.T) {
+	root := t.TempDir()
+	test := "import \"testing\"\nfunc TestA(t *testing.T) {}\n"
+	for f, src := range map[string]string{
+		"go.mod":               "module m\n\ngo 1.21\n",
+		"p.go":                 "package p\n",
+		"a_test.go":            "package p\n" + test,
+		"x_test.go":            "package p_test\n" + test,
+		"w_windows_test.go":    "package p\n" + test,
+		"l_linux_test.go":      "package p\n" + test,
+		"d_darwin_test.go":     "package p\n" + test,
+		"arm_arm64_test.go":    "package p\n" + test,
+		"_u_test.go":           "package p\n" + test,
+		".h_test.go":           "package p\n" + test,
+		"i_test.go":            "//go:build ignore\n\npackage p\n" + test,
+		"t_test.go":            "//go:build integration\n\npackage p\n" + test,
+		"c_test.go":            "//go:build darwin\n\npackage p\n" + test,
+		"a_test.go.orig":       "package p\n" + test,
+		"testdata/td_test.go":  "package td\n" + test,
+		"_under/u_test.go":     "package u\n" + test,
+		".dot/d_test.go":       "package d\n" + test,
+		"sub/s_test.go":        "package sub\n" + test,
+		"other/go.mod":         "module other\n\ngo 1.21\n",
+		"other/o_test.go":      "package other\n" + test,
+		"vendor/v/v_test.go":   "package v\n" + test,
+		"sub/deeper/notgo.txt": "x\n",
+		"sub/deeper/e_test.go": "package deeper\n" + test,
+	} {
+		path := filepath.Join(root, filepath.FromSlash(f))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := goTestFiles(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := slices.Sorted(maps.Keys(files))
+	want := []string{"a_test.go", "l_linux_test.go", "sub/deeper/e_test.go", "sub/s_test.go", "w_windows_test.go", "x_test.go"}
+	if !slices.Equal(got, want) {
+		t.Errorf("the test files are %v, want %v", got, want)
+	}
+}
+
+// A named test in a file go test does not compile, or under a name go
+// test does not run, asserts nothing (task 01a22d8d-fe1d, the third
+// external return).
+func TestANamedTestGoSkips(t *testing.T) {
+	root := t.TempDir()
+	test := func(name string) string {
+		return "package p\nimport \"testing\"\nfunc " + name + "(t *testing.T) {}\n"
+	}
+	for f, src := range map[string]string{
+		"go.mod":             "module m\n\ngo 1.21\n",
+		"ok_test.go":         test("TestBringup"),
+		"_bringup_test.go":   test("TestBringup"),
+		"lower_test.go":      test("Testbringup"),
+		"ignored_test.go":    "//go:build ignore\n\n" + test("TestBringup"),
+		"testdata/x_test.go": test("TestBringup"),
+	} {
+		path := filepath.Join(root, filepath.FromSlash(f))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d, err := Parse([]byte("Check: <!-- check: c --> it holds.\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for test, want := range map[string]string{
+		"ok_test.go TestBringup":         "",
+		"_bringup_test.go TestBringup":   "is not a test file go test ./... compiles",
+		"lower_test.go Testbringup":      "no test Testbringup",
+		"ignored_test.go TestBringup":    "is not a test file go test ./... compiles",
+		"testdata/x_test.go TestBringup": "is not a test file go test ./... compiles",
+	} {
+		c := &Checks{Tests: map[string][]string{"c": {test}}}
+		errs := c.Covered(d, root, nil)
+		if want == "" {
+			if len(errs) != 0 {
+				t.Errorf("%s: %v", test, errs)
+			}
+			continue
+		}
+		found := false
+		for _, e := range errs {
+			found = found || strings.Contains(e.Error(), want)
+		}
+		if !found {
+			t.Errorf("%s: no failure names %q: %v", test, want, errs)
 		}
 	}
 }
@@ -130,7 +239,7 @@ func TestDocumentChecksAltered(t *testing.T) {
 		}, want: "no test TestNoSuchPreflight"},
 		{name: "a test in a file that does not exist", decl: func(c *Checks) {
 			c.Tests["preflight-exit"] = []string{"cmd/aicrew-agent/nosuch_test.go TestPreflightCommand"}
-		}, want: "no test TestPreflightCommand"},
+		}, want: "nosuch_test.go is not a test file go test ./... compiles"},
 		{name: "a test named without its file", decl: func(c *Checks) { c.Tests["preflight-exit"] = []string{"TestPreflightCommand"} },
 			want: "is not \"PATH TestName\""},
 		{name: "an exempt check asserted too", decl: func(c *Checks) { c.Exempt["status-answers"] = "a reason" },

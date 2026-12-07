@@ -468,8 +468,8 @@ which is this tree's. A full run fails at its end when it did not assert a
 check its scenario declares (`docstep asserted`), and `go test
 ./e2e/docsteps` fails on a sentence without a marker, on a marker that
 nothing asserts and that is not exempt with a reason, on an exemption
-without a reason, on a named test that Go does not find (a test in a
-comment, or in a file whose name does not end in `_test.go`, included), and on a scenario that no run verifies: the scenarios
+without a reason, on a named test that `go test ./...` does not run on
+a pull request's systems, Linux and Windows (`go list` says which files), and on a scenario that no run verifies: the scenarios
 are those the scripts' `docsteps_verify` calls name. Each check of
 `bringup.py` compares the output with the value the run knows (the team,
 the labels, the run's start, the staged agent's build as `go version -m`

@@ -587,7 +587,8 @@ member_reports() {
     "$PILOTSIM_AISKILLS_VERSION" ||
     fail "sim-$role: join's report ($d/join.out, the home's skills $d/skills.txt)"
   mcheck_text "$role" > "$d/check.txt" || fail "aicrew-agent check is not green in sim-$role (report: $d/check.txt)"
-  python3 "$SIM/bringup.py" same "$d/check.txt" "$OUT/check-$role.json" "$PROJECT" ||
+  # The project and repository the hub was given, with write access ("the hub" below).
+  python3 "$SIM/bringup.py" same "$d/check.txt" "$OUT/check-$role.json" "$PROJECT" "$REPO_URL" sim-gitea:3000 "sim-$role" write ||
     fail "sim-$role: check's text and its --json ($d/check.txt, $OUT/check-$role.json)"
 }
 # mcheck_text ROLE: the document's check as a person runs it, in the

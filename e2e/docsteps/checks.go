@@ -8,12 +8,17 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Checks is checks.json: where each "Check:" sentence of the document is
@@ -81,11 +86,84 @@ func SimulationRuns(root string) ([]string, error) {
 	return slices.Compact(runs), nil
 }
 
+// goTestSystems are the systems CI's go-test job runs go test ./... on
+// for a pull request's head (.github/workflows/ci.yml, its matrix), both
+// on amd64 runners. macOS runs only nightly and at a release, so a test
+// only there does not count.
+var goTestSystems = []string{"linux", "windows"}
+
+var (
+	testFilesMu   sync.Mutex
+	testFilesSeen = map[string]map[string]bool{}
+)
+
+// goTestFiles is every test file go test ./... under root compiles on one
+// of goTestSystems: go list's TestGoFiles and XTestGoFiles of each package,
+// by slash path from root. Go's own rules decide, not ours: a file or
+// directory whose name starts with "_" or ".", testdata, another module,
+// build constraints and file-name suffixes.
+func goTestFiles(root string) (map[string]bool, error) {
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	testFilesMu.Lock()
+	defer testFilesMu.Unlock()
+	if files, ok := testFilesSeen[abs]; ok {
+		return files, nil
+	}
+	files := map[string]bool{}
+	for _, goos := range goTestSystems {
+		cmd := exec.Command("go", "list", "-e", "-json=Dir,TestGoFiles,XTestGoFiles", "./...")
+		cmd.Dir = abs
+		cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH=amd64")
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil {
+			return nil, fmt.Errorf("go list ./... in %s for %s: %v: %s", abs, goos, err, strings.TrimSpace(stderr.String()))
+		}
+		dec := json.NewDecoder(bytes.NewReader(out))
+		for {
+			var pkg struct {
+				Dir                       string
+				TestGoFiles, XTestGoFiles []string
+			}
+			if err := dec.Decode(&pkg); err == io.EOF {
+				break
+			} else if err != nil {
+				return nil, fmt.Errorf("go list ./... in %s for %s: %w", abs, goos, err)
+			}
+			rel, err := filepath.Rel(abs, pkg.Dir)
+			if err != nil {
+				return nil, err
+			}
+			for _, f := range append(pkg.TestGoFiles, pkg.XTestGoFiles...) {
+				files[filepath.ToSlash(filepath.Join(rel, f))] = true
+			}
+		}
+	}
+	testFilesSeen[abs] = files
+	return files, nil
+}
+
+// isTestName is go test's rule for a test's name: "Test", or "Test" and a
+// character that is not a lower-case letter, then anything.
+func isTestName(name string) bool {
+	rest, ok := strings.CutPrefix(name, "Test")
+	if !ok {
+		return false
+	}
+	r, _ := utf8.DecodeRuneInString(rest)
+	return rest == "" || !unicode.IsLower(r)
+}
+
 // hasTest says whether the Go file src declares the top-level test
-// function name, as go test finds it: in a file named *_test.go,
-// func Name(t *testing.T).
+// function name as go test runs it: a test's name, no type parameters,
+// func Name(t *testing.T) with no result. Whether go test compiles the
+// file is goTestFiles'.
 func hasTest(path string, src []byte, name string) bool {
-	if !strings.HasSuffix(filepath.Base(path), "_test.go") {
+	if !isTestName(name) {
 		return false
 	}
 	f, err := parser.ParseFile(token.NewFileSet(), path, src, parser.SkipObjectResolution)
@@ -94,7 +172,8 @@ func hasTest(path string, src []byte, name string) bool {
 	}
 	for _, decl := range f.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Recv != nil || fn.Name.Name != name || len(fn.Type.Params.List) != 1 {
+		if !ok || fn.Recv != nil || fn.Name.Name != name || fn.Type.TypeParams.NumFields() > 0 || fn.Type.Results.NumFields() > 0 ||
+			len(fn.Type.Params.List) != 1 || len(fn.Type.Params.List[0].Names) > 1 {
 			continue
 		}
 		star, ok := fn.Type.Params.List[0].Type.(*ast.StarExpr)
@@ -136,11 +215,22 @@ func (c *Checks) Covered(d *Doc, root string, runs []string) []error {
 			errs = append(errs, fmt.Errorf("the simulation verifies scenario %s, and it declares no checks", r))
 		}
 	}
+	var files map[string]bool
+	if len(c.Tests) > 0 {
+		var err error
+		if files, err = goTestFiles(root); err != nil {
+			errs = append(errs, fmt.Errorf("the named tests cannot be checked: %w", err))
+		}
+	}
 	for id, tests := range c.Tests {
 		for _, t := range tests {
 			m := testName.FindStringSubmatch(t)
 			if m == nil {
 				errs = append(errs, fmt.Errorf("check %s: %q is not \"PATH TestName\"", id, t))
+				continue
+			}
+			if !files[m[1]] {
+				errs = append(errs, fmt.Errorf("check %s: %s is not a test file go test ./... compiles on %s", id, m[1], strings.Join(goTestSystems, " or ")))
 				continue
 			}
 			path := filepath.Join(root, filepath.FromSlash(m[1]))

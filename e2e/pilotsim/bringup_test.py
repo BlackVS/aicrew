@@ -504,7 +504,13 @@ def json_with(**kw):
 
 class Same(Files):
     def check(self, text=CHECK_TEXT, js=None):
-        return bringup.same(self.write("t", text), self.write("j", js if js is not None else CHECK_JSON), "pilot")
+        return bringup.same(self.write("t", text), self.write("j", js if js is not None else CHECK_JSON), "pilot",
+                            "https://sim-gitea:3000/operator/pilot.git", "sim-gitea:3000", "sim-worker", "write")
+
+    def agreed(self, **row):
+        # The text and the JSON give the same report, with the project row changed.
+        js = json_with(projects=[dict(CHECK_JSON["projects"][0], **row)])
+        return self.check("\n".join(bringup.render(js)) + "\n", js)
 
     def test_text_and_json(self):
         self.assertEqual(self.check(), [])
@@ -583,10 +589,26 @@ class Same(Files):
     def test_no_project(self):
         self.assertTrue(self.check(js=json_with(projects=[])))
 
+    def test_another_repository_in_both(self):
+        self.assertEqual(self.agreed(), [])
+        self.assertTrue(self.agreed(repository="https://sim-gitea:3000/operator/fixture.git"))
+
+    def test_an_extra_row_for_another_repository_in_both(self):
+        row = CHECK_JSON["projects"][0]
+        js = json_with(projects=[row, dict(row, repository="https://sim-gitea:3000/operator/fixture.git")])
+        self.assertTrue(self.check("\n".join(bringup.render(js)) + "\n", js))
+
+    def test_another_value_beside_the_repository_in_both(self):
+        # Each value the run sets with the repository: the project, the forge's
+        # host, the member's account, the access it needs; and the token's state.
+        for row in (dict(project="other"), dict(host="other-gitea:3000"), dict(account="sim-coordinator"),
+                    dict(required="read"), dict(token="not_checked"), dict(state="insufficient")):
+            self.assertTrue(self.agreed(**row), row)
+
 
 class Main(unittest.TestCase):
     def test_usage(self):
-        for argv in ([], ["nosuch"], ["granted", "x"], ["join", "a", "b", "c", "d", "e"], ["same", "a", "b", "c", "d"],
+        for argv in ([], ["nosuch"], ["granted", "x"], ["join", "a", "b", "c", "d", "e"], ["same", "a", "b", "c"], ["same", "a", "b", "c", "d", "e", "f", "g", "h"],
                      ["escalations", "a"], ["merges", "a", "b"], ["archinit", "a"], ["versions", "a", "b", "c", "d"],
                      ["invitations", "a", "b", "c"], ["team", "a", "b"], ["access", "a", "b"],
                      ["join", "a", "b", "c", "d", "e", "f", "g"], ["versions", "a", "b", "c", "d", "e", "f"]):

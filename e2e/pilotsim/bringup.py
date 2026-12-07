@@ -45,11 +45,14 @@ value the run knows, not only its form.
                                     rerun and restart has no notice that the
                                     managed deny rules are missing
                                     (rerun-after-upgrade)
-  bringup.py same TEXT JSON PROJECT aicrew-agent check's text is, line by line,
+  bringup.py same TEXT JSON PROJECT REPOSITORY HOST ACCOUNT REQUIRED
+                                    aicrew-agent check's text is, line by line,
                                     the report its --json gives, as check prints
                                     it; one status line, ready; the turn model
-                                    available; no warning names PROJECT and each
-                                    project is verified (team-ready,
+                                    available; no warning names PROJECT; and the
+                                    project table is one row, PROJECT's
+                                    REPOSITORY on HOST for ACCOUNT, REQUIRED
+                                    access, verified, its token too (team-ready,
                                     toolchain-shown)
 
 Exit 0 when the output holds, 1 with the reasons otherwise, 2 on usage.
@@ -343,7 +346,7 @@ def render(d):
     return out
 
 
-def same(text, js, project):
+def same(text, js, project, repository, host, account, required):
     out = lines(text)
     d = load(js)
     errs = []
@@ -366,11 +369,13 @@ def same(text, js, project):
             errs.append("a warning names project %s: %s" % (project, w))
     if (d.get("turn_model") or {}).get("state") != "available":
         errs.append("the turn model is not available: %r" % d.get("turn_model"))
-    if not d.get("projects"):
-        errs.append("the JSON has no project")
-    for p in d.get("projects") or []:
-        if p.get("state") != "verified":
-            errs.append("project %s, %s: %s, not verified" % (p.get("project"), p.get("repository"), p.get("state")))
+    # The run sets one project with one repository (scripts/pilot-sim.sh,
+    # "the hub"); its row is the one the sentence says is verified.
+    want = {"project": project, "repository": repository, "host": host, "account": account,
+            "required": required, "state": "verified", "token": "verified"}
+    rows = [{k: p.get(k) for k in want} for p in d.get("projects") or []]
+    if rows != [want]:
+        errs.append("the project rows are %r, not the run's one %r" % (rows, want))
     return errs
 
 
@@ -385,7 +390,7 @@ COMMANDS = {
     "escalations": (2, lambda a: escalations(a[0], a[1])),
     "team": (3, lambda a: team(a[0], a[1], a[2:])),
     "denyrules": (1, lambda a: denyrules(a[0])),
-    "same": (3, lambda a: same(*a[:3])),
+    "same": (7, lambda a: same(*a[:7])),
 }
 EXACT = {"granted", "versions", "join", "archinit", "merges", "escalations", "denyrules", "same"}
 

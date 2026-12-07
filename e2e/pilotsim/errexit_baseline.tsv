@@ -49,7 +49,7 @@ H2	scripts/pilot-sim.sh	python3 "$SIM/bringup.py" versions "$d" "$PILOTSIM_MEMBE
 H2	scripts/pilot-sim.sh	dc exec -T -u member "sim-$role" ls "$(mhome "$role")/.claude/skills" > "$d/skills.txt" || fail "sim-$role: the skills in its home"
 H2	scripts/pilot-sim.sh	python3 "$SIM/bringup.py" join "$d/join.out" sim-gitea:3000 "sim-$role" "$PROJECT" "$d/skills.txt" "$PILOTSIM_AISKILLS_VERSION" || fail "sim-$role: join's report ($d/join.out, the home's skills $d/skills.txt)"
 H2	scripts/pilot-sim.sh	mcheck_text "$role" > "$d/check.txt" || fail "aicrew-agent check is not green in sim-$role (report: $d/check.txt)"
-H2	scripts/pilot-sim.sh	python3 "$SIM/bringup.py" same "$d/check.txt" "$OUT/check-$role.json" "$PROJECT" || fail "sim-$role: check's text and its --json ($d/check.txt, $OUT/check-$role.json)"
+H2	scripts/pilot-sim.sh	python3 "$SIM/bringup.py" same "$d/check.txt" "$OUT/check-$role.json" "$PROJECT" "$REPO_URL" sim-gitea:3000 "sim-$role" write || fail "sim-$role: check's text and its --json ($d/check.txt, $OUT/check-$role.json)"
 H2	scripts/pilot-sim.sh	dc exec -T -u member "sim-$1" sh -c "$line" || rc=$?
 H2	scripts/pilot-sim.sh	dc exec -T -u member -e AICREW_NO_SERVICE=1 "sim-$1" sh -c "$line" > "$OUT/rejoin-$1.txt" 2>&1 || fail "aicrew-agent join --home on sim-$1's linked home ($OUT/rejoin-$1.txt)"
 H2	scripts/pilot-sim.sh	home_files "$1" > "$OUT/upgrade-join-$1.before" || fail "sim-$1: the home's files before the rerun of join"

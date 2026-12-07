@@ -202,7 +202,8 @@ func TestEscalationsWaitCommand(t *testing.T) {
 // Two waits on one seen set: a wait left running by an ended session and
 // the new session's wait. Only the newest records anything. The older one
 // ends on its next read (exit 3) without taking the next escalation, and
-// the newest is told of it.
+// the newest is told of it. The test waits on these events and has no
+// deadline of its own: a wait that never ends is go test's -timeout.
 func TestWaitLeftBehindEndsAndTakesNothing(t *testing.T) {
 	seen := filepath.Join(t.TempDir(), "state", "seen.json")
 	var mu sync.Mutex
@@ -222,29 +223,26 @@ func TestWaitLeftBehindEndsAndTakesNothing(t *testing.T) {
 	}
 	start := func() <-chan result {
 		done := make(chan result, 1)
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
 			var out, errb bytes.Buffer
 			code := waitEscalations(ctx, list, seen, true, 5*time.Millisecond, &out, &errb)
 			done <- result{code, out.String(), errb.String()}
 		}()
 		return done
 	}
-	settle := func(what string, ok func() bool) {
-		t.Helper()
-		for deadline := time.Now().Add(5 * time.Second); !ok(); time.Sleep(time.Millisecond) {
-			if time.Now().After(deadline) {
-				t.Fatalf("no %s", what)
-			}
+	settle := func(ok func() bool) {
+		for !ok() {
+			time.Sleep(time.Millisecond)
 		}
 	}
 
 	old := start()
-	settle("owner for the first wait", func() bool { return owner() != "" })
+	settle(func() bool { return owner() != "" })
 	first := owner()
 	newest := start()
-	settle("owner for the second wait", func() bool { return owner() != first })
+	settle(func() bool { return owner() != first })
 
 	left := <-old // ends on its next read, before anything is raised
 	if left.code != waitSuperseded || left.out != "" || !strings.Contains(left.errs, "newer escalations wait") {

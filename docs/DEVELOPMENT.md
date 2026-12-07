@@ -382,7 +382,9 @@ entry, in the block's place:
 
 Every other field keeps its value and its place. The file is replaced
 atomically, with its mode (and, on Unix, its owner and group). The previous
-file is kept beside it as `aicrewd.json.<UTC time>.bak`. A symbolic link is
+file is kept beside it as `aicrewd.json.<UTC time>.bak`. The backup gets the
+file's mode as the process's umask narrows it, so it is never wider than the
+file, and it does not get the file's owner and group. A symbolic link is
 followed: the file it names is migrated, and the link stays.
 
 The input must be a configuration aicrewd accepts. The result is checked,

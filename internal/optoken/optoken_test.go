@@ -90,6 +90,11 @@ func TestReadRefusesSharedFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte(tok+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// WriteFile's mode is narrowed by the process's umask (to 0600 under
+	// umask 077); the file must be world-readable whatever the host's umask.
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := Read(path); err == nil {
 		t.Fatal("a world-readable token file was read")
 	}

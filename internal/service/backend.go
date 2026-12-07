@@ -184,14 +184,28 @@ func (b *Systemd) State(ctx context.Context, name string) (bool, bool, error) {
 	if _, err := os.Stat(filepath.Join(b.Dir, b.unit(name))); errors.Is(err, os.ErrNotExist) {
 		return false, false, nil
 	}
-	// is-active exits non-zero for any state but active; its output names
-	// the state either way.
-	out, _ := b.ctl(ctx, "is-active", b.unit(name))
-	switch strings.TrimSpace(out) {
+	word, err := b.isActive(ctx, name)
+	if err != nil {
+		return false, false, err
+	}
+	switch word {
 	case "active", "activating", "reloading", "deactivating":
 		return true, true, nil
 	}
 	return true, false, nil
+}
+
+// isActive is the unit's state word. is-active exits non-zero for every
+// state but active and names the state either way; a systemctl that failed
+// without naming one (the user bus not reached, for one) is an error, not
+// "not running".
+func (b *Systemd) isActive(ctx context.Context, name string) (string, error) {
+	out, err := b.ctl(ctx, "is-active", b.unit(name))
+	word := strings.TrimSpace(out)
+	if err != nil && !systemdStates[word] {
+		return "", failed("systemctl --user is-active "+b.unit(name), out, err)
+	}
+	return word, nil
 }
 
 // systemdStates are the words `systemctl is-active` answers with: the unit
@@ -206,15 +220,9 @@ var systemdStates = map[string]bool{
 // Stopping reports a unit on its way down: is-active answers deactivating.
 // State counts it as running, so a serve still ending is not read as one
 // started by hand; Stopping tells the installer's start that it will stop.
-// A systemctl that failed without answering a state (the user bus not
-// reached, for one) is an error, not "not stopping".
 func (b *Systemd) Stopping(ctx context.Context, name string) (bool, error) {
-	out, err := b.ctl(ctx, "is-active", b.unit(name))
-	word := strings.TrimSpace(out)
-	if err != nil && !systemdStates[word] {
-		return false, failed("systemctl --user is-active "+b.unit(name), out, err)
-	}
-	return word == "deactivating", nil
+	word, err := b.isActive(ctx, name)
+	return word == "deactivating", err
 }
 
 func (b *Systemd) Notes(ctx context.Context) []string {

@@ -122,7 +122,9 @@ func (m *Manager) status(ctx context.Context, home, name string) (Status, error)
 	st := Status{Name: name, Home: home, Kind: m.Backend.Kind()}
 	installed, active, err := m.Backend.State(ctx, name)
 	if err != nil {
-		return st, err
+		// No state line: a state that could not be read is not "not
+		// installed" or "stopped".
+		return Status{}, err
 	}
 	st.Installed, st.Active = installed, active
 	e, ok, err := m.Registry.Lookup(home)
@@ -191,22 +193,30 @@ func (m *Manager) Install(ctx context.Context, spec Spec) (Status, error) {
 // install registers the home's service enabled, with marks' flags, and
 // starts it.
 func (m *Manager) install(ctx context.Context, spec Spec, marks Entry) (Status, error) {
+	st, _, err := m.installStarted(ctx, spec, marks)
+	return st, err
+}
+
+// installStarted is install; started says whether the backend's start was
+// done (or left to the next login), so an error after it is not an error
+// of the start.
+func (m *Manager) installStarted(ctx context.Context, spec Spec, marks Entry) (st Status, started bool, err error) {
 	spec.Held = false
-	st, err := m.register(ctx, spec, marks)
+	st, err = m.register(ctx, spec, marks)
 	if err != nil {
-		return st, err
+		return st, false, err
 	}
 	var notes []string
 	atLogin := false
 	if err := m.Backend.Start(ctx, spec.Name); errors.Is(err, ErrNoLoginSession) {
 		notes, atLogin = append(notes, err.Error()), true
 	} else if err != nil {
-		return st, err
+		return st, false, err
 	}
 	st, err = m.status(ctx, spec.Home, spec.Name)
 	st.AtLogin = atLogin
 	st.Notes = append(notes, m.Backend.Notes(ctx)...)
-	return st, err
+	return st, true, err
 }
 
 // Ensure is join's service step: Install, except for a home whose service
@@ -304,11 +314,17 @@ func (m *Manager) Restart(ctx context.Context, spec Spec) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	if err := m.stop(ctx, spec.Home, name); err != nil {
+	stopped, err := m.stopRunning(ctx, spec.Home, name)
+	if err != nil {
 		st, _ := m.status(ctx, spec.Home, name)
 		return st, err
 	}
-	return m.install(ctx, spec, Entry{})
+	st, started, err := m.installStarted(ctx, spec, Entry{})
+	if err != nil && stopped && !started {
+		// Its own stop took it down; nothing started it again.
+		err = fmt.Errorf("%w; the service was stopped for the restart and not started again: `aicrew-agent service start` for the home %s", err, spec.Home)
+	}
+	return st, err
 }
 
 // stopper is a backend that can tell a service on its way down from one
@@ -341,17 +357,31 @@ func (m *Manager) StopForUpgrade(ctx context.Context, home, label string) (st St
 	if err != nil {
 		return Status{}, false, err
 	}
-	if _, active, err := m.Backend.State(ctx, name); err != nil || !active {
+	// A stop that did not happen: the swap goes on under the service, and a
+	// flag written before it is cleared by the start, which finds it running.
+	notStopped := func(err error) error {
+		return fmt.Errorf("%w; the service was not stopped for the upgrade: if it runs, it runs the previous binary until it is restarted: `aicrew-agent service restart` for the home %s", err, home)
+	}
+	if _, active, err := m.Backend.State(ctx, name); err != nil {
+		return Status{}, false, notStopped(err)
+	} else if !active {
+		// Nothing to stop or start again. A status that could not be read
+		// only leaves the home without a line (decided on #317).
 		st, _ := m.status(ctx, home, name)
-		return st, false, err
+		return st, false, nil
 	}
 	// The flag first: an installer interrupted after it still starts the
 	// service again on its next run.
 	if _, err := m.Registry.Update(home, func(e *Entry) { e.StoppedForUpgrade = true }); err != nil {
 		return Status{}, false, err
 	}
-	if err := m.stop(ctx, home, name); err != nil {
+	if stopped, err := m.stopRunning(ctx, home, name); err != nil {
 		st, _ := m.status(ctx, home, name)
+		if !stopped {
+			err = notStopped(err)
+		}
+		// After a done stop the unit is down and flagged: the start
+		// starts it again, and the error says what still runs.
 		return st, false, err
 	}
 	st, err = m.status(ctx, home, name)
@@ -457,12 +487,17 @@ func (m *Manager) Stop(ctx context.Context, home, label string) (Status, error) 
 	// The hold after the stop: a held Windows task may no longer report
 	// itself running, and the stop goes by that report.
 	if registered {
+		// Not held (or not known to be): boot or login may start the unit;
+		// the mark is only the registry's.
+		notHeld := func(err error) error {
+			return fmt.Errorf("%w; the hold could not be confirmed: the service may start again at the next boot or login until `aicrew-agent service stop` is run again for the home %s", err, home)
+		}
 		if installed, _, err := m.Backend.State(ctx, name); err != nil {
-			return Status{}, err
+			return Status{}, notHeld(err)
 		} else if installed {
 			if err := m.Backend.Hold(ctx, name); err != nil {
 				st, _ := m.status(ctx, home, name)
-				return st, err
+				return st, notHeld(err)
 			}
 		}
 	}
@@ -470,13 +505,26 @@ func (m *Manager) Stop(ctx context.Context, home, label string) (Status, error) 
 }
 
 func (m *Manager) stop(ctx context.Context, home, name string) error {
+	_, err := m.stopRunning(ctx, home, name)
+	return err
+}
+
+// stopRunning is stop; stopped says whether the backend's stop of a
+// running service was done, whatever its wait for the serve then found.
+func (m *Manager) stopRunning(ctx context.Context, home, name string) (stopped bool, err error) {
 	_, active, err := m.Backend.State(ctx, name)
 	if err != nil || !active {
-		return err
+		return false, err
 	}
 	if err := m.Backend.Stop(ctx, name); err != nil {
-		return err
+		return false, err
 	}
+	return true, m.waitServe(ctx, home, name)
+}
+
+// waitServe ends the stopped service's serve where the backend leaves it
+// running, and waits for it to end.
+func (m *Manager) waitServe(ctx context.Context, home, name string) error {
 	pid, serving, err := Serving(home)
 	if err != nil || !serving {
 		return err

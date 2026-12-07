@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -99,9 +101,15 @@ func TestAStateThatCouldNotBeRead(t *testing.T) {
 func TestALaterStateThatCouldNotBeRead(t *testing.T) {
 	bus := errors.New("systemctl --user is-active: Failed to connect to user scope bus")
 	ctx := context.Background()
+	// A home with a space: each message names its subcommand and the home
+	// apart, never a command line composed with the raw path (#317,
+	// return 2).
 	setup := func(t *testing.T) (*Manager, *fakeBackend, string, Spec) {
 		t.Helper()
-		home := newHome(t)
+		home := filepath.Join(t.TempDir(), "member one")
+		if err := os.MkdirAll(filepath.Join(home, "state"), 0o700); err != nil {
+			t.Fatal(err)
+		}
 		m, f := newManager(t, home)
 		spec := NewSpec(home, "sol", "/bin/aicrew-agent", "")
 		if _, err := m.Install(ctx, spec); err != nil {
@@ -110,6 +118,14 @@ func TestALaterStateThatCouldNotBeRead(t *testing.T) {
 		return m, f, home, spec
 	}
 	fail := func(f *fakeBackend, n int) { f.stateErr, f.stateErrAt = bus, n }
+	names := func(t *testing.T, err error, sub, home string) {
+		t.Helper()
+		msg := err.Error()
+		if !strings.Contains(msg, "`aicrew-agent service "+sub+"`") || !strings.Contains(msg, "for the home "+home) ||
+			strings.Contains(msg, "--home") {
+			t.Fatalf("the message does not name `aicrew-agent service %s` and the home %q apart: %s", sub, home, msg)
+		}
+	}
 
 	t.Run("the installer's stop, its stop's read", func(t *testing.T) {
 		m, f, home, _ := setup(t)
@@ -118,6 +134,7 @@ func TestALaterStateThatCouldNotBeRead(t *testing.T) {
 		if !errors.Is(err, bus) || stopped || !strings.Contains(err.Error(), "runs the previous binary until it is restarted") {
 			t.Fatalf("StopForUpgrade = %v %v", stopped, err)
 		}
+		names(t, err, "restart", home)
 		// The flag was written before the read; the start finds the
 		// service running and clears it, as for any failed upgrade stop.
 		if e, ok, err := m.Registry.Lookup(home); err != nil || !ok || !e.StoppedForUpgrade {
@@ -132,9 +149,10 @@ func TestALaterStateThatCouldNotBeRead(t *testing.T) {
 		m, f, home, spec := setup(t)
 		fail(f, 2)
 		_, err := m.Stop(ctx, home, "sol")
-		if !errors.Is(err, bus) || !strings.Contains(err.Error(), "not held: it starts again at the next boot or login") {
+		if !errors.Is(err, bus) || !strings.Contains(err.Error(), "the hold could not be confirmed: the service may start again at the next boot or login") {
 			t.Fatalf("Stop = %v", err)
 		}
+		names(t, err, "stop", home)
 		if running(t, m, home) || f.held[spec.Name] {
 			t.Fatalf("stopped and not held: running %v, held %v", running(t, m, home), f.held[spec.Name])
 		}
@@ -161,15 +179,32 @@ func TestALaterStateThatCouldNotBeRead(t *testing.T) {
 		m, f, home, spec := setup(t)
 		f.holdErr = errors.New("systemctl --user disable: failed")
 		_, err := m.Stop(ctx, home, "sol")
-		if err == nil || !strings.Contains(err.Error(), "not held: it starts again at the next boot or login") {
+		if err == nil || !strings.Contains(err.Error(), "the hold could not be confirmed: the service may start again at the next boot or login") {
 			t.Fatalf("Stop = %v", err)
 		}
+		names(t, err, "stop", home)
 		if running(t, m, home) || f.held[spec.Name] {
 			t.Fatalf("stopped and not held: running %v, held %v", running(t, m, home), f.held[spec.Name])
 		}
 		f.holdErr = nil
 		if _, err := m.Stop(ctx, home, "sol"); err != nil || !f.held[spec.Name] {
 			t.Fatalf("the rerun of the stop: %v, held %v", err, f.held[spec.Name])
+		}
+	})
+
+	t.Run("a repeated stop of a held service, its hold's read", func(t *testing.T) {
+		m, f, home, spec := setup(t)
+		if _, err := m.Stop(ctx, home, "sol"); err != nil || !f.held[spec.Name] {
+			t.Fatalf("the first stop: %v, held %v", err, f.held[spec.Name])
+		}
+		fail(f, 2) // the stop's read answers inactive; the hold's read fails
+		_, err := m.Stop(ctx, home, "sol")
+		if !errors.Is(err, bus) || !strings.Contains(err.Error(), "may start again") || strings.Contains(err.Error(), "starts again") {
+			t.Fatalf("Stop = %v", err)
+		}
+		names(t, err, "stop", home)
+		if running(t, m, home) || !f.held[spec.Name] {
+			t.Fatal("the repeated stop changed the held service")
 		}
 	})
 
@@ -180,6 +215,7 @@ func TestALaterStateThatCouldNotBeRead(t *testing.T) {
 		if !errors.Is(err, bus) || !strings.Contains(err.Error(), "stopped for the restart and not started again") {
 			t.Fatalf("Restart = %v", err)
 		}
+		names(t, err, "start", home)
 		if running(t, m, home) {
 			t.Fatal("the service runs")
 		}

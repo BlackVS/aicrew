@@ -322,7 +322,7 @@ func (m *Manager) Restart(ctx context.Context, spec Spec) (Status, error) {
 	st, started, err := m.installStarted(ctx, spec, Entry{})
 	if err != nil && stopped && !started {
 		// Its own stop took it down; nothing started it again.
-		err = fmt.Errorf("%w; the service was stopped for the restart and not started again: run aicrew-agent service start --home %s", err, spec.Home)
+		err = fmt.Errorf("%w; the service was stopped for the restart and not started again: `aicrew-agent service start` for the home %s", err, spec.Home)
 	}
 	return st, err
 }
@@ -360,7 +360,7 @@ func (m *Manager) StopForUpgrade(ctx context.Context, home, label string) (st St
 	// A stop that did not happen: the swap goes on under the service, and a
 	// flag written before it is cleared by the start, which finds it running.
 	notStopped := func(err error) error {
-		return fmt.Errorf("%w; the service was not stopped for the upgrade: if it runs, it runs the previous binary until it is restarted (aicrew-agent service restart --home %s)", err, home)
+		return fmt.Errorf("%w; the service was not stopped for the upgrade: if it runs, it runs the previous binary until it is restarted: `aicrew-agent service restart` for the home %s", err, home)
 	}
 	if _, active, err := m.Backend.State(ctx, name); err != nil {
 		return Status{}, false, notStopped(err)
@@ -487,10 +487,10 @@ func (m *Manager) Stop(ctx context.Context, home, label string) (Status, error) 
 	// The hold after the stop: a held Windows task may no longer report
 	// itself running, and the stop goes by that report.
 	if registered {
-		// Not held: boot or login starts the unit; the mark is only the
-		// registry's.
+		// Not held (or not known to be): boot or login may start the unit;
+		// the mark is only the registry's.
 		notHeld := func(err error) error {
-			return fmt.Errorf("%w; the service was stopped but not held: it starts again at the next boot or login until aicrew-agent service stop --home %s is run again", err, home)
+			return fmt.Errorf("%w; the hold could not be confirmed: the service may start again at the next boot or login until `aicrew-agent service stop` is run again for the home %s", err, home)
 		}
 		if installed, _, err := m.Backend.State(ctx, name); err != nil {
 			return Status{}, notHeld(err)

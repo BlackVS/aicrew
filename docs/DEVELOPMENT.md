@@ -2069,9 +2069,10 @@ restarted, and exits 1, and the script warns and goes on with the swap.
 `service status`, `stop`, `restart` and `uninstall` report the same error.
 A person's stop keeps the mark it writes first, and its rerun completes
 it. A stop or restart that had already acted says what it left: a stopped
-service not held (it starts again at the next boot or login), or one not
-started again. A command whose own action was done can still report the
-error of the read after it. The start runs at the end of every run, whatever happened: after a
+service whose hold could not be confirmed (it may start again at the next
+boot or login), or one not started again. Each names the subcommand to run
+and the home apart, not a command line. A command whose own action was
+done can still report the error of the read after it. The start runs at the end of every run, whatever happened: after a
 failed download or swap, and also when both binaries are already current,
 so the next run starts what an interrupted one stopped. With no flagged
 service it starts nothing. It also holds again every service a person

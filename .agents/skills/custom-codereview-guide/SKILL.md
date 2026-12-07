@@ -144,9 +144,11 @@ command's first read fails before it writes anything, except a person's
 stop, whose mark comes first by design; its rerun completes it. A later
 read fails after what the command already did: the installer's stop has
 written its flag, a person's stop has stopped the unit, and a restart has
-stopped it. Those errors say what they left (the previous binary, not held,
-not started again). A read after a completed action only reports a false
-failure. PR #317's description has the table of every read.
+stopped it. Those errors say what they left (the previous binary, a hold
+not confirmed, not started again), and name the subcommand and the home
+apart: a command line composed with the home is wrong for a path with a
+space, and quoting differs between the shells (decided on #317, return 2).
+A read after a completed action only reports a false failure. PR #317's description has the table of every read.
 
 Consequence for review:
 - A finding that a caller of the systemd state read acts on "not running"

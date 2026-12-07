@@ -167,7 +167,13 @@ func startsAtLogin(t *testing.T, b Backend, name string) bool {
 	switch b := b.(type) {
 	case *Systemd:
 		out, _ := b.Run(ctx, "systemctl", "--user", "is-enabled", b.unit(name))
-		return strings.TrimSpace(out) == "enabled"
+		switch strings.TrimSpace(out) {
+		case "enabled":
+			return true
+		case "disabled":
+			return false
+		}
+		t.Fatalf("systemctl --user is-enabled %s: %q", name, out)
 	case *Launchd:
 		out, err := b.Run(ctx, "launchctl", "print-disabled", b.domain())
 		if err != nil {

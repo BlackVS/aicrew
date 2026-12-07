@@ -371,3 +371,34 @@ func TestServiceUpgradePairAndAPersonsStop(t *testing.T) {
 		t.Fatalf("a person's start --all: %d %s", code, out)
 	}
 }
+
+// The installer's start lists only the services it started: a flagged home
+// whose configuration cannot be read is not listed, keeps its flag, and
+// its error is reported with exit 1 (task 01a21287-1023, review 1's X5).
+func TestServiceUpgradeStartListsOnlyWhatItStarted(t *testing.T) {
+	ctx := context.Background()
+	useFakeServices(t)
+	run := func(args ...string) (int, string, string) {
+		var out, errb bytes.Buffer
+		code := serviceCmd(ctx, args, &out, &errb, pathEnv)
+		return code, out.String(), errb.String()
+	}
+	home := turnsHome(t, "sol", agent.WakeTurns)
+	if code, _, errb := run("install", "--home", home); code != exitOK {
+		t.Fatal(errb)
+	}
+	if code, out, _ := run("stop", "--all", "--upgrade"); code != exitOK || out == "" {
+		t.Fatalf("the installer's stop: %d %q", code, out)
+	}
+	if err := os.Remove(filepath.Join(home, "agent.json")); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errb := run("start", "--all", "--upgrade")
+	if code != exitFailed || out != "" || !strings.Contains(errb, "not a usable agent home") {
+		t.Fatalf("a home that cannot start: %d %q %q", code, out, errb)
+	}
+	code, out, _ = run("start", "--all", "--upgrade", "--json")
+	if code != exitFailed || strings.TrimSpace(out) != "[]" {
+		t.Fatalf("its JSON: %d %q", code, out)
+	}
+}

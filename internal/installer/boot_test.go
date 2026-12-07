@@ -560,8 +560,8 @@ func stubRelease(t *testing.T, version string) string {
 // starts again with the installed one after it the ones it stopped
 // (service stop and start --all --upgrade). Which ones is the registry's,
 // so the start runs also when this run stopped none: an interrupted run's
-// are started then. AICREW_NO_SERVICE=1 or a current release leaves them
-// alone.
+// are started then, also by a run that finds both binaries current.
+// AICREW_NO_SERVICE=1 leaves them alone.
 func TestBootRestartsTheServices(t *testing.T) {
 	home, tmp := t.TempDir(), t.TempDir()
 	bin := filepath.Join(home, "bin")
@@ -610,9 +610,11 @@ func TestBootRestartsTheServices(t *testing.T) {
 		t.Fatalf("the upgrade did not say what it stopped:\n%s", out)
 	}
 
+	// A current release stops nothing and still runs the start: an earlier
+	// run interrupted after its swap left its flagged services stopped.
 	run(stubRelease(t, "v0.0.2"), "v0.0.2", "STUB_SERVICES=1")
-	if got := read(); len(got) != 1 || got[0] != "" {
-		t.Fatalf("a current release touched the services: %q", got)
+	if got := read(); len(got) != 1 || got[0] != "v0.0.2 bin service start --all --upgrade" {
+		t.Fatalf("a current release: %q", got)
 	}
 	run(stubRelease(t, "v0.0.3"), "v0.0.3", "STUB_SERVICES=1", "AICREW_NO_SERVICE=1")
 	if got := read(); len(got) != 1 || got[0] != "" {

@@ -101,6 +101,10 @@ type fakeBackend struct {
 	stopKeeps bool // Stop leaves the serve running (as a task's End does)
 	held      map[string]bool
 	holdErr   error // Hold fails, as an interrupted stop leaves it
+	startErr  error // Start fails once, as an interrupted start leaves it
+	// onInstall, onStop and onHold run as those calls begin: a test pauses a
+	// command there.
+	onInstall, onStop, onHold func()
 }
 
 func newFake(home string) *fakeBackend {
@@ -120,6 +124,9 @@ func (f *fakeBackend) boot(ctx context.Context) {
 func (f *fakeBackend) Kind() string { return "fake" }
 func (f *fakeBackend) log(s string) { f.mu.Lock(); f.calls = append(f.calls, s); f.mu.Unlock() }
 func (f *fakeBackend) Install(_ context.Context, s Spec) error {
+	if f.onInstall != nil {
+		f.onInstall()
+	}
 	if s.Held {
 		f.log("install-held " + s.Name)
 	} else {
@@ -130,6 +137,9 @@ func (f *fakeBackend) Install(_ context.Context, s Spec) error {
 	return nil
 }
 func (f *fakeBackend) Hold(_ context.Context, name string) error {
+	if f.onHold != nil {
+		f.onHold()
+	}
 	f.log("hold " + name)
 	if f.holdErr != nil {
 		return f.holdErr
@@ -139,6 +149,10 @@ func (f *fakeBackend) Hold(_ context.Context, name string) error {
 }
 func (f *fakeBackend) Start(_ context.Context, name string) error {
 	f.log("start " + name)
+	if err := f.startErr; err != nil {
+		f.startErr = nil
+		return err
+	}
 	if _, ok := f.running[name]; ok {
 		return nil
 	}
@@ -150,6 +164,9 @@ func (f *fakeBackend) Start(_ context.Context, name string) error {
 	return nil
 }
 func (f *fakeBackend) Stop(_ context.Context, name string) error {
+	if f.onStop != nil {
+		f.onStop()
+	}
 	f.log("stop " + name)
 	if !f.stopKeeps {
 		if r := f.running[name]; r != nil {

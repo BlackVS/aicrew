@@ -203,8 +203,8 @@ func serviceUpgradeAct(ctx context.Context, m *service.Manager, verb, home strin
 	}
 	spec, err := serviceSpec(home, getenv)
 	if err != nil {
-		st, _ := m.Status(ctx, home, label)
-		return st, true, err
+		// Not started: the home stays flagged, and the error is reported.
+		return service.Status{}, false, err
 	}
 	return m.StartAfterUpgrade(ctx, spec)
 }

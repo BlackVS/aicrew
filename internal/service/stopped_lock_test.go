@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -305,5 +306,53 @@ func TestABusyHomeChangesNothing(t *testing.T) {
 	}
 	if _, err := m.Ensure(ctx, spec); !errors.Is(err, ErrHomeBusy) {
 		t.Fatalf("a busy home's join: %v", err)
+	}
+}
+
+// A flagged home whose service already runs (review 3's Z1): a run
+// interrupted after its start and before it cleared the flag, or a stop of
+// StopForUpgrade that failed. The next start leaves it as it is, starts
+// nothing, lists nothing and clears the flag.
+func TestAnUpgradeStartOfARunningFlaggedService(t *testing.T) {
+	for _, how := range []string{"interrupted after the start", "the upgrade stop failed"} {
+		t.Run(how, func(t *testing.T) {
+			ctx := context.Background()
+			home := newHome(t)
+			m, f := newManager(t, home)
+			spec := NewSpec(home, "sol", "/bin/aicrew-agent", "")
+			if _, err := m.Install(ctx, spec); err != nil {
+				t.Fatal(err)
+			}
+			if how == "interrupted after the start" {
+				// The start succeeded; the run ended before the flag went.
+				if _, err := m.Registry.Update(home, func(e *Entry) { e.StoppedForUpgrade = true }); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				f.stopErr = errors.New("stop failed")
+				if _, stopped, err := m.StopForUpgrade(ctx, home, "sol"); err == nil || stopped {
+					t.Fatalf("the failed stop: %v %v", stopped, err)
+				}
+			}
+			if !running(t, m, home) {
+				t.Fatal("the service does not run before the start")
+			}
+			f.calls = nil
+			st, started, err := m.StartAfterUpgrade(ctx, home, "sol", specOf(spec))
+			if err != nil || started || st.Name != "" {
+				t.Fatalf("the start of a running service: %+v %v %v", st, started, err)
+			}
+			for _, c := range f.calls {
+				if strings.HasPrefix(c, "install ") || strings.HasPrefix(c, "start ") {
+					t.Fatalf("the start acted on a running service: %v", f.calls)
+				}
+			}
+			if e, _, _ := m.Registry.Lookup(home); e.StoppedForUpgrade {
+				t.Fatal("the flag outlived the start")
+			}
+			if !running(t, m, home) {
+				t.Fatal("the service stopped")
+			}
+		})
 	}
 }

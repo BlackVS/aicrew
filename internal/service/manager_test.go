@@ -101,6 +101,7 @@ type fakeBackend struct {
 	stopKeeps bool // Stop leaves the serve running (as a task's End does)
 	held      map[string]bool
 	holdErr   error // Hold fails, as an interrupted stop leaves it
+	stopErr   error // Stop fails once and leaves the service running
 	startErr  error // Start fails once, as an interrupted start leaves it
 	// onInstall, onStop and onHold run as those calls begin: a test pauses a
 	// command there.
@@ -168,6 +169,10 @@ func (f *fakeBackend) Stop(_ context.Context, name string) error {
 		f.onStop()
 	}
 	f.log("stop " + name)
+	if err := f.stopErr; err != nil {
+		f.stopErr = nil
+		return err
+	}
 	if !f.stopKeeps {
 		if r := f.running[name]; r != nil {
 			r()

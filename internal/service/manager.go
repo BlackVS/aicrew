@@ -348,10 +348,11 @@ func (m *Manager) StopForUpgrade(ctx context.Context, home, label string) (st St
 // interrupted before its hold leaves it enabled), its flag is cleared, and
 // it is not started. A home flagged by StopForUpgrade is started as Install
 // does, with spec read only then; the flag goes once the start succeeded.
-// started says whether the service runs now: a launchd agent with no login
-// session is enabled and loads at the next login, so it is not started
-// here (its status says AtLogin) and its flag goes. Any other home is left
-// as it is.
+// A flagged home whose service already runs is left as it is, and its
+// flag goes. started says whether this call started the service: a
+// launchd agent with no login session is enabled and loads at the next
+// login, so it is not started here (its status says AtLogin) and its flag
+// goes. Any other home is left as it is.
 func (m *Manager) StartAfterUpgrade(ctx context.Context, home, label string, spec func() (Spec, error)) (st Status, started bool, err error) {
 	unlock, err := m.lockHome(home)
 	if err != nil {
@@ -380,6 +381,13 @@ func (m *Manager) StartAfterUpgrade(ctx context.Context, home, label string, spe
 			}
 		}
 		return Status{}, false, nil
+	}
+	// Already running: a run interrupted after its start, or a stop of
+	// StopForUpgrade that failed. It is left as it is and not listed.
+	if _, active, err := m.Backend.State(ctx, e.Name); err != nil {
+		return Status{}, false, err
+	} else if active {
+		return Status{}, false, clear()
 	}
 	s, err := spec()
 	if err != nil {

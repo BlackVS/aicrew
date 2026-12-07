@@ -2055,7 +2055,9 @@ was not running, one a person stopped with `aicrew-agent service stop`
 included, stays stopped. The script prints the services it stopped and the
 ones it started. A flag is cleared only once its service has started, so it
 outlives a run interrupted anywhere between the stop and the end of the
-start. The start runs at the end of every run, whatever happened: after a
+start. A flagged service the start finds already running (a run interrupted
+after its start, or a stop that failed) is left as it is, its flag is
+cleared, and it is not listed. The start runs at the end of every run, whatever happened: after a
 failed download or swap, and also when both binaries are already current,
 so the next run starts what an interrupted one stopped. With no flagged
 service it starts nothing. It also holds again every service a person

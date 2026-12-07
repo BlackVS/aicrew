@@ -109,6 +109,9 @@ type fakeBackend struct {
 	// downAfter, when set, finishes the stop of a service on its way down
 	// after that many reads of its state (State or Stopping).
 	downAfter int
+	// stoppingErr fails the next Stopping read once, as a systemctl that
+	// could not reach the user bus.
+	stoppingErr error
 	// onInstall, onStop and onHold run as those calls begin: a test pauses a
 	// command there.
 	onInstall, onStop, onHold func()
@@ -207,11 +210,15 @@ func (f *fakeBackend) State(_ context.Context, name string) (bool, bool, error) 
 	f.read(name)
 	return inst, run, nil
 }
-func (f *fakeBackend) Stopping(_ context.Context, name string) bool {
+func (f *fakeBackend) Stopping(_ context.Context, name string) (bool, error) {
+	if err := f.stoppingErr; err != nil {
+		f.stoppingErr = nil
+		return false, err
+	}
 	_, run := f.running[name]
 	stopping := run && f.down[name]
 	f.read(name)
-	return stopping
+	return stopping, nil
 }
 
 // read counts a read of the service's state, and finishes its stop once

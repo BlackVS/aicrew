@@ -194,12 +194,27 @@ func (b *Systemd) State(ctx context.Context, name string) (bool, bool, error) {
 	return true, false, nil
 }
 
+// systemdStates are the words `systemctl is-active` answers with: the unit
+// active states of systemd (`systemctl --state=help`, systemd 259) and
+// "unknown", which it prints when it cannot tell. It exits non-zero for
+// every one but active, so that exit with one of these words is an answer.
+var systemdStates = map[string]bool{
+	"active": true, "reloading": true, "inactive": true, "failed": true, "activating": true,
+	"deactivating": true, "maintenance": true, "refreshing": true, "unknown": true,
+}
+
 // Stopping reports a unit on its way down: is-active answers deactivating.
 // State counts it as running, so a serve still ending is not read as one
 // started by hand; Stopping tells the installer's start that it will stop.
-func (b *Systemd) Stopping(ctx context.Context, name string) bool {
-	out, _ := b.ctl(ctx, "is-active", b.unit(name))
-	return strings.TrimSpace(out) == "deactivating"
+// A systemctl that failed without answering a state (the user bus not
+// reached, for one) is an error, not "not stopping".
+func (b *Systemd) Stopping(ctx context.Context, name string) (bool, error) {
+	out, err := b.ctl(ctx, "is-active", b.unit(name))
+	word := strings.TrimSpace(out)
+	if err != nil && !systemdStates[word] {
+		return false, failed("systemctl --user is-active "+b.unit(name), out, err)
+	}
+	return word == "deactivating", nil
 }
 
 func (b *Systemd) Notes(ctx context.Context) []string {

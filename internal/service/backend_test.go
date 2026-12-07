@@ -92,15 +92,27 @@ func TestSystemdBackend(t *testing.T) {
 			t.Errorf("is-active %q: active %v", out, act)
 		}
 	}
-	// A unit on its way down runs, and is stopping; no other state is.
+	// A unit on its way down runs, and is stopping; no other state is. Every
+	// state word is an answer, with is-active's non-zero exit as well.
 	for out, want := range map[string][2]bool{"deactivating\n": {true, true}, "active\n": {true, false},
-		"activating\n": {true, false}, "inactive\n": {false, false}, "failed\n": {false, false}} {
+		"activating\n": {true, false}, "inactive\n": {false, false}, "failed\n": {false, false},
+		"reloading\n": {true, false}, "maintenance\n": {false, false}, "refreshing\n": {false, false},
+		"unknown\n": {false, false}} {
 		s := &script{rules: []rule{{prefix: "systemctl --user is-active", out: out, fail: out != "active\n"}}}
 		b := &Systemd{Run: s.run, Dir: t.TempDir()}
 		_ = b.Install(ctx, spec)
 		_, act, _ := b.State(ctx, spec.Name)
-		if got := [2]bool{act, b.Stopping(ctx, spec.Name)}; got != want {
-			t.Errorf("is-active %q: active, stopping %v, want %v", out, got, want)
+		stopping, err := b.Stopping(ctx, spec.Name)
+		if got := [2]bool{act, stopping}; got != want || err != nil {
+			t.Errorf("is-active %q: active, stopping %v (%v), want %v", out, got, err, want)
+		}
+	}
+	// A systemctl that failed without a state word is an error (review 1's W1).
+	for _, out := range []string{"", "Failed to connect to user scope bus via local transport: No such file or directory\n"} {
+		s := &script{rules: []rule{{prefix: "systemctl --user is-active", out: out, fail: true}}}
+		b := &Systemd{Run: s.run, Dir: t.TempDir()}
+		if stopping, err := b.Stopping(ctx, spec.Name); err == nil || stopping {
+			t.Errorf("is-active failed with %q: stopping %v, err %v", out, stopping, err)
 		}
 	}
 	// A failed command is reported with its output.

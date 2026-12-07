@@ -314,13 +314,16 @@ func (m *Manager) Restart(ctx context.Context, spec Spec) (Status, error) {
 // stopper is a backend that can tell a service on its way down from one
 // that runs; only systemd has that state.
 type stopper interface {
-	Stopping(ctx context.Context, name string) bool
+	Stopping(ctx context.Context, name string) (bool, error)
 }
 
 // stopping says whether the backend reports the service as on its way down.
-func (m *Manager) stopping(ctx context.Context, name string) bool {
+func (m *Manager) stopping(ctx context.Context, name string) (bool, error) {
 	s, ok := m.Backend.(stopper)
-	return ok && s.Stopping(ctx, name)
+	if !ok {
+		return false, nil
+	}
+	return s.Stopping(ctx, name)
 }
 
 // StopForUpgrade is the installer's stop before its swap: a running
@@ -400,7 +403,10 @@ func (m *Manager) StartAfterUpgrade(ctx context.Context, home, label string, spe
 	// unit on its way down (a stop ended early) is started as a stopped
 	// one is: the backend's start waits for the stop, then starts it. That
 	// is read first: a unit down by the second read is then started too.
-	if !m.stopping(ctx, e.Name) {
+	// A failed read is reported before anything is cleared: the flag stays.
+	if down, err := m.stopping(ctx, e.Name); err != nil {
+		return Status{}, false, err
+	} else if !down {
 		if _, active, err := m.Backend.State(ctx, e.Name); err != nil {
 			return Status{}, false, err
 		} else if active {

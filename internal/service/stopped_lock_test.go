@@ -407,6 +407,34 @@ func TestAnUpgradeStartOfAServiceOnItsWayDown(t *testing.T) {
 			}
 		})
 	}
+	// The first read fails (review 1's W1), while the unit is on its way
+	// down: the error is reported, nothing is started or listed, and the
+	// flag stays for the next run.
+	t.Run("the first read fails", func(t *testing.T) {
+		ctx := context.Background()
+		home := newHome(t)
+		m, f := newManager(t, home)
+		spec := NewSpec(home, "sol", "/bin/aicrew-agent", "")
+		if _, err := m.Install(ctx, spec); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Registry.Update(home, func(e *Entry) { e.StoppedForUpgrade = true }); err != nil {
+			t.Fatal(err)
+		}
+		f.down[spec.Name] = true
+		f.stoppingErr = errors.New("Failed to connect to user scope bus")
+		f.calls = nil
+		st, started, err := m.StartAfterUpgrade(ctx, home, "sol", specOf(spec))
+		e, ok, _ := m.Registry.Lookup(home)
+		if err == nil || started || st.Name != "" || !ok || !e.StoppedForUpgrade {
+			t.Fatalf("a failed read: %+v %v %v entry %v flag %v", st, started, err, ok, e.StoppedForUpgrade)
+		}
+		for _, c := range f.calls {
+			if strings.HasPrefix(c, "install ") || strings.HasPrefix(c, "start ") {
+				t.Fatalf("acted after a failed read: %v", f.calls)
+			}
+		}
+	})
 	// The unit goes down between the start's two reads of its state: on its
 	// way down at the first, down at the second. It is started.
 	t.Run("down between the reads", func(t *testing.T) {

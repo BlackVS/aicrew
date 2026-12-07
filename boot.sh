@@ -161,6 +161,8 @@ install_agent() {
     done
     [ -z "$todo" ] || fetch_and_swap "$tmp" $todo || rc=$?
   fi
+  # Whatever happened, also when both binaries are current.
+  svc_start_all
   rm -rf "$tmp"
   return "$rc"
 }
@@ -201,7 +203,6 @@ fetch_and_swap() {
     if ! { cp "$tmp/$name" "$exe.new.$$" && mv -f "$exe.new.$$" "$exe"; }; then
       rm -f "$exe.new.$$"
       echo "ERROR: cannot write $exe; the installed $name is unchanged." >&2
-      svc_start_all
       return 1
     fi
     if [ -n "$old" ]; then
@@ -210,7 +211,6 @@ fetch_and_swap() {
       echo "installed $name ${new:-$TAG} ($exe)"
     fi
   done
-  svc_start_all
 }
 # stage_prebuilt tmp name...: copy each binary from $AICREW_PREBUILT_DIR
 # into tmp and check the copy against the directory's SHA256SUMS, which
@@ -247,21 +247,40 @@ stage_release() {
   done
 }
 # The members' services (aicrew-agent service): stop, swap, start. The new
-# aicrew-agent, still in the temporary directory, stops every registered
-# home's service before the swap; the installed one starts them again after
-# it, rewriting each definition with its own path. A home with no service,
-# or AICREW_NO_SERVICE=1, is left alone.
+# aicrew-agent, still in the temporary directory, stops each registered
+# home's service that runs before the swap, and marks it in the registry as
+# stopped for the upgrade; the installed one starts the marked ones again
+# after it, rewriting each definition with its own path. A service that was
+# not running, one a person stopped included, stays stopped. The mark
+# outlives an interrupted run: the start runs at the end of every run,
+# whatever happened, also when both binaries are current, and starts what
+# an interrupted run stopped. After a failed swap the binary that stayed
+# starts them; one older than the --upgrade form starts each home the stop
+# printed. A home with no service, or AICREW_NO_SERVICE=1, is left alone.
 SVC_STOPPED=""
 svc_stop_all() {
   [ "${AICREW_NO_SERVICE:-}" != 1 ] || return 0
-  SVC_STOPPED=$("$1" service stop --all) ||
+  SVC_STOPPED=$("$1" service stop --all --upgrade) ||
     echo "warning: not every member's service stopped; the swap goes on, and each is started again after it." >&2
   [ -z "$SVC_STOPPED" ] || printf 'stopped for the upgrade:\n%s\n' "$SVC_STOPPED"
 }
 svc_start_all() {
-  [ -n "$SVC_STOPPED" ] || return 0
-  SVC_STOPPED=""
-  "$BIN_DIR/aicrew-agent" service start --all ||
+  local out rc=0
+  [ "${AICREW_NO_SERVICE:-}" != 1 ] && [ -x "$BIN_DIR/aicrew-agent" ] || return 0
+  out=$("$BIN_DIR/aicrew-agent" service start --all --upgrade 2>&1) || rc=$?
+  if [ "$rc" = 2 ]; then
+    # A usage error: the aicrew-agent that stayed after a failed swap is
+    # older than the --upgrade form, so no person's stop is marked yet.
+    # Start each home the stop printed ("NAME: STATE (MANAGER, HOME)").
+    rc=0
+    out=$(printf '%s\n' "${SVC_STOPPED:-}" | sed -n 's/^[^ :][^:]*: [^(]*([a-z]*, \(.*\))$/\1/p' | (
+      rc=0
+      while IFS= read -r home; do "$BIN_DIR/aicrew-agent" service start --home "$home" 2>&1 || rc=1; done
+      exit $rc
+    )) || rc=$?
+  fi
+  [ -z "$out" ] || printf '%s\n' "$out"
+  [ "$rc" = 0 ] ||
     echo "warning: not every member's service started; see: aicrew-agent service status --all" >&2
 }
 # END install-agent

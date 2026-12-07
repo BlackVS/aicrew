@@ -708,7 +708,9 @@ This is feature 5's check.
 
 An upgrade is three steps on each member's host, in this order:
 1. Step 5's aicrew one-liner, at the new release's tag. It replaces the
-   binaries, and stops and starts the home's service around the swap.
+   binaries. A home's service that runs is stopped before the swap and
+   started again after it (on a Mac with no login session, at the next
+   login); one that does not run stays stopped.
 2. The rerun of join for each home:
    `aicrew-agent join --home HOME --json` <!-- run: join-upgrade -->. A
    home's managed files, its guidance (`docs/ROLES.md`, the
@@ -729,6 +731,17 @@ An upgrade is three steps on each member's host, in this order:
 3. The service's restart, so that the launcher starts on the refreshed
    home: `aicrew-agent service restart --home HOME`. The rerun does not
    restart a service that is already running.
+
+A member that a person stopped with
+`aicrew-agent service stop --home HOME` <!-- run: service-stop --> stays
+stopped through the upgrade, as it does across a reboot of its host: step 1
+does not start it, and step 2 refreshes its service's definition and
+leaves it stopped, its report saying `stopped by a person`. Skip step 3 for
+it: `service restart` and `service start` are a person's commands and start
+it. A member stopped under a release before this behavior has no such mark.
+For one that must stay stopped, run `aicrew-agent service stop --home HOME`
+once with the new release, after step 1 and before step 2; without it,
+step 2 starts it.
 
 Check: <!-- check: rerun-after-upgrade --> when the release changed a managed file, the rerun's report is
 `restart_required`, with the instruction "managed guidance changed:

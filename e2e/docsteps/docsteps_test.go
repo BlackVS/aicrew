@@ -24,7 +24,9 @@ var exempt = map[string]string{
 	"service-restart": "the simulation's member containers have no systemd user manager, so no service is " +
 		"installed; the runner restarts serve as the installed service would (docs/E2E-PILOT-SIM.md)",
 	"service-status": "the same: no systemd user manager in the simulation's member containers",
-	"enable-linger":  "a systemd login setting of a real host, not an aicrew or aimem line",
+	"service-stop": "the same; internal/service's TestRealService runs a person's stop through the real " +
+		"service manager on Linux and Windows, and join's service step after it",
+	"enable-linger": "a systemd login setting of a real host, not an aicrew or aimem line",
 	"session-leave": "named only in join's skills_conversation reason, which no scenario reaches: it needs the " +
 		"hub to refuse a conversation for a session the home recorded earlier, a hub fault no harness injects",
 }

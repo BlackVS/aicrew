@@ -191,28 +191,61 @@ function Get-AgentVersion([string]$Exe) {
   return ''
 }
 # The members' services (aicrew-agent service): stop, swap, start. The new
-# aicrew-agent, still in the temporary directory, stops every registered
-# home's service before the swap; the installed one starts them again after
-# it, rewriting each definition with its own path. A home with no service,
-# or AICREW_NO_SERVICE=1, is left alone. Stop-MemberServices answers whether
-# any service was stopped, and so must be started again.
+# aicrew-agent, still in the temporary directory, stops each registered
+# home's service that runs before the swap, and marks it in the registry as
+# stopped for the upgrade; the installed one starts the marked ones again
+# after it, rewriting each definition with its own path. A service that was
+# not running, one a person stopped included, stays stopped. The start runs
+# at the end of every run, whatever happened, also when both binaries are
+# current: the mark outlives an interrupted run, and the next run starts
+# what it stopped. A home with no service, or AICREW_NO_SERVICE=1, is left
+# alone.
+$script:SvcStopped = @()
 function Stop-MemberServices([string]$NewExe) {
-  if ($env:AICREW_NO_SERVICE -eq '1') { return $false }
-  $out = @(& $NewExe service stop --all)
+  if ($env:AICREW_NO_SERVICE -eq '1') { return }
+  $out = @(& $NewExe service stop --all --upgrade)
   if ($LASTEXITCODE -ne 0) {
     Write-Warning "not every member's service stopped; the swap goes on, and each is started again after it."
   }
   $lines = @($out | Where-Object { $_ })
-  if ($lines.Count -eq 0) { return $false }
-  Write-Host 'stopped for the upgrade:'
-  $lines | ForEach-Object { Write-Host $_ }
-  return $true
+  $script:SvcStopped = $lines
+  if ($lines.Count -gt 0) {
+    Write-Host 'stopped for the upgrade:'
+    $lines | ForEach-Object { Write-Host $_ }
+  }
 }
 function Start-MemberServices([string]$BinDir) {
-  & (Join-Path $BinDir 'aicrew-agent.exe') service start --all | ForEach-Object { Write-Host $_ }
-  if ($LASTEXITCODE -ne 0) {
+  if ($env:AICREW_NO_SERVICE -eq '1') { return }
+  $agent = Join-Path $BinDir 'aicrew-agent.exe'
+  if (-not (Test-Path $agent)) { return }
+  $out = @(Invoke-Quietly { & $agent service start --all --upgrade })
+  $rc = $LASTEXITCODE
+  if ($rc -eq 2) {
+    # A usage error: the aicrew-agent that stayed after a failed swap is
+    # older than the --upgrade form, so no person's stop is marked yet.
+    # Start each home the stop printed ("NAME: STATE (MANAGER, HOME)").
+    $rc = 0
+    $out = @()
+    foreach ($line in $script:SvcStopped) {
+      if ($line -match '^[^ :][^:]*: [^(]*\([a-z]*, (.*)\)$') {
+        $out += @(Invoke-Quietly { & $agent service start --home $Matches[1] })
+        if ($LASTEXITCODE -ne 0) { $rc = 1 }
+      }
+    }
+  }
+  $out | ForEach-Object { Write-Host $_ }
+  if ($rc -ne 0) {
     Write-Warning "not every member's service started; see: aicrew-agent service status --all"
   }
+}
+# Invoke-Quietly runs a native command with its standard error folded into
+# its output as text, so that under $ErrorActionPreference 'Stop' a line on
+# standard error is not a terminating error. $LASTEXITCODE is the command's.
+function Invoke-Quietly([scriptblock]$Command) {
+  $saved = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try { & $Command 2>&1 | ForEach-Object { "$_" } }
+  finally { $ErrorActionPreference = $saved }
 }
 function Install-Agent([string]$Tag, [string]$Src, [string]$BinDir) {
   $todo = @()
@@ -224,7 +257,7 @@ function Install-Agent([string]$Tag, [string]$Src, [string]$BinDir) {
       $todo += $name
     }
   }
-  if ($todo.Count -eq 0) { return }
+  if ($todo.Count -eq 0) { Start-MemberServices $BinDir; return }
   $tmp = Join-Path ([IO.Path]::GetTempPath()) ('aicrew-agent-' + [Guid]::NewGuid().ToString('N'))
   New-Item -ItemType Directory $tmp | Out-Null
   try {
@@ -237,8 +270,7 @@ function Install-Agent([string]$Tag, [string]$Src, [string]$BinDir) {
       Get-Verified $tmp $Src $asset $Tag | Out-Null
     }
     New-Item -ItemType Directory -Force $BinDir | Out-Null
-    $stopped = $false
-    if ($todo -contains 'aicrew-agent') { $stopped = Stop-MemberServices (Join-Path $tmp 'aicrew-agent-windows-amd64.exe') }
+    if ($todo -contains 'aicrew-agent') { Stop-MemberServices (Join-Path $tmp 'aicrew-agent-windows-amd64.exe') }
     foreach ($name in $todo) {
       $exe = Join-Path $BinDir "$name.exe"
       $dl = Join-Path $tmp "$name-windows-amd64.exe"
@@ -249,22 +281,25 @@ function Install-Agent([string]$Tag, [string]$Src, [string]$BinDir) {
       Get-ChildItem $BinDir -Filter "$name.exe.old-*" -ErrorAction SilentlyContinue |
         ForEach-Object { Remove-Item $_.FullName -Force -ErrorAction SilentlyContinue }
       $aside = ''
-      if (Test-Path $exe) {
-        $aside = Join-Path $BinDir ("$name.exe.old-" + (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ'))
-        Rename-Item $exe (Split-Path $aside -Leaf)
+      try {
+        if (Test-Path $exe) {
+          $to = Join-Path $BinDir ("$name.exe.old-" + (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ'))
+          Rename-Item $exe (Split-Path $to -Leaf)
+          $aside = $to
+        }
+        Copy-Item $dl $exe
       }
-      try { Copy-Item $dl $exe }
       catch {
         if ($aside) { Rename-Item $aside "$name.exe" }
-        if ($stopped) { Start-MemberServices $BinDir }
         throw "cannot write $exe ($($_.Exception.Message)); the previous $name is back."
       }
       $shownNew = if ($new) { $new } else { $Tag }
       if ($old) { Write-Host "upgraded $name $old -> $shownNew ($exe)" }
       else { Write-Host "installed $name $shownNew ($exe)" }
     }
-    if ($stopped) { Start-MemberServices $BinDir }
   } finally {
+    # Whatever happened: a failed download, swap or rename included.
+    Start-MemberServices $BinDir
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
   }
 }

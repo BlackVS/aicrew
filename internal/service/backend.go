@@ -27,9 +27,13 @@ func ExecRunner(ctx context.Context, name string, args ...string) (string, error
 type Backend interface {
 	// Kind names it: systemd, launchd or task.
 	Kind() string
-	// Install writes the definition and registers it to start at login,
-	// without starting it. It rewrites an existing one.
+	// Install writes the definition and registers it to start at login, or
+	// not to start there when s.Held, without starting it. It rewrites an
+	// existing one.
 	Install(ctx context.Context, s Spec) error
+	// Hold registers the installed service not to start at boot or login,
+	// without stopping it: a person stopped it.
+	Hold(ctx context.Context, name string) error
 	// Start starts the service; a running one is left as it is.
 	Start(ctx context.Context, name string) error
 	// Stop stops the service; a stopped one is left as it is.
@@ -126,8 +130,21 @@ func (b *Systemd) Install(ctx context.Context, s Spec) error {
 	if out, err := b.ctl(ctx, "daemon-reload"); err != nil {
 		return failed("systemctl --user daemon-reload", out, err)
 	}
-	if out, err := b.ctl(ctx, "enable", b.unit(s.Name)); err != nil {
-		return failed("systemctl --user enable "+b.unit(s.Name), out, err)
+	verb := "enable"
+	if s.Held {
+		verb = "disable"
+	}
+	if out, err := b.ctl(ctx, verb, b.unit(s.Name)); err != nil {
+		return failed("systemctl --user "+verb+" "+b.unit(s.Name), out, err)
+	}
+	return nil
+}
+
+// Hold disables the unit: the user manager no longer starts it at boot or
+// login. The unit file stays.
+func (b *Systemd) Hold(ctx context.Context, name string) error {
+	if out, err := b.ctl(ctx, "disable", b.unit(name)); err != nil {
+		return failed("systemctl --user disable "+b.unit(name), out, err)
 	}
 	return nil
 }
@@ -211,8 +228,28 @@ func (b *Launchd) plistPath(name string) string {
 	return filepath.Join(b.Dir, launchdLabel(name)+".plist")
 }
 
+// Install writes the plist. A held service gets launchd's disable override,
+// which outlives a logout, so the next login does not load it; any other
+// has the override cleared. Clearing needs no login session and an absent
+// override is no error, so its own failure is left to Start, whose
+// bootstrap of a still disabled agent fails and says so.
 func (b *Launchd) Install(ctx context.Context, s Spec) error {
-	return writeDefinition(b.plistPath(s.Name), []byte(LaunchdPlist(s)))
+	if err := writeDefinition(b.plistPath(s.Name), []byte(LaunchdPlist(s))); err != nil {
+		return err
+	}
+	if s.Held {
+		return b.Hold(ctx, s.Name)
+	}
+	_, _ = b.Run(ctx, "launchctl", "enable", b.target(s.Name))
+	return nil
+}
+
+// Hold sets launchd's disable override for the agent.
+func (b *Launchd) Hold(ctx context.Context, name string) error {
+	if out, err := b.Run(ctx, "launchctl", "disable", b.target(name)); err != nil {
+		return failed("launchctl disable "+b.target(name), out, err)
+	}
+	return nil
 }
 
 func (b *Launchd) loaded(ctx context.Context, name string) (string, bool) {
@@ -253,6 +290,8 @@ func (b *Launchd) Remove(ctx context.Context, name string) error {
 	if err := os.Remove(b.plistPath(name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	// A later install of the same home starts at login again.
+	_, _ = b.Run(ctx, "launchctl", "enable", b.target(name))
 	return nil
 }
 
@@ -282,12 +321,22 @@ func (b *Task) tn(name string) string { return `\aicrew\` + name }
 
 func (b *Task) xmlPath(name string) string { return filepath.Join(b.Dir, name+".xml") }
 
+// Install registers the task from its definition, which is disabled for a
+// held service (TaskXML), so a refresh does not enable it again.
 func (b *Task) Install(ctx context.Context, s Spec) error {
 	if err := writeDefinition(b.xmlPath(s.Name), utf16File(TaskXML(s, b.User))); err != nil {
 		return err
 	}
 	if out, err := b.Run(ctx, "schtasks", "/Create", "/TN", b.tn(s.Name), "/XML", b.xmlPath(s.Name), "/F"); err != nil {
 		return failed("schtasks /Create "+b.tn(s.Name), out, err)
+	}
+	return nil
+}
+
+// Hold disables the task: its logon trigger no longer starts it.
+func (b *Task) Hold(ctx context.Context, name string) error {
+	if out, err := b.Run(ctx, "schtasks", "/Change", "/TN", b.tn(name), "/DISABLE"); err != nil {
+		return failed("schtasks /Change /DISABLE "+b.tn(name), out, err)
 	}
 	return nil
 }

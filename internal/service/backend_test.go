@@ -137,8 +137,8 @@ func TestLaunchdBackend(t *testing.T) {
 	if err := b.Stop(ctx, spec.Name); err != nil {
 		t.Fatal(err)
 	}
-	want := "launchctl print gui/501\nlaunchctl print gui/501/" + label + "\nlaunchctl bootstrap gui/501 " + plist +
-		"\nlaunchctl print gui/501/" + label
+	want := "launchctl enable gui/501/" + label + "\nlaunchctl print gui/501\nlaunchctl print gui/501/" + label +
+		"\nlaunchctl bootstrap gui/501 " + plist + "\nlaunchctl print gui/501/" + label
 	if s.joined() != want {
 		t.Fatalf("calls:\n%s\nwant:\n%s", s.joined(), want)
 	}

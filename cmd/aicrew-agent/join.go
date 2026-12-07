@@ -103,8 +103,9 @@ func (c credFlags) Set(v string) error {
 	return nil
 }
 
-// installService installs and starts a home's service; join calls it for a
-// ready home in turns mode.
+// installService installs and starts a home's service, or refreshes and
+// keeps stopped one a person stopped (service.Manager.Ensure); join calls it
+// for a ready home in turns mode.
 type installService func(ctx context.Context, home string) (service.Status, error)
 
 // realInstallService is installService on this account's service manager,
@@ -122,7 +123,7 @@ func realInstallService(getenv func(string) string) installService {
 		if err != nil {
 			return service.Status{}, err
 		}
-		return m.Install(ctx, spec)
+		return m.Ensure(ctx, spec)
 	}
 }
 
@@ -270,6 +271,9 @@ func printJoinReport(w io.Writer, out joinOutput) {
 	case rep.Status == agent.JoinBlocked:
 	case out.Service != nil && out.Service.Active:
 		fmt.Fprintf(w, "the member runs as the service %s; see it with: aicrew-agent service status --home %s\n",
+			out.Service.Name, out.Service.Home)
+	case out.Service != nil && out.Service.StoppedByPerson:
+		fmt.Fprintf(w, "the service %s stays stopped, as a person stopped it; start it with: aicrew-agent service start --home %s\n",
 			out.Service.Name, out.Service.Home)
 	case rep.Next != "":
 		fmt.Fprintf(w, "start the member with: %s\n", rep.Next)

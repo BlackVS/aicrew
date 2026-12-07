@@ -21,6 +21,15 @@ type Entry struct {
 	Home  string `json:"home"`
 	Label string `json:"label"`
 	Name  string `json:"name"`
+	// StoppedByPerson: a person stopped the service (service stop), and it
+	// stays stopped, at boot and login, through join and the installer,
+	// until a person starts it. An entry written before this field is
+	// unmarked.
+	StoppedByPerson bool `json:"stopped_by_person,omitempty"`
+	// StoppedForUpgrade: the installer stopped the running service for its
+	// swap (service stop --all --upgrade), and its start after the swap
+	// starts it again. It outlives an installer interrupted between the two.
+	StoppedForUpgrade bool `json:"stopped_for_upgrade,omitempty"`
 }
 
 // Registry is the per-user list of the homes that have a service:
@@ -88,6 +97,22 @@ func (r Registry) Put(e Entry) error {
 		}
 		return out
 	})
+}
+
+// Update changes the home's entry with f, if the home is registered, and
+// says whether it is.
+func (r Registry) Update(home string, f func(*Entry)) (bool, error) {
+	found := false
+	err := r.edit(func(all []Entry) []Entry {
+		for i := range all {
+			if samePath(all[i].Home, home) {
+				f(&all[i])
+				found = true
+			}
+		}
+		return all
+	})
+	return found, err
 }
 
 // Remove forgets the home.

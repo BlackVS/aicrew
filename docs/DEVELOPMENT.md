@@ -2045,12 +2045,32 @@ installed binary. Upgrades keep the path, and the hooks keep working.
 
 **The members' services: stop, swap, start.** When the one-liner replaces
 `aicrew-agent`, the new binary, still in the temporary directory after its
-checksum passed, runs `aicrew-agent service stop --all` before the swap, and
-the installed one runs `aicrew-agent service start --all` after it, which
-also rewrites each definition with the installed path. The script prints
-the services it stopped. A machine with no service, a release that is
-already current, or `AICREW_NO_SERVICE=1` leaves them alone. A swap that
-fails starts them again on the binary that stayed.
+checksum passed, runs `aicrew-agent service stop --all --upgrade` before the
+swap: it stops only the services that run, and flags each in the service
+registry as stopped for the upgrade. The installed binary runs
+`aicrew-agent service start --all --upgrade` after the swap: it starts the
+flagged services again, unless a person stopped one since, and rewrites the
+definition of each one it starts with the installed path. A service that
+was not running, one a person stopped with `aicrew-agent service stop`
+included, stays stopped. The script prints the services it stopped and the
+ones it started. A flag is cleared only once its service has started, so it
+outlives a run interrupted anywhere between the stop and the end of the
+start. A flagged service the start finds already running (a run interrupted
+after its start, or a stop that failed) is left as it is, its flag is
+cleared, and it is not listed. The start runs at the end of every run, whatever happened: after a
+failed download or swap, and also when both binaries are already current,
+so the next run starts what an interrupted one stopped. With no flagged
+service it starts nothing. It also holds again every service a person
+stopped, in case that person's stop was interrupted before its own hold. On
+a Mac with no login session, launchd cannot load an agent now: the start
+leaves it enabled for the next login, clears its flag, does not list it as
+started, and names it in a line of its own. A machine with no service, or
+`AICREW_NO_SERVICE=1`, is left alone. A swap that fails starts them again on the binary that
+stayed. Where that binary is older than the
+`--upgrade` form, it refuses that form with a usage error, and the script
+starts each home the stop printed with `aicrew-agent service start --home
+HOME`, which every release knows; such a binary has no person's stop
+marked.
 
 Knobs:
 - `AICREW_BIN_DIR`: another bin directory, for example to upgrade a binary

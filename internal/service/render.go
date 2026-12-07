@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"encoding/xml"
+	"strconv"
 	"strings"
 	"unicode/utf16"
 )
@@ -128,7 +129,8 @@ func TaskXML(s Spec, user string) string {
 	b.WriteString("    <StartWhenAvailable>true</StartWhenAvailable>\n")
 	b.WriteString("    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>\n")
 	b.WriteString("    <RestartOnFailure>\n      <Interval>PT1M</Interval>\n      <Count>999</Count>\n    </RestartOnFailure>\n")
-	b.WriteString("    <Enabled>true</Enabled>\n")
+	// A held service's task stays disabled when join refreshes it.
+	b.WriteString("    <Enabled>" + strconv.FormatBool(!s.Held) + "</Enabled>\n")
 	b.WriteString("  </Settings>\n")
 	b.WriteString("  <Actions Context=\"Author\">\n    <Exec>\n")
 	b.WriteString("      <Command>conhost.exe</Command>\n")

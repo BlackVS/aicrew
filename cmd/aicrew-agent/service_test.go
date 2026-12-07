@@ -20,6 +20,7 @@ import (
 type fakeServiceManager struct {
 	installed map[string]service.Spec
 	running   map[string]func()
+	noLogin   bool // Start answers as launchd does with no login session
 }
 
 func (f *fakeServiceManager) Kind() string { return "fake" }
@@ -27,7 +28,16 @@ func (f *fakeServiceManager) Install(_ context.Context, s service.Spec) error {
 	f.installed[s.Name] = s
 	return nil
 }
+func (f *fakeServiceManager) Hold(_ context.Context, name string) error {
+	s := f.installed[name]
+	s.Held = true
+	f.installed[name] = s
+	return nil
+}
 func (f *fakeServiceManager) Start(_ context.Context, name string) error {
+	if f.noLogin {
+		return service.ErrNoLoginSession
+	}
 	if _, ok := f.running[name]; ok {
 		return nil
 	}
@@ -129,7 +139,7 @@ func TestServiceCommand(t *testing.T) {
 		strings.Join(s.Args, " ") != "serve --home "+home+" --log "+service.LogPath(home) {
 		t.Fatalf("spec %+v", s)
 	}
-	if code, out, _ := run("stop", "--home", home); code != exitOK || out != name+": stopped (fake, "+home+")\n" {
+	if code, out, _ := run("stop", "--home", home); code != exitOK || out != name+": stopped by a person (fake, "+home+")\n" {
 		t.Fatalf("stop: %d %q", code, out)
 	}
 	other := turnsHome(t, "opus", agent.WakeTurns)
@@ -141,7 +151,7 @@ func TestServiceCommand(t *testing.T) {
 	if code != exitOK || json.Unmarshal([]byte(out), &sts) != nil || len(sts) != 2 || !sts[0].Active || !sts[1].Active {
 		t.Fatalf("restart --all: %d %s", code, out)
 	}
-	if code, out, _ := run("stop", "--all"); code != exitOK || strings.Count(out, ": stopped (") != 2 {
+	if code, out, _ := run("stop", "--all"); code != exitOK || strings.Count(out, ": stopped by a person (") != 2 {
 		t.Fatalf("stop --all: %d %q", code, out)
 	}
 	if code, out, _ := run("uninstall", "--home", other); code != exitOK || !strings.Contains(out, ": not installed (") {
@@ -254,7 +264,7 @@ func TestCheckReportsTheService(t *testing.T) {
 		t.Fatalf("running: %q", got)
 	}
 	serviceCmd(ctx, []string{"stop", "--home", home}, &out, &errb, pathEnv)
-	if got := line(); got != "service: "+name+": stopped (fake)\nto do: aicrew-agent service start --home "+home+"\n" {
+	if got := line(); got != "service: "+name+": stopped by a person (fake)\nto do: aicrew-agent service start --home "+home+"\n" {
 		t.Fatalf("stopped: %q", got)
 	}
 	release, err := service.HoldServe(home)
@@ -299,5 +309,130 @@ func TestJoinReportPrintsWarningsUnderTheStatus(t *testing.T) {
 	printJoinReport(&b, joinOutput{JoinReport: rep})
 	if !strings.HasPrefix(b.String(), "status: ready\nwarning: project p has no toolchain selected\n") {
 		t.Errorf("join's report:\n%s", b.String())
+	}
+}
+
+// The member installer's pair (service stop and start --all --upgrade)
+// stops the services that run and starts again only those, printing only
+// what it did; a person's stop keeps a home out of both, and join's
+// service step leaves that home stopped (task 01a21287-1023).
+func TestServiceUpgradePairAndAPersonsStop(t *testing.T) {
+	ctx := context.Background()
+	f := useFakeServices(t)
+	run := func(args ...string) (int, string, string) {
+		var out, errb bytes.Buffer
+		code := serviceCmd(ctx, args, &out, &errb, pathEnv)
+		return code, out.String(), errb.String()
+	}
+	for _, args := range [][]string{{"stop", "--upgrade", "--home", "x"}, {"restart", "--all", "--upgrade"},
+		{"status", "--all", "--upgrade"}, {"uninstall", "--all", "--upgrade"}} {
+		if code, _, errb := run(args...); code != exitUsage || !strings.Contains(errb, "usage: aicrew-agent service") {
+			t.Errorf("%q: exit %d %s", args, code, errb)
+		}
+	}
+	runs := turnsHome(t, "sol", agent.WakeTurns)
+	stopped := turnsHome(t, "opus", agent.WakeTurns)
+	for _, h := range []string{runs, stopped} {
+		if code, _, errb := run("install", "--home", h); code != exitOK {
+			t.Fatal(errb)
+		}
+	}
+	if code, out, _ := run("stop", "--home", stopped); code != exitOK || !strings.Contains(out, ": stopped by a person (") {
+		t.Fatalf("a person's stop: %d %q", code, out)
+	}
+	code, out, _ := run("stop", "--all", "--upgrade")
+	if code != exitOK || strings.Count(out, "\n") != 1 || !strings.HasPrefix(out, service.Name(runs, "sol")+": stopped (") {
+		t.Fatalf("the installer's stop: %d %q", code, out)
+	}
+	code, out, _ = run("start", "--all", "--upgrade")
+	if code != exitOK || strings.Count(out, "\n") != 1 || !strings.HasPrefix(out, service.Name(runs, "sol")+": running, pid ") {
+		t.Fatalf("the installer's start: %d %q", code, out)
+	}
+	if code, out, _ := run("start", "--all", "--upgrade"); code != exitOK || out != "" {
+		t.Fatalf("a second start acted: %d %q", code, out)
+	}
+	if _, ok := f.running[service.Name(stopped, "opus")]; ok {
+		t.Fatal("the installer's pair started a service a person stopped")
+	}
+
+	st, err := realInstallService(noEnv)(ctx, stopped)
+	if err != nil || st.Active || !st.StoppedByPerson {
+		t.Fatalf("join's service step: %+v %v", st, err)
+	}
+	var b bytes.Buffer
+	printJoinReport(&b, joinOutput{JoinReport: agent.JoinReport{Status: agent.JoinReady, Home: stopped,
+		Next: agent.ServiceCommand(stopped)}, Service: &st})
+	want := "the service " + st.Name + " stays stopped, as a person stopped it; start it with: aicrew-agent service start --home " + stopped + "\n"
+	if !strings.Contains(b.String(), ": stopped by a person (fake)\n") || !strings.Contains(b.String(), want) ||
+		strings.Contains(b.String(), "start the member with") {
+		t.Fatalf("join's report:\n%s", b.String())
+	}
+
+	code, out, _ = run("start", "--all", "--json")
+	var sts []service.Status
+	if code != exitOK || json.Unmarshal([]byte(out), &sts) != nil || len(sts) != 2 || !sts[0].Active || !sts[1].Active ||
+		sts[0].StoppedByPerson || sts[1].StoppedByPerson {
+		t.Fatalf("a person's start --all: %d %s", code, out)
+	}
+}
+
+// The installer's start lists only the services it started: a flagged home
+// whose configuration cannot be read is not listed, keeps its flag, and
+// its error is reported with exit 1 (task 01a21287-1023, review 1's X5).
+func TestServiceUpgradeStartListsOnlyWhatItStarted(t *testing.T) {
+	ctx := context.Background()
+	useFakeServices(t)
+	run := func(args ...string) (int, string, string) {
+		var out, errb bytes.Buffer
+		code := serviceCmd(ctx, args, &out, &errb, pathEnv)
+		return code, out.String(), errb.String()
+	}
+	home := turnsHome(t, "sol", agent.WakeTurns)
+	if code, _, errb := run("install", "--home", home); code != exitOK {
+		t.Fatal(errb)
+	}
+	if code, out, _ := run("stop", "--all", "--upgrade"); code != exitOK || out == "" {
+		t.Fatalf("the installer's stop: %d %q", code, out)
+	}
+	if err := os.Remove(filepath.Join(home, "agent.json")); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errb := run("start", "--all", "--upgrade")
+	if code != exitFailed || out != "" || !strings.Contains(errb, "not a usable agent home") {
+		t.Fatalf("a home that cannot start: %d %q %q", code, out, errb)
+	}
+	code, out, _ = run("start", "--all", "--upgrade", "--json")
+	if code != exitFailed || strings.TrimSpace(out) != "[]" {
+		t.Fatalf("its JSON: %d %q", code, out)
+	}
+}
+
+// The installer's start with no login session (launchd): the service is
+// enabled for the next login, not listed as started, in text or JSON, and
+// named on standard error; the exit is 0 (review 2's Y2).
+func TestServiceUpgradeStartWithNoLoginSession(t *testing.T) {
+	ctx := context.Background()
+	f := useFakeServices(t)
+	run := func(args ...string) (int, string, string) {
+		var out, errb bytes.Buffer
+		code := serviceCmd(ctx, args, &out, &errb, pathEnv)
+		return code, out.String(), errb.String()
+	}
+	home := turnsHome(t, "sol", agent.WakeTurns)
+	if code, _, errb := run("install", "--home", home); code != exitOK {
+		t.Fatal(errb)
+	}
+	if code, out, _ := run("stop", "--all", "--upgrade"); code != exitOK || out == "" {
+		t.Fatalf("the installer's stop: %d %q", code, out)
+	}
+	f.noLogin = true
+	code, out, errb := run("start", "--all", "--upgrade", "--json")
+	name := service.Name(home, "sol")
+	if code != exitOK || strings.TrimSpace(out) != "[]" ||
+		errb != name+": not started now: "+service.ErrNoLoginSession.Error()+" ("+home+")\n" {
+		t.Fatalf("no login session: %d %q %q", code, out, errb)
+	}
+	if code, out, errb := run("start", "--all", "--upgrade"); code != exitOK || out != "" || errb != "" {
+		t.Fatalf("the flag outlived the deferred start: %d %q %q", code, out, errb)
 	}
 }

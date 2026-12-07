@@ -12,6 +12,171 @@ of the pull requests merged since the last tag. A release's notes are that
 section, and the release workflow refuses a tag that has none
 (DEVELOPMENT.md, "Releasing").
 
+## [0.11.8] - 2026-12-07
+
+Twelve pull requests since 0.11.7 (#306 to #317). This release is about a
+member's service. Before it, a service that a person stopped started again at
+the next reboot, at join's rerun and at the member installer. A
+`systemctl --user` that could not reach the user bus was read as "not running",
+so a stop exited 0 while the service ran on. What changes for a running team:
+- **A member's service that a person stopped stays stopped** (#314), across a
+  reboot of its host, join's rerun and the member installer, until a person
+  starts it again.
+- **The member installer starts again exactly what it stopped** (#314, #315),
+  also after an interrupted run, and also when the systemd unit was still on
+  its way down.
+- **A service state that could not be read is an error, not "not running"**
+  (#317), and a command that had already acted says what it left.
+
+The store stays at schema 40, and aicrewd's routes, the operator's `aicrew`
+commands and the member's managed guidance are unchanged: the changes are
+`aicrew-agent service`, join's handling of a stopped service, the two member
+installers, the documents, the simulation and the tests. So this is a patch
+release, as 0.11.1 to 0.11.7 were. It is tested with aimem 0.11.5, ai-skills
+1.43.0 and Claude Code 2.1.286, as 0.11.7 was.
+
+### Upgrade steps
+
+1. **aicrewd, on the hub host.** As root, rerun the installer at the new
+   tag:
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/BlackVS/aicrew/v0.11.8/install-aicrewd.sh | bash
+   ```
+
+   No store migration runs: the store stays at schema 40. The installer
+   keeps the same copies as before (docs/DEVELOPMENT.md, "Installing and
+   upgrading on a hub host"), and also installs the operator's `aicrew` of
+   this release.
+2. **Each member's host**, the three steps of docs/BRING-UP.md, "Upgrading
+   a member", in their order:
+   1. As that user, rerun the member one-liner. It stops the account's
+      registered member services that run, swaps the binaries and starts
+      them again:
+      - Linux and macOS:
+
+        ```sh
+        curl -fsSL https://raw.githubusercontent.com/BlackVS/aicrew/v0.11.8/boot.sh | bash
+        ```
+
+      - Windows, in a PowerShell window that is already open:
+
+        ```powershell
+        irm https://raw.githubusercontent.com/BlackVS/aicrew/v0.11.8/boot.ps1 | iex
+        ```
+
+      - Windows, from cmd or the Run dialog:
+
+        ```powershell
+        powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/BlackVS/aicrew/v0.11.8/boot.ps1 | iex"
+        ```
+
+      In a closed network, install from the aiforge export instead, as
+      README's closed-network forms show (`AICREW_BASE`).
+
+      **A member that was stopped under 0.11.7 and must stay stopped**: that
+      release wrote no person's mark, so run
+      `aicrew-agent service stop --home HOME` once with the new release,
+      after this step and before the next one. Without it, join's rerun
+      starts it.
+   2. Rerun join for each home: `aicrew-agent join --home HOME --json`. The
+      managed guidance does not change with this release, so the rerun's
+      report is `ready`, with no `update` in its `changes`. For a home a
+      person stopped, it refreshes the service's definition and leaves it
+      stopped, its report saying `stopped by a person`.
+   3. Restart the service: `aicrew-agent service restart --home HOME`. Skip
+      this step for a member a person stopped: `restart` and `start` are a
+      person's commands and start it.
+
+### What a member's service does now
+
+- **A person's stop is held** (01a21287-1023, #314).
+  `aicrew-agent service stop --home HOME` marks the home in the registry as
+  stopped by a person, then stops the service and holds it:
+  - systemd: `systemctl --user disable`;
+  - launchd: `launchctl disable`, an override that outlives a logout;
+  - the Windows task scheduler: the task is disabled.
+
+  A reboot does not start it, join's rerun refreshes its definition and
+  leaves it stopped, and the member installer holds it again and starts
+  nothing. `service start` and `service restart` clear the mark, enable it
+  and start it. An uninstall leaves nothing held behind.
+- **The member installer's pair** (#314). Both installers now run
+  `service stop --all --upgrade` before the swap and
+  `service start --all --upgrade` after it. The stop stops only the services
+  that run, and flags each in the registry as stopped for the upgrade. The
+  start starts exactly the flagged ones, unless a person stopped one since,
+  and lists only what it started. The start runs at the end of every run,
+  whatever happened, also when both binaries are already current, so the
+  next run starts what an interrupted one stopped. When a failed swap leaves
+  the older `aicrew-agent`, which refuses the `--upgrade` form, both
+  installers start each home the stop printed with
+  `aicrew-agent service start --home HOME`. A Mac with no login session
+  loads the agent at the next login; the start names it on standard error
+  and does not list it.
+- **A unit on its way down is started, not cleared** (01a250da-5f6c, #315).
+  A systemd unit that was still `deactivating` when the installer's start
+  read it was taken as running, and its flag was cleared, so it ended
+  stopped. The start now installs and starts it.
+- **A state that could not be read is an error** (01a2516a-c797, #317).
+  `systemctl --user is-active` that fails without one of systemd's state
+  words, as it does with no user bus, is now an error. `service status`,
+  `stop`, `restart` and `uninstall`, and the installer's stop, report it and
+  exit 1 instead of acting on "not running". The installer warns and goes
+  on with the swap. A command that had already acted says what it left:
+  - the installer's stop: "the service was not stopped for the upgrade: if
+    it runs, it runs the previous binary until it is restarted:
+    `aicrew-agent service restart` for the home HOME";
+  - a person's stop: "the hold could not be confirmed: the service may start
+    again at the next boot or login until `aicrew-agent service stop` is run
+    again for the home HOME";
+  - a restart: "the service was stopped for the restart and not started
+    again: `aicrew-agent service start` for the home HOME".
+
+### Known limits
+
+- **Stopped under 0.11.7.** A stop made with an older release has no mark;
+  the upgrade steps above name the one command that adds it.
+- **A binary older than this release running beside it** does not take the
+  per-home lock that orders a person's stop and the installer's start. That
+  is a mixed-version state, which the fault model leaves unguarded, as it
+  does a downgrade.
+- **launchd's hold with no login session** is not observed on a pull
+  request's CI; the macOS nightly is the only place it runs.
+- **Some printed commands compose a home's path as it is**, such as the
+  hand-started serve's error and check's to-do lines. For a home with a space
+  such a line does not paste as one argument. Task 01a251f7-15f2 changes
+  them.
+
+### Changed
+
+- **sim: a failed command inside a scenario script stops the run or is
+  recorded beside its value, and a lint holds the places errexit does not
+  see** (01a24057-effd, #306). Simulation only.
+- **ci: the labelled simulation runs the queue scenario in strict mode, which
+  also fails on a turn while the board is empty** (01a24b0c-a459, #307). CI
+  only.
+- **sim: the errexit lint reports its stated limits itself, adds the
+  backslash-continued here-document line, and drops a limit bash does not
+  have** (01a24a9e-ae24, #308). Simulation only.
+- **docs: the reviewer guide names this repository's plain paths and its
+  policy for compound-fault states** (01a21294-e05d, #309).
+- **docs: the contract says that attempt announcements are team-wide, what
+  they carry, and the limit a project grant has** (01a24132-9d8f, #310).
+- **docs: the contract names who receives an answered escalation and an
+  operator's note, and the reviewer guide drops its PROPOSED marks**
+  (01a24ba7-2105, #311).
+- **sim: the stand-in records each delivery check before its verdict, and the
+  checked snapshots wait for a quiet store copy** (01a1fe21-02d9, #312).
+  Simulation only.
+- **bring-up: every "Check:" sentence of docs/BRING-UP.md is asserted by a
+  scenario or a named test, and a member's value is never read as a
+  placeholder** (01a22d8d-fe1d, #313). Documents, the simulation and the
+  tests.
+- **tests: the file-mode tests pass under a restrictive umask, and the
+  left-behind wait test waits on its events instead of a deadline**
+  (01a1fb74-b416, #316). Tests only.
+
 ## [0.11.7] - 2026-12-04
 
 Three pull requests since 0.11.6 (#302 to #304). This release is about the

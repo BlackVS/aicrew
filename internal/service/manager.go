@@ -375,9 +375,14 @@ func (m *Manager) StopForUpgrade(ctx context.Context, home, label string) (st St
 	if _, err := m.Registry.Update(home, func(e *Entry) { e.StoppedForUpgrade = true }); err != nil {
 		return Status{}, false, err
 	}
-	if err := m.stop(ctx, home, name); err != nil {
+	if stopped, err := m.stopRunning(ctx, home, name); err != nil {
 		st, _ := m.status(ctx, home, name)
-		return st, false, notStopped(err)
+		if !stopped {
+			err = notStopped(err)
+		}
+		// After a done stop the unit is down and flagged: the start
+		// starts it again, and the error says what still runs.
+		return st, false, err
 	}
 	st, err = m.status(ctx, home, name)
 	return st, true, err
@@ -482,14 +487,17 @@ func (m *Manager) Stop(ctx context.Context, home, label string) (Status, error) 
 	// The hold after the stop: a held Windows task may no longer report
 	// itself running, and the stop goes by that report.
 	if registered {
+		// Not held: boot or login starts the unit; the mark is only the
+		// registry's.
+		notHeld := func(err error) error {
+			return fmt.Errorf("%w; the service was stopped but not held: it starts again at the next boot or login until aicrew-agent service stop --home %s is run again", err, home)
+		}
 		if installed, _, err := m.Backend.State(ctx, name); err != nil {
-			// Not held: boot or login starts the unit; the mark is only
-			// the registry's.
-			return Status{}, fmt.Errorf("%w; the service was stopped but not held: it starts again at the next boot or login until aicrew-agent service stop --home %s is run again", err, home)
+			return Status{}, notHeld(err)
 		} else if installed {
 			if err := m.Backend.Hold(ctx, name); err != nil {
 				st, _ := m.status(ctx, home, name)
-				return st, err
+				return st, notHeld(err)
 			}
 		}
 	}

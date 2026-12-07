@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A state read that could not be read (systemctl without the user bus) is
@@ -137,6 +138,36 @@ func TestALaterStateThatCouldNotBeRead(t *testing.T) {
 		if running(t, m, home) || f.held[spec.Name] {
 			t.Fatalf("stopped and not held: running %v, held %v", running(t, m, home), f.held[spec.Name])
 		}
+		if _, err := m.Stop(ctx, home, "sol"); err != nil || !f.held[spec.Name] {
+			t.Fatalf("the rerun of the stop: %v, held %v", err, f.held[spec.Name])
+		}
+	})
+
+	t.Run("the installer's stop, its serve's wait after a done stop", func(t *testing.T) {
+		m, f, home, spec := setup(t)
+		m.StopWait = 50 * time.Millisecond
+		f.stopKeeps = true // the backend's stop is done; the serve still runs
+		defer f.running[spec.Name]()
+		_, stopped, err := m.StopForUpgrade(ctx, home, "sol")
+		if err == nil || stopped || !strings.Contains(err.Error(), "still runs") || strings.Contains(err.Error(), "not stopped") {
+			t.Fatalf("StopForUpgrade = %v %v, want the wait's error alone", stopped, err)
+		}
+		if e, ok, err := m.Registry.Lookup(home); err != nil || !ok || !e.StoppedForUpgrade {
+			t.Fatalf("the flag: %v %+v %v", ok, e, err)
+		}
+	})
+
+	t.Run("a person's stop, its hold", func(t *testing.T) {
+		m, f, home, spec := setup(t)
+		f.holdErr = errors.New("systemctl --user disable: failed")
+		_, err := m.Stop(ctx, home, "sol")
+		if err == nil || !strings.Contains(err.Error(), "not held: it starts again at the next boot or login") {
+			t.Fatalf("Stop = %v", err)
+		}
+		if running(t, m, home) || f.held[spec.Name] {
+			t.Fatalf("stopped and not held: running %v, held %v", running(t, m, home), f.held[spec.Name])
+		}
+		f.holdErr = nil
 		if _, err := m.Stop(ctx, home, "sol"); err != nil || !f.held[spec.Name] {
 			t.Fatalf("the rerun of the stop: %v, held %v", err, f.held[spec.Name])
 		}

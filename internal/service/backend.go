@@ -194,6 +194,14 @@ func (b *Systemd) State(ctx context.Context, name string) (bool, bool, error) {
 	return true, false, nil
 }
 
+// Stopping reports a unit on its way down: is-active answers deactivating.
+// State counts it as running, so a serve still ending is not read as one
+// started by hand; Stopping tells the installer's start that it will stop.
+func (b *Systemd) Stopping(ctx context.Context, name string) bool {
+	out, _ := b.ctl(ctx, "is-active", b.unit(name))
+	return strings.TrimSpace(out) == "deactivating"
+}
+
 func (b *Systemd) Notes(ctx context.Context) []string {
 	u, err := user.Current()
 	if err != nil {

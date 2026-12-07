@@ -39,7 +39,8 @@ hand is reported and never duplicated: stop it, then start the service.
 the services that run, and start starts again only those, unless a person
 stopped one since; start also holds again every service a person stopped.
 Each prints only the services it stopped or started: one the start finds
-already running is left as it is and not listed. One that launchd can only
+already running is left as it is and not listed (a systemd unit on its way
+down is started once it is down, and listed). One that launchd can only
 load at the next login (no login session) is not started, and is named on
 standard error.`
 

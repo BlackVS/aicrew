@@ -92,6 +92,17 @@ func TestSystemdBackend(t *testing.T) {
 			t.Errorf("is-active %q: active %v", out, act)
 		}
 	}
+	// A unit on its way down runs, and is stopping; no other state is.
+	for out, want := range map[string][2]bool{"deactivating\n": {true, true}, "active\n": {true, false},
+		"activating\n": {true, false}, "inactive\n": {false, false}, "failed\n": {false, false}} {
+		s := &script{rules: []rule{{prefix: "systemctl --user is-active", out: out, fail: out != "active\n"}}}
+		b := &Systemd{Run: s.run, Dir: t.TempDir()}
+		_ = b.Install(ctx, spec)
+		_, act, _ := b.State(ctx, spec.Name)
+		if got := [2]bool{act, b.Stopping(ctx, spec.Name)}; got != want {
+			t.Errorf("is-active %q: active, stopping %v, want %v", out, got, want)
+		}
+	}
 	// A failed command is reported with its output.
 	s = &script{rules: []rule{{prefix: "systemctl --user start", out: "Failed to connect to bus", fail: true}}}
 	b = &Systemd{Run: s.run, Dir: t.TempDir()}

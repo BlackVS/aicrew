@@ -2057,7 +2057,9 @@ ones it started. A flag is cleared only once its service has started, so it
 outlives a run interrupted anywhere between the stop and the end of the
 start. A flagged service the start finds already running (a run interrupted
 after its start, or a stop that failed) is left as it is, its flag is
-cleared, and it is not listed. The start runs at the end of every run, whatever happened: after a
+cleared, and it is not listed. A systemd unit still on its way down (a stop
+ended before the unit stopped) is not running in that sense: the start
+waits for the stop to finish, starts it, and lists it. The start runs at the end of every run, whatever happened: after a
 failed download or swap, and also when both binaries are already current,
 so the next run starts what an interrupted one stopped. With no flagged
 service it starts nothing. It also holds again every service a person

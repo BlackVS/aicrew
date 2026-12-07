@@ -311,6 +311,18 @@ func (m *Manager) Restart(ctx context.Context, spec Spec) (Status, error) {
 	return m.install(ctx, spec, Entry{})
 }
 
+// stopper is a backend that can tell a service on its way down from one
+// that runs; only systemd has that state.
+type stopper interface {
+	Stopping(ctx context.Context, name string) bool
+}
+
+// stopping says whether the backend reports the service as on its way down.
+func (m *Manager) stopping(ctx context.Context, name string) bool {
+	s, ok := m.Backend.(stopper)
+	return ok && s.Stopping(ctx, name)
+}
+
 // StopForUpgrade is the installer's stop before its swap: a running
 // service is flagged as stopped for the upgrade, then stopped; any other is
 // left as it is. stopped says whether this call stopped it. A service a
@@ -349,7 +361,8 @@ func (m *Manager) StopForUpgrade(ctx context.Context, home, label string) (st St
 // it is not started. A home flagged by StopForUpgrade is started as Install
 // does, with spec read only then; the flag goes once the start succeeded.
 // A flagged home whose service already runs is left as it is, and its
-// flag goes. started says whether this call started the service: a
+// flag goes; one on its way down (systemd's deactivating) is started as a
+// stopped one is. started says whether this call started the service: a
 // launchd agent with no login session is enabled and loads at the next
 // login, so it is not started here (its status says AtLogin) and its flag
 // goes. Any other home is left as it is.
@@ -383,10 +396,12 @@ func (m *Manager) StartAfterUpgrade(ctx context.Context, home, label string, spe
 		return Status{}, false, nil
 	}
 	// Already running: a run interrupted after its start, or a stop of
-	// StopForUpgrade that failed. It is left as it is and not listed.
+	// StopForUpgrade that failed. It is left as it is and not listed. A
+	// unit on its way down (a stop ended early) is started as a stopped
+	// one is: the backend's start waits for the stop, then starts it.
 	if _, active, err := m.Backend.State(ctx, e.Name); err != nil {
 		return Status{}, false, err
-	} else if active {
+	} else if active && !m.stopping(ctx, e.Name) {
 		return Status{}, false, clear()
 	}
 	s, err := spec()

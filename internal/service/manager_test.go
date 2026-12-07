@@ -103,13 +103,16 @@ type fakeBackend struct {
 	holdErr   error // Hold fails, as an interrupted stop leaves it
 	stopErr   error // Stop fails once and leaves the service running
 	startErr  error // Start fails once, as an interrupted start leaves it
+	// down: services on their way down (systemd's deactivating), a stop
+	// ended early. They still run; a start waits for the stop, then starts.
+	down map[string]bool
 	// onInstall, onStop and onHold run as those calls begin: a test pauses a
 	// command there.
 	onInstall, onStop, onHold func()
 }
 
 func newFake(home string) *fakeBackend {
-	return &fakeBackend{home: home, installed: map[string]Spec{}, running: map[string]func(){}, held: map[string]bool{}}
+	return &fakeBackend{home: home, installed: map[string]Spec{}, running: map[string]func(){}, held: map[string]bool{}, down: map[string]bool{}}
 }
 
 // boot is the host's boot or the member's login: the manager starts every
@@ -154,6 +157,14 @@ func (f *fakeBackend) Start(_ context.Context, name string) error {
 		f.startErr = nil
 		return err
 	}
+	if f.down[name] {
+		// The stop finishes first, then the start runs.
+		if r := f.running[name]; r != nil {
+			r()
+		}
+		delete(f.running, name)
+		delete(f.down, name)
+	}
 	if _, ok := f.running[name]; ok {
 		return nil
 	}
@@ -191,6 +202,10 @@ func (f *fakeBackend) State(_ context.Context, name string) (bool, bool, error) 
 	_, inst := f.installed[name]
 	_, run := f.running[name]
 	return inst, run, nil
+}
+func (f *fakeBackend) Stopping(_ context.Context, name string) bool {
+	_, run := f.running[name]
+	return run && f.down[name]
 }
 func (f *fakeBackend) Notes(context.Context) []string { return []string{"a note"} }
 func (f *fakeBackend) OrphansServe() bool             { return f.orphans }

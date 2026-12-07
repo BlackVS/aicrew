@@ -41,13 +41,13 @@ func TestAnUpgradeStartInterruptedKeepsItsFlag(t *testing.T) {
 		t.Fatal(stopped, err)
 	}
 	f.startErr = errors.New("interrupted")
-	if _, started, err := m.StartAfterUpgrade(ctx, spec); err == nil || started {
+	if _, started, err := m.StartAfterUpgrade(ctx, spec.Home, spec.Label, specOf(spec)); err == nil || started {
 		t.Fatalf("the failed start: %v %v", started, err)
 	}
 	if e, _, _ := m.Registry.Lookup(home); !e.StoppedForUpgrade || e.StoppedByPerson {
 		t.Fatalf("the flag after a failed start: %+v", e)
 	}
-	if _, started, err := m.StartAfterUpgrade(ctx, spec); err != nil || !started || !running(t, m, home) {
+	if _, started, err := m.StartAfterUpgrade(ctx, spec.Home, spec.Label, specOf(spec)); err != nil || !started || !running(t, m, home) {
 		t.Fatalf("the next run's start: %v %v", started, err)
 	}
 	if e, _, _ := m.Registry.Lookup(home); e.StoppedForUpgrade {
@@ -73,9 +73,76 @@ func TestAnUpgradeStartInterruptedKeepsItsFlag(t *testing.T) {
 }
 
 // A person's stop interrupted before its hold leaves the service marked,
-// stopped and enabled. The installer's next run holds it, and starts
-// nothing; the next boot does not start it.
+// stopped and enabled. The installer's start, which every run of the
+// installer passes (also one that finds both binaries current and stops
+// nothing), holds it and starts nothing; the next boot does not start it.
+// Marked and running (that interrupted stop, then a boot): the installer's
+// stop stops it and flags it, and its start clears the flag, holds it and
+// does not start it.
 func TestTheInstallerHoldsAStopInterruptedBeforeItsHold(t *testing.T) {
+	for _, path := range []string{"current pair", "agent swapped"} {
+		t.Run(path, func(t *testing.T) {
+			ctx := context.Background()
+			home := newHome(t)
+			m, f := newManager(t, home)
+			spec := NewSpec(home, "sol", "/bin/aicrew-agent", "")
+			if _, err := m.Install(ctx, spec); err != nil {
+				t.Fatal(err)
+			}
+			f.holdErr = errors.New("interrupted")
+			if _, err := m.Stop(ctx, home, "sol"); err == nil {
+				t.Fatal("the failed hold was not reported")
+			}
+			f.holdErr = nil
+			if f.held[spec.Name] {
+				t.Fatal("held before the installer ran")
+			}
+			if path == "agent swapped" {
+				if _, stopped, err := m.StopForUpgrade(ctx, home, "sol"); err != nil || stopped {
+					t.Fatalf("the installer's stop: %v %v", stopped, err)
+				}
+			}
+			st, started, err := m.StartAfterUpgrade(ctx, spec.Home, spec.Label, specOf(spec))
+			if err != nil || started || st.Name != "" {
+				t.Fatalf("the installer's start: %+v %v %v", st, started, err)
+			}
+			if !f.held[spec.Name] {
+				t.Fatal("the installer's start did not hold a service a person stopped")
+			}
+			f.boot(ctx)
+			if running(t, m, home) {
+				t.Fatal("the boot after the installer started it")
+			}
+		})
+	}
+	t.Run("marked and running", func(t *testing.T) {
+		ctx := context.Background()
+		home := newHome(t)
+		m, f := newManager(t, home)
+		spec := NewSpec(home, "sol", "/bin/aicrew-agent", "")
+		if _, err := m.Install(ctx, spec); err != nil {
+			t.Fatal(err)
+		}
+		f.holdErr = errors.New("interrupted")
+		_, _ = m.Stop(ctx, home, "sol")
+		f.holdErr = nil
+		f.boot(ctx)
+		if _, stopped, err := m.StopForUpgrade(ctx, home, "sol"); err != nil || !stopped {
+			t.Fatalf("the installer's stop of a marked, running service: %v %v", stopped, err)
+		}
+		if _, started, err := m.StartAfterUpgrade(ctx, spec.Home, spec.Label, specOf(spec)); err != nil || started || running(t, m, home) {
+			t.Fatalf("the installer started a service a person stopped: %v %v", started, err)
+		}
+		if e, _, _ := m.Registry.Lookup(home); !e.StoppedByPerson || e.StoppedForUpgrade || !f.held[spec.Name] {
+			t.Fatalf("after the installer: %+v held %v", e, f.held[spec.Name])
+		}
+	})
+}
+
+// A launchd start with no login session (Y2): the service is enabled and
+// loads at the next login. The installer's start does not count it as
+// started, clears its flag, and says so; the command does not list it.
+func TestAnUpgradeStartWithNoLoginSession(t *testing.T) {
 	ctx := context.Background()
 	home := newHome(t)
 	m, f := newManager(t, home)
@@ -83,36 +150,38 @@ func TestTheInstallerHoldsAStopInterruptedBeforeItsHold(t *testing.T) {
 	if _, err := m.Install(ctx, spec); err != nil {
 		t.Fatal(err)
 	}
-	f.holdErr = errors.New("interrupted")
-	if _, err := m.Stop(ctx, home, "sol"); err == nil {
-		t.Fatal("the failed hold was not reported")
+	if _, stopped, err := m.StopForUpgrade(ctx, home, "sol"); err != nil || !stopped {
+		t.Fatal(stopped, err)
 	}
-	f.holdErr = nil
-	if f.held[spec.Name] {
-		t.Fatal("held before the installer ran")
+	f.startErr = ErrNoLoginSession
+	st, started, err := m.StartAfterUpgrade(ctx, spec.Home, spec.Label, specOf(spec))
+	if err != nil || started || !st.AtLogin || st.Active || f.held[spec.Name] {
+		t.Fatalf("no login session: %+v %v %v held %v", st, started, err, f.held[spec.Name])
 	}
-	if _, stopped, err := m.StopForUpgrade(ctx, home, "sol"); err != nil || stopped {
-		t.Fatalf("the installer's stop: %v %v", stopped, err)
+	if e, _, _ := m.Registry.Lookup(home); e.StoppedForUpgrade {
+		t.Fatal("the flag outlived a start deferred to the login")
 	}
-	if !f.held[spec.Name] {
-		t.Fatal("the installer's stop did not hold a service a person stopped")
+}
+
+// The spec is read only for a home the start starts: a marked home, and an
+// unflagged one, are handled without it.
+func TestTheUpgradeStartReadsTheSpecOnlyToStart(t *testing.T) {
+	ctx := context.Background()
+	home := newHome(t)
+	m, _ := newManager(t, home)
+	spec := NewSpec(home, "sol", "/bin/aicrew-agent", "")
+	if _, err := m.Install(ctx, spec); err != nil {
+		t.Fatal(err)
 	}
-	if _, started, err := m.StartAfterUpgrade(ctx, spec); err != nil || started {
-		t.Fatalf("the installer's start: %v %v", started, err)
+	broken := func() (Spec, error) { return Spec{}, errors.New("not a usable agent home") }
+	if _, started, err := m.StartAfterUpgrade(ctx, home, "sol", broken); err != nil || started {
+		t.Fatalf("an unflagged home: %v %v", started, err)
 	}
-	f.boot(ctx)
-	if running(t, m, home) {
-		t.Fatal("the boot after the installer started it")
+	if _, err := m.Stop(ctx, home, "sol"); err != nil {
+		t.Fatal(err)
 	}
-	// Marked and running (that interrupted stop, then a boot): the
-	// installer stops it, holds it and does not start it again.
-	f.held[spec.Name] = false
-	f.boot(ctx)
-	if _, stopped, err := m.StopForUpgrade(ctx, home, "sol"); err != nil || !stopped || !f.held[spec.Name] {
-		t.Fatalf("the installer's stop of a marked, running service: %v %v held %v", stopped, err, f.held[spec.Name])
-	}
-	if _, started, _ := m.StartAfterUpgrade(ctx, spec); started || running(t, m, home) {
-		t.Fatal("the installer started a service a person stopped")
+	if _, started, err := m.StartAfterUpgrade(ctx, home, "sol", broken); err != nil || started {
+		t.Fatalf("a marked home: %v %v", started, err)
 	}
 }
 
@@ -188,7 +257,7 @@ func TestAnAutomaticStartAfterAPersonsStop(t *testing.T) {
 					st, _ := m.Ensure(ctx, spec)
 					started <- st.Active
 				} else {
-					_, ok, _ := m.StartAfterUpgrade(ctx, spec)
+					_, ok, _ := m.StartAfterUpgrade(ctx, spec.Home, spec.Label, specOf(spec))
 					started <- ok
 				}
 			}()

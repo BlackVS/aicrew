@@ -709,7 +709,8 @@ This is feature 5's check.
 An upgrade is three steps on each member's host, in this order:
 1. Step 5's aicrew one-liner, at the new release's tag. It replaces the
    binaries. A home's service that runs is stopped before the swap and
-   started again after it; one that does not run stays stopped.
+   started again after it (on a Mac with no login session, at the next
+   login); one that does not run stays stopped.
 2. The rerun of join for each home:
    `aicrew-agent join --home HOME --json` <!-- run: join-upgrade -->. A
    home's managed files, its guidance (`docs/ROLES.md`, the

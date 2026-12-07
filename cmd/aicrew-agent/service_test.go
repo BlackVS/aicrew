@@ -20,6 +20,7 @@ import (
 type fakeServiceManager struct {
 	installed map[string]service.Spec
 	running   map[string]func()
+	noLogin   bool // Start answers as launchd does with no login session
 }
 
 func (f *fakeServiceManager) Kind() string { return "fake" }
@@ -34,6 +35,9 @@ func (f *fakeServiceManager) Hold(_ context.Context, name string) error {
 	return nil
 }
 func (f *fakeServiceManager) Start(_ context.Context, name string) error {
+	if f.noLogin {
+		return service.ErrNoLoginSession
+	}
 	if _, ok := f.running[name]; ok {
 		return nil
 	}
@@ -400,5 +404,35 @@ func TestServiceUpgradeStartListsOnlyWhatItStarted(t *testing.T) {
 	code, out, _ = run("start", "--all", "--upgrade", "--json")
 	if code != exitFailed || strings.TrimSpace(out) != "[]" {
 		t.Fatalf("its JSON: %d %q", code, out)
+	}
+}
+
+// The installer's start with no login session (launchd): the service is
+// enabled for the next login, not listed as started, in text or JSON, and
+// named on standard error; the exit is 0 (review 2's Y2).
+func TestServiceUpgradeStartWithNoLoginSession(t *testing.T) {
+	ctx := context.Background()
+	f := useFakeServices(t)
+	run := func(args ...string) (int, string, string) {
+		var out, errb bytes.Buffer
+		code := serviceCmd(ctx, args, &out, &errb, pathEnv)
+		return code, out.String(), errb.String()
+	}
+	home := turnsHome(t, "sol", agent.WakeTurns)
+	if code, _, errb := run("install", "--home", home); code != exitOK {
+		t.Fatal(errb)
+	}
+	if code, out, _ := run("stop", "--all", "--upgrade"); code != exitOK || out == "" {
+		t.Fatalf("the installer's stop: %d %q", code, out)
+	}
+	f.noLogin = true
+	code, out, errb := run("start", "--all", "--upgrade", "--json")
+	name := service.Name(home, "sol")
+	if code != exitOK || strings.TrimSpace(out) != "[]" ||
+		errb != name+": not started now: "+service.ErrNoLoginSession.Error()+" ("+home+")\n" {
+		t.Fatalf("no login session: %d %q %q", code, out, errb)
+	}
+	if code, out, errb := run("start", "--all", "--upgrade"); code != exitOK || out != "" || errb != "" {
+		t.Fatalf("the flag outlived the deferred start: %d %q %q", code, out, errb)
 	}
 }

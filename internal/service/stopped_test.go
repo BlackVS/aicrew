@@ -69,7 +69,7 @@ func TestAStoppedServiceStaysStopped(t *testing.T) {
 	if _, stopped, err := m.StopForUpgrade(ctx, home, "sol"); err != nil || stopped {
 		t.Fatalf("the installer's stop acted on a stopped service: %v %v", stopped, err)
 	}
-	if _, started, err := m.StartAfterUpgrade(ctx, spec); err != nil || started || running(t, m, home) {
+	if _, started, err := m.StartAfterUpgrade(ctx, spec.Home, spec.Label, specOf(spec)); err != nil || started || running(t, m, home) {
 		t.Fatalf("the installer's start started it: %v %v", started, err)
 	}
 
@@ -153,7 +153,7 @@ func TestTheInstallersPair(t *testing.T) {
 		t.Fatal("the installer's stop held the service")
 	}
 	spec.Exe = "/new/aicrew-agent"
-	st, started, err := m.StartAfterUpgrade(ctx, spec)
+	st, started, err := m.StartAfterUpgrade(ctx, spec.Home, spec.Label, specOf(spec))
 	if err != nil || !started || !st.Active || f.installed[spec.Name].Exe != "/new/aicrew-agent" {
 		t.Fatalf("the installer's start: %+v %v %v", st, started, err)
 	}
@@ -166,7 +166,7 @@ func TestTheInstallersPair(t *testing.T) {
 	if _, stopped, _ := m.StopForUpgrade(ctx, home, "sol"); stopped {
 		t.Fatal("the installer's stop listed a stopped service")
 	}
-	if _, started, _ := m.StartAfterUpgrade(ctx, spec); started || running(t, m, home) {
+	if _, started, _ := m.StartAfterUpgrade(ctx, spec.Home, spec.Label, specOf(spec)); started || running(t, m, home) {
 		t.Fatal("the installer's start started a service it did not stop")
 	}
 }
@@ -200,7 +200,7 @@ func TestAnInstallerInterruptedBetweenItsStopAndItsStart(t *testing.T) {
 				if e, _, _ := m.Registry.Lookup(home); !e.StoppedForUpgrade {
 					t.Fatal("the rerun's stop dropped the interrupted run's mark")
 				}
-				if _, started, err := m.StartAfterUpgrade(ctx, spec); err != nil || !started {
+				if _, started, err := m.StartAfterUpgrade(ctx, spec.Home, spec.Label, specOf(spec)); err != nil || !started {
 					t.Fatalf("the rerun's start: %v %v", started, err)
 				}
 			} else if _, err := m.Ensure(ctx, spec); err != nil {
@@ -229,7 +229,7 @@ func TestAPersonsStopDuringTheUpgrade(t *testing.T) {
 	if _, err := m.Stop(ctx, home, "sol"); err != nil {
 		t.Fatal(err)
 	}
-	if _, started, err := m.StartAfterUpgrade(ctx, spec); err != nil || started || running(t, m, home) {
+	if _, started, err := m.StartAfterUpgrade(ctx, spec.Home, spec.Label, specOf(spec)); err != nil || started || running(t, m, home) {
 		t.Fatalf("the installer's start: %v %v", started, err)
 	}
 	if e, _, _ := m.Registry.Lookup(home); !e.StoppedByPerson || e.StoppedForUpgrade || !f.held[spec.Name] {
@@ -397,3 +397,6 @@ func TestTaskXMLHeld(t *testing.T) {
 		t.Fatalf("an enabled task:\n%s", y)
 	}
 }
+
+// specOf is StartAfterUpgrade's spec reader for a spec the test already has.
+func specOf(s Spec) func() (Spec, error) { return func() (Spec, error) { return s, nil } }

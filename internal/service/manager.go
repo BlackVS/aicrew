@@ -38,8 +38,11 @@ type Status struct {
 	HandServe bool   `json:"hand_serve,omitempty"` // a serve started by hand runs (its PID may be unknown)
 	// StoppedByPerson: a person stopped it, and it stays stopped until a
 	// person starts it (Entry.StoppedByPerson).
-	StoppedByPerson bool     `json:"stopped_by_person,omitempty"`
-	Notes           []string `json:"notes,omitempty"`
+	StoppedByPerson bool `json:"stopped_by_person,omitempty"`
+	// AtLogin: the start found no login session (launchd): the service is
+	// enabled and loads at the next login, and does not run now.
+	AtLogin bool     `json:"starts_at_login,omitempty"`
+	Notes   []string `json:"notes,omitempty"`
 }
 
 // State is the status in one word or phrase, as check and status print it.
@@ -194,12 +197,14 @@ func (m *Manager) install(ctx context.Context, spec Spec, marks Entry) (Status, 
 		return st, err
 	}
 	var notes []string
+	atLogin := false
 	if err := m.Backend.Start(ctx, spec.Name); errors.Is(err, ErrNoLoginSession) {
-		notes = append(notes, err.Error())
+		notes, atLogin = append(notes, err.Error()), true
 	} else if err != nil {
 		return st, err
 	}
 	st, err = m.status(ctx, spec.Home, spec.Name)
+	st.AtLogin = atLogin
 	st.Notes = append(notes, m.Backend.Notes(ctx)...)
 	return st, err
 }
@@ -308,9 +313,9 @@ func (m *Manager) Restart(ctx context.Context, spec Spec) (Status, error) {
 
 // StopForUpgrade is the installer's stop before its swap: a running
 // service is flagged as stopped for the upgrade, then stopped; any other is
-// left as it is. A service a person stopped is held again, in case that
-// person's stop was interrupted before its hold. stopped says whether this
-// call stopped it.
+// left as it is. stopped says whether this call stopped it. A service a
+// person stopped is held again by StartAfterUpgrade, the one step every
+// run of the installer passes.
 func (m *Manager) StopForUpgrade(ctx context.Context, home, label string) (st Status, stopped bool, err error) {
 	unlock, err := m.lockHome(home)
 	if err != nil {
@@ -321,75 +326,83 @@ func (m *Manager) StopForUpgrade(ctx context.Context, home, label string) (st St
 	if err != nil {
 		return Status{}, false, err
 	}
-	installed, active, err := m.Backend.State(ctx, name)
-	if err != nil {
+	if _, active, err := m.Backend.State(ctx, name); err != nil || !active {
+		st, _ := m.status(ctx, home, name)
+		return st, false, err
+	}
+	// The flag first: an installer interrupted after it still starts the
+	// service again on its next run.
+	if _, err := m.Registry.Update(home, func(e *Entry) { e.StoppedForUpgrade = true }); err != nil {
 		return Status{}, false, err
 	}
-	if active {
-		// The flag first: an installer interrupted after it still starts
-		// the service again on its next run.
-		if _, err := m.Registry.Update(home, func(e *Entry) { e.StoppedForUpgrade = true }); err != nil {
-			return Status{}, false, err
-		}
-		if err := m.stop(ctx, home, name); err != nil {
-			st, _ := m.status(ctx, home, name)
-			return st, false, err
-		}
-	}
-	if e, ok, err := m.Registry.Lookup(home); err != nil {
-		return Status{}, active, err
-	} else if ok && e.StoppedByPerson && installed {
-		if err := m.Backend.Hold(ctx, name); err != nil {
-			st, _ := m.status(ctx, home, name)
-			return st, active, err
-		}
+	if err := m.stop(ctx, home, name); err != nil {
+		st, _ := m.status(ctx, home, name)
+		return st, false, err
 	}
 	st, err = m.status(ctx, home, name)
-	return st, active, err
+	return st, true, err
 }
 
-// StartAfterUpgrade is the installer's start after its swap: a service that
-// StopForUpgrade stopped is started as Install does, unless a person
-// stopped it since. The flag goes once the start succeeded, or at once for
-// a service a person stopped. started says whether it was started.
-func (m *Manager) StartAfterUpgrade(ctx context.Context, spec Spec) (st Status, started bool, err error) {
-	unlock, err := m.lockHome(spec.Home)
+// StartAfterUpgrade is the installer's start, at the end of every run of
+// the installer. A home a person stopped is held again (a person's stop
+// interrupted before its hold leaves it enabled), its flag is cleared, and
+// it is not started. A home flagged by StopForUpgrade is started as Install
+// does, with spec read only then; the flag goes once the start succeeded.
+// started says whether the service runs now: a launchd agent with no login
+// session is enabled and loads at the next login, so it is not started
+// here (its status says AtLogin) and its flag goes. Any other home is left
+// as it is.
+func (m *Manager) StartAfterUpgrade(ctx context.Context, home, label string, spec func() (Spec, error)) (st Status, started bool, err error) {
+	unlock, err := m.lockHome(home)
 	if err != nil {
 		return Status{}, false, err
 	}
 	defer unlock()
-	e, ok, err := m.Registry.Lookup(spec.Home)
-	if err != nil || !ok || !e.StoppedForUpgrade {
+	e, ok, err := m.Registry.Lookup(home)
+	if err != nil || !ok || (!e.StoppedForUpgrade && !e.StoppedByPerson) {
 		return Status{}, false, err
 	}
 	clear := func() error {
-		_, err := m.Registry.Update(spec.Home, func(e *Entry) { e.StoppedForUpgrade = false })
+		_, err := m.Registry.Update(home, func(e *Entry) { e.StoppedForUpgrade = false })
 		return err
 	}
 	if e.StoppedByPerson {
-		if err := clear(); err != nil {
+		if installed, _, err := m.Backend.State(ctx, e.Name); err != nil {
 			return Status{}, false, err
+		} else if installed {
+			if err := m.Backend.Hold(ctx, e.Name); err != nil {
+				return Status{}, false, err
+			}
 		}
-		st, err := m.status(ctx, spec.Home, e.Name)
-		return st, false, err
+		if e.StoppedForUpgrade {
+			if err := clear(); err != nil {
+				return Status{}, false, err
+			}
+		}
+		return Status{}, false, nil
+	}
+	s, err := spec()
+	if err != nil {
+		// Not started: the flag stays, and the error is reported.
+		return Status{}, false, err
 	}
 	// The flag stays through the start: an interrupted start is started
 	// again by the next run.
-	st, err = m.install(ctx, spec, Entry{StoppedForUpgrade: true})
+	st, err = m.install(ctx, s, Entry{StoppedForUpgrade: true})
 	if err != nil {
 		return st, false, err
 	}
 	if err := clear(); err != nil {
-		return st, true, err
+		return st, !st.AtLogin, err
 	}
-	return st, true, nil
+	return st, !st.AtLogin, nil
 }
 
 // Stop is a person's stop: it marks the home's service as stopped by a
 // person, stops it, waits for its serve to end, and holds it from starting
 // at boot or login. The mark comes first, so a stop interrupted after it
 // still keeps the service from being started by join or the installer, and
-// join and the installer hold it again. A serve started by hand is left
+// join's and the installer's next runs hold it again. A serve started by hand is left
 // running and reported in the status.
 func (m *Manager) Stop(ctx context.Context, home, label string) (Status, error) {
 	unlock, err := m.lockHome(home)

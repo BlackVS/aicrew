@@ -29,15 +29,18 @@ mode. It starts at login and after a failure, and outlives the terminal.
   stop       stop it and keep it stopped: not at boot or login, not by join
              or the member installer, until start, restart or install
   restart    stop, then start
-  status     installed, running, stopped by a person, or a serve started
-             by hand
+  status     not installed, running, stopped, stopped by a person, or
+             started by hand (a serve started by hand runs)
 
 --all acts on every home with a service (not install). A serve started by
 hand is reported and never duplicated: stop it, then start the service.
 
 --upgrade is the member installer's pair around its swap: stop stops only
 the services that run, and start starts again only those, unless a person
-stopped one since. Each prints only the services it stopped or started.`
+stopped one since; start also holds again every service a person stopped.
+Each prints only the services it stopped or started. One that launchd can
+only load at the next login (no login session) is not started, and is
+named on standard error.`
 
 // newServiceManager is this platform's service manager; tests replace it.
 var newServiceManager = func(getenv func(string) string) (*service.Manager, error) {
@@ -134,6 +137,10 @@ func serviceCmd(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 		if *upgrade {
 			var acted bool
 			st, acted, err = serviceUpgradeAct(ctx, m, verb, h, getenv)
+			if !acted && st.AtLogin {
+				// Enabled, not running: not in the list of started services.
+				fmt.Fprintf(stderr, "%s: not started now: %v (%s)\n", st.Name, service.ErrNoLoginSession, h)
+			}
 			if !acted {
 				st.Name = ""
 			}
@@ -198,13 +205,5 @@ func serviceUpgradeAct(ctx context.Context, m *service.Manager, verb, home strin
 	if verb == "stop" {
 		return m.StopForUpgrade(ctx, home, label)
 	}
-	if e, ok, err := m.Registry.Lookup(home); err != nil || !ok || !e.StoppedForUpgrade {
-		return service.Status{}, false, err
-	}
-	spec, err := serviceSpec(home, getenv)
-	if err != nil {
-		// Not started: the home stays flagged, and the error is reported.
-		return service.Status{}, false, err
-	}
-	return m.StartAfterUpgrade(ctx, spec)
+	return m.StartAfterUpgrade(ctx, home, label, func() (service.Spec, error) { return serviceSpec(home, getenv) })
 }

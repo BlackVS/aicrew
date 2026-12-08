@@ -356,6 +356,15 @@ func TestShellArgQuotesABackslashForPOSIX(t *testing.T) {
 	if got := ShellArg(`C:\agents\worker`); got != `C:\agents\worker` {
 		t.Fatalf("PowerShell: %s", got)
 	}
+	// A Windows home holding a curly double quote, with and without a space,
+	// is printed in single quotes, which hold the quote as written.
+	for _, q := range "\u201c\u201d\u201e" {
+		for _, h := range []string{`C:\Members\Team` + string(q) + "Blue", `C:\Members\Team ` + string(q) + "Blue"} {
+			if got := ShellArg(h); got != "'"+h+"'" {
+				t.Fatalf("PowerShell, %q: %s", h, got)
+			}
+		}
+	}
 }
 
 func skillsCommandRuns(t *testing.T, home string) {

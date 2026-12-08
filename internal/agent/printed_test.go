@@ -31,10 +31,11 @@ func printableHomes() []string {
 	// The characters outside ASCII that PowerShell reads as delimiters: the
 	// typographic single and double quotes, the dashes, and one space of
 	// each class it splits a word at (U+0085, Zs, Zl, Zp). Each inside a
-	// word, at the start of the home and at the start of a component.
+	// word, at the start of the home, at the start of a component, and in a
+	// home that also holds an ordinary space.
 	sep := string(filepath.Separator)
 	for _, r := range psQuotes[1:] + "\u201c\u201d\u201e" + "\u2013\u2014\u2015" + "\u0085\u00a0\u3000\u2028\u2029" {
-		homes = append(homes, base+string(r)+"x", string(r)+"m", base+sep+string(r)+"x")
+		homes = append(homes, base+string(r)+"x", string(r)+"m", base+sep+string(r)+"x", base+" "+string(r)+"x")
 	}
 	// Windows PowerShell 5.1 splits a bare word that starts with a hyphen
 	// at a dot: -m.x arrives as -m and .x.

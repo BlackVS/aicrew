@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -105,20 +107,295 @@ func TestWaitUpdateRefusedThenLandsTellsOnce(t *testing.T) {
 	noTemporaryFiles(t, dir)
 }
 
-// A read that is still retried when the context ends fails with the seen
-// set's text around the context's error; the wait ends as a wait whose
+// leftTemp leaves a temporary file of writeSeen beside a seen set that does
+// not exist, as a wait killed during its replace leaves it.
+func leftTemp(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "home [1]") // a pattern character in the path
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	seen := filepath.Join(dir, "seen.json")
+	if err := os.WriteFile(seen+".1234.tmp", []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return seen
+}
+
+// withLook sets the look for a replace in flight, which only Windows has
+// (seenReplacing), so that the tests below hold it on every platform.
+func withLook(t *testing.T, look func(string) bool) {
+	t.Helper()
+	was := seenReplacing
+	seenReplacing = look
+	t.Cleanup(func() { seenReplacing = was })
+}
+
+// playReplace ends a replace as writeSeen does: the content goes into the
+// temporary file, which is then renamed over the seen set.
+func playReplace(seen string, f seenFile) error {
+	b, _ := json.Marshal(f)
+	if err := os.WriteFile(seen+".1234.tmp", b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(seen+".1234.tmp", seen)
+}
+
+// A read that waits for a replace when the context ends fails with the
+// seen set's text around the context's error; the wait ends as a wait whose
 // context ended does, not with that text.
-func TestWaitReadRetryEndsWithItsContext(t *testing.T) {
-	inUse := seenInUse
-	seenInUse = func(err error) bool { return errors.Is(err, fs.ErrNotExist) } // a missing set stands for a refused one
-	t.Cleanup(func() { seenInUse = inUse })
-	seen := filepath.Join(t.TempDir(), "seen.json")
+func TestWaitReadEndsWithItsContext(t *testing.T) {
+	withLook(t, replacing)
+	seen := leftTemp(t)
 	list, _ := lister(openList())
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	var out, errb bytes.Buffer
+	began := time.Now()
 	code := waitEscalations(ctx, list, seen, true, time.Millisecond, &out, &errb)
-	if code != 1 || out.Len() != 0 || errb.String() != "aicrew: context deadline exceeded\n" {
+	if took := time.Since(began); code != 1 || out.Len() != 0 || errb.String() != "aicrew: context deadline exceeded\n" ||
+		took >= seenInUseBound/2 {
+		t.Fatalf("exit %d after %v, stdout %q, stderr %q", code, took, out.String(), errb.String())
+	}
+}
+
+// A seen set that is missing while another wait's replace is in flight (its
+// temporary file is there) is read once the replace ends, never as an empty
+// set (01a25731-cee3).
+func TestSeenSetReadWaitsForAReplaceInFlight(t *testing.T) {
+	withLook(t, replacing)
+	seen := leftTemp(t)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		time.Sleep(50 * time.Millisecond)
+		if err := playReplace(seen, seenFile{Owner: "newer", Seen: []string{"ffffffff-0104"}}); err != nil {
+			t.Error(err)
+		}
+	}()
+	t.Cleanup(func() { <-done })
+	got, err := readSeen(context.Background(), seen)
+	if err != nil || got.Owner != "newer" || !slices.Equal(got.Seen, []string{"ffffffff-0104"}) {
+		t.Fatalf("read during the replace: %+v, %v", got, err)
+	}
+}
+
+// replace is one replace of the seen set by another wait, placed among the
+// reader's steps: gap 0 is before its first read, gap 2i-1 the start of its
+// look i and gap 2i the end of it, so a read lies between gaps 2i and 2i+1.
+// While a replace is in flight the set is missing and the replace's
+// temporary file is there, as a reader on Windows meets it; a replace
+// around a look is one the look sees, and one around a read is a miss.
+type replace struct{ start, end int }
+
+// orderRun plays the replaces around one readSeen. It returns what the
+// read answered, the states the set had from the read's start to its
+// answer (a replace in flight is no state), and the number of looks.
+func orderRun(t *testing.T, before *seenFile, reps []replace, contents []seenFile) (seenFile, []seenFile, int) {
+	t.Helper()
+	seen := filepath.Join(t.TempDir(), "seen.json")
+	absent := seenFile{Seen: []string{}}
+	states := []seenFile{absent}
+	if before != nil {
+		b, _ := json.Marshal(before)
+		if err := os.WriteFile(seen, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		states = []seenFile{*before}
+	}
+	fire := func(gap int) {
+		for i, r := range reps {
+			tmp := fmt.Sprintf("%s.%d.tmp", seen, i)
+			if r.start == gap {
+				b, _ := json.Marshal(contents[i])
+				if err := os.WriteFile(tmp, b, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Remove(seen); err != nil && !errors.Is(err, fs.ErrNotExist) {
+					t.Fatal(err)
+				}
+			}
+			if r.end == gap {
+				if err := os.Rename(tmp, seen); err != nil {
+					t.Fatal(err)
+				}
+				states = append(states, contents[i])
+			}
+		}
+	}
+	looks := 0
+	withLook(t, func(path string) bool {
+		looks++
+		fire(2*looks - 1)
+		inFlight := replacing(path)
+		fire(2 * looks)
+		return inFlight
+	})
+	fire(0)
+	from := len(states) - 1
+	got, err := readSeen(context.Background(), seen)
+	if err != nil {
+		t.Fatalf("replaces %v: %v", reps, err)
+	}
+	return got, states[from:], looks
+}
+
+func sameSeen(a, b seenFile) bool { return a.Owner == b.Owner && slices.Equal(a.Seen, b.Seen) }
+
+// Every order of another wait's claim and first update against the
+// reader's steps (read, look, read, look, read): each replace starts and
+// ends before, between or around them. The answer is a state the set had
+// while the read ran, never an empty set while the set existed
+// (01a25731-cee3, external reviews 1 and 2 of #323).
+func TestSeenSetReadEveryOrderOfAClaimAndAnUpdate(t *testing.T) {
+	older := seenFile{Owner: "older", Seen: []string{"ffffffff-0100"}}
+	contents := []seenFile{
+		{Owner: "b", Seen: []string{"ffffffff-0100"}},
+		{Owner: "b", Seen: []string{"ffffffff-0100", "ffffffff-0106"}},
+	}
+	var orders [][]replace
+	orders = append(orders, nil)
+	for cs := 0; cs <= 5; cs++ {
+		for ce := cs; ce <= 5; ce++ {
+			orders = append(orders, []replace{{cs, ce}})
+			for us := ce; us <= 5; us++ {
+				for ue := us; ue <= 5; ue++ {
+					orders = append(orders, []replace{{cs, ce}, {us, ue}})
+				}
+			}
+		}
+	}
+	firstUse := 0
+	for _, before := range []*seenFile{&older, nil} {
+		for _, reps := range orders {
+			name := fmt.Sprintf("existed=%v/%v", before != nil, reps)
+			t.Run(name, func(t *testing.T) {
+				got, states, looks := orderRun(t, before, reps, contents)
+				if !slices.ContainsFunc(states, func(s seenFile) bool { return sameSeen(s, got) }) {
+					t.Fatalf("read %+v; the set was %+v while the read ran", got, states)
+				}
+				if reps == nil && before == nil && looks != 2 {
+					t.Fatalf("no replace: %d looks, want two that found nothing, so no pause", looks)
+				}
+				if before == nil && reps != nil && got.Owner == "" {
+					firstUse++
+					t.Logf("absent on first use: %v", reps)
+				}
+			})
+		}
+	}
+	t.Logf("%d orders in each of two cases; on first use, %d answered absent because the set did not exist when the read began", len(orders), firstUse)
+}
+
+// The named limit: three replaces timed so that each read falls inside
+// one and each look between two make a set that exists read as absent.
+// The reader does not loop for it (the fault model allows one command's
+// interruption, and these are three replaces timed to its looks).
+func TestSeenSetReadThreeReplacesIsTheLimit(t *testing.T) {
+	older := seenFile{Owner: "older", Seen: []string{"ffffffff-0100"}}
+	contents := []seenFile{
+		{Owner: "b", Seen: []string{"ffffffff-0100"}},
+		{Owner: "b", Seen: []string{"ffffffff-0100", "ffffffff-0106"}},
+		{Owner: "b", Seen: []string{"ffffffff-0100", "ffffffff-0106", "ffffffff-0107"}},
+	}
+	got, _, looks := orderRun(t, &older, []replace{{0, 1}, {2, 3}, {4, 5}}, contents)
+	if got.Owner != "" || looks != 2 {
+		t.Fatalf("the limit moved: %+v after %d looks", got, looks)
+	}
+}
+
+// A look that still finds a replace when the bound has passed is followed by
+// one last read, so a set that landed at the bound is read, not taken for
+// an absent one.
+func TestSeenSetReadAtTheBoundReadsOnceMore(t *testing.T) {
+	seen := filepath.Join(t.TempDir(), "seen.json")
+	seenInUseBound = 0 // the first look is already at the bound
+	t.Cleanup(func() { seenInUseBound = 2 * time.Second })
+	looks := 0
+	withLook(t, func(string) bool {
+		looks++
+		if err := playReplace(seen, seenFile{Owner: "b", Seen: []string{"ffffffff-0108"}}); err != nil {
+			t.Error(err)
+		}
+		return true // the look saw the replace, which then landed
+	})
+	got, err := readSeen(context.Background(), seen)
+	if err != nil || got.Owner != "b" || !slices.Equal(got.Seen, []string{"ffffffff-0108"}) || looks != 1 {
+		t.Fatalf("read at the bound after %d looks: %+v, %v", looks, got, err)
+	}
+}
+
+// A temporary file a killed wait left, beside no seen set: on Windows it
+// holds a read for one bound; elsewhere the set is absent at once, as
+// before. The wait then claims the set and tells the open escalation.
+func TestWaitAfterALeftTemporaryFile(t *testing.T) {
+	seen := leftTemp(t)
+	seenInUseBound = 300 * time.Millisecond
+	t.Cleanup(func() { seenInUseBound = 2 * time.Second })
+	list, _ := lister(openList(esc("ffffffff-0103", "who is told?")))
+	began := time.Now()
+	code, out, errText := runWait(t, list, seen)
+	took := time.Since(began)
+	if code != 0 || errText != "" || strings.Count(out, "escalation ffffffff-0103") != 1 {
+		t.Fatalf("exit %d after %v, stdout %q, stderr %q", code, took, out, errText)
+	}
+	if looked := runtime.GOOS == "windows"; looked && took < seenInUseBound || !looked && took >= seenInUseBound/2 {
+		t.Fatalf("claimed after %v (the bound is %v; Windows: %v)", took, seenInUseBound, looked)
+	}
+	if got := seenOwner(t, seen); !slices.Equal(got.Seen, []string{"ffffffff-0103"}) {
+		t.Fatalf("the seen set: %+v", got)
+	}
+}
+
+// The look matches the temporary file's name in any case, as Windows names
+// files, and nothing else.
+func TestReplacingMatchesTheNameInAnyCase(t *testing.T) {
+	for _, c := range []struct {
+		file string
+		want bool
+	}{
+		{"seen.json.1234.tmp", true},
+		{"SEEN.JSON.1234.TMP", true},
+		{"seen.json.tmp", false},
+		{"seen.jsonx.1234.tmp", false},
+		{"other.json.1234.tmp", false},
+		{"seen.json.1234.tmp.old", false},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, c.file), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := replacing(filepath.Join(dir, "seen.json")); got != c.want {
+			t.Errorf("%s beside seen.json: replacing %v, want %v", c.file, got, c.want)
+		}
+	}
+}
+
+// A read that stays refused ends the wait after one bound, with exit 1 and
+// the read's error: the step's retry is the only one (01a25731-cee3). A
+// directory in the set's place makes the read fail; the seam takes that
+// failure for a refusal, on every platform.
+func TestWaitOnAReadThatStaysRefused(t *testing.T) {
+	seen := filepath.Join(t.TempDir(), "seen.json")
+	if err := os.Mkdir(seen, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	inUse := seenInUse
+	seenInUse = func(err error) bool {
+		var pe *fs.PathError
+		return errors.As(err, &pe) && pe.Op == "read" || inUse(err)
+	}
+	seenInUseBound = time.Second
+	t.Cleanup(func() { seenInUse, seenInUseBound = inUse, 2*time.Second })
+	list, _ := lister(openList())
+	var out, errb bytes.Buffer
+	began := time.Now()
+	code := waitEscalations(context.Background(), list, seen, true, time.Millisecond, &out, &errb)
+	took := time.Since(began)
+	if code != 1 || out.Len() != 0 || !strings.HasPrefix(errb.String(), "aicrew: the seen set "+seen+": read ") {
 		t.Fatalf("exit %d, stdout %q, stderr %q", code, out.String(), errb.String())
+	}
+	if took < seenInUseBound || took >= seenInUseBound*3/2 {
+		t.Fatalf("ended after %v; one bound is %v", took, seenInUseBound)
 	}
 }

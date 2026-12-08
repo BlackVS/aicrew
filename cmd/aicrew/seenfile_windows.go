@@ -15,3 +15,8 @@ import (
 func fileInUse(err error) bool {
 	return errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, windows.ERROR_SHARING_VIOLATION)
 }
+
+// seenReplacing looks for a replace of the seen set in flight: on Windows a
+// reader can find the set missing while another wait replaces it
+// (readSeen). Tests set it on every platform.
+var seenReplacing = replacing

@@ -245,7 +245,8 @@ func claimSeen(ctx context.Context, path, owner string) error {
 // retryInUse runs op again, for at most seenInUseBound, while it fails
 // because another wait has the seen set open (fileInUse: Windows only).
 // It stops early when ctx ends. op does its own reads and checks: a retry
-// repeats them, never only the step that was refused.
+// repeats them, never only the step that was refused. It is the only retry
+// of a refusal, so a step that stays refused ends after one bound.
 func retryInUse(ctx context.Context, op func() error) error {
 	err := op()
 	for deadline := time.Now().Add(seenInUseBound); seenInUse(err) && time.Now().Before(deadline); {
@@ -259,13 +260,33 @@ func retryInUse(ctx context.Context, op func() error) error {
 	return err
 }
 
+// readSeen reads the seen set. A refused read fails, for the caller's
+// retryInUse. Where seenReplacing is set (Windows), another wait's replace
+// leaves a moment in which the set is missing to a reader while that wait's
+// temporary file is there (writeSeen). There a missing set is absent only
+// when a read misses after each of two looks that found no replace in
+// flight: every look is followed by a read, so the answer always comes from
+// a read. A look that finds a replace waits for it, for at most
+// seenInUseBound and one last read, so a temporary file a killed wait left
+// behind costs that bound. Elsewhere a rename is atomic, and a missing set
+// is absent at once.
 func readSeen(ctx context.Context, path string) (seenFile, error) {
 	f := seenFile{Seen: []string{}}
-	var b []byte
-	err := retryInUse(ctx, func() (err error) {
-		b, err = os.ReadFile(path)
-		return err
-	})
+	b, err := os.ReadFile(path)
+	for quiet, deadline := 0, time.Now().Add(seenInUseBound); errors.Is(err, fs.ErrNotExist) && seenReplacing != nil && quiet < 2; b, err = os.ReadFile(path) {
+		switch {
+		case !seenReplacing(path):
+			quiet++
+		case !time.Now().Before(deadline):
+			quiet = 2
+		default:
+			select {
+			case <-ctx.Done():
+				return f, fmt.Errorf("the seen set %s: %w", path, ctx.Err())
+			case <-time.After(seenInUsePause):
+			}
+		}
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return f, nil
 	}
@@ -279,6 +300,22 @@ func readSeen(ctx context.Context, path string) (seenFile, error) {
 		f.Seen = []string{}
 	}
 	return f, nil
+}
+
+// replacing says whether a replace of the seen set at path is in flight:
+// writeSeen's temporary file (path + ".*.tmp") is there. The directory is
+// listed, not globbed, so a home whose path holds a pattern character is
+// read the same, and the name is matched in any case, as Windows names it.
+func replacing(path string) bool {
+	entries, _ := os.ReadDir(filepath.Dir(path))
+	prefix := filepath.Base(path) + "."
+	for _, e := range entries {
+		if n := e.Name(); len(n) > len(prefix)+len(".tmp") && strings.EqualFold(n[:len(prefix)], prefix) &&
+			strings.EqualFold(n[len(n)-len(".tmp"):], ".tmp") {
+			return true
+		}
+	}
+	return false
 }
 
 // writeSeen replaces the seen set whole, owner-only, through a temporary

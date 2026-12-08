@@ -208,7 +208,7 @@ func skillsInstallFailure(home string, conv Conversation, project, stdout, stder
 		if conv.Close == nil {
 			// A session recorded in the home that the hub no longer knows:
 			// leaving it closes aimem's binding and clears the record.
-			next = "; end the recorded session with `aicrew-agent session leave --home " + shellArg(absHome(home)) +
+			next = "; end the recorded session with `aicrew-agent session leave --home " + ShellArg(absHome(home)) +
 				"`, then rerun `" + joinRerun(home) + "`"
 		}
 		return &skillsFailure{SkillsConversation, "the hub did not accept the team's conversation " + conv.SessionID +
@@ -254,7 +254,7 @@ func notClosed(home, session string, err error, fail *skillsFailure) *skillsFail
 			"the session ended with nobody holding it. " + strings.ToUpper(step[:1]) + step[1:]}
 	}
 	leave := fmt.Sprintf("the team's conversation %s that join opened was not closed: %s; end it with "+
-		"`aicrew-agent session leave --home %s`", session, tail(err.Error(), 300), shellArg(absHome(home)))
+		"`aicrew-agent session leave --home %s`", session, tail(err.Error(), 300), ShellArg(absHome(home)))
 	if fail != nil {
 		return &skillsFailure{fail.reason, leave + ", then: " + fail.instruction}
 	}
@@ -277,9 +277,9 @@ func (l *leaveFirst) Unwrap() error { return l.err }
 
 // step is what a person does before join runs again.
 func (l *leaveFirst) step(home string) string {
-	leave := "end session " + l.session + " with `aicrew-agent session leave --home " + shellArg(absHome(home)) + "`"
+	leave := "end session " + l.session + " with `aicrew-agent session leave --home " + ShellArg(absHome(home)) + "`"
 	if l.starting {
-		leave = "when the home's member has started (`aicrew-agent session status --home " + shellArg(absHome(home)) +
+		leave = "when the home's member has started (`aicrew-agent session status --home " + ShellArg(absHome(home)) +
 			"` shows `aimem_bound` true), or, if no member runs in this home, after you " + leave + ","
 	} else {
 		leave += ","
@@ -289,7 +289,7 @@ func (l *leaveFirst) step(home string) string {
 
 // joinRerun is the join that resumes a home: its home is enough, since
 // agent.json holds everything else.
-func joinRerun(home string) string { return "aicrew-agent join --home " + shellArg(absHome(home)) }
+func joinRerun(home string) string { return "aicrew-agent join --home " + ShellArg(absHome(home)) }
 
 // skillsAimemInstruction installs the first aimem with the team path, or
 // the tested release when that is later, as the check's own aimem step

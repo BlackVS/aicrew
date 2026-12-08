@@ -377,7 +377,7 @@ func readJSON(t *testing.T, path string) map[string]any {
 // START.md. A change to one of them fails here until the others follow
 // (01a126f4-a256).
 func TestStartCommandIsDocumented(t *testing.T) {
-	if got, want := StartCommand("/x/my home", []string{"claude", "opencode"}), `aicrew-agent run --client claude --home "/x/my home"`; got != want {
+	if got, want := StartCommand("/x/my home", []string{"claude", "opencode"}), `aicrew-agent run --client claude --home '/x/my home'`; got != want {
 		t.Fatalf("StartCommand = %q, want %q", got, want)
 	}
 	b, err := os.ReadFile(filepath.Join("..", "..", "docs", "DEVELOPMENT.md"))
@@ -388,7 +388,7 @@ func TestStartCommandIsDocumented(t *testing.T) {
 	if !strings.Contains(dev, "### Starting a member\n") || !strings.Contains(dev, "\n"+StartCommand("HOME", []string{"claude"})+"\n") {
 		t.Errorf("DEVELOPMENT's \"Starting a member\" does not show %q", StartCommand("HOME", []string{"claude"}))
 	}
-	if got, want := ServiceCommand("/x/my home"), `aicrew-agent service install --home "/x/my home"`; got != want {
+	if got, want := ServiceCommand("/x/my home"), `aicrew-agent service install --home '/x/my home'`; got != want {
 		t.Fatalf("ServiceCommand = %q, want %q", got, want)
 	}
 	if !strings.Contains(dev, "\n"+ServiceCommand("HOME")+"\n") {
@@ -401,7 +401,7 @@ func TestStartCommandIsDocumented(t *testing.T) {
 	// run refuses one (01a135fe-18e5).
 	home := t.TempDir()
 	writeAgentDoc(t, home, map[string]any{"wake": map[string]any{"mode": WakeTurns}})
-	if got, want := StartCommand(home, []string{"claude"}), "aicrew-agent service start --home "+quoteArg(home); got != want {
+	if got, want := StartCommand(home, []string{"claude"}), "aicrew-agent service start --home "+ShellArg(home); got != want {
 		t.Fatalf("StartCommand in turns mode = %q, want %q", got, want)
 	}
 	for _, s := range []string{serviceStartCommand("<this directory>"), "`--wake turns`", "`--wake stop-hook`"} {

@@ -258,7 +258,7 @@ func TestServeAndRunNeedTheirMode(t *testing.T) {
 	errb.Reset()
 	stdio := agent.Stdio{In: strings.NewReader(""), Out: new(bytes.Buffer), Err: &errb}
 	if code := runClient(context.Background(), []string{"-client", "claude", "-home", home}, stdio, nil, build, noEnv); code != exitUsage ||
-		!strings.Contains(errb.String(), "aicrew-agent serve --home") || !strings.Contains(errb.String(), "--wake stop-hook") {
+		!strings.Contains(errb.String(), "`aicrew-agent serve` for the home") || !strings.Contains(errb.String(), "`aicrew-agent join --wake stop-hook` for the home") {
 		t.Errorf("run on a turns home: exit %d, %s", code, errb.String())
 	}
 	if built != 1 {

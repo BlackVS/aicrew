@@ -97,8 +97,8 @@ func (c *checker) checkCarrier(label string, env func(map[string]json.RawMessage
 	for _, v := range aimemVars(c.o.Home) {
 		if !samePath(vars[v[0]], v[1]) {
 			c.block("carrier_mismatch", fmt.Sprintf("%s does not set %s=%s, so a client started in this home "+
-				"would not use the home's aimem installation: rerun `aicrew-agent join --home %s`, and merge any "+
-				"%s.aicrew-new it writes", label, v[0], v[1], quoteArg(c.o.Home), file))
+				"would not use the home's aimem installation: rerun `%s`, and merge any "+
+				"%s.aicrew-new it writes", label, v[0], v[1], joinRerun(c.o.Home), file))
 			return
 		}
 	}
@@ -122,8 +122,8 @@ func (c *checker) checkWakeHook() {
 		_ = json.Unmarshal(doc["hooks"], &hooks)
 		if _, ok := hooks["Stop"]; ok {
 			c.notice(fmt.Sprintf(".claude/settings.json holds a Stop hook, but this home is in turns mode "+
-				"(wake.mode %q), where the turn loop starts each turn: rerun `aicrew-agent join --home %s`, and "+
-				"merge any .claude/settings.json.aicrew-new it writes", WakeTurns, quoteArg(c.o.Home)))
+				"(wake.mode %q), where the turn loop starts each turn: rerun `%s`, and "+
+				"merge any .claude/settings.json.aicrew-new it writes", WakeTurns, joinRerun(c.o.Home)))
 		}
 		for _, r := range ReadTurnAllow(c.o.Home) {
 			if p := TurnRuleProblem(r); p != "" {
@@ -134,8 +134,8 @@ func (c *checker) checkWakeHook() {
 	}
 	if !sameHook(doc, wakeHooks(c.o.Home), "Stop") {
 		c.notice(fmt.Sprintf(".claude/settings.json does not hold the wake-up's Stop hook for this aicrew-agent, so "+
-			"the member waits for a human message after each turn: rerun `aicrew-agent join --home %s`, and merge "+
-			"any .claude/settings.json.aicrew-new it writes", quoteArg(c.o.Home)))
+			"the member waits for a human message after each turn: rerun `%s`, and merge "+
+			"any .claude/settings.json.aicrew-new it writes", joinRerun(c.o.Home)))
 	}
 }
 
@@ -158,8 +158,8 @@ func (c *checker) checkGuardHook() {
 	if !sameHook(doc, guardHooks(c.o.Home), "PreToolUse") {
 		c.notice(fmt.Sprintf(".claude/settings.json does not hold the command guard's PreToolUse hook for this "+
 			"aicrew-agent, so only the deny rules stand before a destructive git command or a recursive delete: rerun "+
-			"`aicrew-agent join --home %s`, and merge any .claude/settings.json.aicrew-new it writes",
-			quoteArg(c.o.Home)))
+			"`%s`, and merge any .claude/settings.json.aicrew-new it writes",
+			joinRerun(c.o.Home)))
 	}
 }
 
@@ -198,8 +198,8 @@ func (c *checker) checkDenyRules() {
 	if len(missing) > 0 {
 		c.notice(fmt.Sprintf(".claude/settings.json lacks %d of the %d managed deny rules (first: %s), so Claude Code "+
 			"would let the member read the home's credentials or weaken git's TLS through its tools: rerun "+
-			"`aicrew-agent join --home %s`, and merge any .claude/settings.json.aicrew-new it writes",
-			len(missing), len(denyRules()), missing[0], quoteArg(c.o.Home)))
+			"`%s`, and merge any .claude/settings.json.aicrew-new it writes",
+			len(missing), len(denyRules()), missing[0], joinRerun(c.o.Home)))
 	}
 }
 

@@ -590,7 +590,7 @@ func TestCheckClaudeApprovalPending(t *testing.T) {
 	// In a stop-hook home the notice names the interactive start and who
 	// answers it; it names no service command, which accepts nothing
 	// (bring-up finding B).
-	want := "Claude Code asks at an interactive start in this home (`" + startCommand("claude", quoteArg(e.home)) +
+	want := "Claude Code asks at an interactive start in this home (`" + startCommand("claude", ShellArg(e.home)) +
 		"`) to trust the folder and to approve the project MCP server aimem: the person who starts it so accepts both"
 	if rep.Status != JoinRestartRequired || !rep.Clients[0].ApprovalPending || !hasNotice(rep, want) ||
 		hasNotice(rep, "service start") {

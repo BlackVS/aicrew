@@ -101,12 +101,12 @@ func TestAStateThatCouldNotBeRead(t *testing.T) {
 func TestALaterStateThatCouldNotBeRead(t *testing.T) {
 	bus := errors.New("systemctl --user is-active: Failed to connect to user scope bus")
 	ctx := context.Background()
-	// A home with a space: each message names its subcommand and the home
-	// apart, never a command line composed with the raw path (#317,
-	// return 2).
+	// A home with a space, and with --home in its path: each message names
+	// its subcommand and the home apart, never a command line composed with
+	// the raw path (#317, return 2; 01a251f7-15f2).
 	setup := func(t *testing.T) (*Manager, *fakeBackend, string, Spec) {
 		t.Helper()
-		home := filepath.Join(t.TempDir(), "member one")
+		home := filepath.Join(t.TempDir(), "member one --home x")
 		if err := os.MkdirAll(filepath.Join(home, "state"), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -120,9 +120,11 @@ func TestALaterStateThatCouldNotBeRead(t *testing.T) {
 	fail := func(f *fakeBackend, n int) { f.stateErr, f.stateErrAt = bus, n }
 	names := func(t *testing.T, err error, sub, home string) {
 		t.Helper()
+		// The home is cut out before the check for --home: a path may hold
+		// that text.
 		msg := err.Error()
 		if !strings.Contains(msg, "`aicrew-agent service "+sub+"`") || !strings.Contains(msg, "for the home "+home) ||
-			strings.Contains(msg, "--home") {
+			strings.Contains(strings.ReplaceAll(msg, home, ""), "--home") {
 			t.Fatalf("the message does not name `aicrew-agent service %s` and the home %q apart: %s", sub, home, msg)
 		}
 	}

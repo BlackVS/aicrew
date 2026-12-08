@@ -102,9 +102,9 @@ func runClient(ctx context.Context, args []string, stdio agent.Stdio, sigs <-cha
 		return exitFailed
 	}
 	if agent.ReadWakeSettings(cfg.Home).Mode == agent.WakeTurns {
-		log.Error("this home is in turns mode: its settings have no Stop hook, so an interactive client would " +
-			"never be woken. Run `aicrew-agent serve --home " + cfg.Home + "`, or make it interactive again with " +
-			"`aicrew-agent join --home " + cfg.Home + " --wake stop-hook`")
+		log.Error("this home is in turns mode: its settings have no Stop hook, so an interactive client would "+
+			"never be woken. Run `aicrew-agent serve` for the home, or make it interactive again with "+
+			"`aicrew-agent join --wake stop-hook` for the home", "home", cfg.Home)
 		return exitUsage
 	}
 	path := cfg.ClientCommand
@@ -187,7 +187,7 @@ func serveHome(ctx context.Context, args []string, stderr io.Writer, sigs <-chan
 	err = agent.ServeHome(ctx, e, path, sigs)
 	// Both are the home's configuration, which a restart does not change.
 	if errors.Is(err, agent.ErrNotTurnsHome) || errors.Is(err, agent.ErrModelUnavailable) {
-		log.Error(err.Error())
+		log.Error(err.Error(), "home", cfg.Home)
 		return exitUsage
 	}
 	return finish(log, err)

@@ -60,7 +60,7 @@ func (c *checker) checkToolchains() {
 // turns mode, which runs with the PATH of the shell that last started it;
 // its client, through aicrew-agent run, in a stop-hook home.
 func (c *checker) restartMember() string {
-	home := shellArg(absHome(c.o.Home))
+	home := ShellArg(absHome(c.o.Home))
 	if c.doc.wakeSettings().Mode == WakeTurns {
 		return "restart the worker's service: `aicrew-agent service restart --home " + home + "`"
 	}

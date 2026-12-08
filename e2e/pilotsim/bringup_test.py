@@ -54,7 +54,7 @@ SKILLS = "oh-code-review\nverify-delivery\n"
 
 ARCH_DIR = "/home/sessiond/aicrew/architect"
 ARCH = """aicrew: the architect directory is ready; start Claude Code in /home/sessiond/aicrew/architect
-aicrew: put the architect credential in /home/sessiond/aicrew/architect/creds/aicrew.architect: aicrew architect credential issue --label LABEL --output /home/sessiond/aicrew/architect/creds/aicrew.architect
+aicrew: put the architect credential in /home/sessiond/aicrew/architect/creds/aicrew.architect: `aicrew architect credential issue --label LABEL --output FILE`, FILE being that file
 """
 
 PULLS = "https://sim-gitea:3000/operator/pilot/pulls/"
@@ -335,8 +335,7 @@ class ArchInit(Files):
                                                 "credential in /tmp/creds/aicrew.architect:")))
 
     def test_a_command_with_another_output(self):
-        self.assertTrue(self.check(ARCH.replace("--output /home/sessiond/aicrew/architect/creds/aicrew.architect",
-                                                "--output /tmp/aicrew.architect")))
+        self.assertTrue(self.check(ARCH.replace("--output FILE", "--output /tmp/aicrew.architect")))
 
     def test_another_file_in_creds(self):
         self.assertTrue(self.check(ARCH.replace("creds/aicrew.architect", "creds/other.architect")))

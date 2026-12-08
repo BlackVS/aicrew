@@ -271,10 +271,10 @@ func printJoinReport(w io.Writer, out joinOutput) {
 	case rep.Status == agent.JoinBlocked:
 	case out.Service != nil && out.Service.Active:
 		fmt.Fprintf(w, "the member runs as the service %s; see it with: aicrew-agent service status --home %s\n",
-			out.Service.Name, out.Service.Home)
+			out.Service.Name, agent.ShellArg(out.Service.Home))
 	case out.Service != nil && out.Service.StoppedByPerson:
 		fmt.Fprintf(w, "the service %s stays stopped, as a person stopped it; start it with: aicrew-agent service start --home %s\n",
-			out.Service.Name, out.Service.Home)
+			out.Service.Name, agent.ShellArg(out.Service.Home))
 	case rep.Next != "":
 		fmt.Fprintf(w, "start the member with: %s\n", rep.Next)
 	}

@@ -216,8 +216,8 @@ def archinit(path, d):
     out = [l for l in lines(path) if l.strip()]
     cred = "%s/%s" % (d, ARCH_CREDENTIAL)
     want = ["aicrew: the architect directory is ready; start Claude Code in %s" % d,
-            "aicrew: put the architect credential in %s: aicrew architect credential issue --label LABEL --output %s"
-            % (cred, cred)]
+            "aicrew: put the architect credential in %s: `aicrew architect credential issue --label LABEL"
+            " --output FILE`, FILE being that file" % cred]
     return [] if out[-2:] == want else ["the output does not end with %r: %r" % (want, out[-2:])]
 
 

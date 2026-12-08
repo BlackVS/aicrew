@@ -353,7 +353,7 @@ func checkForge(ctx context.Context, home string, doc *agentDoc, api ForgeAPI) [
 		}
 		if err != nil {
 			fc.State, fc.Detail = ForgeMissing, fmt.Sprintf("creds/%s: %v; provision it again with "+
-				"aicrew-agent join --home %s --cred %s=FILE", e.File, err, quoteArg(home), h)
+				"`aicrew-agent join --cred %s=FILE` for the home %s", e.File, err, h, home)
 			out = append(out, fc)
 			continue
 		}
@@ -385,7 +385,7 @@ func forgeTokenFor(home string, doc agentDoc, host string) (forgeEntry, string, 
 	e, ok := doc.forgeEntries()[host]
 	if !ok || e.File == "" {
 		return forgeEntry{}, "", fmt.Errorf("this home holds no forge credential for %s: provision one with "+
-			"aicrew-agent join --home %s --cred %s=FILE", host, quoteArg(home), host)
+			"`aicrew-agent join --cred %s=FILE` for the home %s", host, host, home)
 	}
 	raw, err := readOwnerOnly(filepath.Join(home, "creds", e.File))
 	if err != nil {

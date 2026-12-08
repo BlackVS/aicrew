@@ -1900,6 +1900,13 @@ aicrew-agent run --client claude --home HOME
 The launcher enters the team session, starts the client in the home and
 keeps the session while the client runs ("Running aicrew-agent" below). It
 is the command `join` prints and the home's `docs/START.md` names.
+
+A command that aicrew-agent prints with a home in it quotes the home for
+the shell of the host that prints it, when the home needs quoting: a POSIX
+shell on Linux and macOS, PowerShell on Windows. On Windows such a line is
+for PowerShell, not cmd. A home without a space or a shell character prints
+bare and works in both. A line that holds a placeholder, such as `FILE`,
+names its subcommand and the home apart instead.
 `aicrew-agent session start` is not a way to start a member: it holds the
 session with no client, and says so.
 

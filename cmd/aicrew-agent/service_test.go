@@ -184,7 +184,7 @@ func TestServiceCommandReportsAServeStartedByHand(t *testing.T) {
 	var out, errb bytes.Buffer
 	code := serviceCmd(context.Background(), []string{"install", "--home", home}, &out, &errb, pathEnv)
 	if code != exitFailed || !strings.Contains(out.String(), ": started by hand, pid ") ||
-		!strings.Contains(errb.String(), "aicrew-agent service start --home "+home) || len(f.installed) != 0 {
+		!strings.Contains(errb.String(), "`aicrew-agent service start` for the home "+home+": ") || len(f.installed) != 0 {
 		t.Fatalf("exit %d\n%s\n%s", code, out.String(), errb.String())
 	}
 }
@@ -264,7 +264,7 @@ func TestCheckReportsTheService(t *testing.T) {
 		t.Fatalf("running: %q", got)
 	}
 	serviceCmd(ctx, []string{"stop", "--home", home}, &out, &errb, pathEnv)
-	if got := line(); got != "service: "+name+": stopped by a person (fake)\nto do: aicrew-agent service start --home "+home+"\n" {
+	if got := line(); got != "service: "+name+": stopped by a person (fake)\nto do: aicrew-agent service start --home "+agent.ShellArg(home)+"\n" {
 		t.Fatalf("stopped: %q", got)
 	}
 	release, err := service.HoldServe(home)
@@ -362,7 +362,7 @@ func TestServiceUpgradePairAndAPersonsStop(t *testing.T) {
 	var b bytes.Buffer
 	printJoinReport(&b, joinOutput{JoinReport: agent.JoinReport{Status: agent.JoinReady, Home: stopped,
 		Next: agent.ServiceCommand(stopped)}, Service: &st})
-	want := "the service " + st.Name + " stays stopped, as a person stopped it; start it with: aicrew-agent service start --home " + stopped + "\n"
+	want := "the service " + st.Name + " stays stopped, as a person stopped it; start it with: aicrew-agent service start --home " + agent.ShellArg(stopped) + "\n"
 	if !strings.Contains(b.String(), ": stopped by a person (fake)\n") || !strings.Contains(b.String(), want) ||
 		strings.Contains(b.String(), "start the member with") {
 		t.Fatalf("join's report:\n%s", b.String())

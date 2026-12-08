@@ -261,34 +261,31 @@ func retryInUse(ctx context.Context, op func() error) error {
 }
 
 // readSeen reads the seen set. A refused read fails, for the caller's
-// retryInUse. Where seenReplacing is set (Windows), a missing set is absent
-// only after two missing reads in a row with no replace of it in flight:
-// another wait's replace leaves a moment in which the file is missing to a
-// reader, while that wait's temporary file is still there (writeSeen), and
-// a replace can end between a read and the look while the next one begins.
-// The read waits for a replace in flight, for at most seenInUseBound, so a
-// temporary file a killed wait left behind costs that bound. Elsewhere a
-// rename is atomic, and a missing set is absent at once.
+// retryInUse. Where seenReplacing is set (Windows), another wait's replace
+// leaves a moment in which the set is missing to a reader while that wait's
+// temporary file is there (writeSeen). There a missing set is absent only
+// when a read misses after each of two looks that found no replace in
+// flight: every look is followed by a read, so the answer always comes from
+// a read. A look that finds a replace waits for it, for at most
+// seenInUseBound and one last read, so a temporary file a killed wait left
+// behind costs that bound. Elsewhere a rename is atomic, and a missing set
+// is absent at once.
 func readSeen(ctx context.Context, path string) (seenFile, error) {
 	f := seenFile{Seen: []string{}}
 	b, err := os.ReadFile(path)
-	for deadline, quiet := time.Now().Add(seenInUseBound), 0; errors.Is(err, fs.ErrNotExist) && seenReplacing != nil; {
-		if !seenReplacing(path) {
-			if quiet++; quiet == 2 {
-				break
-			}
-		} else {
-			quiet = 0
-			if !time.Now().Before(deadline) {
-				break
-			}
+	for quiet, deadline := 0, time.Now().Add(seenInUseBound); errors.Is(err, fs.ErrNotExist) && seenReplacing != nil && quiet < 2; b, err = os.ReadFile(path) {
+		switch {
+		case !seenReplacing(path):
+			quiet++
+		case !time.Now().Before(deadline):
+			quiet = 2
+		default:
 			select {
 			case <-ctx.Done():
 				return f, fmt.Errorf("the seen set %s: %w", path, ctx.Err())
 			case <-time.After(seenInUsePause):
 			}
 		}
-		b, err = os.ReadFile(path)
 	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return f, nil

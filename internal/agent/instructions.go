@@ -158,26 +158,28 @@ func skillsInstruction(c supportedComponent, found string, skills []string, home
 		need, strings.Join(skills, ", "), joinRerun(home), skillsTeamAimem)
 }
 
+// psBare are the characters a Windows argument may hold and still be printed
+// bare: PowerShell reads each as part of a word, and a hyphen only where it
+// does not start one (Windows PowerShell 5.1 splits -m.x into -m and .x).
+// Everything else is quoted, so a delimiter PowerShell adds or documents
+// costs a pair of quotes, never a broken paste.
+const psBare = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\\/:._-"
+
 // ShellArg quotes s, when it needs it, for the shell a printed command is
 // pasted into: PowerShell on Windows, a POSIX shell elsewhere.
 func ShellArg(s string) string {
-	special := " \t'\"$`&;|()<>{}#*?[]~!"
 	if goos == "windows" {
-		// PowerShell reads a bare comma as an array, two arguments, and a
-		// leading @ as splatting, and a typographic single quote as a quote
-		// (TestShellArgParsesBack).
-		special += ",@" + psQuotes
-	} else {
-		// A POSIX shell drops an unquoted backslash, and a line break ends
-		// the command; PowerShell keeps a backslash, and every Windows path
-		// holds one.
-		special += "\\\n\r"
-	}
-	if !strings.ContainsAny(s, special) {
-		return s
-	}
-	if goos == "windows" {
+		// An allow-list: PowerShell also reads typographic quotes and
+		// dashes and every Unicode space as delimiters (TestShellArgParsesBack).
+		if s != "" && s[0] != '-' && strings.Trim(s, psBare) == "" {
+			return s
+		}
 		return psQuote(s)
+	}
+	// A POSIX shell drops an unquoted backslash, and a line break ends the
+	// command.
+	if !strings.ContainsAny(s, " \t'\"$`&;|()<>{}#*?[]~!\\\n\r") {
+		return s
 	}
 	return shQuote(s)
 }

@@ -1,6 +1,9 @@
 package agent
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -23,6 +26,10 @@ func printableHomes() []string {
 			continue
 		}
 		homes = append(homes, base+string(c)+"x", string(c)+"m")
+	}
+	// The typographic single quotes, which PowerShell reads as quotes.
+	for _, r := range psQuotes[1:] {
+		homes = append(homes, base+string(r)+"x", string(r)+"m")
 	}
 	return homes
 }
@@ -48,7 +55,6 @@ func TestPrintedCommandsParseBack(t *testing.T) {
 		q := ShellArg(h)
 		turns := t.TempDir()
 		writeAgentDoc(t, turns, map[string]any{"wake": map[string]any{"mode": WakeTurns}})
-		serveErr := ServeHome(t.Context(), &Engine{Cfg: Config{Home: h}}, "claude", nil)
 		rows = append(rows,
 			shelltest.Row{Name: "StartCommand", Msg: StartCommand(h, []string{"claude"}),
 				Line: "aicrew-agent run --client claude --home " + q,
@@ -61,9 +67,6 @@ func TestPrintedCommandsParseBack(t *testing.T) {
 			shelltest.Row{Name: "approvalNotice", Msg: approvalNotice(h),
 				Line: "aicrew-agent run --client claude --home " + q,
 				Args: []string{"run", "--client", "claude", "--home", h}},
-			shelltest.Row{Name: "ServeHome outside turns mode", Msg: errText(serveErr),
-				Line: "aicrew-agent join --home " + q + " --wake turns",
-				Args: []string{"join", "--home", h, "--wake", "turns"}},
 		)
 		// StartCommand of a turns home starts its service.
 		if got := StartCommand(turns, nil); got != "aicrew-agent service start --home "+ShellArg(turns) {
@@ -73,11 +76,62 @@ func TestPrintedCommandsParseBack(t *testing.T) {
 	shelltest.Check(t, rows)
 }
 
-func errText(err error) string {
-	if err == nil {
-		return ""
+// Each of the installation check's five messages that print the join rerun,
+// as the checker emits it in its state, for each of the tested homes: the
+// message holds the line, and the line parses back (01a251f7-15f2).
+func TestCheckInstallationLinesParseBack(t *testing.T) {
+	root := t.TempDir()
+	var rows []shelltest.Row
+	for _, h := range shelltest.Homes() {
+		rel := strings.TrimLeft(strings.TrimPrefix(h, filepath.VolumeName(h)), `/\`)
+		// A stop-hook home without join's settings: the carrier, the Stop
+		// hook, the guard and the deny rules.
+		stopHook := filepath.Join(root, "stop-hook", rel)
+		turns := filepath.Join(root, "turns", rel)
+		for _, d := range []string{stopHook, filepath.Join(turns, ".claude")} {
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		writeAgentDoc(t, stopHook, map[string]any{"wake": map[string]any{"mode": WakeStopHook}})
+		c := &checker{o: CheckOptions{Home: stopHook}}
+		c.checkCarrier(".claude/settings.json", func(doc map[string]json.RawMessage) json.RawMessage { return doc["env"] })
+		c.checkWakeHook()
+		c.checkGuardHook()
+		c.checkDenyRules()
+		emitted := append(append([]string{}, c.blockers...), c.rep.Notices...)
+		// A turns home whose settings hold a Stop hook.
+		writeAgentDoc(t, turns, map[string]any{"wake": map[string]any{"mode": WakeTurns}})
+		if err := os.WriteFile(filepath.Join(turns, ".claude", "settings.json"), []byte(`{"hooks": {"Stop": []}}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		ct := &checker{o: CheckOptions{Home: turns}}
+		ct.checkWakeHook()
+		for _, st := range []struct{ name, sub, home string }{
+			{"the carrier", "does not set", stopHook},
+			{"no Stop hook", "does not hold the wake-up's Stop hook", stopHook},
+			{"no guard hook", "command guard's PreToolUse hook", stopHook},
+			{"missing deny rules", "managed deny rules", stopHook},
+			{"a Stop hook in turns mode", "holds a Stop hook", turns},
+		} {
+			msgs := emitted
+			if st.home == turns {
+				msgs = ct.rep.Notices
+			}
+			msg := ""
+			for _, m := range msgs {
+				if strings.Contains(m, st.sub) {
+					msg = m
+				}
+			}
+			if msg == "" {
+				t.Fatalf("%s (%s): no message among %q", st.name, h, msgs)
+			}
+			line, args := "aicrew-agent join --home "+ShellArg(st.home), []string{"join", "--home", st.home}
+			rows = append(rows, shelltest.Row{Name: st.name + " (" + h + ")", Msg: msg, Line: line, Args: args})
+		}
 	}
-	return err.Error()
+	shelltest.Check(t, rows)
 }
 
 // The lines that are not pasted whole name the subcommand and the home apart,

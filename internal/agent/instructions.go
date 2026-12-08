@@ -70,9 +70,16 @@ func atLeast(rel, min string) bool {
 	return ok && !v.less(m)
 }
 
-// shQuote quotes s for a POSIX shell; psQuote for PowerShell.
+// shQuote quotes s for a POSIX shell; psQuote for PowerShell, which also
+// reads the typographic single quotes as quotes, so each is doubled too.
 func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
-func psQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+func psQuote(s string) string { return "'" + psSingleQuotes.Replace(s) + "'" }
+
+// psQuotes are the characters PowerShell reads as a single quote.
+const psQuotes = "'\u2018\u2019\u201a\u201b"
+
+var psSingleQuotes = strings.NewReplacer("'", "''", "\u2018", "\u2018\u2018", "\u2019", "\u2019\u2019",
+	"\u201a", "\u201a\u201a", "\u201b", "\u201b\u201b")
 
 // aimemInstruction installs aimem's tested release with its verifying boot
 // script, taken at that release's tag. With base, an aiforge export, it
@@ -157,8 +164,9 @@ func ShellArg(s string) string {
 	special := " \t'\"$`&;|()<>{}#*?[]~!"
 	if goos == "windows" {
 		// PowerShell reads a bare comma as an array, two arguments, and a
-		// leading @ as splatting (TestShellArgParsesBack).
-		special += ",@"
+		// leading @ as splatting, and a typographic single quote as a quote
+		// (TestShellArgParsesBack).
+		special += ",@" + psQuotes
 	} else {
 		// A POSIX shell drops an unquoted backslash, and a line break ends
 		// the command; PowerShell keeps a backslash, and every Windows path

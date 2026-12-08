@@ -942,8 +942,10 @@ var ErrNotTurnsHome = errors.New("this home is not in turns mode")
 // and recorded as stopped. client is the Claude Code executable.
 func ServeHome(ctx context.Context, e *Engine, client string, signals <-chan os.Signal) error {
 	if ReadWakeSettings(e.Cfg.Home).Mode != WakeTurns {
-		return fmt.Errorf("%w: run `%s --wake turns` first, so that its managed settings "+
-			"have no Stop hook; an interactive member keeps `aicrew-agent run`", ErrNotTurnsHome, joinRerun(e.Cfg.Home))
+		// Named apart: the error reaches the terminal through the logger's
+		// text handler, which escapes a quoted home's backslashes.
+		return fmt.Errorf("%w: run `aicrew-agent join --wake turns` for the home first, so that its managed settings "+
+			"have no Stop hook; an interactive member keeps `aicrew-agent run`", ErrNotTurnsHome)
 	}
 	warnUserScope(e.Log)
 	home, err := filepath.Abs(e.Cfg.Home)

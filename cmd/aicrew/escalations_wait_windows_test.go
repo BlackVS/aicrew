@@ -66,6 +66,33 @@ func TestWaitRetryEndsWithItsContext(t *testing.T) {
 	}
 }
 
+// hold is how long the tests below keep the seen set open.
+const hold = 100 * time.Millisecond
+
+// holdFor closes the file after hold, and the cleanup waits for it, so the
+// test never ends with the file still open. It returns when the hold began.
+func holdFor(t *testing.T, release func()) time.Time {
+	t.Helper()
+	closed := make(chan struct{})
+	began := time.Now()
+	go func() {
+		time.Sleep(hold)
+		release()
+		close(closed)
+	}()
+	t.Cleanup(func() { <-closed })
+	return began
+}
+
+// waited fails the test unless op took at least the hold: it waited for the
+// file instead of passing it.
+func waited(t *testing.T, began time.Time, what string) {
+	t.Helper()
+	if took := time.Since(began); took < hold {
+		t.Fatalf("%s returned after %v, while the file was still held (%v)", what, took, hold)
+	}
+}
+
 // Windows refuses to replace a file another wait has open for reading, so
 // the newest wait's claim waits for the read to end instead of ending with
 // exit 1 and leaving the older wait to run on (01a2559d-2df1).
@@ -78,11 +105,11 @@ func TestSeenSetWriteWaitsForAReader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	release := time.AfterFunc(100*time.Millisecond, func() { f.Close() })
-	defer release.Stop()
+	began := holdFor(t, func() { f.Close() })
 	if err := writeSeen(context.Background(), seen, seenFile{Owner: "newest", Seen: []string{}}); err != nil {
 		t.Fatalf("the claim while another wait reads: %v", err)
 	}
+	waited(t, began, "the claim")
 	if got, err := readSeen(context.Background(), seen); err != nil || got.Owner != "newest" {
 		t.Fatalf("owner %q, %v", got.Owner, err)
 	}
@@ -105,9 +132,9 @@ func TestSeenSetReadWaitsForAWriter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	release := time.AfterFunc(100*time.Millisecond, func() { windows.CloseHandle(h) })
-	defer release.Stop()
+	began := holdFor(t, func() { windows.CloseHandle(h) })
 	if got, err := readSeen(context.Background(), seen); err != nil || got.Owner != "newest" {
 		t.Fatalf("the read while the set is replaced: owner %q, %v", got.Owner, err)
 	}
+	waited(t, began, "the read")
 }

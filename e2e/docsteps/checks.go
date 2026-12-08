@@ -103,7 +103,11 @@ var (
 // directory whose name starts with "_" or ".", testdata, another module,
 // build constraints and file-name suffixes.
 func goTestFiles(root string) (map[string]bool, error) {
+	// go list reports the directories resolved: compare resolved paths.
 	abs, err := filepath.Abs(root)
+	if err == nil {
+		abs, err = filepath.EvalSymlinks(abs)
+	}
 	if err != nil {
 		return nil, err
 	}

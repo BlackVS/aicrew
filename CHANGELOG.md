@@ -12,11 +12,18 @@ of the pull requests merged since the last tag. A release's notes are that
 section, and the release workflow refuses a tag that has none
 (DEVELOPMENT.md, "Releasing").
 
-## [0.11.8] - 2026-12-07
+## [0.11.9] - 2026-12-08
 
-Twelve pull requests since 0.11.7 (#306 to #317). This release is about a
-member's service. Before it, a service that a person stopped started again at
-the next reboot, at join's rerun and at the member installer. A
+**v0.11.8 has a tag and no release.** Its tag is on c358059, the merge of
+#318. Its release workflow's macOS job failed in a test of the documents'
+checker, so no binaries, sums or attestation were published. Do not install
+v0.11.8: its one-liners name a release that does not exist. This release,
+0.11.9, carries everything 0.11.8 held, and the fix of that test (#319).
+
+Thirteen pull requests since 0.11.7: #306 to #317, which 0.11.8 held, and
+#319. This release is about a member's service. Before it, a service that a
+person stopped started again at the next reboot, at join's rerun and at the
+member installer. A
 `systemctl --user` that could not reach the user bus was read as "not running",
 so a stop exited 0 while the service ran on. What changes for a running team:
 - **A member's service that a person stopped stays stopped** (#314), across a
@@ -41,7 +48,7 @@ release, as 0.11.1 to 0.11.7 were. It is tested with aimem 0.11.5, ai-skills
    tag:
 
    ```sh
-   curl -fsSL https://raw.githubusercontent.com/BlackVS/aicrew/v0.11.8/install-aicrewd.sh | bash
+   curl -fsSL https://raw.githubusercontent.com/BlackVS/aicrew/v0.11.9/install-aicrewd.sh | bash
    ```
 
    No store migration runs: the store stays at schema 40. The installer
@@ -56,19 +63,19 @@ release, as 0.11.1 to 0.11.7 were. It is tested with aimem 0.11.5, ai-skills
       - Linux and macOS:
 
         ```sh
-        curl -fsSL https://raw.githubusercontent.com/BlackVS/aicrew/v0.11.8/boot.sh | bash
+        curl -fsSL https://raw.githubusercontent.com/BlackVS/aicrew/v0.11.9/boot.sh | bash
         ```
 
       - Windows, in a PowerShell window that is already open:
 
         ```powershell
-        irm https://raw.githubusercontent.com/BlackVS/aicrew/v0.11.8/boot.ps1 | iex
+        irm https://raw.githubusercontent.com/BlackVS/aicrew/v0.11.9/boot.ps1 | iex
         ```
 
       - Windows, from cmd or the Run dialog:
 
         ```powershell
-        powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/BlackVS/aicrew/v0.11.8/boot.ps1 | iex"
+        powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/BlackVS/aicrew/v0.11.9/boot.ps1 | iex"
         ```
 
       In a closed network, install from the aiforge export instead, as
@@ -180,6 +187,24 @@ release, as 0.11.1 to 0.11.7 were. It is tested with aimem 0.11.5, ai-skills
 - **tests: the file-mode tests pass under a restrictive umask, and the
   left-behind wait test waits on its events instead of a deadline**
   (01a1fb74-b416, #316). Tests only.
+
+### Fixed
+
+- **tests: the documents' checker finds the test files under a root behind
+  a symbolic link** (01a25413-005e, #319). `go list` reports the
+  directories it lists resolved, and the checker named each file relative
+  to the root as given, so no file matched where the root is a link. On
+  macOS a temporary directory is under `/var`, a link to `/private/var`,
+  so two tests of `e2e/docsteps` failed there, and with them v0.11.8's
+  release. The checker now resolves the root first. A test puts the tree
+  behind a link, so a pull request's Linux CI holds it. Tests only.
+
+## [0.11.8] - 2026-12-07
+
+**Tagged, never published.** The tag v0.11.8 is on c358059, the merge of
+#318, but its release workflow's macOS job failed in a test of the
+documents' checker (e2e/docsteps), so no release was published. Its content,
+#306 to #317, is released as 0.11.9, above, with the fix of that test.
 
 ## [0.11.7] - 2026-12-04
 

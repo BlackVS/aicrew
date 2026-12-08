@@ -302,3 +302,37 @@ func TestChecksMissing(t *testing.T) {
 		t.Error("an undeclared scenario: no error")
 	}
 }
+
+// The root behind a symbolic link: go list reports the directories it
+// lists resolved (on macOS a temporary directory is under /var, a link to
+// /private/var), and the files are still named from the root
+// (task 01a25413-005e).
+func TestGoTestFilesUnderASymlinkedRoot(t *testing.T) {
+	test := "import \"testing\"\nfunc TestA(t *testing.T) {}\n"
+	real := filepath.Join(t.TempDir(), "real")
+	for f, src := range map[string]string{
+		"go.mod":        "module m\n\ngo 1.21\n",
+		"a_test.go":     "package p\n" + test,
+		"sub/s_test.go": "package sub\n" + test,
+	} {
+		path := filepath.Join(real, filepath.FromSlash(f))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("no symbolic link on this platform: %v", err)
+	}
+	files, err := goTestFiles(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := slices.Sorted(maps.Keys(files))
+	if want := []string{"a_test.go", "sub/s_test.go"}; !slices.Equal(got, want) {
+		t.Errorf("the test files under a linked root are %v, want %v", got, want)
+	}
+}

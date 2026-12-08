@@ -96,16 +96,31 @@ var checkService = func(ctx context.Context, home string) serviceCheck {
 	if err != nil {
 		return serviceCheck{State: "unavailable", Detail: err.Error()}
 	}
-	if agent.ReadWakeSettings(abs).Mode != agent.WakeTurns {
-		return serviceCheck{State: "not_used", Detail: "a stop-hook home: the member runs " +
-			agent.StartCommand(abs, agent.HomeClients(abs)) + " in a terminal"}
+	ws, err := agent.ReadWakeSettings(abs)
+	if err != nil {
+		return serviceCheck{State: "unavailable", Detail: err.Error()}
+	}
+	if ws.Mode != agent.WakeTurns {
+		clients, err := agent.HomeClients(abs)
+		if err != nil {
+			return serviceCheck{State: "unavailable", Detail: err.Error()}
+		}
+		start, err := agent.StartCommand(abs, clients)
+		if err != nil {
+			return serviceCheck{State: "unavailable", Detail: err.Error()}
+		}
+		return serviceCheck{State: "not_used", Detail: "a stop-hook home: the member runs " + start + " in a terminal"}
 	}
 	m, err := newServiceManager(os.Getenv)
 	if err != nil {
 		return serviceCheck{State: "unavailable", Detail: err.Error(),
 			ToDo: "start the member in a terminal with: aicrew-agent serve --home " + agent.ShellArg(abs)}
 	}
-	return serviceCheckOf(m.Status(ctx, abs, agent.HomeLabel(abs)))
+	label, err := agent.HomeLabel(abs)
+	if err != nil {
+		return serviceCheck{State: "unavailable", Detail: err.Error()}
+	}
+	return serviceCheckOf(m.Status(ctx, abs, label))
 }
 
 func serviceCheckOf(st service.Status, err error) serviceCheck {

@@ -381,7 +381,7 @@ func TestAutomationRefusedRun(t *testing.T) {
 	}
 
 	run := &liveRun{ctx: context.Background(), id: "run-x", attempt: a.id, pull: 7, worktree: a.worktree,
-		allow: TurnAllowList(a.cfg.Home, nil)}
+		allow: must(TurnAllowList(a.cfg.Home, nil))}
 	a.srv.runsMu.Lock()
 	a.srv.runs = map[string]*liveRun{"token-x": run}
 	a.srv.runsMu.Unlock()
@@ -501,7 +501,7 @@ func TestAutomationHostAnswersAreRedacted(t *testing.T) {
 
 	a.srv.runsMu.Lock()
 	a.srv.runs = map[string]*liveRun{"token-r": {ctx: context.Background(), id: "run-r", attempt: a.id, pull: 7,
-		worktree: a.worktree, allow: TurnAllowList(a.cfg.Home, nil)}}
+		worktree: a.worktree, allow: must(TurnAllowList(a.cfg.Home, nil))}}
 	a.srv.runsMu.Unlock()
 	for _, c := range []automationCall{{Call: "pr"}, {Call: "run", Cmd: "git", Args: []string{"log", "-1", "--format=%B"}}} {
 		c.Token = "token-r"

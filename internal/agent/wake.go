@@ -159,13 +159,27 @@ type WakeSettings struct {
 }
 
 // ReadWakeSettings reads the home's wake-up settings, with their defaults
-// for what agent.json does not name.
-func ReadWakeSettings(home string) WakeSettings {
-	doc, ok, err := readAgentDoc(home)
-	if err != nil || !ok {
-		doc = agentDoc{}
+// for what agent.json does not name, and for a home without one (not
+// joined). A document that could not be read is an error, never the
+// defaults.
+func ReadWakeSettings(home string) (WakeSettings, error) {
+	doc, _, err := readAgentDoc(home)
+	if err != nil {
+		return WakeSettings{}, err
 	}
-	return doc.wakeSettings()
+	return doc.wakeSettings(), nil
+}
+
+// lockedWakeSettings is ReadWakeSettings for a command that holds the home
+// lock and has read agent.json itself already (check, join): every writer
+// of agent.json holds that lock, so this read meets the document the
+// command read, and the defaults on an error are not reached.
+func lockedWakeSettings(home string) WakeSettings {
+	ws, err := ReadWakeSettings(home)
+	if err != nil {
+		return agentDoc{}.wakeSettings()
+	}
+	return ws
 }
 
 // wakeSettings is the wake-up settings agent.json d names, with their
@@ -238,7 +252,11 @@ type HookDecision struct {
 // fails: the client is never wedged by the hook. sessionID is the client's
 // own session id from the hook's input, which scopes the idle bound.
 func StopHook(ctx context.Context, home, sessionID string, now func() time.Time) *HookDecision {
-	ws := ReadWakeSettings(home)
+	ws, err := ReadWakeSettings(home)
+	if err != nil {
+		// The hook's own answer when it cannot wait: the session may stop.
+		return nil
+	}
 	body, _ := json.Marshal(map[string]int{"seconds": int(ws.Wait / time.Second)})
 	ans, err := CallStep(ctx, home, StepCall{Op: "wait-inbox", Body: body})
 	if err != nil || !ans.OK {

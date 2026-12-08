@@ -740,8 +740,8 @@ func (j *joiner) prepare(ctx context.Context, redeemed bool) (JoinReport, error)
 	}
 	rep := JoinReport{Status: JoinReady, Home: o.Home, AgentID: str(j.doc.aicrew, "agent_id"),
 		TeamID: str(j.doc.aicrew, "team_id"), Redeemed: redeemed, Changes: plan,
-		Next: StartCommand(o.Home, slices.Concat(o.Clients, j.doc.clients()))}
-	if ReadWakeSettings(o.Home).Mode == WakeTurns {
+		Next: startCommandFor(o.Home, j.doc.wakeSettings(), slices.Concat(o.Clients, j.doc.clients()))}
+	if j.doc.wakeSettings().Mode == WakeTurns {
 		rep.Next = ServiceCommand(o.Home)
 	}
 	if replaced {
@@ -828,8 +828,17 @@ func (j *joiner) prepare(ctx context.Context, redeemed bool) (JoinReport, error)
 // recorded for several clients is named with its first. A home in turns
 // mode has no Stop hook and run refuses it, so its command starts the
 // member's service, which join installed.
-func StartCommand(home string, clients []string) string {
-	if ReadWakeSettings(home).Mode == WakeTurns {
+func StartCommand(home string, clients []string) (string, error) {
+	ws, err := ReadWakeSettings(home)
+	if err != nil {
+		return "", err
+	}
+	return startCommandFor(home, ws, clients), nil
+}
+
+// startCommandFor is StartCommand for a home whose settings are read.
+func startCommandFor(home string, ws WakeSettings, clients []string) string {
+	if ws.Mode == WakeTurns {
 		return serviceStartCommand(ShellArg(home))
 	}
 	client := "<client>"
@@ -856,12 +865,12 @@ func serviceStartCommand(home string) string {
 
 // HomeClients reads the clients a home is for, as join recorded them; none
 // when the home has no agent.json or records none.
-func HomeClients(home string) []string {
-	d, ok, err := readAgentDoc(home)
-	if err != nil || !ok {
-		return nil
+func HomeClients(home string) ([]string, error) {
+	d, _, err := readAgentDoc(home)
+	if err != nil {
+		return nil, err
 	}
-	return d.clients()
+	return d.clients(), nil
 }
 
 // joinState is the nonsecret recovery record of a redemption in progress,

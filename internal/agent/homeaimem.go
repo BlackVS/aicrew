@@ -97,7 +97,7 @@ func claudeSettings(home string) string {
 	if !GuardOff(home) {
 		maps.Copy(hooks, guardHooks(home))
 	}
-	if ReadWakeSettings(home).Mode != WakeTurns {
+	if lockedWakeSettings(home).Mode != WakeTurns {
 		maps.Copy(hooks, wakeHooks(home))
 	}
 	doc := map[string]any{"env": aimemVarMap(home), "permissions": map[string]any{"deny": denyRules()}, "hooks": hooks}
@@ -176,8 +176,11 @@ func teamToolchains(home string) (names, unknown []string, err error) {
 
 // workerToolchainSettings is WorkerToolchainSettingsFile's content: the
 // common allow list, then the named toolchains' rules.
-func workerToolchainSettings(home string, names []string) string {
-	allow := turnAllow(home, false)
+func workerToolchainSettings(home string, names []string) (string, error) {
+	allow, err := servedTurnAllow(home)
+	if err != nil {
+		return "", err
+	}
 	for _, n := range names {
 		for _, r := range toolchain.Rules(n) {
 			if !slices.Contains(allow, r) {
@@ -185,7 +188,7 @@ func workerToolchainSettings(home string, names []string) string {
 			}
 		}
 	}
-	return turnSettingsWith(allow)
+	return turnSettingsWith(allow), nil
 }
 
 // aimemReadTools are the aimem MCP tools every member's turn may call: the
@@ -239,8 +242,22 @@ func baseTurnAllow(coordinator bool) []string {
 // turns.allow, which name the project's build and test commands. An addition
 // that is not a narrow rule (TurnRuleProblem) is left out, and check names it.
 func turnAllow(home string, coordinator bool) []string {
+	return turnAllowWith(coordinator, ReadTurnAllow(home))
+}
+
+// servedTurnAllow is turnAllow for the running service: a document that
+// could not be read, or is missing, is an error, never the base list alone.
+func servedTurnAllow(home string) ([]string, error) {
+	doc, err := readJoinedDoc(home)
+	if err != nil {
+		return nil, err
+	}
+	return turnAllowWith(false, doc.turnAllow()), nil
+}
+
+func turnAllowWith(coordinator bool, additions []string) []string {
 	rules := baseTurnAllow(coordinator)
-	for _, r := range ReadTurnAllow(home) {
+	for _, r := range additions {
 		if r = homeAnchored(r); TurnRuleProblem(r) == "" && !slices.Contains(rules, r) {
 			rules = append(rules, r)
 		}
@@ -252,16 +269,27 @@ func turnAllow(home string, coordinator bool) []string {
 // against (docs/DESIGN-TURNS.md, 9.1 and 10.3): the Bash rules of the
 // home's worker turn, with the named toolchains', under the turn's deny
 // rules. It is the turn's own list, never widened for a script.
-func TurnAllowList(home string, toolchains []string) automation.AllowList {
-	return automation.NewAllowList(turnAllowRules(home, toolchains))
+func TurnAllowList(home string, toolchains []string) (automation.AllowList, error) {
+	allow, deny, err := turnAllowRules(home, toolchains)
+	if err != nil {
+		return automation.AllowList{}, err
+	}
+	return automation.NewAllowList(allow, deny), nil
 }
 
-// ReadTurnAllow is agent.json's turns.allow, as written.
+// ReadTurnAllow is agent.json's turns.allow, as written. Its readers hold
+// the home lock and have read agent.json themselves (lockedWakeSettings).
 func ReadTurnAllow(home string) []string {
 	doc, ok, err := readAgentDoc(home)
 	if err != nil || !ok {
 		return nil
 	}
+	return doc.turnAllow()
+}
+
+// turnAllow is turns.allow of agent.json d, as written.
+func (d agentDoc) turnAllow() []string {
+	doc := d
 	var t struct {
 		Allow []string `json:"allow"`
 	}
@@ -356,7 +384,7 @@ func GuardOff(home string) bool {
 // `aicrew-agent wait-inbox` for this home, with a timeout a minute past the
 // home's wait, so the hook ends on its own before Claude Code ends it.
 func wakeHooks(home string) map[string]any {
-	ws := ReadWakeSettings(home)
+	ws := lockedWakeSettings(home)
 	command := fmt.Sprintf(`"%s" wait-inbox --home "%s"`, filepath.ToSlash(selfExecutable()), filepath.ToSlash(home))
 	return map[string]any{"Stop": []any{map[string]any{"hooks": []any{map[string]any{
 		"type": "command", "command": command, "timeout": int(ws.Wait/time.Second) + 60}}}}}

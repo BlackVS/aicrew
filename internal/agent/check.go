@@ -199,7 +199,7 @@ func Check(ctx context.Context, o CheckOptions) (CheckReport, error) {
 	if err != nil {
 		return rep, err
 	}
-	return rep, doc.write(o.Home)
+	return rep, doc.writeChanged(o.Home)
 }
 
 // clients reads agent.json's "clients": the clients the home is for.
@@ -592,7 +592,7 @@ func (c *checker) checkClient(ctx context.Context, name string, single bool) {
 // A turns home has none: `aicrew-agent run` refuses it, and its service runs
 // each turn in print mode, which shows neither question.
 func approvalNotice(home string) string {
-	if ReadWakeSettings(home).Mode == WakeTurns {
+	if lockedWakeSettings(home).Mode == WakeTurns {
 		return "Claude Code lists the project MCP server aimem as not yet approved for an interactive start in this " +
 			"home. This home is in turns mode: no interactive client starts here, and the member's service runs each " +
 			"turn in print mode, which asks neither to trust the folder nor to approve the server. Nothing is to be accepted"

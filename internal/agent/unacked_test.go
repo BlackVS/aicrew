@@ -354,7 +354,7 @@ func TestUnackedWaitSetting(t *testing.T) {
 		"2h": defaultUnackedWait, "x": defaultUnackedWait, "": defaultUnackedWait} {
 		home := t.TempDir()
 		writeAgentDoc(t, home, map[string]any{"turns": map[string]any{"unacked_wait": in}})
-		if got := ReadTurnLimits(home).UnackedWait; got != want {
+		if got := must(ReadTurnLimits(home)).UnackedWait; got != want {
 			t.Errorf("unacked_wait %q: %s, want %s", in, got, want)
 		}
 	}

@@ -17,8 +17,6 @@ import (
 	"fmt"
 	"io"
 	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
 
 	"github.com/BlackVS/aicrew/internal/tlstrust"
@@ -58,7 +56,7 @@ var idShape = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 // LoadConfig reads <home>/agent.json. Other sections of the file are the
 // onboarding's and are ignored; the aicrew section admits no unknown field.
 func LoadConfig(home string) (Config, error) {
-	f, err := os.Open(filepath.Join(home, "agent.json"))
+	f, err := openAgentJSON(home)
 	if err != nil {
 		return Config{}, fmt.Errorf("agent.json: %w", err)
 	}

@@ -97,6 +97,9 @@ const (
 	// deliveryStopped is a run the launcher's own stop ended: nothing of
 	// it is recorded, and the check is read again after the restart.
 	deliveryStopped = "stopped"
+	// deliveryUnread is a run that could not read the home's agent.json:
+	// no read of the check, which the next tick makes again.
+	deliveryUnread = "unread"
 )
 
 // deliveryCheck is one attempt's delivery check.
@@ -570,6 +573,12 @@ func (l *TurnLoop) runCheck(ctx context.Context, st *turnState, id string, c *de
 	if r.Verdict == deliveryStopped || ctx.Err() != nil {
 		return
 	}
+	if r.Verdict == deliveryUnread {
+		// Not a read of the check: the next tick reads it again.
+		l.Log.Warn("delivery check: agent.json could not be read; the check waits for the next tick", "attempt", id,
+			"error", r.Reason)
+		return
+	}
 	c.Reads++
 	c.Verdict, c.Reason, c.Failed = r.Verdict, r.Reason, r.Failed
 	l.Log.Info("delivery check", "attempt", id, "pull", c.Pull, "verdict", r.Verdict, "reason", r.Reason)
@@ -656,7 +665,10 @@ func (l *TurnLoop) prepareRun(ctx context.Context, c *deliveryCheck, run *delive
 	if err != nil {
 		return deliveryResult{Verdict: deliveryFault, Reason: err.Error()}
 	}
-	doc, _, _ := readAgentDoc(l.Home)
+	doc, err := readJoinedDoc(l.Home)
+	if err != nil {
+		return deliveryResult{Verdict: deliveryUnread, Reason: err.Error()}
+	}
 	e, ok := doc.forgeEntries()[host]
 	if !ok || e.File == "" {
 		return deliveryResult{Verdict: deliveryFault, Reason: "the home has no forge credential for " + host}
@@ -859,7 +871,10 @@ func (l *TurnLoop) verify(ctx context.Context, run deliveryRun) deliveryResult {
 	if err != nil {
 		return fault("%s", err.Error())
 	}
-	doc, _, _ := readAgentDoc(l.Home)
+	doc, err := readJoinedDoc(l.Home)
+	if err != nil {
+		return deliveryResult{Verdict: deliveryUnread, Reason: err.Error()}
+	}
 	e := doc.forgeEntries()[host]
 	if e.File == "" {
 		return fault("the home has no forge credential for %s", host)

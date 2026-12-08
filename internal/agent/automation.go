@@ -228,7 +228,10 @@ func (s *StepServer) RunAutomation(ctx context.Context, r AutomationRun) (Automa
 	if err != nil {
 		return AutomationResult{}, fmt.Errorf("read the team's toolchains: %w", err)
 	}
-	allow, deny := turnAllowRules(s.home, names)
+	allow, deny, err := turnAllowRules(s.home, names)
+	if err != nil {
+		return AutomationResult{}, fmt.Errorf("the turn's allow list: %w", err)
+	}
 	token, err := runToken()
 	if err != nil {
 		return AutomationResult{}, err
@@ -480,12 +483,14 @@ func runToken() (string, error) {
 
 // turnAllowRules are the Bash rules of the home's worker turn with the
 // named toolchains', and the turn's deny rules (TurnAllowList).
-func turnAllowRules(home string, toolchains []string) (allow, deny []string) {
-	allow = turnAllow(home, false)
+func turnAllowRules(home string, toolchains []string) (allow, deny []string, err error) {
+	if allow, err = servedTurnAllow(home); err != nil {
+		return nil, nil, err
+	}
 	for _, n := range toolchains {
 		allow = append(allow, toolchain.Rules(n)...)
 	}
-	return allow, denyRules()
+	return allow, denyRules(), nil
 }
 
 // capped keeps the first n bytes written to it and drops the rest. When
@@ -1207,8 +1212,12 @@ func (s *StepServer) hostAttempt(ctx context.Context, run *liveRun) (automation.
 	if st.Attempt == nil || st.Attempt.ID != run.attempt {
 		return automation.Attempt{}, fmt.Errorf("the attempt %s is no longer the member's open attempt", run.attempt)
 	}
+	limits, err := ReadTurnLimits(s.home)
+	if err != nil {
+		return automation.Attempt{}, fmt.Errorf("the attempt's budget: %w", err)
+	}
 	a := automation.Attempt{ID: st.Attempt.ID, Phase: st.Attempt.Phase, TaskID: st.Attempt.Task.TaskID,
-		BaseCommit: st.Attempt.BaseCommit, BudgetUSD: ReadTurnLimits(s.home).AttemptBudgetUSD}
+		BaseCommit: st.Attempt.BaseCommit, BudgetUSD: limits.AttemptBudgetUSD}
 	if t := readTurnState(s.home).Attempts[run.attempt]; t != nil {
 		a.SpentUSD = t.CostUSD
 	}

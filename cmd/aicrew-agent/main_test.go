@@ -68,7 +68,7 @@ func TestSessionStartNamesTheRunCommand(t *testing.T) {
 		t.Fatalf("exit %d", code)
 	}
 	if !strings.Contains(errb.String(), "starts no client") ||
-		!strings.Contains(errb.String(), "run instead: "+agent.StartCommand(home, []string{"opencode"})+"\n") || out.Len() != 0 {
+		!strings.Contains(errb.String(), "run instead: "+must(agent.StartCommand(home, []string{"opencode"}))+"\n") || out.Len() != 0 {
 		t.Fatalf("stdout %q, stderr %q", out.String(), errb.String())
 	}
 }

@@ -81,7 +81,7 @@ func TestTurnsMayNotWriteSkills(t *testing.T) {
 	var doc struct {
 		Permissions turnPerms `json:"permissions"`
 	}
-	_ = json.Unmarshal([]byte(workerToolchainSettings(home, []string{"go"})), &doc)
+	_ = json.Unmarshal([]byte(must(workerToolchainSettings(home, []string{"go"}))), &doc)
 	if !slices.Contains(doc.Permissions.Deny, "Edit(./.claude/skills/**)") {
 		t.Errorf("a worker's toolchain settings do not deny the skills: %v", doc.Permissions.Deny)
 	}

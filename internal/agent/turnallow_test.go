@@ -12,8 +12,9 @@ import (
 // command the turn may not run is refused to the script too.
 func TestTurnAllowList(t *testing.T) {
 	home := t.TempDir()
-	plain := TurnAllowList(home, nil)
-	goTeam := TurnAllowList(home, []string{"dev-go"})
+	writeAgentDoc(t, home, map[string]any{})
+	plain := must(TurnAllowList(home, nil))
+	goTeam := must(TurnAllowList(home, []string{"dev-go"}))
 	for _, c := range []struct {
 		cmd          string
 		args         []string

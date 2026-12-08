@@ -121,68 +121,88 @@ func TestSeenSetWriteWaitsForAReader(t *testing.T) {
 // Windows may refuse to open a file while it is being replaced, or find it
 // missing for a moment, so a wait's read waits for the other wait's replace
 // to end: it never ends with exit 1, and never reads a set that exists as
-// an empty one (01a25731-cee3). Two writers replace the seen set in a loop
-// while the test reads it as a wait does (readSeen inside retryInUse): every
-// read returns a writer's or the seed's mark, replaces land during the
-// reads, and the reads see both writers' marks. Plain reads beside them
-// only count what this host refused or found missing.
+// an empty one (01a25731-cee3). Each of a counted number of trials is one
+// wait's claim and its first update (two real replaces, as claimSeen and
+// the update write them) while the test reads the set as another wait does
+// (readSeen inside retryInUse) until that writer ends: every read returns
+// the mark the set had before the trial or the trial's own, never an empty
+// one. A read so meets at most two replaces, within the reader's limit
+// (three in a row, TestSeenSetReadThreeReplacesIsTheLimit), so the test
+// cannot fail on an answer the reader is allowed to give (01a2574d-4a39,
+// criterion 7). Plain reads beside them only count what this host refused
+// or found missing.
 func TestSeenSetReadWaitsForAWriter(t *testing.T) {
 	ctx := context.Background()
 	seen := filepath.Join(t.TempDir(), "seen.json")
 	if err := writeSeen(seen, seenFile{Owner: "seed", Seen: []string{}}); err != nil {
 		t.Fatal(err)
 	}
-	stop := make(chan struct{})
-	var writers sync.WaitGroup
-	var replaced atomic.Int64
-	for w := range 2 {
-		writers.Go(func() {
-			for {
-				select {
-				case <-stop:
-					return
-				default:
+	const trials = 300
+	deadline := time.Now().Add(eventLimit)
+	reads, met, refused, missing := 0, 0, 0, 0
+	prev := "seed"
+	for i := range trials {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d of %d trials within %v", i, trials, eventLimit)
+		}
+		owner := fmt.Sprintf("w%d", i)
+		var replaced atomic.Int64
+		var writer sync.WaitGroup
+		var werr error
+		ended := make(chan struct{})
+		writer.Go(func() {
+			defer close(ended)
+			if werr = claimSeen(ctx, seen, owner); werr != nil {
+				return
+			}
+			replaced.Add(1)
+			werr = retryInUse(ctx, func() error {
+				f, err := readSeen(ctx, seen)
+				if err != nil {
+					return err
 				}
-				// A refused replace is expected while a read holds the file.
-				if writeSeen(seen, seenFile{Owner: fmt.Sprintf("w%d", w), Seen: []string{}}) == nil {
-					replaced.Add(1)
-				}
+				f.Seen = append(f.Seen, owner)
+				return writeSeen(seen, f)
+			})
+			if werr == nil {
+				replaced.Add(1)
 			}
 		})
-	}
-	// Registered after TempDir, so it runs first: the writers have stopped
-	// before the directory is removed.
-	t.Cleanup(func() { close(stop); writers.Wait() })
-
-	const reads = 8000
-	deadline := time.Now().Add(eventLimit)
-	refused, missing := 0, 0 // plain reads
-	owners := map[string]int{}
-	before := replaced.Load()
-	for i := range reads {
-		if time.Now().After(deadline) {
-			t.Fatalf("%d of %d reads within %v", i, reads, eventLimit)
+		for done := false; !done; {
+			select {
+			case <-ended:
+				done = true // one read after the writer's end
+			default:
+			}
+			var got seenFile
+			err := retryInUse(ctx, func() (err error) {
+				got, err = readSeen(ctx, seen)
+				return err
+			})
+			reads++
+			if err != nil || (got.Owner != prev && got.Owner != owner) {
+				writer.Wait()
+				t.Fatalf("trial %d, read %d: owner %q, %v (before the trial %q, the trial's %q)", i, reads, got.Owner, err, prev, owner)
+			}
+			if got.Owner == owner && !done {
+				met++
+			}
+			switch _, err := os.ReadFile(seen); {
+			case errors.Is(err, fs.ErrNotExist):
+				missing++
+			case err != nil:
+				refused++
+			}
 		}
-		var got seenFile
-		err := retryInUse(ctx, func() (err error) {
-			got, err = readSeen(ctx, seen)
-			return err
-		})
-		if err != nil || (got.Owner != "seed" && got.Owner != "w0" && got.Owner != "w1") {
-			t.Fatalf("read %d while the set is replaced: owner %q, %v", i, got.Owner, err)
+		writer.Wait()
+		if werr != nil || replaced.Load() != 2 {
+			t.Fatalf("trial %d: %d of 2 replaces, %v", i, replaced.Load(), werr)
 		}
-		owners[got.Owner]++
-		switch _, err := os.ReadFile(seen); {
-		case errors.Is(err, fs.ErrNotExist):
-			missing++
-		case err != nil:
-			refused++
-		}
+		prev = owner
 	}
-	during := replaced.Load() - before
-	if during == 0 || owners["w0"] == 0 || owners["w1"] == 0 {
-		t.Fatalf("%d replaces during the reads, owners read %v: the reads did not run against replacing", during, owners)
+	if met == 0 {
+		t.Fatalf("no read of %d met a trial's replace: the reads did not run against replacing", reads)
 	}
-	t.Logf("plain reads during replacing: %d refused, %d found no file, of %d (%d replaces, owners read %v)",
-		refused, missing, reads, during, owners)
+	t.Logf("%d trials, %d reads, %d met a replace in flight; plain reads: %d refused, %d found no file",
+		trials, reads, met, refused, missing)
 }

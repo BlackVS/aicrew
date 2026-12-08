@@ -987,7 +987,12 @@ func (s *StepServer) runCommand(ctx context.Context, rep *automationReport, cmdl
 		fail("read the team's toolchains: " + err.Error())
 		return
 	}
-	if err := TurnAllowList(s.home, names).Admit(cmdline[0], cmdline[1:]); err != nil {
+	allow, err := TurnAllowList(s.home, names)
+	if err != nil {
+		fail("the turn's allow list: " + err.Error())
+		return
+	}
+	if err := allow.Admit(cmdline[0], cmdline[1:]); err != nil {
 		fail(err.Error())
 		return
 	}

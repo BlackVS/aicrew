@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/BlackVS/aicrew/internal/managedfiles"
 	"github.com/BlackVS/aicrew/internal/privatefile"
@@ -73,10 +75,56 @@ type agentDoc struct {
 
 func agentJSONPath(home string) string { return filepath.Join(home, "agent.json") }
 
-// readAgentDoc reads agent.json; a missing file is an empty document.
+// openAgent and agentDocInUse are os.Open and docInUse; tests replace them
+// to play a refusal on every platform.
+var (
+	openAgent     = os.Open
+	agentDocInUse = docInUse
+)
+
+// agentDocBound and agentDocPause bound the reads again of an agent.json
+// another process is replacing: a refused open is read again every pause
+// until the bound, and only then counts as unreadable.
+const (
+	agentDocBound = 500 * time.Millisecond
+	agentDocPause = 10 * time.Millisecond
+)
+
+// openAgentJSON opens agent.json, reading it again while Windows refuses the
+// open because another process replaces it (aicrew-agent check or join
+// beside the service). Any other error, and a refusal past the bound, is
+// returned as it is.
+func openAgentJSON(home string) (*os.File, error) {
+	f, err := openAgent(agentJSONPath(home))
+	for deadline := time.Now().Add(agentDocBound); err != nil && agentDocInUse(err) && time.Now().Before(deadline); {
+		time.Sleep(agentDocPause)
+		f, err = openAgent(agentJSONPath(home))
+	}
+	return f, err
+}
+
+// errAgentDocMissing is agent.json missing in a home a running service
+// serves (readJoinedDoc).
+var errAgentDocMissing = errors.New("agent.json is missing")
+
+// readJoinedDoc reads agent.json for a running member service. The service
+// started from a joined home, so a missing document can only be a moment of
+// another process's replace: it is an error, as an unreadable one is, and
+// the reader skips or fails its one operation instead of acting as a home
+// not joined.
+func readJoinedDoc(home string) (agentDoc, error) {
+	d, ok, err := readAgentDoc(home)
+	if err == nil && !ok {
+		err = errAgentDocMissing
+	}
+	return d, err
+}
+
+// readAgentDoc reads agent.json; a missing file is an empty document. A
+// refused open is read again within agentDocBound (openAgentJSON).
 func readAgentDoc(home string) (agentDoc, bool, error) {
 	d := agentDoc{top: map[string]json.RawMessage{}, aicrew: map[string]json.RawMessage{}}
-	f, err := os.Open(agentJSONPath(home))
+	f, err := openAgentJSON(home)
 	if errors.Is(err, os.ErrNotExist) {
 		return d, false, nil
 	}
@@ -158,12 +206,36 @@ func (d agentDoc) linked() bool {
 
 // write replaces agent.json atomically.
 func (d agentDoc) write(home string) error {
-	d.set(d.top, "aicrew", d.aicrew)
-	raw, err := json.MarshalIndent(d.top, "", "  ")
+	raw, err := d.bytes()
 	if err != nil {
 		return err
 	}
-	return writeAtomic(agentJSONPath(home), append(raw, '\n'))
+	return writeAtomic(agentJSONPath(home), raw)
+}
+
+// writeChanged replaces agent.json only when its bytes would change: an
+// identical write changes nothing, and each replace is a moment a reader
+// in another process can meet (the member service beside aicrew-agent
+// check).
+func (d agentDoc) writeChanged(home string) error {
+	raw, err := d.bytes()
+	if err != nil {
+		return err
+	}
+	if cur, err := os.ReadFile(agentJSONPath(home)); err == nil && bytes.Equal(cur, raw) {
+		return nil
+	}
+	return writeAtomic(agentJSONPath(home), raw)
+}
+
+// bytes is agent.json as write writes it.
+func (d agentDoc) bytes() ([]byte, error) {
+	d.set(d.top, "aicrew", d.aicrew)
+	raw, err := json.MarshalIndent(d.top, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(raw, '\n'), nil
 }
 
 func writeAtomic(path string, data []byte) error { return managedfiles.WriteAtomic(path, data) }
@@ -280,11 +352,13 @@ const handoffMD = "# Handoff\n\n" +
 
 // HomeLabel is the home's label as join recorded it, or else its
 // directory's name: what names the home's service.
-func HomeLabel(home string) string {
-	if d, ok, err := readAgentDoc(home); err == nil && ok {
-		if l := str(d.top, "label"); l != "" {
-			return l
-		}
+func HomeLabel(home string) (string, error) {
+	d, _, err := readAgentDoc(home)
+	if err != nil {
+		return "", err
 	}
-	return filepath.Base(filepath.Clean(home))
+	if l := str(d.top, "label"); l != "" {
+		return l, nil
+	}
+	return filepath.Base(filepath.Clean(home)), nil
 }

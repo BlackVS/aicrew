@@ -115,8 +115,13 @@ func tokenRights(checks []forge.RightCheck) (string, string) {
 // access, and returns a row per requirement and the capabilities to
 // report: per host, each repository verified with the access the forge
 // reports.
-func VerifyCapabilities(ctx context.Context, home string, api AccessAPI, reqs []Requirement) ([]CapabilityRow, []Capability) {
-	doc, _, err := readAgentDoc(home)
+func VerifyCapabilities(ctx context.Context, home string, api AccessAPI, reqs []Requirement) ([]CapabilityRow, []Capability, error) {
+	doc, err := readJoinedDoc(home)
+	if err != nil {
+		// Every capability would read as missing, and offers be refused
+		// until the next report: nothing is reported instead.
+		return nil, nil, err
+	}
 	byHost := map[string]*Capability{}
 	// lowered are the repositories whose token the forge states lacks a
 	// write right: every entry for them is reported as read, whatever
@@ -132,11 +137,6 @@ func VerifyCapabilities(ctx context.Context, home string, api AccessAPI, reqs []
 			continue
 		}
 		row.Host = host
-		if err != nil {
-			row.State, row.Detail = CapabilityMissing, err.Error()
-			rows = append(rows, row)
-			continue
-		}
 		e, tok, terr := forgeTokenFor(home, doc, host)
 		if terr != nil {
 			row.State, row.Detail = CapabilityMissing, terr.Error()
@@ -199,7 +199,7 @@ func VerifyCapabilities(ctx context.Context, home string, api AccessAPI, reqs []
 		}
 		caps = append(caps, *c)
 	}
-	return rows, caps
+	return rows, caps, nil
 }
 
 // SessionReader is the part of aicrewd's session API a capability report
@@ -223,7 +223,10 @@ func ReportCapabilities(ctx context.Context, home string, crew SessionReader, ap
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return nil, fmt.Errorf("the requirements: %w", err)
 	}
-	rows, caps := VerifyCapabilities(ctx, home, api, req.Projects)
+	rows, caps, err := VerifyCapabilities(ctx, home, api, req.Projects)
+	if err != nil {
+		return nil, err
+	}
 	body, err := json.Marshal(struct {
 		Capabilities []Capability `json:"capabilities"`
 	}{caps})

@@ -57,7 +57,7 @@ func TestVerifyCapabilities(t *testing.T) {
 	api := fakeAccess{token: "gh",
 		access: map[string]string{"team/app": "write", "team/docs": "read", "team/none": ""},
 		errs:   map[string]error{"team/down": forge.ErrUnreachable}}
-	rows, caps := VerifyCapabilities(context.Background(), home, api, []Requirement{
+	rows, caps, _ := VerifyCapabilities(context.Background(), home, api, []Requirement{
 		requirement("app", "https://github.com/team/app.git", "write"),
 		requirement("docs", "https://github.com/team/docs.git", "write"),
 		requirement("read-docs", "https://github.com/team/docs.git", "read"),
@@ -104,7 +104,7 @@ func TestVerifyCapabilitiesTokenRights(t *testing.T) {
 			"team/fine": {{Right: "repo", State: forge.RightNotChecked, Detail: "GitHub names no scopes"}},
 			"team/docs": {{Right: "repo", State: forge.RightMissing}},
 		}}
-	rows, caps := VerifyCapabilities(context.Background(), home, api, []Requirement{
+	rows, caps, _ := VerifyCapabilities(context.Background(), home, api, []Requirement{
 		requirement("full", "https://github.com/team/full.git", "write"),
 		requirement("noissue", "https://github.com/team/noissue.git", "write"),
 		requirement("fine", "https://github.com/team/fine.git", "write"),

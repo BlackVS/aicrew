@@ -1281,3 +1281,39 @@ func TestCheckReportsTheGuardHook(t *testing.T) {
 		t.Fatalf("the guard off: %v", rep.Notices)
 	}
 }
+
+// Criterion 5 of 01a2574d-4a39: a check that changes nothing leaves
+// agent.json as it was, its modification time included, since each replace
+// is a moment a reader in the running service can meet; a check that
+// changes the document still writes it.
+func TestCheckWritesAgentJSONOnlyWhenItChanges(t *testing.T) {
+	e := setupCheck(t, readyTools, "aimem", "claude")
+	e.installSkills(t, "1.26.1", "oh-code-review")
+	e.check(t, "claude")
+	path := filepath.Join(e.home, "agent.json")
+	old := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(path)
+	if rep := e.check(t); rep.Status != JoinReady {
+		t.Fatalf("rerun %+v", rep)
+	}
+	fi, err := os.Stat(path)
+	after, _ := os.ReadFile(path)
+	if err != nil || !fi.ModTime().Equal(old) || string(after) != string(raw) {
+		t.Fatalf("an unchanged home's agent.json was written: %v %v", fi.ModTime(), err)
+	}
+	// The same document written another way: the check's own bytes differ.
+	var doc map[string]any
+	json.Unmarshal(raw, &doc)
+	compact, _ := json.Marshal(doc)
+	os.WriteFile(path, compact, 0o600)
+	os.Chtimes(path, old, old)
+	e.check(t)
+	fi, err = os.Stat(path)
+	after, _ = os.ReadFile(path)
+	if err != nil || fi.ModTime().Equal(old) || string(after) != string(raw) {
+		t.Fatalf("a check that changes agent.json did not write it: %v %v\n%s", fi.ModTime(), err, after)
+	}
+}

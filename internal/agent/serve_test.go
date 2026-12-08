@@ -334,6 +334,8 @@ func touchHandoff(home, line string) {
 func newLoopEnv(t *testing.T) *loopEnv {
 	t.Helper()
 	e := &loopEnv{home: t.TempDir(), host: &fakeHost{role: "worker"}, clock: time.Date(2026, 10, 12, 9, 0, 0, 0, time.UTC)}
+	// A served home is joined: its agent.json is there (readJoinedDoc).
+	writeAgentDoc(t, e.home, map[string]any{})
 	e.next = func(TurnSpec, *fakeHost) TurnResult {
 		return TurnResult{Outcome: TurnFinished, CostUSD: 0.5, Denials: []string{}}
 	}
@@ -934,18 +936,22 @@ func TestTurnLoopBriefMessages(t *testing.T) {
 // defaults for what it leaves out or names out of range.
 func TestReadTurnLimits(t *testing.T) {
 	home := t.TempDir()
-	if l := ReadTurnLimits(home); l.TurnTimeout != 30*time.Minute || l.TurnBudgetUSD != 2 || l.AttemptBudgetUSD != 20 ||
+	if _, err := ReadTurnLimits(home); !errors.Is(err, errAgentDocMissing) {
+		t.Fatalf("a missing agent.json: %v, want an error and never the defaults", err)
+	}
+	writeAgentDoc(t, home, map[string]any{})
+	if l := must(ReadTurnLimits(home)); l.TurnTimeout != 30*time.Minute || l.TurnBudgetUSD != 2 || l.AttemptBudgetUSD != 20 ||
 		l.DailyBudgetUSD != 50 || l.MaxContinuations != 20 || l.Model != "" {
 		t.Fatalf("defaults: %+v", l)
 	}
 	writeAgentDoc(t, home, map[string]any{"turns": map[string]any{"turn_timeout": "45m", "turn_budget_usd": 1.5,
 		"max_continuations": 0, "model": "claude-sonnet-5-5", "daily_budget_usd": -1}})
-	if l := ReadTurnLimits(home); l.TurnTimeout != 45*time.Minute || l.TurnBudgetUSD != 1.5 || l.MaxContinuations != 0 ||
+	if l := must(ReadTurnLimits(home)); l.TurnTimeout != 45*time.Minute || l.TurnBudgetUSD != 1.5 || l.MaxContinuations != 0 ||
 		l.Model != "claude-sonnet-5-5" || l.DailyBudgetUSD != 50 {
 		t.Fatalf("set: %+v", l)
 	}
 	writeAgentDoc(t, home, map[string]any{"turns": map[string]any{"turn_timeout": "1s", "model": "--dangerously"}})
-	if l := ReadTurnLimits(home); l.TurnTimeout != 30*time.Minute || l.Model != "" {
+	if l := must(ReadTurnLimits(home)); l.TurnTimeout != 30*time.Minute || l.Model != "" {
 		t.Fatalf("out of range: %+v", l)
 	}
 }

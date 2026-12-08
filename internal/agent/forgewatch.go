@@ -440,7 +440,7 @@ func (s *StepServer) pollPulls(ctx context.Context) {
 		s.setObserved(nil)
 		return
 	}
-	doc, _, err := readAgentDoc(s.home)
+	doc, err := readJoinedDoc(s.home)
 	if err != nil {
 		s.log.Warn("forge events: read agent.json", "error", err.Error())
 		return

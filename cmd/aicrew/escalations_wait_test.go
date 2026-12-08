@@ -313,5 +313,5 @@ func readSeenIDs(path string) ([]string, error) {
 }
 
 func writeSeenIDs(path string, ids []string) error {
-	return writeSeen(context.Background(), path, seenFile{Seen: ids})
+	return writeSeen(path, seenFile{Seen: ids})
 }

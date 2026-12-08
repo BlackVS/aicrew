@@ -246,7 +246,7 @@ func TestSeenWritersDoNotMix(t *testing.T) {
 				ids[j] = fmt.Sprintf("w%02d-%03d", i, j)
 			}
 			for range 20 {
-				_ = writeSeen(context.Background(), seen, seenFile{Owner: fmt.Sprint(i), Seen: ids})
+				_ = writeSeen(seen, seenFile{Owner: fmt.Sprint(i), Seen: ids})
 			}
 		}()
 	}

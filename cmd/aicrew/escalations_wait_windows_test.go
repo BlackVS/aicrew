@@ -5,7 +5,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -116,13 +118,14 @@ func TestSeenSetWriteWaitsForAReader(t *testing.T) {
 	}
 }
 
-// Windows may refuse to open a file while it is being replaced, so the
-// older wait's read waits for the newest wait's claim to end instead of
-// ending with exit 1 (it then ends with exit 3, as a wait left behind does).
-// Two writers replace the seen set in a loop while the test reads it: every
-// read succeeds, replaces land during the reads, and the reads see both
-// writers' marks. Plain reads beside them only count the opens this host
-// refused, which says whether the retry was exercised here.
+// Windows may refuse to open a file while it is being replaced, or find it
+// missing for a moment, so a wait's read waits for the other wait's replace
+// to end: it never ends with exit 1, and never reads a set that exists as
+// an empty one (01a25731-cee3). Two writers replace the seen set in a loop
+// while the test reads it as a wait does (readSeen inside retryInUse): every
+// read returns a writer's or the seed's mark, replaces land during the
+// reads, and the reads see both writers' marks. Plain reads beside them
+// only count what this host refused or found missing.
 func TestSeenSetReadWaitsForAWriter(t *testing.T) {
 	ctx := context.Background()
 	seen := filepath.Join(t.TempDir(), "seen.json")
@@ -151,28 +154,28 @@ func TestSeenSetReadWaitsForAWriter(t *testing.T) {
 	// before the directory is removed.
 	t.Cleanup(func() { close(stop); writers.Wait() })
 
-	const reads = 2000
+	const reads = 8000
 	deadline := time.Now().Add(eventLimit)
-	refused, missing := 0, 0
+	refused, missing := 0, 0 // plain reads
 	owners := map[string]int{}
 	before := replaced.Load()
 	for i := range reads {
 		if time.Now().After(deadline) {
 			t.Fatalf("%d of %d reads within %v", i, reads, eventLimit)
 		}
-		got, err := readSeen(ctx, seen)
-		if err == nil && got.Owner == "" {
-			// On Windows a replace leaves a moment in which the file is
-			// missing to a reader, also on main; that is the follow-up on
-			// files replaced by rename while read, not this test's subject.
-			missing++
-			continue
-		}
+		var got seenFile
+		err := retryInUse(ctx, func() (err error) {
+			got, err = readSeen(ctx, seen)
+			return err
+		})
 		if err != nil || (got.Owner != "seed" && got.Owner != "w0" && got.Owner != "w1") {
 			t.Fatalf("read %d while the set is replaced: owner %q, %v", i, got.Owner, err)
 		}
 		owners[got.Owner]++
-		if _, err := os.ReadFile(seen); err != nil {
+		switch _, err := os.ReadFile(seen); {
+		case errors.Is(err, fs.ErrNotExist):
+			missing++
+		case err != nil:
 			refused++
 		}
 	}
@@ -180,6 +183,6 @@ func TestSeenSetReadWaitsForAWriter(t *testing.T) {
 	if during == 0 || owners["w0"] == 0 || owners["w1"] == 0 {
 		t.Fatalf("%d replaces during the reads, owners read %v: the reads did not run against replacing", during, owners)
 	}
-	t.Logf("raw reads refused during replacing: %d of %d (%d replaces, owners read %v, %d reads found no file)",
-		refused, reads, during, owners, missing)
+	t.Logf("plain reads during replacing: %d refused, %d found no file, of %d (%d replaces, owners read %v)",
+		refused, missing, reads, during, owners)
 }

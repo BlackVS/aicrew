@@ -105,20 +105,106 @@ func TestWaitUpdateRefusedThenLandsTellsOnce(t *testing.T) {
 	noTemporaryFiles(t, dir)
 }
 
-// A read that is still retried when the context ends fails with the seen
-// set's text around the context's error; the wait ends as a wait whose
+// leftTemp leaves a temporary file of writeSeen beside a seen set that does
+// not exist, as a wait killed during its replace leaves it.
+func leftTemp(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "home [1]") // a pattern character in the path
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	seen := filepath.Join(dir, "seen.json")
+	if err := os.WriteFile(seen+".1234.tmp", []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return seen
+}
+
+// A read that waits for a replace when the context ends fails with the
+// seen set's text around the context's error; the wait ends as a wait whose
 // context ended does, not with that text.
-func TestWaitReadRetryEndsWithItsContext(t *testing.T) {
-	inUse := seenInUse
-	seenInUse = func(err error) bool { return errors.Is(err, fs.ErrNotExist) } // a missing set stands for a refused one
-	t.Cleanup(func() { seenInUse = inUse })
-	seen := filepath.Join(t.TempDir(), "seen.json")
+func TestWaitReadEndsWithItsContext(t *testing.T) {
+	seen := leftTemp(t)
 	list, _ := lister(openList())
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	var out, errb bytes.Buffer
+	began := time.Now()
 	code := waitEscalations(ctx, list, seen, true, time.Millisecond, &out, &errb)
-	if code != 1 || out.Len() != 0 || errb.String() != "aicrew: context deadline exceeded\n" {
+	if took := time.Since(began); code != 1 || out.Len() != 0 || errb.String() != "aicrew: context deadline exceeded\n" ||
+		took >= seenInUseBound/2 {
+		t.Fatalf("exit %d after %v, stdout %q, stderr %q", code, took, out.String(), errb.String())
+	}
+}
+
+// A seen set that is missing while another wait's replace is in flight (its
+// temporary file is there) is read once the replace ends, never as an empty
+// set (01a25731-cee3). The replace is played by hand, so this holds on
+// every platform.
+func TestSeenSetReadWaitsForAReplaceInFlight(t *testing.T) {
+	seen := leftTemp(t)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		time.Sleep(50 * time.Millisecond)
+		b, _ := json.Marshal(seenFile{Owner: "newer", Seen: []string{"ffffffff-0104"}})
+		if err := os.WriteFile(seen, b, 0o600); err != nil {
+			t.Error(err)
+		}
+		if err := os.Remove(seen + ".1234.tmp"); err != nil {
+			t.Error(err)
+		}
+	}()
+	t.Cleanup(func() { <-done })
+	got, err := readSeen(context.Background(), seen)
+	if err != nil || got.Owner != "newer" || !slices.Equal(got.Seen, []string{"ffffffff-0104"}) {
+		t.Fatalf("read during the replace: %+v, %v", got, err)
+	}
+}
+
+// A temporary file a killed wait left, beside no seen set, holds a read for
+// one bound; the set is then absent, and the wait claims it and tells the
+// open escalation.
+func TestWaitAfterALeftTemporaryFile(t *testing.T) {
+	seen := leftTemp(t)
+	seenInUseBound = 300 * time.Millisecond
+	t.Cleanup(func() { seenInUseBound = 2 * time.Second })
+	list, _ := lister(openList(esc("ffffffff-0103", "who is told?")))
+	began := time.Now()
+	code, out, errText := runWait(t, list, seen)
+	if took := time.Since(began); code != 0 || errText != "" || strings.Count(out, "escalation ffffffff-0103") != 1 || took < seenInUseBound {
+		t.Fatalf("exit %d after %v, stdout %q, stderr %q", code, took, out, errText)
+	}
+	if got := seenOwner(t, seen); !slices.Equal(got.Seen, []string{"ffffffff-0103"}) {
+		t.Fatalf("the seen set: %+v", got)
+	}
+}
+
+// A read that stays refused ends the wait after one bound, with exit 1 and
+// the read's error: the step's retry is the only one (01a25731-cee3). A
+// directory in the set's place makes the read fail; the seam takes that
+// failure for a refusal, on every platform.
+func TestWaitOnAReadThatStaysRefused(t *testing.T) {
+	seen := filepath.Join(t.TempDir(), "seen.json")
+	if err := os.Mkdir(seen, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	inUse := seenInUse
+	seenInUse = func(err error) bool {
+		var pe *fs.PathError
+		return errors.As(err, &pe) && pe.Op == "read" || inUse(err)
+	}
+	seenInUseBound = time.Second
+	t.Cleanup(func() { seenInUse, seenInUseBound = inUse, 2*time.Second })
+	list, _ := lister(openList())
+	var out, errb bytes.Buffer
+	began := time.Now()
+	code := waitEscalations(context.Background(), list, seen, true, time.Millisecond, &out, &errb)
+	took := time.Since(began)
+	if code != 1 || out.Len() != 0 || !strings.HasPrefix(errb.String(), "aicrew: the seen set "+seen+": read ") {
 		t.Fatalf("exit %d, stdout %q, stderr %q", code, out.String(), errb.String())
+	}
+	if took < seenInUseBound || took >= seenInUseBound*3/2 {
+		t.Fatalf("ended after %v; one bound is %v", took, seenInUseBound)
 	}
 }

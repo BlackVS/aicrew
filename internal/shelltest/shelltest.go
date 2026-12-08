@@ -122,10 +122,12 @@ done < "$LINES"`
 }
 
 // Homes are the homes a printed command is tested with: one with a space and
-// one with a single quote, as an absolute path of the platform.
+// one with a single quote, as an absolute path of the platform, and on
+// Windows one with an 8.3 short name (a ~ inside a word), as a temporary
+// directory there can be.
 func Homes() []string {
 	if runtime.GOOS == "windows" {
-		return []string{`C:\Users\a b\member one`, `C:\Users\o'brien\member`}
+		return []string{`C:\Users\a b\member one`, `C:\Users\o'brien\member`, `C:\Users\RUNNER~1\member`}
 	}
 	return []string{"/srv/member one", "/srv/o'brien/member"}
 }

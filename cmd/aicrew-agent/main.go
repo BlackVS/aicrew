@@ -101,7 +101,8 @@ func runClient(ctx context.Context, args []string, stdio agent.Stdio, sigs <-cha
 		log.Error("configuration refused", "error", err.Error())
 		return exitFailed
 	}
-	ws, err := agent.ReadWakeSettings(cfg.Home)
+	configLoaded(cfg.Home)
+	ws, err := agent.ReadJoinedWakeSettings(cfg.Home)
 	if err != nil {
 		log.Error("configuration refused", "error", err.Error())
 		return exitFailed
@@ -162,6 +163,7 @@ func serveHome(ctx context.Context, args []string, stderr io.Writer, sigs <-chan
 		log.Error("configuration refused", "error", err.Error())
 		return exitFailed
 	}
+	configLoaded(cfg.Home)
 	path := cfg.ClientCommand
 	if path == "" {
 		if path, err = exec.LookPath("claude"); err != nil {
@@ -174,7 +176,7 @@ func serveHome(ctx context.Context, args []string, stderr io.Writer, sigs <-chan
 		log.Error("client refused", "error", err.Error())
 		return exitFailed
 	}
-	ws, err := agent.ReadWakeSettings(cfg.Home)
+	ws, err := agent.ReadJoinedWakeSettings(cfg.Home)
 	if err != nil {
 		// Exit 1, not 2: a restart reads the document again.
 		log.Error("configuration refused", "error", err.Error())
@@ -203,6 +205,10 @@ func serveHome(ctx context.Context, args []string, stderr io.Writer, sigs <-chan
 	}
 	return finish(log, err)
 }
+
+// configLoaded runs after run and serve load the home's configuration; a
+// test replaces it to reach the moment of a replace that follows.
+var configLoaded = func(home string) {}
 
 func main() {
 	// The command guard, Claude Code's PreToolUse hook (agent.RunGuard):

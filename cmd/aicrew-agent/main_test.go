@@ -270,3 +270,43 @@ func TestServeAndRunNeedTheirMode(t *testing.T) {
 		t.Errorf("serve inside a client: exit %d, %s", code, errb.String())
 	}
 }
+
+// #324, external review 1, B1: serve and run read the wake mode of a home
+// whose configuration they loaded, so agent.json absent at that read (the
+// moment of a replace) is an error at exit 1, which a service restarts:
+// never stop-hook mode, which made serve run without its lock or exit 2,
+// and made run start an interactive client in a turns home.
+func TestStartReadsTheWakeModeOfAJoinedHome(t *testing.T) {
+	home := t.TempDir()
+	cfg := `{"wake": {"mode": "turns"}, "aicrew": {"url": "https://aicrew.example", "tls_trust_mode": "ca_dns",
+		"tls_trust_value": "aicrew.example", "agent_id": "agent-1", "team_id": "team-1", "client_command": "/bin/true",
+		"aimem_command": "aimem-not-installed-here"}}`
+	doc := filepath.Join(home, "agent.json")
+	old := configLoaded
+	configLoaded = func(string) { os.Remove(doc) }
+	t.Cleanup(func() { configLoaded = old })
+	built := 0
+	build := func(cfg agent.Config, log *slog.Logger) (*agent.Engine, error) {
+		built++
+		return &agent.Engine{Cfg: cfg, Log: log}, nil
+	}
+
+	os.WriteFile(doc, []byte(cfg), 0o600)
+	var errb bytes.Buffer
+	// It stops at serve's own read, before the serve lock ("configuration
+	// refused"), not later in ServeHome ("stopped") after skipping the lock.
+	if code := serveHome(context.Background(), []string{"-home", home}, &errb, nil, build, noEnv); code != exitFailed ||
+		!strings.Contains(errb.String(), "configuration refused") || !strings.Contains(errb.String(), "agent.json is missing") ||
+		strings.Contains(errb.String(), "msg=stopped") || strings.Contains(errb.String(), "--wake turns") {
+		t.Errorf("serve, absent at its read: exit %d, %s", code, errb.String())
+	}
+
+	os.WriteFile(doc, []byte(cfg), 0o600)
+	errb.Reset()
+	built = 0
+	stdio := agent.Stdio{In: strings.NewReader(""), Out: new(bytes.Buffer), Err: &errb}
+	if code := runClient(context.Background(), []string{"-client", "claude", "-home", home}, stdio, nil, build, noEnv); code != exitFailed ||
+		!strings.Contains(errb.String(), "agent.json is missing") || built != 0 {
+		t.Errorf("run, absent at its read: exit %d, %d engines, %s", code, built, errb.String())
+	}
+}

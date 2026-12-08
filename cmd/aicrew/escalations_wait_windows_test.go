@@ -201,8 +201,8 @@ func TestSeenSetReadWaitsForAWriter(t *testing.T) {
 		prev = owner
 	}
 	if met == 0 {
-		t.Fatalf("no read of %d met a trial's replace: the reads did not run against replacing", reads)
+		t.Fatalf("no read of %d read a trial's claim before its writer ended: the reads did not run beside the writes", reads)
 	}
-	t.Logf("%d trials, %d reads, %d met a replace in flight; plain reads: %d refused, %d found no file",
+	t.Logf("%d trials, %d reads, %d read the trial's claim before its writer ended; plain reads: %d refused, %d found no file",
 		trials, reads, met, refused, missing)
 }

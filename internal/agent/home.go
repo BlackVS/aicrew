@@ -96,8 +96,12 @@ const (
 // returned as it is.
 func openAgentJSON(home string) (*os.File, error) {
 	f, err := openAgent(agentJSONPath(home))
-	for deadline := time.Now().Add(agentDocBound); err != nil && agentDocInUse(err) && time.Now().Before(deadline); {
+	for deadline := time.Now().Add(agentDocBound); err != nil && agentDocInUse(err); {
 		time.Sleep(agentDocPause)
+		// No open starts past the bound, however late the pause ended.
+		if !time.Now().Before(deadline) {
+			break
+		}
 		f, err = openAgent(agentJSONPath(home))
 	}
 	return f, err

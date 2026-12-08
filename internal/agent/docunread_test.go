@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -136,11 +137,15 @@ func TestAgentDocOpenRetry(t *testing.T) {
 	home := t.TempDir()
 	writeAgentDoc(t, home, map[string]any{"label": "x"})
 	inUse := errors.New("in use")
+	var firstOpen, lastOpen time.Time
 	swap := func(refusals int) *int {
 		opens := 0
 		oldOpen, oldUse := openAgent, agentDocInUse
 		openAgent = func(p string) (*os.File, error) {
 			opens++
+			if lastOpen = time.Now(); opens == 1 {
+				firstOpen = lastOpen
+			}
 			if refusals < 0 || opens <= refusals {
 				return nil, inUse
 			}
@@ -159,6 +164,11 @@ func TestAgentDocOpenRetry(t *testing.T) {
 	_, _, err := readAgentDoc(home)
 	if took := time.Since(start); !errors.Is(err, inUse) || took < agentDocBound || took > agentDocBound+time.Second || *opens < 2 {
 		t.Fatalf("a refusal that stays: %v after %s and %d opens", err, took, *opens)
+	}
+	// No open starts past the bound, counted from the first open (a
+	// millisecond allowed for the clock read between the check and the open).
+	if late := lastOpen.Sub(firstOpen); late >= agentDocBound+time.Millisecond {
+		t.Fatalf("an open started %s after the first, past the bound %s", late, agentDocBound)
 	}
 	opens = swap(-1)
 	agentDocInUse = func(error) bool { return false }
@@ -411,5 +421,24 @@ func TestHomeReadersWithUnreadableDocument(t *testing.T) {
 	}
 	if err := ServeHome(context.Background(), &Engine{Cfg: Config{Home: home}}, "", nil); err == nil || errors.Is(err, ErrNotTurnsHome) {
 		t.Errorf("the service's start: %v, want the read's error (exit 1, restarted), not ErrNotTurnsHome", err)
+	}
+}
+
+// #324, external review 1, B1: ServeHome reads the wake mode of a joined
+// home. A turns home's agent.json absent at that read is the read's error,
+// not ErrNotTurnsHome (exit 2, never restarted); once the file is back, the
+// joined reader reads turns mode.
+func TestServeHomeReadsAJoinedHome(t *testing.T) {
+	home := t.TempDir()
+	writeAgentDoc(t, home, map[string]any{"wake": map[string]any{"mode": WakeTurns}})
+	raw, _ := os.ReadFile(agentJSONPath(home))
+	e := &Engine{Cfg: Config{Home: home}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	unreadableDocs[2].make(t, home)
+	if err := ServeHome(context.Background(), e, "", nil); !errors.Is(err, errAgentDocMissing) {
+		t.Fatalf("absent at the read: %v, want the read's error", err)
+	}
+	restoreDoc(t, home, raw)
+	if ws, err := ReadJoinedWakeSettings(home); err != nil || ws.Mode != WakeTurns {
+		t.Fatalf("the joined reader: %+v %v", ws, err)
 	}
 }

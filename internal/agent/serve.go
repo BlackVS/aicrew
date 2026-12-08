@@ -969,7 +969,7 @@ var ErrNotTurnsHome = errors.New("this home is not in turns mode")
 // as `run` does when its client exits. A turn running at the stop is ended
 // and recorded as stopped. client is the Claude Code executable.
 func ServeHome(ctx context.Context, e *Engine, client string, signals <-chan os.Signal) error {
-	ws, err := ReadWakeSettings(e.Cfg.Home)
+	ws, err := ReadJoinedWakeSettings(e.Cfg.Home)
 	if err != nil {
 		return err
 	}

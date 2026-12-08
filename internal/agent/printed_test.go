@@ -12,7 +12,8 @@ import (
 )
 
 // printableHomes is the closed table: every printable ASCII character inside
-// a home and once at its start. On Windows it leaves out the double quote,
+// a home and once at its start, and every delimiter PowerShell documents
+// beyond ASCII. On Windows it leaves out the double quote,
 // which a Windows file name cannot hold, and which Windows PowerShell 5.1
 // drops from a native program's argument even inside single quotes.
 func printableHomes() []string {
@@ -27,11 +28,18 @@ func printableHomes() []string {
 		}
 		homes = append(homes, base+string(c)+"x", string(c)+"m")
 	}
-	// The typographic single quotes, which PowerShell reads as quotes.
-	for _, r := range psQuotes[1:] {
-		homes = append(homes, base+string(r)+"x", string(r)+"m")
+	// The characters outside ASCII that PowerShell reads as delimiters: the
+	// typographic single and double quotes, the dashes, and one space of
+	// each class it splits a word at (U+0085, Zs, Zl, Zp). Each inside a
+	// word, at the start of the home, at the start of a component, and in a
+	// home that also holds an ordinary space.
+	sep := string(filepath.Separator)
+	for _, r := range psQuotes[1:] + "\u201c\u201d\u201e" + "\u2013\u2014\u2015" + "\u0085\u00a0\u3000\u2028\u2029" {
+		homes = append(homes, base+string(r)+"x", string(r)+"m", base+sep+string(r)+"x", base+" "+string(r)+"x")
 	}
-	return homes
+	// Windows PowerShell 5.1 splits a bare word that starts with a hyphen
+	// at a dot: -m.x arrives as -m and .x.
+	return append(homes, "-m.x")
 }
 
 // Every home a printed command can name, as ShellArg quotes it, comes back

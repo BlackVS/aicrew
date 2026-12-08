@@ -102,22 +102,28 @@ func TestPrintedCommandsParseBack(t *testing.T) {
 // run in a turns home names the subcommands and the home apart: its line is
 // a log record, whose text handler escapes a Windows path's backslashes.
 func TestRunInATurnsHomeNamesTheHomeApart(t *testing.T) {
-	home := homeNamed(t, "member one", agent.WakeTurns)
-	var errb bytes.Buffer
-	code := runClient(context.Background(), []string{"--client", "claude", "--home", home},
-		agent.Stdio{Err: &errb}, nil, nil, func(string) string { return "" })
-	msg := errb.String()
-	if code != exitUsage || !strings.Contains(msg, "`aicrew-agent serve` for the home") ||
-		!strings.Contains(msg, "`aicrew-agent join --wake stop-hook` for the home") || commandHolds(msg, "--home") {
-		t.Fatalf("exit %d: %s", code, msg)
+	for _, name := range refusalHomes {
+		home := homeNamed(t, name, agent.WakeTurns)
+		var errb bytes.Buffer
+		code := runClient(context.Background(), []string{"--client", "claude", "--home", home},
+			agent.Stdio{Err: &errb}, nil, nil, func(string) string { return "" })
+		msg := errb.String()
+		if code != exitUsage || !strings.Contains(msg, "`aicrew-agent serve` for the home") ||
+			!strings.Contains(msg, "`aicrew-agent join --wake stop-hook` for the home") || commandHolds(msg, "--home") {
+			t.Fatalf("exit %d: %s", code, msg)
+		}
 	}
 }
+
+// refusalHomes are the homes the refusal tests run in. The last one's name
+// holds a backtick directly before --home, as a temporary root may.
+var refusalHomes = []string{"member one", "o'brien", "root`--home x"}
 
 // serve outside turns mode names the subcommand and the home apart: its
 // refusal reaches the terminal through the logger's text handler, which
 // escapes a quoted home's backslashes. The test reads what serve writes.
 func TestServeOutsideTurnsModeNamesTheHomeApart(t *testing.T) {
-	for _, name := range []string{"member one", "o'brien"} {
+	for _, name := range refusalHomes {
 		home := filepath.Join(t.TempDir(), name)
 		if err := os.MkdirAll(home, 0o700); err != nil {
 			t.Fatal(err)
@@ -141,8 +147,10 @@ func TestServeOutsideTurnsModeNamesTheHomeApart(t *testing.T) {
 }
 
 // commandHolds says whether a command the message quotes in backticks holds
-// s; the home, named apart, may hold anything.
+// s. It reads the record only up to its home attribute: the home, named
+// apart, may hold anything, a backtick included.
 func commandHolds(msg, s string) bool {
+	msg, _, _ = strings.Cut(msg, " home=")
 	parts := strings.Split(msg, "`")
 	for i := 1; i < len(parts); i += 2 {
 		if strings.Contains(parts[i], s) {

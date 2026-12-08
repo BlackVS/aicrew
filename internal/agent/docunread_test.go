@@ -278,12 +278,16 @@ func TestStopHookWithUnreadableDocument(t *testing.T) {
 		Generation: s.coordSess.Generation, To: s.agentID, Text: "The review is ready."}); err != nil {
 		t.Fatal(err)
 	}
-	if d := StopHook(ctx, s.cfg.Home, "sess-a", now); d == nil || d.Decision != "block" {
-		t.Fatalf("readable: %+v", d)
-	}
-	unreadableDocs[0].make(t, s.cfg.Home)
-	if d := StopHook(ctx, s.cfg.Home, "sess-a", now); d != nil {
-		t.Fatalf("unreadable: %+v", d)
+	raw, _ := os.ReadFile(agentJSONPath(s.cfg.Home))
+	for _, c := range unreadableDocs {
+		if d := StopHook(ctx, s.cfg.Home, "sess-a", now); d == nil || d.Decision != "block" {
+			t.Fatalf("%s: readable: %+v", c.name, d)
+		}
+		c.make(t, s.cfg.Home)
+		if d := StopHook(ctx, s.cfg.Home, "sess-a", now); d != nil {
+			t.Errorf("%s: %+v", c.name, d)
+		}
+		restoreDoc(t, s.cfg.Home, raw)
 	}
 }
 

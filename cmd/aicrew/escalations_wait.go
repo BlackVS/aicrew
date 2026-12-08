@@ -45,6 +45,15 @@ const (
 // waitUnit is the interval's unit; tests shorten it.
 var waitUnit = time.Second
 
+// seenInUseBound is how long a read or a replace of the seen set is retried
+// while Windows refuses it because another wait has the file open: a read
+// holds it for microseconds. A file that stays refused fails after it, as
+// at once before. Tests shorten it.
+var seenInUseBound = 2 * time.Second
+
+// seenInUsePause is the pause between two such tries.
+const seenInUsePause = 10 * time.Millisecond
+
 // waitSuperseded is the exit code of a wait whose seen set a newer wait in
 // the same directory took over.
 const waitSuperseded = 3
@@ -105,13 +114,13 @@ func waitEscalations(ctx context.Context, list func(context.Context) ([]opapi.Es
 		return failed(stderr, err)
 	}
 	owner := hex.EncodeToString(mark[:])
-	claim, err := readSeen(seenPath)
+	claim, err := readSeen(ctx, seenPath)
 	if err != nil {
-		return failed(stderr, err)
+		return seenFailed(ctx, stderr, err)
 	}
 	claim.Owner = owner
-	if err := writeSeen(seenPath, claim); err != nil {
-		return failed(stderr, err)
+	if err := writeSeen(ctx, seenPath, claim); err != nil {
+		return seenFailed(ctx, stderr, err)
 	}
 	failures := 0
 	for {
@@ -126,9 +135,9 @@ func waitEscalations(ctx context.Context, list func(context.Context) ([]opapi.Es
 			}
 		} else {
 			failures = 0
-			cur, err := readSeen(seenPath)
+			cur, err := readSeen(ctx, seenPath)
 			if err != nil {
-				return failed(stderr, err)
+				return seenFailed(ctx, stderr, err)
 			}
 			if cur.Owner != owner {
 				fmt.Fprintln(stderr, "aicrew: a newer escalations wait took this directory's seen set; this one ends and records nothing")
@@ -140,8 +149,8 @@ func waitEscalations(ctx context.Context, list func(context.Context) ([]opapi.Es
 				for _, e := range fresh {
 					next = append(next, e.ID)
 				}
-				if err := writeSeen(seenPath, seenFile{Owner: owner, Seen: next}); err != nil {
-					return failed(stderr, err)
+				if err := writeSeen(ctx, seenPath, seenFile{Owner: owner, Seen: next}); err != nil {
+					return seenFailed(ctx, stderr, err)
 				}
 			}
 			if len(fresh) > 0 {
@@ -195,9 +204,38 @@ func escalationLine(e opapi.Escalation) string {
 	return strings.Join(strings.Fields(forge.CleanText(line)), " ")
 }
 
-func readSeen(path string) (seenFile, error) {
+// seenFailed ends the wait on an error of the seen set, or, when the
+// context ended during a retry, as a wait whose context ended does.
+func seenFailed(ctx context.Context, stderr io.Writer, err error) int {
+	if ctx.Err() != nil {
+		return failed(stderr, ctx.Err())
+	}
+	return failed(stderr, err)
+}
+
+// retryInUse runs op again, for at most seenInUseBound, while it fails
+// because another wait has the seen set open (fileInUse: Windows only).
+// It stops early when ctx ends.
+func retryInUse(ctx context.Context, op func() error) error {
+	err := op()
+	for deadline := time.Now().Add(seenInUseBound); fileInUse(err) && time.Now().Before(deadline); {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(seenInUsePause):
+		}
+		err = op()
+	}
+	return err
+}
+
+func readSeen(ctx context.Context, path string) (seenFile, error) {
 	f := seenFile{Seen: []string{}}
-	b, err := os.ReadFile(path)
+	var b []byte
+	err := retryInUse(ctx, func() (err error) {
+		b, err = os.ReadFile(path)
+		return err
+	})
 	if errors.Is(err, fs.ErrNotExist) {
 		return f, nil
 	}
@@ -215,7 +253,9 @@ func readSeen(path string) (seenFile, error) {
 
 // writeSeen replaces the seen set whole, owner-only, through a temporary
 // file of its own, so two waits writing at once never mix their contents.
-func writeSeen(path string, f seenFile) error {
+// Windows refuses the replace while another wait reads the set: it is
+// retried (retryInUse).
+func writeSeen(ctx context.Context, path string, f seenFile) error {
 	b, _ := json.MarshalIndent(f, "", "  ")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("the seen set %s: %w", path, err)
@@ -229,7 +269,7 @@ func writeSeen(path string, f seenFile) error {
 		werr = cerr
 	}
 	if werr == nil {
-		werr = os.Rename(tmp.Name(), path)
+		werr = retryInUse(ctx, func() error { return os.Rename(tmp.Name(), path) })
 	}
 	if werr != nil {
 		os.Remove(tmp.Name())

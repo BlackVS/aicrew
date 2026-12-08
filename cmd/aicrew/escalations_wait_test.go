@@ -17,6 +17,9 @@ import (
 	"github.com/BlackVS/aicrew/internal/optoken"
 )
 
+// eventLimit bounds each event the wait tests wait on.
+const eventLimit = time.Minute
+
 func esc(id, question string) opapi.Escalation {
 	return opapi.Escalation{ID: id, TeamID: "team-1", Category: "scope", Urgency: "now", Question: question,
 		Task: opapi.EscalationTask{ProjectID: "aicrew", TaskID: "task-" + id}}
@@ -202,8 +205,10 @@ func TestEscalationsWaitCommand(t *testing.T) {
 // Two waits on one seen set: a wait left running by an ended session and
 // the new session's wait. Only the newest records anything. The older one
 // ends on its next read (exit 3) without taking the next escalation, and
-// the newest is told of it. The test waits on these events and has no
-// deadline of its own: a wait that never ends is go test's -timeout.
+// the newest is told of it. The test waits on these events, each for at
+// most eventLimit: far above what a loaded runner takes (the waits poll every
+// 5ms), far below go test's -timeout, and a missed one fails with what each
+// started wait returned.
 func TestWaitLeftBehindEndsAndTakesNothing(t *testing.T) {
 	seen := filepath.Join(t.TempDir(), "state", "seen.json")
 	var mu sync.Mutex
@@ -214,44 +219,85 @@ func TestWaitLeftBehindEndsAndTakesNothing(t *testing.T) {
 		return slices.Clone(open), nil
 	}
 	owner := func() string {
-		f, _ := readSeen(seen)
+		f, _ := readSeen(context.Background(), seen)
 		return f.Owner
 	}
 	type result struct {
 		code      int
 		out, errs string
 	}
-	start := func() <-chan result {
-		done := make(chan result, 1)
+	type wait struct {
+		name string
+		done chan result
+		got  *result
+	}
+	var waits []*wait
+	// returned says what each started wait returned, or that it runs.
+	returned := func() string {
+		var b strings.Builder
+		for _, w := range waits {
+			if w.got == nil {
+				select {
+				case r := <-w.done:
+					w.got = &r
+				default:
+				}
+			}
+			if w.got == nil {
+				fmt.Fprintf(&b, "\n  %s: still running", w.name)
+			} else {
+				fmt.Fprintf(&b, "\n  %s: exit %d, stdout %q, stderr %q", w.name, w.got.code, w.got.out, w.got.errs)
+			}
+		}
+		return b.String()
+	}
+	start := func(name string) *wait {
+		w := &wait{name: name, done: make(chan result, 1)}
+		waits = append(waits, w)
 		ctx, cancel := context.WithCancel(context.Background())
 		t.Cleanup(cancel)
 		go func() {
 			var out, errb bytes.Buffer
 			code := waitEscalations(ctx, list, seen, true, 5*time.Millisecond, &out, &errb)
-			done <- result{code, out.String(), errb.String()}
+			w.done <- result{code, out.String(), errb.String()}
 		}()
-		return done
+		return w
 	}
-	settle := func(ok func() bool) {
+	settle := func(event string, ok func() bool) {
+		deadline := time.Now().Add(eventLimit)
 		for !ok() {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s did not happen within %v; the seen set's owner is %q%s", event, eventLimit, owner(), returned())
+			}
 			time.Sleep(time.Millisecond)
 		}
 	}
+	end := func(w *wait) result {
+		if w.got == nil {
+			select {
+			case r := <-w.done:
+				w.got = &r
+			case <-time.After(eventLimit):
+				t.Fatalf("%s did not end within %v%s", w.name, eventLimit, returned())
+			}
+		}
+		return *w.got
+	}
 
-	old := start()
-	settle(func() bool { return owner() != "" })
+	old := start("the wait left behind")
+	settle("the first wait's claim", func() bool { return owner() != "" })
 	first := owner()
-	newest := start()
-	settle(func() bool { return owner() != first })
+	newest := start("the newest wait")
+	settle("the newest wait's claim", func() bool { return owner() != first })
 
-	left := <-old // ends on its next read, before anything is raised
+	left := end(old) // ends on its next read, before anything is raised
 	if left.code != waitSuperseded || left.out != "" || !strings.Contains(left.errs, "newer escalations wait") {
 		t.Fatalf("the wait left behind: %+v", left)
 	}
 	mu.Lock()
 	open = []opapi.Escalation{esc("ffffffff-0006", "who is told?")}
 	mu.Unlock()
-	got := <-newest
+	got := end(newest)
 	if got.code != 0 || !strings.HasPrefix(got.out, "escalation ffffffff-0006 ") {
 		t.Fatalf("the newest wait: %+v", got)
 	}
@@ -262,8 +308,10 @@ func TestWaitLeftBehindEndsAndTakesNothing(t *testing.T) {
 
 // readSeenIDs and writeSeenIDs are the seen set's IDs, without its owner.
 func readSeenIDs(path string) ([]string, error) {
-	f, err := readSeen(path)
+	f, err := readSeen(context.Background(), path)
 	return f.Seen, err
 }
 
-func writeSeenIDs(path string, ids []string) error { return writeSeen(path, seenFile{Seen: ids}) }
+func writeSeenIDs(path string, ids []string) error {
+	return writeSeen(context.Background(), path, seenFile{Seen: ids})
+}

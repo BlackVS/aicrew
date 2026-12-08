@@ -246,12 +246,12 @@ func TestSeenWritersDoNotMix(t *testing.T) {
 				ids[j] = fmt.Sprintf("w%02d-%03d", i, j)
 			}
 			for range 20 {
-				_ = writeSeen(seen, seenFile{Owner: fmt.Sprint(i), Seen: ids})
+				_ = writeSeen(context.Background(), seen, seenFile{Owner: fmt.Sprint(i), Seen: ids})
 			}
 		}()
 	}
 	wg.Wait()
-	f, err := readSeen(seen)
+	f, err := readSeen(context.Background(), seen)
 	if err != nil || f.Owner == "" || len(f.Seen) == 0 {
 		t.Fatalf("the seen set after overlapping writes: %+v %v", f.Owner, err)
 	}

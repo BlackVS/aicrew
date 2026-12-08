@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -120,10 +121,30 @@ func leftTemp(t *testing.T) string {
 	return seen
 }
 
+// withLook sets the look for a replace in flight, which only Windows has
+// (seenReplacing), so that the tests below hold it on every platform.
+func withLook(t *testing.T, look func(string) bool) {
+	t.Helper()
+	was := seenReplacing
+	seenReplacing = look
+	t.Cleanup(func() { seenReplacing = was })
+}
+
+// playReplace ends a replace as writeSeen does: the content goes into the
+// temporary file, which is then renamed over the seen set.
+func playReplace(seen string, f seenFile) error {
+	b, _ := json.Marshal(f)
+	if err := os.WriteFile(seen+".1234.tmp", b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(seen+".1234.tmp", seen)
+}
+
 // A read that waits for a replace when the context ends fails with the
 // seen set's text around the context's error; the wait ends as a wait whose
 // context ended does, not with that text.
 func TestWaitReadEndsWithItsContext(t *testing.T) {
+	withLook(t, replacing)
 	seen := leftTemp(t)
 	list, _ := lister(openList())
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
@@ -139,19 +160,15 @@ func TestWaitReadEndsWithItsContext(t *testing.T) {
 
 // A seen set that is missing while another wait's replace is in flight (its
 // temporary file is there) is read once the replace ends, never as an empty
-// set (01a25731-cee3). The replace is played by hand, so this holds on
-// every platform.
+// set (01a25731-cee3).
 func TestSeenSetReadWaitsForAReplaceInFlight(t *testing.T) {
+	withLook(t, replacing)
 	seen := leftTemp(t)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		time.Sleep(50 * time.Millisecond)
-		b, _ := json.Marshal(seenFile{Owner: "newer", Seen: []string{"ffffffff-0104"}})
-		if err := os.WriteFile(seen, b, 0o600); err != nil {
-			t.Error(err)
-		}
-		if err := os.Remove(seen + ".1234.tmp"); err != nil {
+		if err := playReplace(seen, seenFile{Owner: "newer", Seen: []string{"ffffffff-0104"}}); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -162,9 +179,35 @@ func TestSeenSetReadWaitsForAReplaceInFlight(t *testing.T) {
 	}
 }
 
-// A temporary file a killed wait left, beside no seen set, holds a read for
-// one bound; the set is then absent, and the wait claims it and tells the
-// open escalation.
+// A wait's claim ends between the reader's miss and its look, so the look
+// finds no temporary file; the confirming read then misses in the same
+// wait's update. The reader looks again, waits for that replace and reads
+// what it wrote, instead of an empty set (external review 1 of #323).
+func TestSeenSetReadLooksAgainAfterAConfirmingMiss(t *testing.T) {
+	seen := filepath.Join(t.TempDir(), "seen.json")
+	looks := 0
+	withLook(t, func(path string) bool {
+		looks++
+		switch looks {
+		case 1: // the claim has ended; the update has not begun
+			return false
+		case 2: // the update is in flight, and it lands
+			if err := playReplace(seen, seenFile{Owner: "b", Seen: []string{"ffffffff-0105"}}); err != nil {
+				t.Error(err)
+			}
+			return true
+		}
+		return replacing(path)
+	})
+	got, err := readSeen(context.Background(), seen)
+	if err != nil || got.Owner != "b" || !slices.Equal(got.Seen, []string{"ffffffff-0105"}) || looks != 2 {
+		t.Fatalf("after %d looks: %+v, %v", looks, got, err)
+	}
+}
+
+// A temporary file a killed wait left, beside no seen set: on Windows it
+// holds a read for one bound; elsewhere the set is absent at once, as
+// before. The wait then claims the set and tells the open escalation.
 func TestWaitAfterALeftTemporaryFile(t *testing.T) {
 	seen := leftTemp(t)
 	seenInUseBound = 300 * time.Millisecond
@@ -172,11 +215,39 @@ func TestWaitAfterALeftTemporaryFile(t *testing.T) {
 	list, _ := lister(openList(esc("ffffffff-0103", "who is told?")))
 	began := time.Now()
 	code, out, errText := runWait(t, list, seen)
-	if took := time.Since(began); code != 0 || errText != "" || strings.Count(out, "escalation ffffffff-0103") != 1 || took < seenInUseBound {
+	took := time.Since(began)
+	if code != 0 || errText != "" || strings.Count(out, "escalation ffffffff-0103") != 1 {
 		t.Fatalf("exit %d after %v, stdout %q, stderr %q", code, took, out, errText)
+	}
+	if looked := runtime.GOOS == "windows"; looked && took < seenInUseBound || !looked && took >= seenInUseBound/2 {
+		t.Fatalf("claimed after %v (the bound is %v; Windows: %v)", took, seenInUseBound, looked)
 	}
 	if got := seenOwner(t, seen); !slices.Equal(got.Seen, []string{"ffffffff-0103"}) {
 		t.Fatalf("the seen set: %+v", got)
+	}
+}
+
+// The look matches the temporary file's name in any case, as Windows names
+// files, and nothing else.
+func TestReplacingMatchesTheNameInAnyCase(t *testing.T) {
+	for _, c := range []struct {
+		file string
+		want bool
+	}{
+		{"seen.json.1234.tmp", true},
+		{"SEEN.JSON.1234.TMP", true},
+		{"seen.json.tmp", false},
+		{"seen.jsonx.1234.tmp", false},
+		{"other.json.1234.tmp", false},
+		{"seen.json.1234.tmp.old", false},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, c.file), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := replacing(filepath.Join(dir, "seen.json")); got != c.want {
+			t.Errorf("%s beside seen.json: replacing %v, want %v", c.file, got, c.want)
+		}
 	}
 }
 

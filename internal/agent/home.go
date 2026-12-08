@@ -71,6 +71,9 @@ func digestOf(b []byte) string { return managedfiles.Digest(b) }
 type agentDoc struct {
 	top    map[string]json.RawMessage
 	aicrew map[string]json.RawMessage
+	// read is the file's bytes as readAgentDoc read them; nil for a home
+	// without agent.json (writeChanged).
+	read []byte
 }
 
 func agentJSONPath(home string) string { return filepath.Join(home, "agent.json") }
@@ -80,6 +83,8 @@ func agentJSONPath(home string) string { return filepath.Join(home, "agent.json"
 var (
 	openAgent     = os.Open
 	agentDocInUse = docInUse
+	agentDocNow   = time.Now
+	agentDocSleep = time.Sleep
 )
 
 // agentDocBound and agentDocPause bound the reads again of an agent.json
@@ -96,10 +101,10 @@ const (
 // returned as it is.
 func openAgentJSON(home string) (*os.File, error) {
 	f, err := openAgent(agentJSONPath(home))
-	for deadline := time.Now().Add(agentDocBound); err != nil && agentDocInUse(err); {
-		time.Sleep(agentDocPause)
+	for deadline := agentDocNow().Add(agentDocBound); err != nil && agentDocInUse(err); {
+		agentDocSleep(agentDocPause)
 		// No open starts past the bound, however late the pause ended.
-		if !time.Now().Before(deadline) {
+		if !agentDocNow().Before(deadline) {
 			break
 		}
 		f, err = openAgent(agentJSONPath(home))
@@ -151,6 +156,7 @@ func readAgentDoc(home string) (agentDoc, bool, error) {
 			return d, false, errors.New("agent.json's aicrew section is not a JSON object")
 		}
 	}
+	d.read = raw
 	return d, true, nil
 }
 
@@ -217,16 +223,18 @@ func (d agentDoc) write(home string) error {
 	return writeAtomic(agentJSONPath(home), raw)
 }
 
-// writeChanged replaces agent.json only when its bytes would change: an
-// identical write changes nothing, and each replace is a moment a reader
-// in another process can meet (the member service beside aicrew-agent
-// check).
+// writeChanged replaces agent.json only when its bytes would differ from
+// the bytes d was read from: an identical write changes nothing, and each
+// replace is a moment a reader in another process can meet (the member
+// service beside aicrew-agent check). The caller read d under the home
+// lock, which every writer holds, so those bytes are the file's; there is
+// no second read. A document not read from a file is written.
 func (d agentDoc) writeChanged(home string) error {
 	raw, err := d.bytes()
 	if err != nil {
 		return err
 	}
-	if cur, err := os.ReadFile(agentJSONPath(home)); err == nil && bytes.Equal(cur, raw) {
+	if d.read != nil && bytes.Equal(d.read, raw) {
 		return nil
 	}
 	return writeAtomic(agentJSONPath(home), raw)

@@ -137,43 +137,47 @@ func TestAgentDocOpenRetry(t *testing.T) {
 	home := t.TempDir()
 	writeAgentDoc(t, home, map[string]any{"label": "x"})
 	inUse := errors.New("in use")
-	var firstOpen, lastOpen time.Time
-	swap := func(refusals int) *int {
-		opens := 0
-		oldOpen, oldUse := openAgent, agentDocInUse
+	// A fake clock: each pause moves it by step, and each open records
+	// the time it started.
+	t0 := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
+	var now time.Time
+	var openedAt []time.Duration
+	swap := func(refusals int, step time.Duration) {
+		now, openedAt = t0, nil
+		oldOpen, oldUse, oldNow, oldSleep := openAgent, agentDocInUse, agentDocNow, agentDocSleep
 		openAgent = func(p string) (*os.File, error) {
-			opens++
-			if lastOpen = time.Now(); opens == 1 {
-				firstOpen = lastOpen
-			}
-			if refusals < 0 || opens <= refusals {
+			openedAt = append(openedAt, now.Sub(t0))
+			if refusals < 0 || len(openedAt) <= refusals {
 				return nil, inUse
 			}
 			return os.Open(p)
 		}
 		agentDocInUse = func(err error) bool { return errors.Is(err, inUse) }
-		t.Cleanup(func() { openAgent, agentDocInUse = oldOpen, oldUse })
-		return &opens
+		agentDocNow = func() time.Time { return now }
+		agentDocSleep = func(time.Duration) { now = now.Add(step) }
+		t.Cleanup(func() { openAgent, agentDocInUse, agentDocNow, agentDocSleep = oldOpen, oldUse, oldNow, oldSleep })
 	}
-	opens := swap(3)
-	if l, err := HomeLabel(home); err != nil || l != "x" || *opens != 4 {
-		t.Fatalf("three refusals: %q %v after %d opens", l, err, *opens)
+	swap(3, agentDocPause)
+	if l, err := HomeLabel(home); err != nil || l != "x" || len(openedAt) != 4 {
+		t.Fatalf("three refusals: %q %v after opens at %v", l, err, openedAt)
 	}
-	opens = swap(-1)
-	start := time.Now()
+	// A refusal that stays: an open every pause from 0 to the last before
+	// the bound, then the refusal is the answer, at the bound exactly.
+	swap(-1, agentDocPause)
 	_, _, err := readAgentDoc(home)
-	if took := time.Since(start); !errors.Is(err, inUse) || took < agentDocBound || took > agentDocBound+time.Second || *opens < 2 {
-		t.Fatalf("a refusal that stays: %v after %s and %d opens", err, took, *opens)
+	want := int(agentDocBound / agentDocPause)
+	if !errors.Is(err, inUse) || len(openedAt) != want || openedAt[want-1] != agentDocBound-agentDocPause || now.Sub(t0) != agentDocBound {
+		t.Fatalf("a refusal that stays: %v, opens at %v, ended at %s", err, openedAt, now.Sub(t0))
 	}
-	// No open starts past the bound, counted from the first open (a
-	// millisecond allowed for the clock read between the check and the open).
-	if late := lastOpen.Sub(firstOpen); late >= agentDocBound+time.Millisecond {
-		t.Fatalf("an open started %s after the first, past the bound %s", late, agentDocBound)
+	// A pause that ends past the bound starts no further open.
+	swap(-1, agentDocBound+agentDocPause)
+	if _, _, err := readAgentDoc(home); !errors.Is(err, inUse) || len(openedAt) != 1 {
+		t.Fatalf("a late pause: %v, opens at %v", err, openedAt)
 	}
-	opens = swap(-1)
+	swap(-1, agentDocPause)
 	agentDocInUse = func(error) bool { return false }
-	if _, _, err := readAgentDoc(home); !errors.Is(err, inUse) || *opens != 1 {
-		t.Fatalf("another error: %v after %d opens", err, *opens)
+	if _, _, err := readAgentDoc(home); !errors.Is(err, inUse) || len(openedAt) != 1 {
+		t.Fatalf("another error: %v, opens at %v", err, openedAt)
 	}
 }
 

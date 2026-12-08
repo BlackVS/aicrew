@@ -1317,3 +1317,72 @@ func TestCheckWritesAgentJSONOnlyWhenItChanges(t *testing.T) {
 		t.Fatalf("a check that changes agent.json did not write it: %v %v\n%s", fi.ModTime(), err, after)
 	}
 }
+
+// writeChanged compares against the bytes the document was read from, with
+// no second read (#324, external review 2): unchanged writes nothing; a
+// document changed after its read writes; a home without agent.json (no
+// bytes read) writes. join's write is not writeChanged and always writes.
+func TestWriteChangedCells(t *testing.T) {
+	old := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	fresh := func(t *testing.T) (string, agentDoc) {
+		t.Helper()
+		home := t.TempDir()
+		writeAgentDoc(t, home, map[string]any{"label": "x"})
+		d, _, _ := readAgentDoc(home)
+		if err := d.write(home); err != nil { // the product's own bytes
+			t.Fatal(err)
+		}
+		d, _, err := readAgentDoc(home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.Chtimes(agentJSONPath(home), old, old)
+		return home, d
+	}
+	mtime := func(home string) time.Time {
+		fi, err := os.Stat(agentJSONPath(home))
+		if err != nil {
+			return time.Time{}
+		}
+		return fi.ModTime()
+	}
+
+	// Unchanged: no write, and no open of the file to compare.
+	home, d := fresh(t)
+	opens := 0
+	oldOpen := openAgent
+	openAgent = func(p string) (*os.File, error) { opens++; return oldOpen(p) }
+	t.Cleanup(func() { openAgent = oldOpen })
+	if err := d.writeChanged(home); err != nil || !mtime(home).Equal(old) || opens != 0 {
+		t.Fatalf("unchanged: %v, mtime %v, %d opens", err, mtime(home), opens)
+	}
+	// The kept bytes decide, not a second read: with the file gone after
+	// the read, an unchanged document writes nothing.
+	os.Remove(agentJSONPath(home))
+	if err := d.writeChanged(home); err != nil || !mtime(home).IsZero() {
+		t.Fatalf("unchanged, the file gone after the read: %v, mtime %v", err, mtime(home))
+	}
+
+	// Changed after its read: written.
+	home, d = fresh(t)
+	d.top["label"] = json.RawMessage(`"y"`)
+	if err := d.writeChanged(home); err != nil || mtime(home).Equal(old) || str(must(readJoinedDoc(home)).top, "label") != "y" {
+		t.Fatalf("changed: %v, mtime %v", err, mtime(home))
+	}
+
+	// No agent.json: nothing was read, so it is written.
+	home = t.TempDir()
+	d, found, err := readAgentDoc(home)
+	if err != nil || found || d.read != nil {
+		t.Fatalf("a home without agent.json: %v %v %q", err, found, d.read)
+	}
+	if err := d.writeChanged(home); err != nil || mtime(home).IsZero() {
+		t.Fatalf("no agent.json: %v, mtime %v", err, mtime(home))
+	}
+
+	// join's write always writes, unchanged or not.
+	home, d = fresh(t)
+	if err := d.write(home); err != nil || mtime(home).Equal(old) {
+		t.Fatalf("write: %v, mtime %v", err, mtime(home))
+	}
+}

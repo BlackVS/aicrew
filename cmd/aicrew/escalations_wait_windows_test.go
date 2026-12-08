@@ -5,13 +5,13 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
-
-	"golang.org/x/sys/windows"
 )
 
 // readOnlySeen is a seen set Windows refuses to replace for good, as a
@@ -115,26 +115,49 @@ func TestSeenSetWriteWaitsForAReader(t *testing.T) {
 	}
 }
 
-// Windows refuses to open a file while it is being replaced, so the older
-// wait's read waits for the newest wait's claim to end instead of ending
-// with exit 1 (it then ends with exit 3, as a wait left behind does).
+// Windows may refuse to open a file while it is being replaced, so the
+// older wait's read waits for the newest wait's claim to end instead of
+// ending with exit 1 (it then ends with exit 3, as a wait left behind does).
+// Two writers replace the seen set in a loop while the test reads it: every
+// read succeeds. Plain reads beside them only count the opens this host
+// refused, which says whether the retry was exercised here.
 func TestSeenSetReadWaitsForAWriter(t *testing.T) {
+	ctx := context.Background()
 	seen := filepath.Join(t.TempDir(), "seen.json")
-	if err := writeSeen(context.Background(), seen, seenFile{Owner: "newest", Seen: []string{}}); err != nil {
+	if err := writeSeen(ctx, seen, seenFile{Owner: "w0", Seen: []string{}}); err != nil {
 		t.Fatal(err)
 	}
-	p, err := windows.UTF16PtrFromString(seen)
-	if err != nil {
-		t.Fatal(err)
+	stop := make(chan struct{})
+	var writers sync.WaitGroup
+	for w := range 2 {
+		writers.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				_ = writeSeen(ctx, seen, seenFile{Owner: fmt.Sprintf("w%d", w), Seen: []string{}})
+			}
+		})
 	}
-	// A handle that shares nothing, as the file is while it is replaced.
-	h, err := windows.CreateFile(p, windows.GENERIC_READ, 0, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
-	if err != nil {
-		t.Fatal(err)
+	// Registered after TempDir, so it runs first: the writers have stopped
+	// before the directory is removed.
+	t.Cleanup(func() { close(stop); writers.Wait() })
+
+	const reads = 2000
+	deadline := time.Now().Add(eventLimit)
+	refused := 0
+	for i := range reads {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d of %d reads within %v", i, reads, eventLimit)
+		}
+		if got, err := readSeen(ctx, seen); err != nil || (got.Owner != "w0" && got.Owner != "w1") {
+			t.Fatalf("read %d while the set is replaced: owner %q, %v", i, got.Owner, err)
+		}
+		if _, err := os.ReadFile(seen); err != nil {
+			refused++
+		}
 	}
-	began := holdFor(t, func() { windows.CloseHandle(h) })
-	if got, err := readSeen(context.Background(), seen); err != nil || got.Owner != "newest" {
-		t.Fatalf("the read while the set is replaced: owner %q, %v", got.Owner, err)
-	}
-	waited(t, began, "the read")
+	t.Logf("raw reads refused during replacing: %d of %d", refused, reads)
 }

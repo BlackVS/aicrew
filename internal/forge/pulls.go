@@ -456,6 +456,10 @@ type wirePull struct {
 	// it in merge_status.
 	Mergeable   *bool  `json:"mergeable"`
 	MergeStatus string `json:"merge_status"`
+	// ChangedFiles is GitHub's and Gitea's count of the files changed,
+	// ChangesCount GitLab's ("N", or "N+" when it stopped counting).
+	ChangedFiles *int64  `json:"changed_files"`
+	ChangesCount *string `json:"changes_count"`
 	// Labels are objects in GitHub and Gitea, names in GitLab.
 	Labels []any `json:"labels"`
 }

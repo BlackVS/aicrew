@@ -1,0 +1,86 @@
+# The paths a person merges under merge rule A (docs/MERGE-RULE.md): a pull
+# request that changes any of them, or this file, is never merged by the
+# product. The lines are broad on purpose, whole directories, so a new file
+# of a sensitive surface is covered without a change here. They follow the
+# sensitive surfaces of AGENTS.md, "Delivery".
+
+# The command guard.
+internal/agent/guard*
+
+# The installers, and what installs or runs a service.
+install-aicrewd.sh
+boot.sh
+boot.ps1
+internal/installer/
+internal/service/
+internal/svcconfig/
+cmd/aicrew-agent/join*
+cmd/aicrew-agent/service*
+
+# aicrewd's routes and authentication.
+cmd/aicrewd/
+internal/server/
+internal/opapi/
+internal/optoken/
+internal/invitecode/
+internal/tlstrust/
+
+# The store schema and migrations.
+internal/store/
+internal/schematest/
+
+# Wire protocols: the forge client, the crew and hub clients, the events.
+internal/forge/
+internal/events/
+internal/opclient/
+internal/hubteams/
+internal/verifier/
+internal/aimemread/
+internal/agent/crew*
+
+# The rule's own decision and the delivery steps.
+internal/mergerule/
+internal/agent/delivery*
+
+# What builds, tests and releases the product, and its dependencies.
+.github/
+scripts/
+go.mod
+go.sum
+
+# The process the agents follow, the review guide with its scope owners,
+# the license, the client wiring, and this list's own directory.
+.agents/
+AGENTS.md
+CLAUDE.md
+LICENSE
+.mcp.json
+.gitattributes
+.aicrew/
+
+# Credentials' handling and what a member's turn may run: owner-only
+# files, the home's managed files and client settings, invitations and
+# join, the step channel, redaction, the client's launch and turn flags,
+# the launcher's forge writes and clone and the automations, which use
+# the member's credential, and the command that writes a secret.
+internal/privatefile/
+internal/managedfiles/
+internal/automation/
+defaults/automations/
+internal/agent/forge*
+internal/agent/clone*
+cmd/aicrew-agent/forge*
+cmd/aicrew-agent/clone*
+internal/agent/redact*
+internal/agent/stepserver*
+internal/agent/invitation*
+internal/agent/join*
+internal/agent/provision*
+internal/agent/home*
+internal/agent/check_installation*
+internal/agent/launch*
+internal/agent/turn*
+cmd/aicrew/secretout*
+
+# A release preparation adds a version heading to the changelog.
+release CHANGELOG.md ^## \[[0-9]+\.[0-9]+\.[0-9]+\]

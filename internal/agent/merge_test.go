@@ -26,9 +26,21 @@ const testList = "internal/store/\nrelease CHANGELOG.md ^## \\[[0-9]+\\.[0-9]+\\
 // both reviews READY at the head, CI green, an ordinary change.
 type mergeEnv struct {
 	*loopEnv
-	f    *fakeforge.Forge
-	pull string
-	kind forge.Kind
+	f     *fakeforge.Forge
+	pull  string
+	kind  forge.Kind
+	t     *testing.T
+	entry map[string]any
+}
+
+// reviewer sets agent.json's external reviewer for the forge's host ("" removes it).
+func (m *mergeEnv) reviewer(name string) {
+	if name == "" {
+		delete(m.entry, "external_reviewer")
+	} else {
+		m.entry["external_reviewer"] = name
+	}
+	writeAgentDoc(m.t, m.home, map[string]any{"forge": map[string]any{m.f.Host: m.entry}})
 }
 
 func newMergeEnv(t *testing.T, kind forge.Kind) *mergeEnv {
@@ -55,10 +67,8 @@ func newMergeEnv(t *testing.T, kind forge.Kind) *mergeEnv {
 	})
 	f.SetFile("main", ".aicrew/sensitive-paths", testList)
 	cred := forge.Service(f.Host) + "." + fakeforge.Merger + ".repo-write"
-	entry := map[string]any{"kind": string(kind), "account": fakeforge.Merger, "purpose": "repo-write", "file": cred}
-	if kind != forge.GitHub {
-		entry["external_reviewer"] = "hands-bot"
-	}
+	entry := map[string]any{"kind": string(kind), "account": fakeforge.Merger, "purpose": "repo-write", "file": cred,
+		"external_reviewer": "hands-bot"}
 	writeAgentDoc(t, e.home, map[string]any{"forge": map[string]any{f.Host: entry}})
 	os.MkdirAll(filepath.Join(e.home, "creds"), 0o700)
 	tokenFile(t, filepath.Join(e.home, "creds"), cred, fakeforge.Token)
@@ -71,7 +81,7 @@ func newMergeEnv(t *testing.T, kind forge.Kind) *mergeEnv {
 	}
 	e.host.members = json.RawMessage(fmt.Sprintf(`{"members":[{"agent_id":"worker-1","capabilities":`+
 		`[{"host":%q,"account":%q}]}]}`, f.Host, fakeforge.Author))
-	m := &mergeEnv{loopEnv: e, f: f, pull: p.URL, kind: kind}
+	m := &mergeEnv{loopEnv: e, f: f, pull: p.URL, kind: kind, t: t, entry: entry}
 	m.skills("1.50.0")
 	m.gates(0, gatesDoc("ready", fakeforge.HeadCommit, "main"))
 	return m
@@ -182,8 +192,17 @@ func TestMergeOrdinary(t *testing.T) {
 			if !slices.Contains(call.Args, "gates") || !slices.Contains(call.Args, m.pull) {
 				t.Errorf("gates' arguments: %v", call.Args)
 			}
-			if kind == forge.Gitea && !slices.Contains(call.Args, "external=hands-bot") {
-				t.Errorf("gates' review authors on Gitea: %v", call.Args)
+			// Explicit authors on every kind: the local review is the
+			// worker's or the home's, the external one only the reviewer's.
+			for _, a := range []string{"local=" + fakeforge.Author, "local=" + fakeforge.Merger, "external=hands-bot"} {
+				if !slices.Contains(call.Args, a) {
+					t.Errorf("gates' review authors lack %s: %v", a, call.Args)
+				}
+			}
+			for _, a := range call.Args {
+				if strings.HasPrefix(a, "external=") && a != "external=hands-bot" {
+					t.Errorf("another external author: %v", call.Args)
+				}
 			}
 		})
 	}
@@ -196,9 +215,12 @@ func TestMergeLeftForAPerson(t *testing.T) {
 	h := fakeforge.HeadCommit
 	// reasons are what a row's escalation must say, beyond its code.
 	reasons := map[string]string{
-		"7 a sensitive path":   "internal/store/schema.sql",
-		"14 an old checker":    `"1.49.2"; 1.50.0 or later is needed`,
-		"14 no version record": "no readable version record; ai-skills 1.50.0 or later is needed",
+		"7 a sensitive path":                              "internal/store/schema.sql",
+		"1 no external reviewer configured":               "external_reviewer is empty (join --reviewer",
+		"1 the external reviewer is the worker's account": "is an account of this team",
+		"1 the external reviewer is the home's account":   "is an account of this team",
+		"14 an old checker":                               `"1.49.2"; 1.50.0 or later is needed`,
+		"14 no version record":                            "no readable version record; ai-skills 1.50.0 or later is needed",
 	}
 	rows := []struct {
 		name  string
@@ -246,6 +268,19 @@ func TestMergeLeftForAPerson(t *testing.T) {
 			m.f.SetPull(1, func(p *fakeforge.Pull) { p.Base = "release" })
 			m.f.SetFile("release", ".aicrew/sensitive-paths", testList)
 		}, "base"},
+		{"1 no external reviewer configured", func(m *mergeEnv) { m.reviewer("") }, "reviewer"},
+		{"1 the external reviewer is the worker's account", func(m *mergeEnv) { m.reviewer(fakeforge.Author) }, "reviewer"},
+		{"1 the external reviewer is the home's account", func(m *mergeEnv) { m.reviewer(strings.ToUpper(fakeforge.Merger)) },
+			"reviewer"},
+		{"21 a stop asked after the accept", func(m *mergeEnv) {
+			if err := noteStop(m.home, testAttempt, m.clock); err != nil {
+				m.t.Fatal(err)
+			}
+		}, "stopped"},
+		{"21 the stops' record unreadable", func(m *mergeEnv) {
+			os.MkdirAll(filepath.Join(m.home, "state"), 0o700)
+			os.WriteFile(filepath.Join(m.home, filepath.FromSlash(StopsFile)), []byte("{"), 0o600)
+		}, "stopped"},
 		{"20 another repository", func(m *mergeEnv) {
 			_ = json.Unmarshal([]byte(`[{"hub_id":"hub","project_id":"proj","repository":{"kind":"github",`+
 				`"url":"https://`+m.f.Host+`/team/other.git","access":"write"}}]`), &m.host.projects)
@@ -624,5 +659,85 @@ func TestMergeThenDelivery(t *testing.T) {
 	}
 	if len(m.specs) != 0 || len(m.escalations()) != 0 || len(m.merges()) != 1 {
 		t.Errorf("turns %d, escalations %v, merges %v", len(m.specs), m.escalations(), m.merges())
+	}
+}
+
+// Finding 2 of the break-it pass: a merge call whose answer was not a merge,
+// then the attempt sent back (or its result replaced) before the next look.
+// The record is only read back: no second merge call, and nothing merged.
+func TestMergeRequestingNoLongerAccepted(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		change func(m *mergeEnv)
+	}{
+		{"sent back", func(m *mergeEnv) { m.host.open.Attempts[0].Phase = "rework" }},
+		{"left the open attempts", func(m *mergeEnv) { m.host.open.Attempts = nil }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := newMergeEnv(t, forge.Gitea)
+			m.f.SetPull(1, func(p *fakeforge.Pull) { p.MergeLater = true })
+			m.tick()
+			if r := m.record(); r == nil || r.Stage != mergeRequesting {
+				t.Fatalf("after the first call: %+v", r)
+			}
+			m.f.SetPull(1, func(p *fakeforge.Pull) { p.MergeLater = false })
+			c.change(m)
+			m.later(10 * time.Minute)
+			m.later(10 * time.Minute)
+			if n := strings.Count(strings.Join(m.f.Requests, "\n"), "/merge"); n != 1 || len(m.merges()) != 0 {
+				t.Fatalf("merge calls %d, merged %v", n, m.merges())
+			}
+			if r := m.record(); r != nil {
+				t.Errorf("the record was kept: %+v", r)
+			}
+		})
+	}
+	// The result replaced by a newer one the coordinator accepted: the old
+	// record makes no call of its own; the new result is evaluated afresh
+	// and merged by the step for it, with a read between the two calls.
+	t.Run("result replaced", func(t *testing.T) {
+		m := newMergeEnv(t, forge.Gitea)
+		m.f.SetPull(1, func(p *fakeforge.Pull) { p.MergeLater = true })
+		m.tick()
+		m.f.SetPull(1, func(p *fakeforge.Pull) { p.MergeLater = false })
+		m.host.open.Attempts[0].LatestResult = &LatestResult{ResultSeq: 3, Kind: "pull_request", Ref: m.pull}
+		m.later(10 * time.Minute)
+		r := m.record()
+		if r == nil || r.ResultSeq != 3 || r.Stage != mergeMerged || r.By != mergedByProduct || r.Requests != 1 {
+			t.Fatalf("the new result's record: %+v", r)
+		}
+		if n := strings.Count(strings.Join(m.f.Requests, "\n"), "/merge"); n != 2 {
+			t.Errorf("merge calls: %d", n)
+		}
+	})
+	// The forge merged the first call after all: the read-back records it.
+	m := newMergeEnv(t, forge.Gitea)
+	m.f.SetPull(1, func(p *fakeforge.Pull) { p.MergeLater = true })
+	m.tick()
+	m.f.SetPull(1, func(p *fakeforge.Pull) { p.MergeLater, p.State, p.MergedBy = false, "merged", fakeforge.Merger })
+	m.host.open.Attempts[0].Phase = "rework"
+	m.later(10 * time.Minute)
+	if r := m.record(); r == nil || r.Stage != mergeMerged || r.By != mergedByProduct {
+		t.Fatalf("the read-back of a merge done: %+v", r)
+	}
+}
+
+// The step server notes a stop before it asks for it, and keeps the note
+// whatever aicrewd answers.
+func TestStopNotedBeforeTheStep(t *testing.T) {
+	home := t.TempDir()
+	if err := noteStop(home, "att-9", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	stops, err := readStops(home)
+	if err != nil || stops["att-9"].IsZero() {
+		t.Fatalf("stops %v, %v", stops, err)
+	}
+	os.WriteFile(filepath.Join(home, filepath.FromSlash(StopsFile)), []byte("{"), 0o600)
+	if _, err := readStops(home); err == nil {
+		t.Error("an unreadable record read as none")
+	}
+	if err := noteStop(home, "att-10", time.Now()); err == nil {
+		t.Error("a note over an unreadable record")
 	}
 }

@@ -152,9 +152,9 @@ func (l *TurnLoop) merges(ctx context.Context, st *turnState) {
 		r := st.Merges[a.ID]
 		if r == nil || r.ResultSeq != a.LatestResult.ResultSeq || r.Pull != a.LatestResult.Ref {
 			if r != nil && r.Stage == mergeRequesting {
-				// A merge call whose answer is not read back yet: read it
-				// for its own pull request first.
-				l.mergeOne(ctx, st, a.ID+"#prev", r)
+				// A merge call for the replaced result whose answer is not
+				// read back yet: read it back, never a new call.
+				l.settleOnly(ctx, a.ID+"#prev", r)
 			}
 			r = &mergeRecord{Pull: a.LatestResult.Ref, ResultSeq: a.LatestResult.ResultSeq, Task: a.Task,
 				Worker: a.WorkerAgentID, Since: now}
@@ -167,9 +167,12 @@ func (l *TurnLoop) merges(ctx context.Context, st *turnState) {
 	for id, r := range st.Merges {
 		switch {
 		case r.Stage == mergeRequesting && !accepted[id]:
-			// Its attempt left the accepted ones: the read-back still
-			// decides what is recorded.
-			l.mergeOne(ctx, st, id, r)
+			// Its attempt left the accepted ones (sent back, stopped,
+			// closed): the read-back records a merge or a close, and
+			// nothing else is done for it, never a new call.
+			if !l.settleOnly(ctx, id, r) {
+				delete(st.Merges, id)
+			}
 		case !accepted[id] && r.Stage != mergeRequesting:
 			delete(st.Merges, id)
 		case r.done() && now.Sub(r.Since) > mergeKeep:
@@ -186,6 +189,9 @@ type mergeTarget struct {
 	Kind       forge.Kind
 	Token      string
 	Account    string
+	// External is the external review's account on the host
+	// (agent.json's external_reviewer).
+	External string
 }
 
 // mergeOne takes one record a step further.
@@ -225,6 +231,20 @@ func (l *TurnLoop) mergeOne(ctx context.Context, st *turnState, id string, r *me
 		l.leave(ctx, id, r, p.HeadCommit, code, why)
 		return
 	}
+	if code, why := l.stopCheck(id); code != "" {
+		l.leave(ctx, id, r, p.HeadCommit, code, why)
+		return
+	}
+	worker, code, why := l.authorCheck(ctx, r, t, p)
+	if code != "" {
+		l.leave(ctx, id, r, p.HeadCommit, code, why)
+		return
+	}
+	local, external, code, why := reviewAuthors(t, worker)
+	if code != "" {
+		l.leave(ctx, id, r, p.HeadCommit, code, why)
+		return
+	}
 	now := l.Now()
 	wait := func(why string) {
 		if r.WaitSince.IsZero() {
@@ -240,7 +260,7 @@ func (l *TurnLoop) mergeOne(ctx context.Context, st *turnState, id string, r *me
 		l.leave(ctx, id, r, p.HeadCommit, "base", "the repository's default branch could not be read: "+err.Error())
 		return
 	}
-	g := l.readiness(ctx, r)
+	g := l.readiness(ctx, r, local, external)
 	switch g.Status {
 	case "pending":
 		wait("the readiness check is pending: " + g.Detail)
@@ -293,10 +313,6 @@ func (l *TurnLoop) mergeOne(ctx context.Context, st *turnState, id string, r *me
 	case g.Base != d.Base || d.Base != base || p.Base != base:
 		l.leave(ctx, id, r, g.Head, "base", fmt.Sprintf("the pull request targets %s, not the default branch %s",
 			first(g.Base, d.Base, p.Base), base))
-		return
-	}
-	if code, why := l.authorCheck(ctx, r, t, p); code != "" {
-		l.leave(ctx, id, r, g.Head, code, why)
 		return
 	}
 	l.request(ctx, st, c, t, id, r, g.Head)
@@ -391,7 +407,7 @@ func (l *TurnLoop) mergeTarget(_ context.Context, r *mergeRecord) (mergeTarget, 
 		return mergeTarget{}, "credential", err.Error()
 	}
 	kind := forge.Kind(e.Kind)
-	t := mergeTarget{Host: host, Kind: kind, Token: tok, Account: e.Account}
+	t := mergeTarget{Host: host, Kind: kind, Token: tok, Account: e.Account, External: e.ExternalReviewer}
 	if t.Path, t.Number, err = parsePullURL(r.Pull, kind); err != nil {
 		return mergeTarget{}, "repository", err.Error()
 	}
@@ -463,18 +479,80 @@ func parsePullURL(u string, kind forge.Kind) (string, int64, error) {
 }
 
 // authorCheck leaves a pull request whose author is not the attempt's
-// worker's account on the host (row 13).
-func (l *TurnLoop) authorCheck(ctx context.Context, r *mergeRecord, t mergeTarget, p forge.Pull) (string, string) {
+// worker's account on the host (row 13); it returns that account.
+func (l *TurnLoop) authorCheck(ctx context.Context, r *mergeRecord, t mergeTarget, p forge.Pull) (string, string, string) {
 	account, err := l.memberAccount(ctx, r.Worker, t.Host)
 	switch {
 	case err != nil:
-		return "author", "the worker's forge account was not read: " + err.Error()
+		return "", "author", "the worker's forge account was not read: " + err.Error()
 	case account == "":
-		return "author", fmt.Sprintf("worker %s has no forge account on %s", r.Worker, t.Host)
+		return "", "author", fmt.Sprintf("worker %s has no forge account on %s", r.Worker, t.Host)
 	case !strings.EqualFold(account, p.Author):
-		return "author", fmt.Sprintf("the pull request was opened by %q, not by the worker's account %q", p.Author, account)
+		return "", "author", fmt.Sprintf("the pull request was opened by %q, not by the worker's account %q", p.Author,
+			account)
+	}
+	return account, "", ""
+}
+
+// reviewAuthors are the accounts whose reviews `gates` counts, on every
+// forge kind: the local review is the worker's or this home's, and the
+// external one only the configured external reviewer's, which must be an
+// account no member of the team holds. Without explicit lists GitHub's
+// checker would trust any collaborator, the worker's account included, as
+// the external review's author.
+func reviewAuthors(t mergeTarget, worker string) ([]string, string, string, string) {
+	switch {
+	case t.External == "":
+		return nil, "", "reviewer", fmt.Sprintf("the external review's author on %s is not configured: agent.json's "+
+			"forge.%s.external_reviewer is empty (join --reviewer %s=ACCOUNT sets it)", t.Host, t.Host, t.Host)
+	case strings.EqualFold(t.External, worker), strings.EqualFold(t.External, t.Account):
+		return nil, "", "reviewer", fmt.Sprintf("the external reviewer configured for %s (%q) is an account of this "+
+			"team: configure the external reviewer's own account (join --reviewer %s=ACCOUNT)", t.Host, t.External, t.Host)
+	}
+	local := []string{worker}
+	if t.Account != "" && !strings.EqualFold(t.Account, worker) {
+		local = append(local, t.Account)
+	}
+	return local, t.External, "", ""
+}
+
+// stopCheck leaves an attempt this launcher asked to stop (stops.go): the
+// open attempts do not show a requested stop, and a stopped attempt is
+// never merged.
+func (l *TurnLoop) stopCheck(id string) (string, string) {
+	stops, err := readStops(l.Home)
+	switch {
+	case err != nil:
+		return "stopped", "this home's record of the stops it asked for was not read: " + err.Error()
+	case !stops[id].IsZero():
+		return "stopped", fmt.Sprintf("the coordinator asked attempt %s to stop at %s, after its result was accepted",
+			id, stops[id].UTC().Format(time.RFC3339))
 	}
 	return "", ""
+}
+
+// settleOnly reads back the pull request of a requesting record that is no
+// longer the accepted attempt's current one: it records a merge or a close
+// and says to keep the record; otherwise the record is to be dropped. It
+// never asks for a merge. A read that fails keeps the record for the next
+// look.
+func (l *TurnLoop) settleOnly(ctx context.Context, id string, r *mergeRecord) bool {
+	t, code, why := l.mergeTarget(ctx, r)
+	if code != "" {
+		l.Log.Warn("the merge step dropped a merge it asked for and cannot read back", "attempt", id, "reason", why)
+		return false
+	}
+	p, err := l.forgeClient().GetPull(ctx, t.Host, t.Kind, t.Token, t.Path, t.Number)
+	if err != nil {
+		l.Log.Warn("the merge step did not read back a merge it asked for", "attempt", id, "error", err.Error())
+		return true
+	}
+	if l.settled(id, r, p, t) {
+		return true
+	}
+	l.Log.Info("the merge step dropped its record: the attempt's accepted result changed", "attempt", id,
+		"pull", r.Pull)
+	return false
 }
 
 // gatesAnswer is what the step reads of `gates`: the status, the head and
@@ -489,22 +567,16 @@ var headShape = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 // readiness runs `gates` for the record's pull request with the delivery
 // check's review authors.
-func (l *TurnLoop) readiness(ctx context.Context, r *mergeRecord) gatesAnswer {
+func (l *TurnLoop) readiness(ctx context.Context, r *mergeRecord, local []string, external string) gatesAnswer {
 	bad := func(f string, a ...any) gatesAnswer { return gatesAnswer{Detail: fmt.Sprintf(f, a...)} }
 	if why := l.gatesVersion(); why != "" {
 		return bad("%s", why)
 	}
-	var run deliveryRun
-	if res := l.prepareRun(ctx, &deliveryCheck{Pull: r.Pull, Worker: r.Worker}, &run); res.Verdict != "" {
-		return bad("%s", res.Reason)
-	}
 	var extra []string
-	for _, a := range run.Local {
+	for _, a := range local {
 		extra = append(extra, "--review-author", "local="+a)
 	}
-	if run.External != "" {
-		extra = append(extra, "--review-author", "external="+run.External)
-	}
+	extra = append(extra, "--review-author", "external="+external)
 	out := l.runSkill(ctx, skillCall{Script: gatesScript, What: "the readiness check", Args: []string{"gates", "--pr", r.Pull},
 		Pull: r.Pull, Extra: extra, Timeout: gatesTimeout})
 	switch {

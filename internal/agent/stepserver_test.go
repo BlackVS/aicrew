@@ -77,6 +77,16 @@ func TestStepChannel(t *testing.T) {
 		t.Fatalf("decline of a claim: %+v", ans)
 	}
 
+	// A stop the launcher relays is noted in the home before it is asked,
+	// and the note stays when aicrewd refuses it (an independent member may
+	// not ask): the merge step never merges a noted attempt (stops.go).
+	if ans := s.call(t, &answers, StepCall{Op: "stop", AttemptID: id, Body: json.RawMessage(`{"reason":"x"}`)}); ans.OK {
+		t.Fatalf("an independent member's stop: %+v", ans)
+	}
+	if stops, err := readStops(s.cfg.Home); err != nil || stops[id].IsZero() {
+		t.Fatalf("the stop was not noted: %v, %v", stops, err)
+	}
+
 	if _, err := s.store.RequestStop(ctx, s.coord, "stop-1", id, store.StopRequest{SessionID: s.coordSess.ID,
 		Generation: s.coordSess.Generation, Reason: "priorities changed"}); err != nil {
 		t.Fatal(err)

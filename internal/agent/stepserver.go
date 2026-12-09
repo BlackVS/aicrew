@@ -418,6 +418,14 @@ func (s *StepServer) handle(ctx context.Context, call StepCall) StepAnswer {
 		if key == "" {
 			key = newKey(call.Op)
 		}
+		if call.Op == "stop" {
+			// Noted before it is asked and kept whatever the answer: the
+			// merge step never merges an attempt asked to stop (stops.go).
+			if err := noteStop(s.home, call.AttemptID, time.Now()); err != nil {
+				return refuse("stop_not_noted", "The launcher could not note the stop: "+err.Error()+".",
+					"Try the step again; if it fails again, escalate.")
+			}
+		}
 		out, err := s.local.LocalStep(ctx, key, s.driver.Session.stepToken(),
 			attemptsPath+"/"+url.PathEscape(call.AttemptID)+"/"+call.Op, bodyOrEmpty(call.Body))
 		if err != nil {

@@ -170,7 +170,9 @@ var guideRoles = []guideRole{
 		"release at that same head. It merges by squash, naming that head, only a pull request of the repository " +
 		"the hub binds to the attempt's project, into its default branch, opened by the attempt's worker. Every " +
 		"other case, a sensitive or release change included, it leaves to a person with one escalation of " +
-		"category `merge` that names the reason. You never merge: not with a command, not through the forge. " +
+		"category `merge` that names the reason. It merges nothing while the host has no external reviewer " +
+		"configured that is an account of no member (`join --reviewer HOST=ACCOUNT`), and never an attempt you " +
+		"asked to stop. You never merge: not with a command, not through the forge. " +
 		"Acknowledge the merge's messages as usual.\n\n" +
 		escalationRule,
 		Steps: []guideStep{

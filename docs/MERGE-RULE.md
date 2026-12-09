@@ -132,21 +132,33 @@ It merges only when all of these hold, read in this order:
 3. The forge is GitHub or Gitea, where both reproducers (a merge naming a
    stale head merges nothing; a tag named as the base does not shadow the
    branch) were observed. On any other kind a person merges.
-4. The installed forge-gates is from ai-skills 1.50.0 or later, as the
+4. This launcher did not ask the attempt to stop. aicrewd's list of open
+   attempts shows no requested stop, and a stop may be asked of an accepted
+   attempt, so the launcher notes every stop in the home
+   (`state/stops.json`) before it asks for it and keeps the note whatever
+   the answer. A noted attempt, or a note file that cannot be read, is
+   never merged.
+5. The pull request's author is the attempt's worker's account on the host.
+6. The external review's author is configured for the host (agent.json's
+   `external_reviewer`, set by `join --reviewer HOST=ACCOUNT`) and is
+   neither the worker's account nor this home's. `gates` runs on every
+   forge kind with explicit authors: the local review is the worker's or
+   this home's, the external one only that account's. Without explicit
+   lists GitHub's checker would trust any collaborator, the worker's account
+   included, as the external review's author.
+7. The installed forge-gates is from ai-skills 1.50.0 or later, as the
    installer's record `.ai-skills.json` beside the skill says. Earlier
    releases answer `ready` for a pull request with an `OWNER-RISK:` line,
    and their answer has the same shape as a later one's, so only the record
    can tell them apart. A home with an older or unrecorded skill set gets no
    merges by the product until the operator upgrades the skills there; the
    escalation names the version found and the version needed.
-5. `gates` answers `ready`, with an exit code that matches its status, a
-   full 40-character head and a base branch. It runs with the delivery
-   check's review authors.
-6. `mergerule.Decide` answers `ordinary` at the same head `gates` answered
+8. `gates` answers `ready`, with an exit code that matches its status, a
+   full 40-character head and a base branch.
+9. `mergerule.Decide` answers `ordinary` at the same head `gates` answered
    for, and the pull request still has that head.
-7. The pull request's base is the repository's default branch, as `gates`,
-   the decision and the forge all name it.
-8. The pull request's author is the attempt's worker's account on the host.
+10. The pull request's base is the repository's default branch, as `gates`,
+    the decision and the forge all name it.
 
 Then the step records the stage `requesting` and the head in the home's
 `state/turns.json` (`merges`, by attempt), and only after that record is
@@ -155,7 +167,11 @@ merge only after it read the pull request back as merged; a merge by the
 home's own account after its request is the product's, any other merge is
 recorded as another account's. Whatever the answer, the pull request is
 read again before another merge call, and a head gets at most two calls.
-After a restart, a record in `requesting` is read back first.
+After a restart, a record in `requesting` is read back first. A record in
+`requesting` whose attempt is no longer accepted (sent back, stopped or
+closed), or whose result was replaced by a newer one, is only read back: a
+merge or a close is recorded, and otherwise the record is dropped; no merge
+call is made for it.
 
 What waits, with no message: CI pending, the external review in progress
 (`hands-reviewing`), and a head that moved between the reads. A wait longer
@@ -164,12 +180,22 @@ answer are left for a person: no merge call, and one escalation of category
 `merge`, urgency `today`, with the key `merge:<attempt>:<head>:<reason>`, so
 a repeat is a replay. The reasons: `reviews`, `ci`, `draft`, `owner_risk`,
 `sensitive`, `release`, `checker`, `base`, `author`, `repository`,
-`forge_kind`, `credential`, `head_moving`, `merge_failed` and `waiting`. A
+`forge_kind`, `credential`, `reviewer`, `stopped`, `head_moving`,
+`merge_failed` and `waiting`. A
 person sees them in `aicrew escalations list --open`. A pull request merged
 or closed by anyone else is recorded as such and needs nothing.
 
 After the merge the delivery check runs as for a person's merge: aicrewd's
 message that the pull request was merged starts it.
+
+A left record is final for its result: the step does not look at it again
+until the attempt has a new result. In a team, the accept comes after both
+reviews: with `gates-green` in the worker's set the launcher submits only
+once the worker's review and the external one are READY at the head and CI
+is green there, and where a process disables it the worker submits when its
+gates are green. So at the step's first look the reviews are normally READY,
+and `reviews` means a returned or stale review, which needs rework and a new
+result anyway.
 
 The stated limits: the team's members may share one forge account, and the
 forge then cannot tell the worker from the coordinator; and the checker's

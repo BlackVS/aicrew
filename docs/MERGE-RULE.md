@@ -28,7 +28,11 @@ The product reads the two halves of that rule from two places:
 The list is the file `.aicrew/sensitive-paths` on the base branch the pull
 request targets. It is read from the base, never from the pull request's
 head, so a change cannot loosen the list that judges it. A pull request that
-changes the list file is sensitive.
+changes the list file is sensitive. The list is used only when its path on
+the base branch is a regular file in the repository's tree: a symbolic link
+(or a path below one), a submodule, a directory, or an entry whose type the
+forge does not state is never followed or read, and makes every pull
+request sensitive.
 
 The format is UTF-8 text, one entry per line:
 
@@ -62,18 +66,22 @@ names.
 
 1. The forge listed the pull request's changed files whole, at one head: the
    count the forge reports (GitHub's `changed_files`, Gitea's
-   `X-Total-Count`, GitLab's `changes_count`) equals the files read, and the
-   head did not move while they were read. That head is the decision's
-   `Head`, and the merge names it.
+   `X-Total-Count`, GitLab's `changes_count`) equals the files read, the
+   head did not move while they were read, and the base branch was not
+   changed to another branch. That head is the decision's `Head`, and the
+   merge names it. New commits on the base branch are not compared: the
+   files are the head's change against the merge base, which they do not
+   move.
 2. The list was read from the base branch and every line of it is valid.
 3. Every changed file has a status the decision reads (added, modified,
    removed, or renamed or copied with the path it had), and every changed
    path, and the old path of a renamed or copied file, is a
    valid path (the characters a list line may use, without `*`) and is on
    no line, and none is the list file.
-4. The release file, when the change touches it, was read at the base and at
-   the head (at most 8 MiB each), and the head adds no line matching the
-   release heading.
+4. The release file, when the change touches it, is a regular file at the
+   base and at the head and was read on both sides (at most 8 MiB each),
+   and the head adds no line matching the release heading. A release file
+   that is a link, a submodule or a directory on either side is a release.
 
 Anything else answers `sensitive` or `release`, with a reason that names
 what was found or what could not be read. A changed path with a space, a
@@ -94,5 +102,11 @@ before the request, refusing a head that is already another, and after it,
 returning the pull request only when it reads as merged. Whatever its
 error, the caller reads the pull request again before it does anything else.
 
-`forge.PullFiles` reads the changed files page by page, and
-`forge.FileAt` reads one file at a ref, at most a given length.
+`forge.PullFiles` reads the changed files page by page. `forge.FileAt`
+walks the repository's tree at a ref one directory at a time and says what
+the path is: a regular file, a symbolic link, a submodule, a directory, an
+entry of a type the forge does not state, or nothing. Only a regular file is
+read, by its blob's SHA from the same listing, at most a given length, so a
+symbolic link is never followed. GitHub's listing is the git tree, Gitea's
+the contents listing with its stated type, GitLab's the repository tree
+with each entry's mode.

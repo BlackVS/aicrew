@@ -58,7 +58,7 @@ type Decision struct {
 // Reader is what the decision reads from the forge, for one repository.
 type Reader interface {
 	PullFiles(ctx context.Context, n int64) (forge.PullFiles, error)
-	FileAt(ctx context.Context, ref, file string, limit int64) ([]byte, bool, error)
+	FileAt(ctx context.Context, ref, file string, limit int64) ([]byte, string, error)
 }
 
 // ForgeReader reads one repository through a forge client.
@@ -74,13 +74,14 @@ func (f ForgeReader) PullFiles(ctx context.Context, n int64) (forge.PullFiles, e
 	return f.Client.PullFiles(ctx, f.Host, f.Kind, f.Token, f.Path, n)
 }
 
-func (f ForgeReader) FileAt(ctx context.Context, ref, file string, limit int64) ([]byte, bool, error) {
+func (f ForgeReader) FileAt(ctx context.Context, ref, file string, limit int64) ([]byte, string, error) {
 	return f.Client.FileAt(ctx, f.Host, f.Kind, f.Token, f.Path, ref, file, limit)
 }
 
 // Decide reads pull request n and returns its surface. Ordinary needs all
 // of: the changed files read whole at one head; the list read from the base
-// branch the pull request targets, with every line valid; every changed
+// branch the pull request targets, as a regular file (never a link, a
+// submodule or a directory), with every line valid; every changed
 // file with a status the decision reads (a rename or copy with the path it
 // had); every changed path (a rename's old path too) valid and on no line,
 // and none the list itself; and the release file, when changed, read on
@@ -104,12 +105,14 @@ func Decide(ctx context.Context, r Reader, n int64) Decision {
 	if files.Base == "" {
 		return sensitive("the pull request names no base branch")
 	}
-	raw, found, err := r.FileAt(ctx, files.Base, ListFile, maxList)
+	raw, kind, err := r.FileAt(ctx, files.Base, ListFile, maxList)
 	switch {
 	case err != nil:
 		return sensitive("%s could not be read at %s: %v", ListFile, files.Base, err)
-	case !found:
+	case kind == forge.PathMissing:
 		return sensitive("%s declares no %s", files.Base, ListFile)
+	case kind != forge.PathFile:
+		return sensitive("%s at %s is %s, not a regular file", ListFile, files.Base, kindName(kind))
 	}
 	list, err := ParseList(raw)
 	if err != nil {
@@ -170,7 +173,7 @@ func changedPaths(f forge.ChangedFile) []string {
 // releaseReason is why a change of the release file prepares a release, or
 // "" when it adds no release heading. A rename or copy of it, another
 // file whose name differs from it only in case, and a side that could not
-// be read are a release.
+// be read or is not a regular file are a release.
 func releaseReason(ctx context.Context, r Reader, files forge.PullFiles, list List, changed []forge.ChangedFile) string {
 	if len(changed) > 1 {
 		return "more than one changed file is named like the release file " + list.ReleaseFile
@@ -186,16 +189,16 @@ func releaseReason(ctx context.Context, r Reader, files forge.PullFiles, list Li
 	// modified or removed.
 	var base, head []byte
 	if f.Status != forge.FileAdded {
-		b, found, err := r.FileAt(ctx, files.Base, f.Path, maxReleaseFile)
-		if err != nil || !found {
-			return "the release file " + list.ReleaseFile + " could not be read at " + files.Base + errSuffix(err)
+		b, kind, err := r.FileAt(ctx, files.Base, f.Path, maxReleaseFile)
+		if reason := unreadRelease(list.ReleaseFile, files.Base, kind, err); reason != "" {
+			return reason
 		}
 		base = b
 	}
 	if f.Status != forge.FileRemoved {
-		h, found, err := r.FileAt(ctx, files.Head, f.Path, maxReleaseFile)
-		if err != nil || !found {
-			return "the release file " + list.ReleaseFile + " could not be read at " + files.Head + errSuffix(err)
+		h, kind, err := r.FileAt(ctx, files.Head, f.Path, maxReleaseFile)
+		if reason := unreadRelease(list.ReleaseFile, files.Head, kind, err); reason != "" {
+			return reason
 		}
 		head = h
 	}
@@ -205,11 +208,31 @@ func releaseReason(ctx context.Context, r Reader, files forge.PullFiles, list Li
 	return ""
 }
 
-func errSuffix(err error) string {
-	if err == nil {
-		return ": the forge does not show it"
+// unreadRelease is why one side's read of the release file cannot be used,
+// or "" when it is a regular file that was read.
+func unreadRelease(file, ref, kind string, err error) string {
+	switch {
+	case err != nil:
+		return "the release file " + file + " could not be read at " + ref + ": " + err.Error()
+	case kind == forge.PathMissing:
+		return "the release file " + file + " is missing at " + ref
+	case kind != forge.PathFile:
+		return "the release file " + file + " at " + ref + " is " + kindName(kind) + ", not a regular file"
 	}
-	return ": " + err.Error()
+	return ""
+}
+
+// kindName is a path's kind in a reason.
+func kindName(kind string) string {
+	switch kind {
+	case forge.PathLink:
+		return "a symbolic link (or below one)"
+	case forge.PathSubmodule:
+		return "a submodule (or below one)"
+	case forge.PathDir:
+		return "a directory"
+	}
+	return "an entry of a type the forge did not state"
 }
 
 // addedHeadings is the lines of head that match re and are not in base, as

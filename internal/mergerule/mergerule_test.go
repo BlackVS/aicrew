@@ -27,21 +27,30 @@ type fakeReader struct {
 	filesErr error
 	at       map[string]map[string]string
 	atErr    map[string]error
+	// kinds states a path at a ref ("ref:path") as another kind than a
+	// regular file.
+	kinds map[string]string
 }
 
 func (f *fakeReader) PullFiles(context.Context, int64) (forge.PullFiles, error) {
 	return f.files, f.filesErr
 }
 
-func (f *fakeReader) FileAt(_ context.Context, ref, file string, limit int64) ([]byte, bool, error) {
+func (f *fakeReader) FileAt(_ context.Context, ref, file string, limit int64) ([]byte, string, error) {
 	if err := f.atErr[ref+":"+file]; err != nil {
-		return nil, false, err
+		return nil, "", err
+	}
+	if k, ok := f.kinds[ref+":"+file]; ok {
+		return nil, k, nil
 	}
 	s, ok := f.at[ref][file]
-	if ok && int64(len(s)) > limit {
-		return nil, false, errors.New("too long")
+	switch {
+	case !ok:
+		return nil, forge.PathMissing, nil
+	case int64(len(s)) > limit:
+		return nil, "", errors.New("too long")
 	}
-	return []byte(s), ok, nil
+	return []byte(s), forge.PathFile, nil
 }
 
 func reader(files ...forge.ChangedFile) *fakeReader {
@@ -52,6 +61,7 @@ func reader(files ...forge.ChangedFile) *fakeReader {
 			head:   {"CHANGELOG.md": changelog},
 		},
 		atErr: map[string]error{},
+		kinds: map[string]string{},
 	}
 }
 
@@ -111,6 +121,26 @@ func TestDecide(t *testing.T) {
 			delete(r.at["main"], ListFile)
 			return r
 		}, Sensitive, "main declares no " + ListFile},
+		{"the list is a link", func() *fakeReader {
+			r := reader(mod("docs/A.md"))
+			r.kinds["main:"+ListFile] = forge.PathLink
+			return r
+		}, Sensitive, "is a symbolic link"},
+		{"the list is a submodule", func() *fakeReader {
+			r := reader(mod("docs/A.md"))
+			r.kinds["main:"+ListFile] = forge.PathSubmodule
+			return r
+		}, Sensitive, "is a submodule"},
+		{"the list is a directory", func() *fakeReader {
+			r := reader(mod("docs/A.md"))
+			r.kinds["main:"+ListFile] = forge.PathDir
+			return r
+		}, Sensitive, "is a directory"},
+		{"the list's type is not stated", func() *fakeReader {
+			r := reader(mod("docs/A.md"))
+			r.kinds["main:"+ListFile] = forge.PathOther
+			return r
+		}, Sensitive, "of a type the forge did not state"},
 		{"the list is read from the base, not the head", func() *fakeReader {
 			r := reader(mod("internal/store/schema.go"))
 			r.at[head][ListFile] = "docs/\nrelease CHANGELOG.md ^## \n"
@@ -175,11 +205,36 @@ func TestDecide(t *testing.T) {
 			r.atErr["main:CHANGELOG.md"] = forge.ErrUnreachable
 			return r
 		}, Release, "could not be read at main"},
+		{"the release file a link at the base", func() *fakeReader {
+			r := reader(mod("CHANGELOG.md"))
+			r.kinds["main:CHANGELOG.md"] = forge.PathLink
+			return r
+		}, Release, "at main is a symbolic link"},
+		{"the release file a link at the head", func() *fakeReader {
+			r := reader(mod("CHANGELOG.md"))
+			r.kinds[head+":CHANGELOG.md"] = forge.PathLink
+			return r
+		}, Release, "is a symbolic link"},
+		{"the release file a submodule at the head", func() *fakeReader {
+			r := reader(mod("CHANGELOG.md"))
+			r.kinds[head+":CHANGELOG.md"] = forge.PathSubmodule
+			return r
+		}, Release, "is a submodule"},
+		{"the release file a directory at the head", func() *fakeReader {
+			r := reader(mod("CHANGELOG.md"))
+			r.kinds[head+":CHANGELOG.md"] = forge.PathDir
+			return r
+		}, Release, "is a directory"},
+		{"the release file's type not stated at the head", func() *fakeReader {
+			r := reader(forge.ChangedFile{Path: "CHANGELOG.md", Status: forge.FileAdded})
+			r.kinds[head+":CHANGELOG.md"] = forge.PathOther
+			return r
+		}, Release, "of a type the forge did not state"},
 		{"the release file missing at the head", func() *fakeReader {
 			r := reader(mod("CHANGELOG.md"))
 			delete(r.at[head], "CHANGELOG.md")
 			return r
-		}, Release, "could not be read at " + head},
+		}, Release, "is missing at " + head},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -299,6 +354,13 @@ func TestDecideThroughForge(t *testing.T) {
 			})
 			if d := Decide(ctx, r, 1); d.Surface != Sensitive || !strings.Contains(d.Reason, "internal/store/y.sql") {
 				t.Errorf("a rename out of the list: %+v", d)
+			}
+			// The list a link to a file the change edits: never followed.
+			f.SetPull(1, func(p *fakeforge.Pull) { p.Files = []fakeforge.File{{Path: "docs/policy", Status: "modified"}} })
+			f.SetEntry("main", ListFile, fakeforge.ModeLink, "../docs/policy")
+			f.SetFile("main", "docs/policy", list)
+			if d := Decide(ctx, r, 1); d.Surface != Sensitive || !strings.Contains(d.Reason, "is a symbolic link") {
+				t.Errorf("a linked list: %+v", d)
 			}
 		})
 	}

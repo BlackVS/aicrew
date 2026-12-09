@@ -4,8 +4,10 @@
 package fakeforge
 
 import (
+	"crypto/sha1"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -169,21 +171,48 @@ type Forge struct {
 	// Reruns is every re-run requested: GitHub's "run N" (its failed jobs)
 	// and GitLab's "job N".
 	Reruns []string
-	// contents is the repository's files, by ref and then path.
-	contents map[string]map[string]string
+	// contents is the repository's tree entries, by ref and then path, and
+	// blobs their texts by SHA; trees names a directory's tree SHA.
+	contents map[string]map[string]entry
+	blobs    map[string]string
+	trees    map[string][2]string
+	// TreeTruncated makes GitHub's tree listings say they were cut short.
+	TreeTruncated bool
 }
 
-// SetFile puts text at path of the repository at ref (a branch or a commit).
-func (f *Forge) SetFile(ref, path, text string) {
+// entry is one path of the repository's tree: its mode and its text.
+type entry struct {
+	mode, text string
+}
+
+// The tree modes a test sets with SetEntry.
+const (
+	ModeFile      = "100644"
+	ModeLink      = "120000"
+	ModeSubmodule = "160000"
+)
+
+// SetFile puts text at path of the repository at ref (a branch or a
+// commit), as a regular file.
+func (f *Forge) SetFile(ref, path, text string) { f.SetEntry(ref, path, ModeFile, text) }
+
+// SetEntry puts an entry of the tree mode mode at path: a link's text is
+// its target.
+func (f *Forge) SetEntry(ref, path, mode, text string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.contents == nil {
-		f.contents = map[string]map[string]string{}
+		f.contents, f.blobs, f.trees = map[string]map[string]entry{}, map[string]string{}, map[string][2]string{}
 	}
 	if f.contents[ref] == nil {
-		f.contents[ref] = map[string]string{}
+		f.contents[ref] = map[string]entry{}
 	}
-	f.contents[ref][path] = text
+	f.contents[ref][path] = entry{mode: mode, text: text}
+	f.blobs[hash("blob", mode, text)] = text
+}
+
+func hash(parts ...string) string {
+	return fmt.Sprintf("%x", sha1.Sum([]byte(strings.Join(parts, "|"))))
 }
 
 // New starts a fake forge of the dialect kind. The repository defines the
@@ -347,9 +376,9 @@ func (f *Forge) serve(w http.ResponseWriter, r *http.Request) {
 		f.commitRoute(w, r, strings.TrimPrefix(rest, "/commits/"))
 	case strings.HasPrefix(rest, "/issues/"):
 		f.issueRoute(w, r, numRe.FindStringSubmatch(strings.TrimPrefix(rest, "/issues")), in)
-	case r.Method == http.MethodGet && (strings.HasPrefix(rest, "/contents/") || strings.HasPrefix(rest, "/raw/") ||
-		strings.HasPrefix(rest, "/repository/files/")):
-		f.content(w, r, rest)
+	case r.Method == http.MethodGet && (strings.HasPrefix(rest, "/git/") || rest == "/contents" ||
+		strings.HasPrefix(rest, "/contents/") || strings.HasPrefix(rest, "/repository/")):
+		f.tree(w, r, rest)
 	case strings.HasPrefix(rest, "/actions/") || strings.HasPrefix(rest, "/jobs/") || strings.HasPrefix(rest, "/pipelines/"):
 		f.ciRoute(w, r, rest)
 	default:
@@ -1089,35 +1118,114 @@ func (f *Forge) files(w http.ResponseWriter, r *http.Request, p *Pull, what stri
 	}
 }
 
-// content serves a file of the repository at a ref: GitHub's
-// /contents/PATH with the raw media type, Gitea's /raw/PATH, GitLab's
-// /repository/files/PATH/raw.
-func (f *Forge) content(w http.ResponseWriter, r *http.Request, rest string) {
-	var path string
+// tree serves the repository's tree: GitHub's /git/trees/ID and
+// /git/blobs/SHA (raw), Gitea's /contents[/DIR] listings and /git/blobs/SHA
+// (base64), GitLab's /repository/tree and /repository/blobs/SHA/raw.
+func (f *Forge) tree(w http.ResponseWriter, r *http.Request, rest string) {
+	q := r.URL.Query()
 	switch {
-	case f.Kind == "github" && strings.HasPrefix(rest, "/contents/"):
-		if r.Header.Get("Accept") != "application/vnd.github.raw" {
+	case f.Kind == "github" && strings.HasPrefix(rest, "/git/trees/"):
+		id, _ := url.PathUnescape(strings.TrimPrefix(rest, "/git/trees/"))
+		ref, dir := id, ""
+		if t, ok := f.trees[id]; ok {
+			ref, dir = t[0], t[1]
+		}
+		es, ok := f.listing(ref, dir)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		out := []map[string]any{}
+		for _, e := range es {
+			out = append(out, map[string]any{"path": e[0], "mode": e[1], "sha": e[2]})
+		}
+		json.NewEncoder(w).Encode(map[string]any{"tree": out, "truncated": f.TreeTruncated})
+	case f.Kind != "gitlab" && strings.HasPrefix(rest, "/git/blobs/"):
+		text, ok := f.blobs[strings.TrimPrefix(rest, "/git/blobs/")]
+		switch {
+		case !ok:
+			http.NotFound(w, r)
+		case f.Kind == "github" && r.Header.Get("Accept") != "application/vnd.github.raw":
 			w.WriteHeader(http.StatusUnsupportedMediaType)
+		case f.Kind == "github":
+			w.Write([]byte(text))
+		default:
+			json.NewEncoder(w).Encode(map[string]any{"content": base64.StdEncoding.EncodeToString([]byte(text)),
+				"encoding": "base64", "size": len(text)})
+		}
+	case f.Kind == "gitea" && (rest == "/contents" || strings.HasPrefix(rest, "/contents/")):
+		dir, _ := url.PathUnescape(strings.TrimPrefix(strings.TrimPrefix(rest, "/contents"), "/"))
+		es, ok := f.listing(q.Get("ref"), dir)
+		if !ok {
+			http.NotFound(w, r)
 			return
 		}
-		path, _ = url.PathUnescape(strings.TrimPrefix(rest, "/contents/"))
-	case f.Kind == "gitea" && strings.HasPrefix(rest, "/raw/"):
-		path, _ = url.PathUnescape(strings.TrimPrefix(rest, "/raw/"))
-	case f.Kind == "gitlab" && strings.HasPrefix(rest, "/repository/files/") && strings.HasSuffix(rest, "/raw"):
-		enc := strings.TrimSuffix(strings.TrimPrefix(rest, "/repository/files/"), "/raw")
-		if strings.Contains(enc, "/") {
-			http.NotFound(w, r) // GitLab names the file as one escaped segment
+		out := []map[string]any{}
+		for _, e := range es {
+			t := map[string]string{ModeFile: "file", ModeLink: "symlink", ModeSubmodule: "submodule", "040000": "dir"}[e[1]]
+			out = append(out, map[string]any{"name": e[0], "type": t, "sha": e[2]})
+		}
+		json.NewEncoder(w).Encode(out)
+	case f.Kind == "gitlab" && rest == "/repository/tree":
+		es, ok := f.listing(q.Get("ref"), q.Get("path"))
+		if !ok {
+			http.NotFound(w, r)
 			return
 		}
-		path, _ = url.PathUnescape(enc)
+		items := []any{}
+		for _, e := range es {
+			items = append(items, map[string]any{"id": e[2], "name": e[0], "mode": e[1]})
+		}
+		f.paged(w, r, items)
+	case f.Kind == "gitlab" && strings.HasPrefix(rest, "/repository/blobs/") && strings.HasSuffix(rest, "/raw"):
+		text, ok := f.blobs[strings.TrimSuffix(strings.TrimPrefix(rest, "/repository/blobs/"), "/raw")]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write([]byte(text))
 	default:
 		http.NotFound(w, r)
-		return
 	}
-	text, ok := f.contents[r.URL.Query().Get("ref")][path]
+}
+
+// listing is directory dir of the tree at ref, as name, mode and SHA, in
+// name order; false when the ref or the directory is not there.
+func (f *Forge) listing(ref, dir string) ([][3]string, bool) {
+	paths, ok := f.contents[ref]
 	if !ok {
-		http.NotFound(w, r)
-		return
+		return nil, false
 	}
-	w.Write([]byte(text))
+	prefix := ""
+	if dir != "" {
+		prefix = dir + "/"
+	}
+	seen := map[string][3]string{}
+	for p, e := range paths {
+		rest, ok := strings.CutPrefix(p, prefix)
+		if !ok {
+			continue
+		}
+		name, below, sub := strings.Cut(rest, "/")
+		if sub && below != "" {
+			sha := hash("tree", ref, prefix+name)
+			f.trees[sha] = [2]string{ref, prefix + name}
+			seen[name] = [3]string{name, "040000", sha}
+			continue
+		}
+		seen[name] = [3]string{name, e.mode, hash("blob", e.mode, e.text)}
+	}
+	if dir != "" && len(seen) == 0 {
+		return nil, false
+	}
+	names := make([]string, 0, len(seen))
+	for n := range seen {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	out := make([][3]string, 0, len(names))
+	for _, n := range names {
+		out = append(out, seen[n])
+	}
+	return out, true
 }

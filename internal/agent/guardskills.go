@@ -296,7 +296,7 @@ func (e guardEnv) skillsExpand(w string, vars map[string]string) string {
 		case shellName.MatchString(name):
 			// ~user: another account's home, beside this one's.
 			if h := e.home(); h != "" {
-				w = path.Dir(slashPath(h)) + "/" + name + rest
+				w = path.Join(path.Dir(slashPath(h)), name) + rest
 			}
 		}
 	}

@@ -22,7 +22,8 @@ func TestGuardSkillsSpellings(t *testing.T) {
 		{"a brace with a comma, at the start", "bash", "rm -r {.claude,x}"},
 		{"~", "bash", "rm -r ~/.claude/skills"},
 		{"~+", "bash", "rm -r ~+/.claude"},
-		{"~user", "bash", "rm -r ~us/.claude"},
+		{"~user, a home directly under the root", "bash", "rm -r ~us/.claude"},
+		{"a leading double slash", "bash", "rm -r //hm/.claude"},
 		{"a variable set on the line", "bash", "d=.claude; rm -r $d/skills"},
 		{"a variable of the environment", "bash", "rm -r $HOME/.claude"},
 		{"${NAME}", "bash", "rm -r ${HOME}/.claude"},
@@ -102,6 +103,12 @@ func TestGuardSkillsSpellings(t *testing.T) {
 		if r := skillsEnv(c.env).skillsRefusal("bash", c.cmd); r.what == "" {
 			t.Errorf("%s passed", c.cmd)
 		}
+	}
+	// ~user beside a home deeper than the root.
+	deep := skillsEnv(map[string]string{"HOME": "/home/me"})
+	deep.protected = []string{"/home/us/.claude/skills"}
+	if r := deep.skillsRefusal("bash", "rm -r ~us/.claude"); r.what == "" {
+		t.Error("~user beside /home/me passed")
 	}
 	// ~- is OLDPWD; PowerShell's $HOME is the profile directory where no
 	// HOME is set.

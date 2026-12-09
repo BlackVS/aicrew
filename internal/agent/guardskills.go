@@ -172,7 +172,13 @@ func (e guardEnv) skillsCollect(shell string, segs []segment, dir string, vars m
 				break
 			}
 			var inner string
-			if rest, inner = lead.skipLeader(rest); inner != "" {
+			rest, inner = lead.skipLeader(rest)
+			if lead.dir == "" {
+				// A directory the leader names that cannot be told (env -C
+				// $X), kept as for a cd it cannot follow.
+				lead.dir = dir
+			}
+			if inner != "" {
 				*cmds = append(*cmds, skillsCommand{shell: shell, words: words, dir: dir, all: words})
 				if !e.skillsCollect(shell, splitSegments(shell, inner, 0), lead.dir, vars, cmds, depth+1) {
 					return false

@@ -96,6 +96,8 @@ func TestGuardSkillsSpellings(t *testing.T) {
 		{map[string]string{"OLDPWD": "/hm"}, "cd /tmp && cd - && rm -r .claude"},
 		{map[string]string{"HOME": "/hm"}, "cd /tmp && cd && rm -r .claude"},
 		{nil, "cd $UNSET && rm -r .claude"},
+		{nil, "env -C $UNSET rm -r .claude"},
+		{nil, "sudo -D $UNSET rm -r .claude"},
 	} {
 		if r := skillsEnv(c.env).skillsRefusal("bash", c.cmd); r.what == "" {
 			t.Errorf("%s passed", c.cmd)

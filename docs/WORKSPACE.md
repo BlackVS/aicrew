@@ -310,8 +310,8 @@ survey, the options and the decision (D-STORE) are recorded in
     earlier in the line (PowerShell's `$name = value` included) and bash's
     `${NAME:-word}` and its kin; bash's `$'...'` and `$"..."` without
     escapes; `cd`, with `cd -` read as `$OLDPWD`, a bare `cd`
-    as the home, and the directory before a `cd` it cannot follow kept for
-    the words after it; a brace with a comma, expanded as bash
+    as the home, and the directory before a `cd` (or `env -C`, `sudo -D`)
+    it cannot follow kept for the words after it; a brace with a comma, expanded as bash
     expands it; a short option's value joined to it (`-o.claude/skills/x`),
     `--option=value`, `-Option:value`, `NAME=value`, a redirect joined to
     its target and PowerShell's `FileSystem::` prefix; either slash; on

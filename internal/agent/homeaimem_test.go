@@ -281,7 +281,10 @@ func TestCheckIgnoresAimemInstallerKnobs(t *testing.T) {
 // The managed settings carry the deny rules exactly. They were verified
 // against Claude Code 2.1.294, the skills rules (task 01a25bcd-7f52)
 // against 2.1.339: each is refused with the rules and done without them (PR
-// evidence). Changing one needs that smoke again.
+// evidence). Changing one needs that smoke again. It runs a client with a
+// flag that skips its permission checks, so it runs only on the lab
+// container, never on a workstation, and only with the owner's word for
+// that run.
 func TestClaudeSettingsCarryTheDenyRules(t *testing.T) {
 	var doc struct {
 		Permissions struct {

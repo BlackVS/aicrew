@@ -69,7 +69,7 @@ func (e guardEnv) skillsRefusal(shell, line string) refusal {
 	norm := make([]string, 0, len(e.protected))
 	for _, d := range e.protected {
 		if p, ok := absPath(d); ok {
-			norm = append(norm, p)
+			norm = append(norm, systemPath(p))
 		}
 	}
 	e.protected = norm
@@ -139,10 +139,24 @@ func (e guardEnv) skillsCollect(shell string, segs []segment, dir string, vars m
 			}
 			vars[name] = e.skillsExpand(value, vars)
 		}
+		// PowerShell's $name = value. The command still runs as judged (a
+		// value may be a command, $x = Remove-Item …); only the value is
+		// recorded for the words after it.
+		if shell == "powershell" && len(words) == 3 && words[1] == "=" && strings.HasPrefix(words[0], "$") &&
+			shellName.MatchString(words[0][1:]) {
+			vars[words[0][1:]] = e.skillsExpand(words[2], vars)
+		}
 		if expanded := e.skillsExpandWords(words, vars); len(expanded) > 0 {
 			if d, ok := changedDir(dir, expanded); ok {
 				*cmds = append(*cmds, skillsCommand{shell: shell, words: words, dir: dir, all: words})
-				dir = d
+				if d == "" {
+					d = e.skillsCdTarget(expanded, dir)
+				}
+				if d != "" {
+					// A cd it cannot follow leaves the words after it judged
+					// from the directory before it.
+					dir = d
+				}
 				continue
 			}
 		}
@@ -180,6 +194,24 @@ func (e guardEnv) skillsCollect(shell string, segs []segment, dir string, vars m
 		}
 	}
 	return true
+}
+
+// skillsCdTarget is the directory of a cd that changedDir cannot tell:
+// `cd -` is OLDPWD and a bare `cd` the home, resolved from dir; "" for any
+// other.
+func (e guardEnv) skillsCdTarget(words []string, dir string) string {
+	target := ""
+	switch {
+	case len(words) == 1 && program(words[0]) == "cd":
+		target = e.home()
+	case len(words) == 2 && words[1] == "-":
+		target = e.getenv("OLDPWD")
+	}
+	if target == "" {
+		return ""
+	}
+	p, _ := resolvePath(dir, target)
+	return p
 }
 
 // shellName is a variable's name in an assignment.
@@ -226,32 +258,98 @@ func wrappedScript(shell string, words []string) (script, innerShell string) {
 	return "", ""
 }
 
-// skillsVar matches a variable reference: $NAME, ${NAME}, $env:NAME and
-// %NAME%.
-var skillsVar = regexp.MustCompile(`(?i)\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$env:([A-Za-z_][A-Za-z0-9_]*)|\$([A-Za-z_][A-Za-z0-9_]*)|%([A-Za-z_][A-Za-z0-9_]*)%`)
+// skillsDefault matches bash's parameter expansion with a default:
+// ${NAME:-word} and its kin, the word without a brace.
+var skillsDefault = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(:?)([-=+?])([^{}]*)\}`)
+
+// skillsVar matches a variable reference: $NAME, ${NAME}, $env:NAME,
+// ${env:NAME} and %NAME%.
+var skillsVar = regexp.MustCompile(`(?i)\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}|\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$env:([A-Za-z_][A-Za-z0-9_]*)|\$([A-Za-z_][A-Za-z0-9_]*)|%([A-Za-z_][A-Za-z0-9_]*)%`)
 
 // skillsExpand is w with a leading ~ and the variables it can resolve (the
 // line's assignments, then the guard's environment, which is the turn's)
 // expanded; a variable it cannot resolve is left as it is.
 func (e guardEnv) skillsExpand(w string, vars map[string]string) string {
-	if w == "~" || strings.HasPrefix(w, "~/") || strings.HasPrefix(w, `~\`) {
-		if h := e.getenv("HOME"); h != "" {
-			w = h + w[1:]
-		} else if h := e.getenv("USERPROFILE"); h != "" {
-			w = h + w[1:]
+	if strings.HasPrefix(w, "~") {
+		name, rest := w[1:], ""
+		if i := strings.IndexAny(name, `/\`); i >= 0 {
+			name, rest = name[:i], name[i:]
+		}
+		switch {
+		case name == "":
+			if h := e.home(); h != "" {
+				w = h + rest
+			}
+		case name == "+":
+			// bash's $PWD: the current directory, followed through cd.
+			w = "." + rest
+		case name == "-":
+			if v := e.getenv("OLDPWD"); v != "" {
+				w = v + rest
+			}
+		case shellName.MatchString(name):
+			// ~user: another account's home, beside this one's.
+			if h := e.home(); h != "" {
+				w = path.Dir(slashPath(h)) + "/" + name + rest
+			}
 		}
 	}
+	// bash's ${NAME:-word}, ${NAME-word}, ${NAME:=word}, ${NAME:+word} and
+	// their kin: the value, or the word, as bash chooses; a NAME the line
+	// and the environment do not set is unset.
+	w = skillsDefault.ReplaceAllStringFunc(w, func(m string) string {
+		sub := skillsDefault.FindStringSubmatch(m)
+		v, set := vars[sub[1]]
+		if !set {
+			v = e.getenv(sub[1])
+			set = v != ""
+		}
+		if sub[2] == ":" && v == "" {
+			set = false
+		}
+		switch sub[3] {
+		case "+":
+			if set {
+				return sub[4]
+			}
+			return ""
+		case "?":
+			return v
+		}
+		if set {
+			return v
+		}
+		return sub[4]
+	})
 	return skillsVar.ReplaceAllStringFunc(w, func(m string) string {
 		sub := skillsVar.FindStringSubmatch(m)
-		name := sub[1] + sub[2] + sub[3] + sub[4]
+		name := sub[1] + sub[2] + sub[3] + sub[4] + sub[5]
 		if v, ok := vars[name]; ok {
 			return v
+		}
+		switch strings.ToUpper(name) {
+		case "PWD":
+			// The current directory, followed through cd.
+			return "."
+		case "HOME":
+			// PowerShell's $HOME is the profile directory where no HOME is set.
+			if h := e.home(); h != "" {
+				return h
+			}
 		}
 		if v := e.getenv(name); v != "" {
 			return v
 		}
 		return m
 	})
+}
+
+// home is the turn's home directory: HOME, else USERPROFILE.
+func (e guardEnv) home() string {
+	if h := e.getenv("HOME"); h != "" {
+		return h
+	}
+	return e.getenv("USERPROFILE")
 }
 
 func (e guardEnv) skillsExpandWords(words []string, vars map[string]string) []string {
@@ -288,6 +386,13 @@ func skillsCandidates(w string) []string {
 		} else if _, v, ok := strings.Cut(w, ":"); ok {
 			out = append(out, v)
 		}
+		if !strings.HasPrefix(w, "--") && len(w) > 2 {
+			// A short option's value joined to it: -o.claude/skills/x.
+			out = append(out, w[2:])
+		}
+	} else if _, v, ok := strings.Cut(w, "::"); ok {
+		// PowerShell's provider path: FileSystem::C:\x.
+		out = append(out, v)
 	} else if name, v, ok := strings.Cut(w, "="); ok && !strings.ContainsAny(name, `/\`) {
 		out = append(out, v)
 	}
@@ -295,41 +400,139 @@ func skillsCandidates(w string) []string {
 }
 
 // skillsNames reports whether word names a protected directory, a path in
-// one, or a parent of one, resolved from dir.
+// one, or a parent of one, resolved from dir. Each candidate path of the
+// word is judged in each reading of its escape characters (skillsReadings).
 func (e guardEnv) skillsNames(word, dir string, vars map[string]string) bool {
+	if strings.HasPrefix(word, "-") && skillsText(e.skillsExpand(word, vars)) {
+		// An option with a value joined to it, judged as a whole by its
+		// text as well.
+		return true
+	}
 	for _, c := range skillsCandidates(word) {
-		if c == "" {
-			continue
-		}
-		x := e.skillsExpand(c, vars)
-		// A word with quotes, parentheses or braces left in it is code (an
-		// interpreter's one-liner), not a path: it is judged by its text.
-		if !literalPath(x) || strings.ContainsAny(x, `'"(){}`) {
-			if skillsText(x) {
+		for _, r := range skillsReadings(c) {
+			if r != "" && e.skillsNamesPath(e.skillsExpand(r, vars), dir) {
 				return true
 			}
-			continue
-		}
-		p, ok := resolvePath(dir, x)
-		if !ok {
-			if skillsText(x) {
-				return true
-			}
-			continue
-		}
-		if i := strings.IndexAny(p, "*?["); i >= 0 {
-			// A glob: what its literal directory could reach.
-			p = path.Dir(p[:i] + "x")
-			if e.skillsInside(p) || e.skillsParent(p) {
-				return true
-			}
-			continue
-		}
-		if e.skillsInside(p) || e.skillsParent(p) {
-			return true
 		}
 	}
 	return false
+}
+
+// skillsOpen are the characters after which the shell, not the word, gives
+// the rest of a path: a variable or substitution left unexpanded, an escape,
+// code's quotes and parentheses, a brace or a glob.
+const skillsOpen = "$`%'\"(){}*?["
+
+// skillsNamesPath judges one expanded reading x. A literal path is resolved.
+// A brace with a comma is expanded as bash expands it, and each
+// alternative judged. Any other word is judged by its text, and by the
+// literal directory before its first open character: a glob counts from
+// the directory it starts in (the call's own, with no separator before
+// it), anything else only when a separator stands before it, so that
+// echo $(date) or a JSON body in the home does not name the home.
+func (e guardEnv) skillsNamesPath(x, dir string) bool {
+	return e.skillsNamesDepth(x, dir, 0)
+}
+
+func (e guardEnv) skillsNamesDepth(x, dir string, depth int) bool {
+	// Windows' device prefixes \\?\ and \\.\ name the path after them.
+	for _, pre := range []string{"//?/", "//./"} {
+		if strings.HasPrefix(slashPath(x), pre) {
+			x = x[len(pre):]
+		}
+	}
+	x = windowsDrivePath(x, dir)
+	if x == "" {
+		// An expansion to nothing: the shell drops the word.
+		return false
+	}
+	i := strings.IndexAny(x, skillsOpen)
+	if i < 0 && !strings.HasPrefix(x, "~") {
+		p, ok := resolvePath(dir, x)
+		return ok && (e.skillsInside(p) || e.skillsParent(p))
+	}
+	if skillsText(x) {
+		return true
+	}
+	if alts := braceAlternatives(x); alts != nil && depth < 4 {
+		for _, a := range alts {
+			if e.skillsNamesDepth(a, dir, depth+1) {
+				return true
+			}
+		}
+		return false
+	}
+	if i < 0 || strings.HasPrefix(x, "~") {
+		return false
+	}
+	prefix := x[:i]
+	j := strings.LastIndexAny(prefix, `/\`)
+	if j < 0 && !strings.ContainsRune("*?[", rune(x[i])) {
+		return false
+	}
+	base := "."
+	if j == 0 {
+		base = prefix[:1]
+	} else if j > 0 {
+		base = prefix[:j]
+	}
+	p, ok := resolvePath(dir, base)
+	return ok && (e.skillsInside(p) || e.skillsParent(p))
+}
+
+// braceAlternatives is x with its first brace group that holds a comma at
+// its own level expanded, as bash does (a{b,c}d gives abd and acd); nil
+// when x has none. Nested groups are left to the next call.
+func braceAlternatives(x string) []string {
+	for start := 0; start < len(x); start++ {
+		if x[start] != '{' {
+			continue
+		}
+		level, cuts := 0, []int{start}
+		for k := start; k < len(x); k++ {
+			switch x[k] {
+			case '{':
+				level++
+			case '}':
+				level--
+			case ',':
+				if level == 1 {
+					cuts = append(cuts, k)
+				}
+			}
+			if level == 0 {
+				if len(cuts) < 2 {
+					break
+				}
+				cuts = append(cuts, k)
+				var out []string
+				for c := 0; c+1 < len(cuts) && len(out) < 64; c++ {
+					out = append(out, x[:start]+x[cuts[c]+1:cuts[c+1]]+x[k+1:])
+				}
+				return out
+			}
+		}
+	}
+	return nil
+}
+
+// skillsReadings are the readings of a word whose escape character the
+// splitter kept because it precedes an ordinary character: the word as it
+// is (a backslash then reads as a separator) and with bash's backslash,
+// PowerShell's backquote or cmd's caret removed, as the shell removes it.
+func skillsReadings(w string) []string {
+	out := []string{w}
+	for _, esc := range []string{`\`, "`", "^"} {
+		if strings.Contains(w, esc) {
+			out = append(out, strings.ReplaceAll(w, esc, ""))
+		}
+	}
+	// bash's $'…' and $"…": the splitter removed the quotes and left the $
+	// before text that is no variable's name.
+	if len(w) > 1 && w[0] == '$' && !strings.ContainsRune("{(@*#?$!-_0123456789", rune(w[1])) && !isLetter(w[1]) {
+		out = append(out, w[1:])
+	}
+	return out
 }
 
 // skillsText is the rule for a word that cannot be resolved: it counts when
@@ -364,6 +567,7 @@ func (e guardEnv) skillsInside(p string) bool {
 	if !ok {
 		return false
 	}
+	p = systemPath(p)
 	for _, d := range e.protected {
 		if skillsSamePath(p, d) || hasPathPrefix(p, d) {
 			return true
@@ -374,6 +578,7 @@ func (e guardEnv) skillsInside(p string) bool {
 
 // skillsParent reports whether p is a parent of a protected directory.
 func (e guardEnv) skillsParent(p string) bool {
+	p = systemPath(p)
 	for _, d := range e.protected {
 		if hasPathPrefix(d, p) {
 			return true
@@ -382,9 +587,10 @@ func (e guardEnv) skillsParent(p string) bool {
 	return false
 }
 
-// skillsSamePath compares two cleaned paths, without letter case on Windows.
+// skillsSamePath compares two cleaned paths, without letter case on
+// Windows and macOS, whose file systems ignore it by default.
 func skillsSamePath(a, b string) bool {
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 		return strings.EqualFold(a, b)
 	}
 	return a == b
@@ -547,6 +753,7 @@ func (e guardEnv) skillsScript(w, dir string, vars map[string]string) bool {
 	if !ok {
 		return false
 	}
+	p = systemPath(p)
 	for _, d := range e.protected {
 		if hasPathPrefix(p, d) {
 			return true

@@ -298,15 +298,36 @@ survey, the options and the decision (D-STORE) are recorded in
   and no redirect of the line writes to a protected path. The whole line is
   judged because a read can feed a writer: `ls -d .claude/skills/* | xargs
   rm`, `rm $(ls -d .claude/skills/*)` and `Get-ChildItem .claude\skills |
-  Remove-Item` are refused. A path is resolved as for a delete: `cd`
-  followed, `~`, `$HOME`, `${HOME}`, `$env:USERPROFILE`, `%USERPROFILE%`,
-  `$CLAUDE_CONFIG_DIR` and the variables assigned earlier in the same line
-  expanded, either slash, and letter case ignored on Windows; a glob counts
-  by the directory its literal part reaches. A word that cannot be resolved
-  (an unknown variable, a substitution, an interpreter's code) counts only
-  when its text holds `.claude` with a separator and `skills`, or
-  `CLAUDE_CONFIG_DIR`; the bare word `skills` does not, so a worktree's own
-  `skills` or `.claude/skills` directory stays workable.
+  Remove-Item` are refused. A word is read as the shell will hand it to
+  the program (the closed list is in pull request 329's description, one
+  test per row):
+  - resolved: quotes; an escape character, in both readings when the shell
+    keeps it before an ordinary character (bash's `\`, which the guard
+    could also read as a separator, PowerShell's backquote, cmd's caret);
+    `~`, `~+`, `~-` and `~user`; `$HOME` (in PowerShell the profile
+    directory), `$PWD`, `${NAME}`, `$env:NAME`, `${env:NAME}`, `%NAME%`,
+    `$CLAUDE_CONFIG_DIR`, the turn's environment, the variables assigned
+    earlier in the line (PowerShell's `$name = value` included) and bash's
+    `${NAME:-word}` and its kin; bash's `$'...'` and `$"..."` without
+    escapes; `cd`, with `cd -` read as `$OLDPWD`, a bare `cd`
+    as the home, and the directory before a `cd` it cannot follow kept for
+    the words after it; a brace with a comma, expanded as bash
+    expands it; a short option's value joined to it (`-o.claude/skills/x`),
+    `--option=value`, `-Option:value`, `NAME=value`, a redirect joined to
+    its target and PowerShell's `FileSystem::` prefix; either slash; on
+    Windows a `\\?\` or `\\.\` prefix, trailing dots and spaces of a
+    name, a short (8.3) name, a drive-relative path (`C:x`) and a local
+    administrative share (`\\localhost\C$\x`); letter case ignored on
+    Windows and macOS;
+  - by prefix: a glob counts from the directory its literal part reaches,
+    the call's own when it starts with the glob (`rm -r *` in the home
+    names it); an unknown variable, a substitution or a brace without a
+    comma counts from the directory before it when a separator stands
+    before it (`.claude/$X`);
+  - by text: any word that cannot be resolved counts when its text holds
+    `.claude` with a separator and `skills`, or `CLAUDE_CONFIG_DIR`, and so
+    does an option word as a whole. The bare word `skills` does not, so a
+    worktree's own `skills` or `.claude/skills` directory stays workable.
 
   Because a parent counts, a command in the home that names the home
   itself, `.`, `~` or `.claude` must also have an allowed shape: `find .
@@ -316,10 +337,12 @@ survey, the options and the decision (D-STORE) are recorded in
   `inbox`, `escalate`, `escalations`, `check`, `digest`, `aimem process
   show`, `git -C worktrees/NAME …`) names one.
 
-  The residue, which the rule does not stop: a path composed across several
-  commands of a turn, a program or script the turn wrote that writes there,
-  and a client other than Claude Code (an OpenCode home runs no headless
-  turn and has neither the guard nor the deny list).
+  The residue, which the rule does not stop: a path that a command
+  substitution or an unknown variable gives whole (`rm -r $(cat list)`),
+  bash's `$'...'` with escapes, a path composed across several commands of
+  a turn (a link made earlier included), a program or script the turn wrote
+  that writes there, and a client other than Claude Code (an OpenCode home
+  runs no headless turn and has neither the guard nor the deny list).
 
   It refuses discarding work only on `main`, `master` or the default branch
   (the remote's `HEAD`): `git reset --hard`, `git clean -f` (not with `-n`),

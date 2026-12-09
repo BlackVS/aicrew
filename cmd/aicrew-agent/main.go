@@ -101,7 +101,13 @@ func runClient(ctx context.Context, args []string, stdio agent.Stdio, sigs <-cha
 		log.Error("configuration refused", "error", err.Error())
 		return exitFailed
 	}
-	if agent.ReadWakeSettings(cfg.Home).Mode == agent.WakeTurns {
+	configLoaded(cfg.Home)
+	ws, err := agent.ReadJoinedWakeSettings(cfg.Home)
+	if err != nil {
+		log.Error("configuration refused", "error", err.Error())
+		return exitFailed
+	}
+	if ws.Mode == agent.WakeTurns {
 		log.Error("this home is in turns mode: its settings have no Stop hook, so an interactive client would "+
 			"never be woken. Run `aicrew-agent serve` for the home, or make it interactive again with "+
 			"`aicrew-agent join --wake stop-hook` for the home", "home", cfg.Home)
@@ -157,6 +163,7 @@ func serveHome(ctx context.Context, args []string, stderr io.Writer, sigs <-chan
 		log.Error("configuration refused", "error", err.Error())
 		return exitFailed
 	}
+	configLoaded(cfg.Home)
 	path := cfg.ClientCommand
 	if path == "" {
 		if path, err = exec.LookPath("claude"); err != nil {
@@ -169,7 +176,13 @@ func serveHome(ctx context.Context, args []string, stderr io.Writer, sigs <-chan
 		log.Error("client refused", "error", err.Error())
 		return exitFailed
 	}
-	if agent.ReadWakeSettings(cfg.Home).Mode == agent.WakeTurns {
+	ws, err := agent.ReadJoinedWakeSettings(cfg.Home)
+	if err != nil {
+		// Exit 1, not 2: a restart reads the document again.
+		log.Error("configuration refused", "error", err.Error())
+		return exitFailed
+	}
+	if ws.Mode == agent.WakeTurns {
 		// One serve per home, whoever starts it: a second would fence the
 		// first's session. Exit 2 keeps a service from restarting into it.
 		release, err := service.HoldServe(cfg.Home)
@@ -192,6 +205,10 @@ func serveHome(ctx context.Context, args []string, stderr io.Writer, sigs <-chan
 	}
 	return finish(log, err)
 }
+
+// configLoaded runs after run and serve load the home's configuration; a
+// test replaces it to reach the moment of a replace that follows.
+var configLoaded = func(home string) {}
 
 func main() {
 	// The command guard, Claude Code's PreToolUse hook (agent.RunGuard):
@@ -324,9 +341,18 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, build eng
 	case "start":
 		// A member's client is started by run; this alone holds a session
 		// with no client, so it says so and names that command.
+		clients, err := agent.HomeClients(*home)
+		if err != nil {
+			log.Error("configuration refused", "error", err.Error())
+			return exitFailed
+		}
+		start, err := agent.StartCommand(*home, clients)
+		if err != nil {
+			log.Error("configuration refused", "error", err.Error())
+			return exitFailed
+		}
 		fmt.Fprintf(stderr, "aicrew-agent session start holds this home's team session until interrupted, and starts no client.\n"+
-			"To start the member's client, which holds the session itself, run instead: %s\n",
-			agent.StartCommand(*home, agent.HomeClients(*home)))
+			"To start the member's client, which holds the session itself, run instead: %s\n", start)
 	case "leave":
 	default:
 		fmt.Fprintln(stderr, usage)

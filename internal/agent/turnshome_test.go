@@ -34,7 +34,7 @@ func TestTurnsModeSettings(t *testing.T) {
 		}
 		return doc
 	}
-	if _, ok := settings()["hooks"]; !ok || ReadWakeSettings(home).Mode != WakeStopHook {
+	if _, ok := settings()["hooks"]; !ok || must(ReadWakeSettings(home)).Mode != WakeStopHook {
 		t.Fatal("a home without agent.json has no Stop hook")
 	}
 	writeAgentDoc(t, home, map[string]any{"wake": map[string]any{"mode": "turns", "wait_seconds": 30},
@@ -42,8 +42,8 @@ func TestTurnsModeSettings(t *testing.T) {
 			"Edit(/worktrees/**)", "Bash(make *)", "Read(/docs/**)"}}})
 	doc := settings()
 	hooks, _ := doc["hooks"].(map[string]any)
-	if _, stop := hooks["Stop"]; stop || hooks["PreToolUse"] == nil || ReadWakeSettings(home).Mode != WakeTurns ||
-		ReadWakeSettings(home).Wait.Seconds() != 30 {
+	if _, stop := hooks["Stop"]; stop || hooks["PreToolUse"] == nil || must(ReadWakeSettings(home)).Mode != WakeTurns ||
+		must(ReadWakeSettings(home)).Wait.Seconds() != 30 {
 		t.Fatalf("turns mode: %v", doc)
 	}
 	if deny := doc["permissions"].(map[string]any)["deny"].([]any); len(deny) != len(denyRules()) {
@@ -171,7 +171,7 @@ func TestJoinWakeMode(t *testing.T) {
 
 	rep, _ = e.join(t, JoinOptions{Home: e.home, Wake: WakeStopHook}, &recCrew{}, activeAimem())
 	if b, _ := os.ReadFile(path(".claude/settings.json")); rep.Status == JoinBlocked || !strings.Contains(string(b), "wait-inbox") ||
-		rep.Next != StartCommand(e.home, []string{"claude"}) {
+		rep.Next != must(StartCommand(e.home, []string{"claude"})) {
 		t.Fatalf("join --wake stop-hook: %+v\n%s", rep, b)
 	}
 	if rep, err := Join(t.Context(), JoinOptions{Home: e.home, Wake: "hook"}, e.deps(&recCrew{}, activeAimem(), new(int))); err == nil ||

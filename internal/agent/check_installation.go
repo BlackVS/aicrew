@@ -115,7 +115,7 @@ func (c *checker) checkWakeHook() {
 	if err == nil {
 		_ = json.Unmarshal(raw, &doc)
 	}
-	if ReadWakeSettings(c.o.Home).Mode == WakeTurns {
+	if lockedWakeSettings(c.o.Home).Mode == WakeTurns {
 		// The turn loop starts this home's turns: a Stop hook would keep a
 		// turn alive waiting on the inbox.
 		var hooks map[string]json.RawMessage

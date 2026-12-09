@@ -64,7 +64,7 @@ func TestPrintedCommandsParseBack(t *testing.T) {
 		turns := t.TempDir()
 		writeAgentDoc(t, turns, map[string]any{"wake": map[string]any{"mode": WakeTurns}})
 		rows = append(rows,
-			shelltest.Row{Name: "StartCommand", Msg: StartCommand(h, []string{"claude"}),
+			shelltest.Row{Name: "StartCommand", Msg: must(StartCommand(h, []string{"claude"})),
 				Line: "aicrew-agent run --client claude --home " + q,
 				Args: []string{"run", "--client", "claude", "--home", h}},
 			shelltest.Row{Name: "ServiceCommand", Msg: ServiceCommand(h),
@@ -77,7 +77,7 @@ func TestPrintedCommandsParseBack(t *testing.T) {
 				Args: []string{"run", "--client", "claude", "--home", h}},
 		)
 		// StartCommand of a turns home starts its service.
-		if got := StartCommand(turns, nil); got != "aicrew-agent service start --home "+ShellArg(turns) {
+		if got := must(StartCommand(turns, nil)); got != "aicrew-agent service start --home "+ShellArg(turns) {
 			t.Errorf("StartCommand in turns mode = %q", got)
 		}
 	}

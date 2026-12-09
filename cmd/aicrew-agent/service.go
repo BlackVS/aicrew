@@ -79,7 +79,11 @@ func serviceSpec(home string, getenv func(string) string) (service.Spec, error) 
 	if _, err := agent.LoadConfig(abs); err != nil {
 		return service.Spec{}, fmt.Errorf("not a usable agent home: %w", err)
 	}
-	if agent.ReadWakeSettings(abs).Mode != agent.WakeTurns {
+	ws, err := agent.ReadWakeSettings(abs)
+	if err != nil {
+		return service.Spec{}, fmt.Errorf("not a usable agent home: %w", err)
+	}
+	if ws.Mode != agent.WakeTurns {
 		return service.Spec{}, errors.New("this home is in stop-hook mode: its member runs `aicrew-agent run` in a " +
 			"terminal. For the service, put it in turns mode first: aicrew-agent join --home " + agent.ShellArg(abs) + " --wake turns")
 	}
@@ -87,7 +91,11 @@ func serviceSpec(home string, getenv func(string) string) (service.Spec, error) 
 	if err != nil {
 		return service.Spec{}, err
 	}
-	return service.NewSpec(abs, agent.HomeLabel(abs), exe, getenv("PATH")), nil
+	label, err := agent.HomeLabel(abs)
+	if err != nil {
+		return service.Spec{}, fmt.Errorf("not a usable agent home: %w", err)
+	}
+	return service.NewSpec(abs, label, exe, getenv("PATH")), nil
 }
 
 func serviceCmd(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) int {
@@ -177,7 +185,10 @@ func serviceCmd(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 }
 
 func serviceAct(ctx context.Context, m *service.Manager, verb, home string, getenv func(string) string) (service.Status, error) {
-	label := agent.HomeLabel(home)
+	label, err := agent.HomeLabel(home)
+	if err != nil {
+		return service.Status{}, err
+	}
 	switch verb {
 	case "status":
 		return m.Status(ctx, home, label)
@@ -203,7 +214,10 @@ func serviceAct(ctx context.Context, m *service.Manager, verb, home string, gete
 // serviceUpgradeAct is the member installer's stop or start around its
 // swap; acted says whether the home's service was stopped or started.
 func serviceUpgradeAct(ctx context.Context, m *service.Manager, verb, home string, getenv func(string) string) (service.Status, bool, error) {
-	label := agent.HomeLabel(home)
+	label, err := agent.HomeLabel(home)
+	if err != nil {
+		return service.Status{}, false, err
+	}
 	if verb == "stop" {
 		return m.StopForUpgrade(ctx, home, label)
 	}

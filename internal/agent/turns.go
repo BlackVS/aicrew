@@ -59,13 +59,15 @@ const (
 )
 
 // ReadTurnLimits reads agent.json's "turns" object, with the defaults for
-// what it does not name or names out of range.
-func ReadTurnLimits(home string) TurnLimits {
-	doc, ok, err := readAgentDoc(home)
-	if err != nil || !ok {
-		doc = agentDoc{}
+// what it does not name or names out of range. Its readers are the running
+// service's, so a document that could not be read, or is missing, is an
+// error and never the defaults (readJoinedDoc).
+func ReadTurnLimits(home string) (TurnLimits, error) {
+	doc, err := readJoinedDoc(home)
+	if err != nil {
+		return TurnLimits{}, err
 	}
-	return doc.turnLimits()
+	return doc.turnLimits(), nil
 }
 
 // turnLimits is the limits agent.json d names, with the defaults.

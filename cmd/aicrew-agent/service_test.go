@@ -436,3 +436,22 @@ func TestServiceUpgradeStartWithNoLoginSession(t *testing.T) {
 		t.Fatalf("the flag outlived the deferred start: %d %q %q", code, out, errb)
 	}
 }
+
+// Row 14 of 01a2574d-4a39: with the home's agent.json unreadable, the
+// service command fails with the read's error instead of naming the unit
+// by the directory's name or calling the home a stop-hook home.
+func TestServiceCommandWithUnreadableDocument(t *testing.T) {
+	ctx := context.Background()
+	useFakeServices(t)
+	home := turnsHome(t, "sol", agent.WakeTurns)
+	if err := os.WriteFile(filepath.Join(home, "agent.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, verb := range []string{"status", "install", "stop"} {
+		var out, errb bytes.Buffer
+		if code := serviceCmd(ctx, []string{verb, "--home", home}, &out, &errb, pathEnv); code != exitFailed ||
+			!strings.Contains(errb.String(), "agent.json") || strings.Contains(errb.String(), "stop-hook mode") {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q", verb, code, out.String(), errb.String())
+		}
+	}
+}

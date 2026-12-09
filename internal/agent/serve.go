@@ -150,6 +150,12 @@ type TurnLoop struct {
 	// holdsUnsupported records that aicrewd answered the holds' route
 	// not_found, so the launcher says it once.
 	holdsUnsupported bool
+	// limitsUnread records a stretch of ticks whose turn limits could not
+	// be read, so the launcher says it once.
+	limitsUnread bool
+	// settingsUnread records a stretch of turns whose toolchain settings
+	// could not be written because agent.json could not be read.
+	settingsUnread bool
 }
 
 // Loop runs ticks every wakePoll until ctx ends. A turn left running by an
@@ -274,7 +280,20 @@ func (l *TurnLoop) Tick(ctx context.Context) {
 	}
 	// Whether the state knew the attempt before this tick touched it.
 	knownAttempt := attempt != nil && st.Attempts[attempt.ID] != nil
-	limits := ReadTurnLimits(l.Home)
+	limits, err := ReadTurnLimits(l.Home)
+	if err != nil {
+		// Defaults would run a turn with another model or budget, or
+		// hold the member against a budget it does not have.
+		if !l.limitsUnread {
+			l.Log.Warn("the turn limits could not be read: no turn starts and no hold is set until they are", "error", err.Error())
+			l.limitsUnread = true
+		}
+		return
+	}
+	if l.limitsUnread {
+		l.Log.Info("the turn limits are read again")
+		l.limitsUnread = false
+	}
 	var trigger string
 	continuation := false
 	switch {
@@ -380,7 +399,16 @@ func (l *TurnLoop) workerSettings() string {
 		_ = os.Remove(path)
 		return TurnSettingsFile
 	}
-	if err := writeAtomic(path, []byte(workerToolchainSettings(l.Home, names))); err != nil {
+	content, err := workerToolchainSettings(l.Home, names)
+	if err != nil {
+		if !l.settingsUnread {
+			l.Log.Warn("agent.json was not read: turns run with the common settings until it is", "error", err.Error())
+			l.settingsUnread = true
+		}
+		return TurnSettingsFile
+	}
+	l.settingsUnread = false
+	if err := writeAtomic(path, []byte(content)); err != nil {
 		l.Log.Warn("the worker's toolchain settings were not written: the turn runs with the common ones",
 			"error", err.Error())
 		return TurnSettingsFile
@@ -941,7 +969,11 @@ var ErrNotTurnsHome = errors.New("this home is not in turns mode")
 // as `run` does when its client exits. A turn running at the stop is ended
 // and recorded as stopped. client is the Claude Code executable.
 func ServeHome(ctx context.Context, e *Engine, client string, signals <-chan os.Signal) error {
-	if ReadWakeSettings(e.Cfg.Home).Mode != WakeTurns {
+	ws, err := ReadJoinedWakeSettings(e.Cfg.Home)
+	if err != nil {
+		return err
+	}
+	if ws.Mode != WakeTurns {
 		// Named apart: the error reaches the terminal through the logger's
 		// text handler, which escapes a quoted home's backslashes.
 		return fmt.Errorf("%w: run `aicrew-agent join --wake turns` for the home first, so that its managed settings "+
@@ -952,7 +984,11 @@ func ServeHome(ctx context.Context, e *Engine, client string, signals <-chan os.
 	if err != nil {
 		home = e.Cfg.Home
 	}
-	if err := serveModel(ctx, client, home, clientEnviron(e, home), ReadTurnLimits(home).Model, ModelProbeCeiling,
+	limits, err := ReadTurnLimits(home)
+	if err != nil {
+		return err
+	}
+	if err := serveModel(ctx, client, home, clientEnviron(e, home), limits.Model, ModelProbeCeiling,
 		e.Log); err != nil {
 		return err
 	}

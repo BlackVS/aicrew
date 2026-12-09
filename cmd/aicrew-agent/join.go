@@ -199,8 +199,16 @@ func join(ctx context.Context, args []string, terminal bool, stdout, stderr io.W
 		return exitFailed
 	}
 	out := joinOutput{JoinReport: rep}
-	if install != nil && !*noService && rep.Status != agent.JoinBlocked &&
-		agent.ReadWakeSettings(rep.Home).Mode == agent.WakeTurns {
+	turns := false
+	if install != nil && !*noService && rep.Status != agent.JoinBlocked {
+		ws, err := agent.ReadWakeSettings(rep.Home)
+		if err != nil {
+			fmt.Fprintln(stderr, "join failed:", err)
+			return exitFailed
+		}
+		turns = ws.Mode == agent.WakeTurns
+	}
+	if turns {
 		st, err := install(ctx, rep.Home)
 		if st.Name != "" {
 			out.Service = &st

@@ -199,6 +199,8 @@ func setupCrewWith(t *testing.T, o crewOptions) *crewEnv {
 	}
 	os.MkdirAll(home, 0o700)
 	os.MkdirAll(root, 0o700)
+	// A served home is joined: its agent.json is there (readJoinedDoc).
+	writeAgentDoc(t, home, map[string]any{})
 	t.Setenv("AICREW_FAKE_AIMEM_ROOT", root)
 	foreignInstallation(t, home)
 	self, err := os.Executable()

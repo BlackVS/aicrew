@@ -99,7 +99,7 @@ func TestTurnCostBacklogBound(t *testing.T) {
 // turn on a budget aicrewd counts as spent, and admits one under it. A home
 // with figures of its own does not ask.
 func TestTurnCostNewHomeTakesTotals(t *testing.T) {
-	limits := ReadTurnLimits(t.TempDir())
+	limits := agentDoc{}.turnLimits() // the defaults: no turns object
 	for _, c := range []struct {
 		name   string
 		totals func(day string) turnTotals

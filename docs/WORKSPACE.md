@@ -290,8 +290,11 @@ survey, the options and the decision (D-STORE) are recorded in
     `echo` and a variable assignment;
   - a run: `python`, `python3`, `py`, `bash`, `sh`, `pwsh`, `powershell`
     or `node` with a script file inside a protected directory, with its
-    arguments, of which none may name a protected path (a script may take
-    an output path, and the guard does not know the scripts). Each interpreter's options before the script come from a
+    arguments, of which none may name a protected path, nor may its own
+    assignments or a leader's `NAME=value` (a script may take an output
+    path from either, and the guard does not know the scripts); a run
+    after a leader whose directory the guard cannot tell (`env -C $X`) is
+    refused, since its script would not be the file judged. Each interpreter's options before the script come from a
     closed table: plain flags (`bash -e`, `-x`, `python -B`, `py -3`,
     `node --no-warnings`, `pwsh -NoProfile`) and options with a value
     (`bash -o pipefail`, `python -X utf8`, `pwsh -ExecutionPolicy
@@ -388,7 +391,8 @@ survey, the options and the decision (D-STORE) are recorded in
   turn's environment (which can change where a relative `cd` lands; set on
   the same line, its value is judged), a path composed across several commands of
   a turn (a link made earlier included), an argument of a script run that a
-  substitution or an unknown variable gives whole, a program or script the
+  substitution or an unknown variable gives whole, a path fed to a script
+  on standard input or exported by an earlier command, a program or script the
   turn wrote
   that writes there, and a client other than Claude Code (an OpenCode home
   runs no headless turn and has neither the guard nor the deny list).

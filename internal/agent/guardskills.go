@@ -67,6 +67,9 @@ type skillsCommand struct {
 	// remainder marks a command whose first word is what the splitter left
 	// of a descriptor's duplication it cut at its & (>&2, >&-).
 	remainder bool
+	// untold marks a program whose directory a leader moved to a place the
+	// rule cannot tell (env -C $X); dir is then the shell's.
+	untold bool
 }
 
 // skillsLineVars are the variables a line assigns: every value an
@@ -264,6 +267,12 @@ func (e guardEnv) skillsRefusal(shell, line string) refusal {
 			} else {
 				return refusal{"a redirect whose target the rule cannot read (" + c.all[n-1] + ")", nextSkills}
 			}
+		} else if n > 0 && i+1 < len(cmds) && len(cmds[i+1].words) > 0 && skillsDescriptor(cmds[i+1].words[0]) {
+			// An input duplication cut at its & (<&0) reads; its remainder
+			// is skipped as a writing one's is.
+			if tails := redirectTails(c.all[n-1], "<"); len(tails) > 0 && tails[len(tails)-1].target == "" {
+				cmds[i+1].remainder = true
+			}
 		}
 		for _, m := range combos {
 			if t, why := e.skillsRedirectTarget(c, m); t != "" {
@@ -368,7 +377,7 @@ func (e guardEnv) skillsCollect(shell string, segs []segment, dir string, vars *
 			}
 		}
 		lead := guardEnv{dir: dir}
-		rest := words
+		rest, untold := words, false
 		for len(rest) > 0 {
 			if _, ok := leaders[program(rest[0])]; !ok {
 				if n := assignments(rest); n > 0 {
@@ -382,7 +391,7 @@ func (e guardEnv) skillsCollect(shell string, segs []segment, dir string, vars *
 			if lead.dir == "" {
 				// A directory the leader names that cannot be told (env -C
 				// $X), kept as for a cd it cannot follow.
-				lead.dir = dir
+				lead.dir, untold = dir, true
 			}
 			if inner != "" {
 				*cmds = append(*cmds, skillsCommand{shell: shell, words: words, dir: dir, shellDir: dir, all: words})
@@ -398,7 +407,8 @@ func (e guardEnv) skillsCollect(shell string, segs []segment, dir string, vars *
 			}
 			continue
 		}
-		*cmds = append(*cmds, skillsCommand{shell: shell, words: rest, dir: lead.dir, shellDir: dir, all: words})
+		*cmds = append(*cmds, skillsCommand{shell: shell, words: rest, dir: lead.dir, shellDir: dir, all: words,
+			untold: untold})
 		if inner, innerShell := wrappedScript(shell, rest); innerShell != "" {
 			if !e.skillsCollect(innerShell, splitSegments(innerShell, inner, 0), lead.dir, vars, cmds, depth+1) {
 				return false
@@ -947,8 +957,8 @@ func (e guardEnv) skillsAllowed(c skillsCommand, vars map[string]string) bool {
 			}
 			continue
 		}
-		if strings.Trim(w, "0123456789") == "" || c.remainder && w == "-" {
-			c.words = c.words[1:]
+		if c.remainder && skillsDescriptor(w) {
+			c.words, c.remainder = c.words[1:], false
 			continue
 		}
 		break
@@ -976,7 +986,9 @@ func (e guardEnv) skillsAllowed(c skillsCommand, vars map[string]string) bool {
 		}
 	}
 	if _, ok := skillsInterpreterOptions[skillsInterpreterKind(prog)]; ok {
-		return e.skillsRun(c, vars)
+		// A script resolved from a directory the rule cannot tell is not
+		// the one it judged.
+		return !c.untold && e.skillsRun(c, vars)
 	}
 	return false
 }
@@ -1068,9 +1080,9 @@ func (e guardEnv) skillsRun(c skillsCommand, vars map[string]string) bool {
 		option := strings.HasPrefix(a, "-") || o.plus && strings.HasPrefix(a, "+")
 		switch {
 		case !option:
-			return e.skillsScriptRun(args, i, c.dir, vars)
+			return e.skillsScriptRun(c, i, vars)
 		case a == "--" && !o.fold || slices.Contains(o.file, a):
-			return i+1 < len(args) && e.skillsScriptRun(args, i+1, c.dir, vars)
+			return i+1 < len(args) && e.skillsScriptRun(c, i+1, vars)
 		case slices.Contains(o.code, a):
 			return false
 		case slices.Contains(o.value, a):
@@ -1089,16 +1101,20 @@ func (e guardEnv) skillsRun(c skillsCommand, vars map[string]string) bool {
 	return false
 }
 
-// skillsScriptRun reports whether args[script] is a script inside a
-// protected directory and it is the only word of args that names a
-// protected path: a script may take an output path as an argument, and
-// the rule does not know the scripts.
-func (e guardEnv) skillsScriptRun(args []string, script int, dir string, vars map[string]string) bool {
-	if !e.skillsScript(args[script], dir, vars) {
+// skillsScriptRun reports whether the script word (c.words[1+script]) is a
+// script inside a protected directory and it is the only word of the
+// command that names a protected path, its arguments, its own assignments
+// and a leader's NAME=value included: a script may take an output path as
+// an argument or from its environment, and the rule does not know the
+// scripts.
+func (e guardEnv) skillsScriptRun(c skillsCommand, script int, vars map[string]string) bool {
+	if !e.skillsScript(c.words[1+script], c.dir, vars) {
 		return false
 	}
-	for k, w := range args {
-		if k != script && e.skillsNames(w, dir, vars) {
+	// c.words is the end of c.all.
+	at := len(c.all) - len(c.words) + 1 + script
+	for k, w := range c.all {
+		if k != at && e.skillsNames(w, c.dir, vars) {
 			return false
 		}
 	}

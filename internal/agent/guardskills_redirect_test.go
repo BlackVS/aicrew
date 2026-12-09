@@ -205,6 +205,13 @@ func TestGuardSkillsVariableScopes(t *testing.T) {
 		// The environment's value (here none) is always possible, so a run
 		// through a variable has no one script word: a stated false refusal.
 		{"a run through a variable assigned once", "s=.claude/skills/x/f.py; python $s"},
+		// The architect's read of e3fd936: a run after a leader whose
+		// directory the rule cannot tell, a program named by digits, and a
+		// run whose environment names a protected path.
+		{"a run after a leader whose directory is unknown", "cat .claude/skills/x/SKILL.md; env -C $X python .claude/skills/x/f.py"},
+		{"a program named by digits, not a remainder", "cat .claude/skills/x/f; 2 cat"},
+		{"a run's own assignment names a protected path", "OUT=.claude/skills/forge-gates/scripts python .claude/skills/x/f.py"},
+		{"a leader's NAME=value names a protected path", "env OUT=.claude/skills/y python .claude/skills/x/f.py"},
 	}
 	for _, c := range refused {
 		if got := e.skillsRefusal("bash", c.line); got.what == "" {
@@ -217,7 +224,6 @@ func TestGuardSkillsVariableScopes(t *testing.T) {
 		{"a value built from itself, a read", "PATH=$PATH:/x; cat .claude/skills/x/SKILL.md"},
 		{"one-letter variables, past the bound if a letter were a use",
 			"c=1; l=2; a=3; u=4; d=5; e=6; s=7; cat .claude/skills/x/SKILL.md; echo $c$l"},
-		{"a run after a leader whose directory is unknown", "env -C $UNSET python .claude/skills/x/f.py"},
 	}
 	for _, c := range passed {
 		if got := e.skillsRefusal("bash", c.line); got.what != "" {

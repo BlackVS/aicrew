@@ -292,12 +292,16 @@ func TestClaudeSettingsCarryTheDenyRules(t *testing.T) {
 	}
 	want := []string{
 		"Read(/creds/**)", "Edit(/creds/**)", "Read(/aimem/hub.json)", "Edit(/aimem/hub.json)", "Edit(/.claude/skills/**)",
+		"Edit(~/.claude/skills/**)",
 		"Bash(*creds/*)", `Bash(*creds\*)`, "Bash(*aimem/hub.json*)", `Bash(*aimem\hub.json*)`,
 		"Bash(*config --global*)", "Bash(*config --system*)",
 		"Bash(*sslVerify*)", "Bash(*sslverify*)", "Bash(*GIT_SSL_NO_VERIFY*)",
+		"Bash(*>*.claude/skills/*)", `Bash(*>*.claude\skills\*)`,
 		"PowerShell(*creds/*)", `PowerShell(*creds\*)`, "PowerShell(*aimem/hub.json*)", `PowerShell(*aimem\hub.json*)`,
 		"PowerShell(*config --global*)", "PowerShell(*config --system*)",
 		"PowerShell(*sslVerify*)", "PowerShell(*sslverify*)", "PowerShell(*GIT_SSL_NO_VERIFY*)",
+		"PowerShell(*>*.claude/skills/*)", `PowerShell(*>*.claude\skills\*)`, "PowerShell(*Set-Content*.claude*skills*)",
+		"PowerShell(*Out-File*.claude*skills*)", "PowerShell(*Add-Content*.claude*skills*)",
 	}
 	if strings.Join(doc.Permissions.Deny, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("deny = %q", doc.Permissions.Deny)

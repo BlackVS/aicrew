@@ -156,10 +156,18 @@ survey, the options and the decision (D-STORE) are recorded in
   mode:
   - the Read and Edit tools on `creds/**` and `aimem/hub.json` (which also
     covers Write and Claude Code's own file searches);
-  - the Edit tool on `.claude/skills/**`, whose verify-delivery script a
-    coordinator's launcher runs (CREW-CONTRACT.md, "A coordinator's
-    delivery check"). A Bash line can still write there: the rule catches
-    a member's mistake, it is no sandbox;
+  - the Edit tool on `.claude/skills/**` and `~/.claude/skills/**`, whose
+    verify-delivery and forge-gates scripts a coordinator's launcher runs
+    (CREW-CONTRACT.md, "A coordinator's delivery check"; MERGE-RULE.md, "The
+    merge step");
+  - a Bash or PowerShell command with a redirect (`>`) before
+    `.claude/skills/` (either slash), and PowerShell's `Set-Content`,
+    `Out-File` or `Add-Content` with `.claude` and `skills` after it. These
+    are the command guard's skills rule's second line, below, for when the
+    guard is off or fails. Matching text anywhere in the command, they also
+    refuse a line with a redirect early in it and a read of a skill's file
+    after it, such as `git status > /tmp/s; cat .claude/skills/x/SKILL.md`:
+    run the two separately;
   - any Bash or PowerShell command naming `creds/` or `aimem/hub.json`
     (with either slash);
   - `config --global` and `config --system`;
@@ -262,7 +270,56 @@ survey, the options and the decision (D-STORE) are recorded in
     not read what a pattern matches, so one like `*.*x` that matches nearly
     everything still passes;
   - formatting a disk (`format`, `Format-Volume`, `mkfs*`);
-  - an encoded PowerShell command, which it cannot read.
+  - an encoded PowerShell command, which it cannot read;
+  - a change of the skill directories (the skills rule, task
+    01a25bcd-7f52, below).
+
+  **The skills rule.** The coordinator's launcher runs the forge-gates and
+  verify-delivery scripts from the skill directories Claude Code reads:
+  the home's `.claude/skills` and the Claude user directory's `skills`
+  (`$CLAUDE_CONFIG_DIR/skills`, or `~/.claude/skills`). The guard protects
+  both, in every member's home. Rather than listing the programs that
+  write, which no list closes, it refuses a whole command line when any
+  command of it names a protected directory, a path in one or a parent of
+  one (in any word, a redirect's target included), or runs with its
+  working directory inside one, unless every command of the line has an
+  allowed shape:
+  - a read: `cat`, `head`, `tail`, `grep`, `ls`, `wc`, `stat`, `file` (not
+    `-C`), `diff`; `Get-Content`, `Select-String`, `Get-ChildItem`,
+    `Get-Item`, `Test-Path` and their usual aliases; also `cd`, `pwd`,
+    `echo` and a variable assignment;
+  - a run: `python`, `python3`, `py`, `bash`, `sh`, `pwsh`, `powershell`
+    or `node` with a script file inside a protected directory, with its
+    arguments, never a one-liner (`-c`, `-e`, `-Command`) or a module
+    (`-m`);
+  - a copy out: `cp` or `Copy-Item` whose destination names nothing
+    protected, not under `xargs`;
+
+  and no redirect of the line writes to a protected path. The whole line is
+  judged because a read can feed a writer: `ls -d .claude/skills/* | xargs
+  rm`, `rm $(ls -d .claude/skills/*)` and `Get-ChildItem .claude\skills |
+  Remove-Item` are refused. A path is resolved as for a delete: `cd`
+  followed, `~`, `$HOME`, `${HOME}`, `$env:USERPROFILE`, `%USERPROFILE%`,
+  `$CLAUDE_CONFIG_DIR` and the variables assigned earlier in the same line
+  expanded, either slash, and letter case ignored on Windows; a glob counts
+  by the directory its literal part reaches. A word that cannot be resolved
+  (an unknown variable, a substitution, an interpreter's code) counts only
+  when its text holds `.claude` with a separator and `skills`, or
+  `CLAUDE_CONFIG_DIR`; the bare word `skills` does not, so a worktree's own
+  `skills` or `.claude/skills` directory stays workable.
+
+  Because a parent counts, a command in the home that names the home
+  itself, `.`, `~` or `.claude` must also have an allowed shape: `find .
+  -name x` and `du -sh .` run in the home are refused, while `ls` and `grep
+  -r x .` pass. In a worktree, `.` is the worktree and nothing is refused.
+  None of the commands the role texts give a member (`aicrew-agent step`,
+  `inbox`, `escalate`, `escalations`, `check`, `digest`, `aimem process
+  show`, `git -C worktrees/NAME …`) names one.
+
+  The residue, which the rule does not stop: a path composed across several
+  commands of a turn, a program or script the turn wrote that writes there,
+  and a client other than Claude Code (an OpenCode home runs no headless
+  turn and has neither the guard nor the deny list).
 
   It refuses discarding work only on `main`, `master` or the default branch
   (the remote's `HEAD`): `git reset --hard`, `git clean -f` (not with `-n`),

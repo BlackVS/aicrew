@@ -216,6 +216,8 @@ result anyway.
 
 The stated limits: the team's members may share one forge account, and the
 forge then cannot tell the worker from the coordinator; and the checker's
-files: a turn's file tools cannot change the checker; a turn's shell command
-can. A shell deny pattern for the skills is a separate task, required before
-the first run of a team in which the product merges.
+files are kept from a turn by a catch, not a sandbox. The command guard's
+skills rule and the deny list refuse a turn's command that changes the
+skill directories the step runs `gates` from (WORKSPACE.md, "The command
+guard"). A path composed across several commands of a turn, or a program
+the turn wrote that writes there, still reaches them.

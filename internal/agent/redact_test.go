@@ -552,3 +552,57 @@ func TestHomeFailsBetweenTwoOperationsOfATick(t *testing.T) {
 		restore()
 	}
 }
+
+// Row 18 for every input: a submit settled while the home cannot be
+// redacted writes no record and removes the earlier one, also when the
+// submitted ref is the notice itself (#325, external review 1).
+func TestSubmitRecordWithUnredactableHome(t *testing.T) {
+	const id, link = "att-1", "https://git.example.test/crew/project-t/pulls/7"
+	for _, c := range unredactable {
+		home := redactHome(t)
+		restore := keepRedaction(t, home)
+		d := &Driver{Home: home}
+		note := func(ref string) {
+			body, _ := json.Marshal(map[string]string{"intent": "submit", "detail": ref})
+			d.noteSubmit(&pendingStep{AttemptID: id, Request: StepRequest{Path: attemptsPath + "/" + id + "/work", Body: body}})
+		}
+		note(link)
+		if got := d.submittedRef(id); got != link {
+			t.Fatalf("%s: the readable record: %q", c.name, got)
+		}
+		c.make(t, home)
+		note(WithheldNotice)
+		if got := d.submittedRef(id); got != "" {
+			t.Errorf("%s: the record after a submit of the notice: %q", c.name, got)
+		}
+		restore()
+		note(WithheldNotice)
+		if got := d.submittedRef(id); got != WithheldNotice {
+			t.Errorf("%s: a readable home records the notice as submitted: %q", c.name, got)
+		}
+	}
+}
+
+// Row 12 reads the home once for a command's output: the report and the
+// record share one redactor. The command opens agent.json as often as its
+// toolchains, its allow list and one redactor do, and no more.
+func TestDeclaredCommandRecordReadsOnce(t *testing.T) {
+	a := setupAutomation(t)
+	opens := 0
+	old := openAgent
+	openAgent = func(p string) (*os.File, error) { opens++; return old(p) }
+	t.Cleanup(func() { openAgent = old })
+	names, _, err := teamToolchains(a.cfg.Home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	must(TurnAllowList(a.cfg.Home, names))
+	must(loadRedactor(a.cfg.Home))
+	want := opens
+	opens = 0
+	rep := automationReport{AttemptID: a.id, Point: automation.PointBeforeSubmit, Name: "c", Source: automation.SourceCommand, Pull: 7}
+	a.srv.runCommand(context.Background(), &rep, []string{"git", "log", "-1", "--format=%B"})
+	if rep.Exit == nil || *rep.Exit != 0 || opens != want {
+		t.Fatalf("the command opened agent.json %d times, its readers %d: %+v", opens, want, rep)
+	}
+}

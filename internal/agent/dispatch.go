@@ -1018,7 +1018,10 @@ func (s *StepServer) runCommand(ctx context.Context, rep *automationReport, cmdl
 		// The launcher is stopping and cut the command.
 		return
 	}
-	text, _ := automation.Bound(homeRedactor(s.home).text(out.b.String()), automation.MaxRunOutput)
+	// One redactor for the command's output, for the report and the
+	// record alike.
+	red := homeRedactor(s.home)
+	text, _ := automation.Bound(red.text(out.b.String()), automation.MaxRunOutput)
 	var exit *exec.ExitError
 	switch {
 	case errors.As(err, &exit) || err == nil:
@@ -1026,7 +1029,7 @@ func (s *StepServer) runCommand(ctx context.Context, rep *automationReport, cmdl
 		rep.Exit = &code
 		rep.Steps = []automationStep{{Kind: stepCommand, Text: bound(text, maxReportStepText)}}
 		if err := appendAutomationRecord(s.home, automationRecord{At: time.Now().UTC(), Run: run.id, Attempt: run.attempt,
-			Script: run.script, Point: run.point, Kind: stepCommand, Text: redactText(s.home, text), Command: cmdline, Exit: &code}); err != nil {
+			Script: run.script, Point: run.point, Kind: stepCommand, Text: red.text(text), Command: cmdline, Exit: &code}); err != nil {
 			s.log.Warn("a command's step was not recorded", "error", err.Error())
 		}
 		switch {

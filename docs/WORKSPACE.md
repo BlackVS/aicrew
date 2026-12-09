@@ -311,11 +311,19 @@ survey, the options and the decision (D-STORE) are recorded in
   wherever the `>` stands in a word, so `cat f>.claude/skills/x`, `2>`,
   `&>`, `>|`, `>&file`, `<>`, PowerShell's numbered and `*>` streams and
   cmd's forms are all seen; a quoted `>` is judged too, which only refuses
-  more. Where the line splitter cuts a redirect at its `|` or `&` (`>|`,
-  `>&file`), the target is out of reach and the command is refused; a
-  descriptor's duplication or close (`2>&1`, `>&2`, `2>&-`) passes. The whole line is judged because a read can feed a writer: `ls -d
+  more. What the guard cannot read on such a line is refused, not let
+  through: a line with `>|` (the line splitter cuts it at its `|`, and
+  its target opens the next command); a redirect cut at its `&` to a file
+  (`>&file`), while a descriptor's duplication or close (`2>&1`, `>&2`,
+  `2>&-`) passes; a redirect whose target does not resolve, in every
+  value of its variables, to a literal path (`> ${!p}/f`, `> ${d#x}`,
+  `> $UNSET/out`, `> $(mktemp)`), while `/dev/null`, `$null`, a relative
+  name and an environment variable that is set (`$TEMP/out`) pass; and a
+  `cd` whose directory the guard cannot tell (`cd ${!p}`, `cd $(pwd)/x`).
+  The whole line is judged because a read can feed a writer: `ls -d
   .claude/skills/* | xargs rm`, `rm $(ls -d .claude/skills/*)` and
-  `Get-ChildItem .claude\skills | Remove-Item` are refused. A word is read as the shell will hand it to
+  `Get-ChildItem .claude\skills | Remove-Item` are refused. A word is
+  read as the shell will hand it to
   the program (the closed list is in pull request 329's description, one
   test per row):
   - resolved: quotes; an escape character, in both readings when the shell
@@ -360,7 +368,11 @@ survey, the options and the decision (D-STORE) are recorded in
   variable and another value to it is judged with both (`d=/tmp; echo x >
   $d/f; d=.claude/skills` is refused), and a run through a variable is
   refused, since the variable's environment value is possible too (`s=...;
-  python $s`); write the script's path out.
+  python $s`); write the script's path out. For the same reason a
+  redirect through a variable the line assigns is refused (`d=out; cat
+  .claude/skills/x/f > $d`), and so are a redirect to an unset variable
+  or a substitution (`> $UNSET/out`, `> $(mktemp)`) and a `cd` to a
+  substitution (`cd $(git rev-parse --show-toplevel)`) on such a line.
   A read through a PowerShell variable assigned on the same line (`$p =
   '.claude\skills\x\SKILL.md'; Get-Content $p`) is refused too, since the
   assignment is judged as a command; the read with its path written out
@@ -375,7 +387,9 @@ survey, the options and the decision (D-STORE) are recorded in
   variable past four levels, the search path `CDPATH` taken from the
   turn's environment (which can change where a relative `cd` lands; set on
   the same line, its value is judged), a path composed across several commands of
-  a turn (a link made earlier included), a program or script the turn wrote
+  a turn (a link made earlier included), an argument of a script run that a
+  substitution or an unknown variable gives whole, a program or script the
+  turn wrote
   that writes there, and a client other than Claude Code (an OpenCode home
   runs no headless turn and has neither the guard nor the deny list).
 

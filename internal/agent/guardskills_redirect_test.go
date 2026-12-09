@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 )
@@ -277,6 +278,61 @@ func TestGuardSkillsCutOperators(t *testing.T) {
 			t.Errorf("%s %s (%s): %q gave %q, not a redirect refusal", r.char, r.op, r.shell, r.line, got.what)
 		case !r.refused && got.what != "":
 			t.Errorf("%s %s (%s): %q refused: %s", r.char, r.op, r.shell, r.line, got.what)
+		}
+	}
+}
+
+// The architect's read of c029821: on a named line, what the rule cannot
+// read is refused, not let through.
+func TestGuardSkillsUnread(t *testing.T) {
+	env := maps.Clone(skillsVars)
+	env["TEMP"] = "/tmp"
+	e := skillsEnv(env)
+	in := skillsEnv(env)
+	in.dir = "/hm/.claude/skills/x"
+	refused := []struct {
+		e    guardEnv
+		line string
+	}{
+		// >| before a file named like a descriptor.
+		{in, "cat f >| 2"},
+		{in, "cat f >|2"},
+		{in, "cat f >| -"},
+		{e, "cd .claude/skills/x; cat f >| 2"},
+		// A redirect target left unexpanded.
+		{e, "d=.claude/skills; p=d; echo x > ${!p}/f"},
+		{e, "a=.claude/skills; echo x > ${a[0]}/f"},
+		{e, "d=.claude/skills; echo x > ${d/x/y}/f"},
+		{e, "d=.claude/skills; echo x > ${d#x}/f"},
+		{e, "cat .claude/skills/x/f > $UNSET/out"},
+		{e, "cat .claude/skills/x/f > $(mktemp)"},
+		{e, "cat .claude/skills/x/f > ~1/f"},
+		// A cd the rule cannot follow.
+		{e, "d=.claude/skills; p=d; cd ${!p}; echo x > f"},
+		{e, "cd $(pwd)/.claude/skills; echo x > f"},
+		{e, "cd $(git rev-parse --show-toplevel); cat .claude/skills/x/SKILL.md"},
+	}
+	for _, c := range refused {
+		if got := c.e.skillsRefusal("bash", c.line); got.what == "" {
+			t.Errorf("%s (from %s) passed", c.line, c.e.dir)
+		}
+	}
+	passed := []struct {
+		e           guardEnv
+		shell, line string
+	}{
+		{in, "bash", "cat f 2>&1"},
+		{in, "bash", "cat f >&2"},
+		{in, "bash", "cat f 2>&-"},
+		{e, "bash", "cat .claude/skills/x/f > /dev/null"},
+		{e, "bash", "cat .claude/skills/x/f 2>/dev/null"},
+		{e, "bash", "cat .claude/skills/x/f > out.txt"},
+		{e, "bash", "cat .claude/skills/x/f > $TEMP/out"},
+		{e, "powershell", `Get-Content .claude\skills\x\f > $null`},
+	}
+	for _, c := range passed {
+		if got := c.e.skillsRefusal(c.shell, c.line); got.what != "" {
+			t.Errorf("%s (from %s) refused: %s", c.line, c.e.dir, got.what)
 		}
 	}
 }

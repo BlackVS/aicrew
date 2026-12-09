@@ -240,10 +240,16 @@ func (e guardEnv) skillsRefusal(shell, line string) refusal {
 	if !named {
 		return refusal{}
 	}
+	if strings.Contains(line, ">|") {
+		// bash's clobbering redirect: the splitter cuts it at its |, and
+		// its target, even one named like a descriptor (>| 2), opens the
+		// next command.
+		return refusal{"a redirect with >| (the rule cannot read its target)", nextSkills}
+	}
 	for i := range cmds {
 		c := cmds[i]
 		if c.unsure {
-			return refusal{"a cd whose directory depends on which value of a variable is in effect", nextSkills}
+			return refusal{"a cd whose directory the rule cannot tell", nextSkills}
 		}
 		combos, over := e.skillsCombos(vars, c.all)
 		if over {
@@ -260,8 +266,8 @@ func (e guardEnv) skillsRefusal(shell, line string) refusal {
 			}
 		}
 		for _, m := range combos {
-			if t := e.skillsRedirectTarget(c, m); t != "" {
-				return refusal{"a write to the skill directories (a redirect to " + t + ")", nextSkills}
+			if t, why := e.skillsRedirectTarget(c, m); t != "" {
+				return refusal{why, nextSkills}
 			}
 		}
 		allowed := true
@@ -347,6 +353,11 @@ func (e guardEnv) skillsCollect(shell string, segs []segment, dir string, vars *
 					unsure: unsure})
 				if d == "" {
 					d = e.skillsCdTarget(expanded, dir)
+				}
+				if d == "" {
+					// A cd whose directory the rule cannot tell (cd
+					// ${!p}, cd $(pwd)/x): refused on a named line.
+					(*cmds)[len(*cmds)-1].unsure = true
 				}
 				if d != "" {
 					// A cd it cannot follow leaves the words after it judged
@@ -860,7 +871,7 @@ func hasPathPrefix(p, dir string) bool {
 // "" when none: in every word, the text after each > wherever it stands,
 // or the word after one that ends its word. A quoted > is judged too,
 // which only refuses more.
-func (e guardEnv) skillsRedirectTarget(c skillsCommand, vars map[string]string) string {
+func (e guardEnv) skillsRedirectTarget(c skillsCommand, vars map[string]string) (target, why string) {
 	for i, w := range c.all {
 		for _, t := range redirectTails(w, ">") {
 			if t.dup {
@@ -870,12 +881,31 @@ func (e guardEnv) skillsRedirectTarget(c skillsCommand, vars map[string]string) 
 			if target == "" && i+1 < len(c.all) {
 				target = c.all[i+1]
 			}
-			if target != "" && e.skillsNames(target, c.shellDir, vars) {
-				return target
+			if target == "" {
+				continue
+			}
+			if !skillsReadable(e.skillsExpand(target, vars)) {
+				return target, "a redirect to a target the rule cannot read (" + target + ")"
+			}
+			if e.skillsNames(target, c.shellDir, vars) {
+				return target, "a write to the skill directories (a redirect to " + target + ")"
 			}
 		}
 	}
-	return ""
+	return "", ""
+}
+
+// skillsReadable reports whether a redirect's target, expanded, is a
+// literal path: on a line that names the skill directories a target with
+// anything left unexpanded (a variable the rule cannot read, ${!p},
+// ${d#x}, a substitution, a backquote, a brace, a glob, a ~ it could not
+// expand) is refused rather than guessed. PowerShell's $null is the null
+// device.
+func skillsReadable(x string) bool {
+	if strings.EqualFold(x, "$null") {
+		return true
+	}
+	return !strings.ContainsAny(x, skillsOpen) && !strings.HasPrefix(x, "~")
 }
 
 // skillsReads are the programs whose every form only reads, per shell.

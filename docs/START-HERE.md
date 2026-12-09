@@ -18,7 +18,9 @@ or launch workers.
    `docs/DESIGN-CONTROL-PLANE.md`, `docs/DESIGN-TURNS.md`,
    `docs/DESIGN-COORDINATOR-TURNS.md` (which coordinator messages need the
    model) and `docs/DESIGN-INSTANCE-BOUNDARY.md` (the public/instance boundary,
-   hub-served sets and closed-network installation). Endpoint shapes, wire
+   hub-served sets and closed-network installation). `docs/MERGE-RULE.md`
+   says which pull requests the product may merge and the format of a
+   project's declared list `.aicrew/sensitive-paths`. Endpoint shapes, wire
    encoding, storage schemas and migration are still open implementation
    reviews; do not infer them. Aimem owns its documents; do not keep copies
    here. Move the pin only to a later reviewed aimem commit.

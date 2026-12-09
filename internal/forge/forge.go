@@ -456,7 +456,7 @@ func (c *Client) doURLHeader(ctx context.Context, method, u string, k Kind, toke
 	case resp.StatusCode == http.StatusNoContent:
 		return h, nil
 	case resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated:
-		return h, fmt.Errorf("the forge answered status %d%s", resp.StatusCode, refusal(resp.Body))
+		return h, &StatusError{Code: resp.StatusCode, Message: refusal(resp.Body)}
 	}
 	if out == nil {
 		return h, nil
@@ -465,6 +465,18 @@ func (c *Client) doURLHeader(ctx context.Context, method, u string, k Kind, toke
 		return h, fmt.Errorf("the forge's answer is not JSON: %w", err)
 	}
 	return h, nil
+}
+
+// StatusError is an answer with a status no other error names (not 401,
+// 403, 404 or a server error): Message is the forge's own, as refusal
+// gives it.
+type StatusError struct {
+	Code    int
+	Message string
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("the forge answered status %d%s", e.Code, e.Message)
 }
 
 // maxRefusal bounds the forge's message a refusal quotes.

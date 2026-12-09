@@ -55,6 +55,20 @@ type Pull struct {
 	// Conflict makes the forge report that the pull request does not merge
 	// into its base; Unknown, that GitHub has not computed it yet.
 	Conflict, Unknown bool
+	// HeadSHA is the head commit; empty is HeadCommit.
+	HeadSHA string
+	// Files are the files the pull request changes. FileCount, when set, is
+	// the count the forge reports instead of len(Files), and a negative one
+	// reports none; OnFiles runs after each page of the files is served.
+	Files     []File
+	FileCount *int
+	OnFiles   func(p *Pull)
+	// Merged is every merge the forge performed, as "METHOD SHA" (GitHub's
+	// merge_method, Gitea's Do, GitLab's "squash" or "merge").
+	Merged []string
+	// MergeLater makes the forge accept a merge and leave the pull request
+	// open, as a merge it performs later would.
+	MergeLater bool
 
 	// meta is each comment's author and time, by index.
 	meta []meta
@@ -80,6 +94,19 @@ type Check struct {
 	FailureReason string
 	// Run is the GitHub workflow run the job belongs to; 0 is run 1.
 	Run int64
+}
+
+// File is a changed file: Status is GitHub's word (added, modified,
+// removed, renamed, copied, ...), served in each dialect's shape.
+type File struct {
+	Path, Previous, Status string
+}
+
+func (p *Pull) head() string {
+	if p.HeadSHA != "" {
+		return p.HeadSHA
+	}
+	return HeadCommit
 }
 
 // Review is a submitted review.
@@ -142,6 +169,21 @@ type Forge struct {
 	// Reruns is every re-run requested: GitHub's "run N" (its failed jobs)
 	// and GitLab's "job N".
 	Reruns []string
+	// contents is the repository's files, by ref and then path.
+	contents map[string]map[string]string
+}
+
+// SetFile puts text at path of the repository at ref (a branch or a commit).
+func (f *Forge) SetFile(ref, path, text string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.contents == nil {
+		f.contents = map[string]map[string]string{}
+	}
+	if f.contents[ref] == nil {
+		f.contents[ref] = map[string]string{}
+	}
+	f.contents[ref][path] = text
 }
 
 // New starts a fake forge of the dialect kind. The repository defines the
@@ -305,6 +347,9 @@ func (f *Forge) serve(w http.ResponseWriter, r *http.Request) {
 		f.commitRoute(w, r, strings.TrimPrefix(rest, "/commits/"))
 	case strings.HasPrefix(rest, "/issues/"):
 		f.issueRoute(w, r, numRe.FindStringSubmatch(strings.TrimPrefix(rest, "/issues")), in)
+	case r.Method == http.MethodGet && (strings.HasPrefix(rest, "/contents/") || strings.HasPrefix(rest, "/raw/") ||
+		strings.HasPrefix(rest, "/repository/files/")):
+		f.content(w, r, rest)
 	case strings.HasPrefix(rest, "/actions/") || strings.HasPrefix(rest, "/jobs/") || strings.HasPrefix(rest, "/pipelines/"):
 		f.ciRoute(w, r, rest)
 	default:
@@ -370,10 +415,13 @@ func (f *Forge) writePull(w http.ResponseWriter, p *Pull) {
 		state := map[string]string{"": "opened", "closed": "closed", "merged": "merged"}[p.State]
 		out = map[string]any{"iid": p.Number, "id": 9000 + p.Number, "web_url": f.pullURL(p), "title": p.Title,
 			"state": state, "draft": strings.HasPrefix(p.Title, "Draft: "), "source_branch": p.Head,
-			"target_branch": p.Base, "sha": HeadCommit, "labels": append([]string{}, p.Labels...),
+			"target_branch": p.Base, "sha": p.head(), "labels": append([]string{}, p.Labels...),
 			"user_notes_count": len(p.Comments), "merge_status": "can_be_merged"}
 		if p.Conflict {
 			out["merge_status"] = "cannot_be_merged"
+		}
+		if n := p.fileCount(); n >= 0 {
+			out["changes_count"] = strconv.Itoa(n)
 		}
 		if p.State == "merged" {
 			out["merge_commit_sha"] = "fedcba9876543210fedcba9876543210fedcba98"
@@ -392,7 +440,7 @@ func (f *Forge) writePull(w http.ResponseWriter, p *Pull) {
 			state = "closed"
 		}
 		out = map[string]any{"number": p.Number, "html_url": f.pullURL(p), "title": p.Title, "state": state,
-			"merged": p.State == "merged", "head": map[string]any{"ref": p.Head, "sha": HeadCommit},
+			"merged": p.State == "merged", "head": map[string]any{"ref": p.Head, "sha": p.head()},
 			"base": map[string]any{"ref": p.Base}, "labels": labels, "comments": len(p.Comments), "mergeable": !p.Conflict}
 		if p.Unknown && f.Kind == "github" {
 			out["mergeable"] = nil
@@ -403,6 +451,9 @@ func (f *Forge) writePull(w http.ResponseWriter, p *Pull) {
 		if f.Kind == "github" {
 			out["draft"] = p.Draft
 			out["node_id"] = fmt.Sprintf("PR_node%d", p.Number)
+		}
+		if n := p.fileCount(); n >= 0 {
+			out["changed_files"] = n
 		}
 	}
 	json.NewEncoder(w).Encode(out)
@@ -487,6 +538,10 @@ func (f *Forge) pullRoute(w http.ResponseWriter, r *http.Request, m []string, in
 			}
 		}
 		f.writePull(w, p)
+	case m[2] == "/merge":
+		f.merge(w, r, p, in)
+	case r.Method == http.MethodGet && (m[2] == "/files" || m[2] == "/diffs"):
+		f.files(w, r, p, m[2])
 	case r.Method == http.MethodGet && m[2] != "":
 		f.pullLists(w, r, p, m[2])
 	case m[2] == "/notes" && r.Method == http.MethodPost && f.Kind == "gitlab":
@@ -934,4 +989,135 @@ func (f *Forge) issueRoute(w http.ResponseWriter, r *http.Request, m []string, i
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// fileCount is the count of changed files the forge reports, or -1 for none.
+func (p *Pull) fileCount() int {
+	if p.FileCount != nil {
+		return *p.FileCount
+	}
+	return len(p.Files)
+}
+
+// merge serves a merge in the dialect's shape: the method and the head the
+// request names must be the dialect's, and a head that is not the pull
+// request's is 409 with nothing merged.
+func (f *Forge) merge(w http.ResponseWriter, r *http.Request, p *Pull, in map[string]any) {
+	var sha, how string
+	switch f.Kind {
+	case "github":
+		if r.Method != http.MethodPut {
+			http.NotFound(w, r)
+			return
+		}
+		sha, how = str(in, "sha"), str(in, "merge_method")
+	case "gitea":
+		if r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		sha, how = str(in, "head_commit_id"), str(in, "Do")
+	default:
+		if r.Method != http.MethodPut {
+			http.NotFound(w, r)
+			return
+		}
+		sha, how = str(in, "sha"), "merge"
+		if sq, _ := in["squash"].(bool); sq {
+			how = "squash"
+		}
+	}
+	switch {
+	case p.State != "":
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		w.Write([]byte(`{"message":"Pull Request is not mergeable"}`))
+	case sha != "" && sha != p.head():
+		w.WriteHeader(http.StatusConflict)
+		w.Write([]byte(`{"message":"Head branch was modified. Review and try the merge again."}`))
+	case p.Conflict || p.Draft:
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		w.Write([]byte(`{"message":"Pull Request is not mergeable"}`))
+	case p.MergeLater:
+		w.Write([]byte(`{}`))
+	default:
+		p.State = "merged"
+		p.Merged = append(p.Merged, how+" "+sha)
+		switch f.Kind {
+		case "github":
+			w.Write([]byte(`{"sha":"fedcba9876543210fedcba9876543210fedcba98","merged":true,"message":"Pull Request successfully merged"}`))
+		case "gitea":
+		default:
+			f.writePull(w, p)
+		}
+	}
+}
+
+// files serves the changed files: GitHub's and Gitea's /files, GitLab's
+// /diffs, in pages, with Gitea's X-Total-Count.
+func (f *Forge) files(w http.ResponseWriter, r *http.Request, p *Pull, what string) {
+	if (f.Kind == "gitlab") != (what == "/diffs") {
+		http.NotFound(w, r)
+		return
+	}
+	items := []any{}
+	for _, fl := range p.Files {
+		if f.Kind == "gitlab" {
+			old := fl.Path
+			if fl.Previous != "" {
+				old = fl.Previous
+			}
+			items = append(items, map[string]any{"old_path": old, "new_path": fl.Path, "new_file": fl.Status == "added",
+				"renamed_file": fl.Status == "renamed", "deleted_file": fl.Status == "removed"})
+			continue
+		}
+		status := fl.Status
+		if f.Kind == "gitea" && status == "removed" {
+			status = "deleted"
+		}
+		item := map[string]any{"filename": fl.Path, "status": status}
+		if fl.Previous != "" {
+			item["previous_filename"] = fl.Previous
+		}
+		items = append(items, item)
+	}
+	if n := p.fileCount(); f.Kind == "gitea" && n >= 0 {
+		w.Header().Set("X-Total-Count", strconv.Itoa(n))
+	}
+	f.paged(w, r, items)
+	if p.OnFiles != nil {
+		p.OnFiles(p)
+	}
+}
+
+// content serves a file of the repository at a ref: GitHub's
+// /contents/PATH with the raw media type, Gitea's /raw/PATH, GitLab's
+// /repository/files/PATH/raw.
+func (f *Forge) content(w http.ResponseWriter, r *http.Request, rest string) {
+	var path string
+	switch {
+	case f.Kind == "github" && strings.HasPrefix(rest, "/contents/"):
+		if r.Header.Get("Accept") != "application/vnd.github.raw" {
+			w.WriteHeader(http.StatusUnsupportedMediaType)
+			return
+		}
+		path, _ = url.PathUnescape(strings.TrimPrefix(rest, "/contents/"))
+	case f.Kind == "gitea" && strings.HasPrefix(rest, "/raw/"):
+		path, _ = url.PathUnescape(strings.TrimPrefix(rest, "/raw/"))
+	case f.Kind == "gitlab" && strings.HasPrefix(rest, "/repository/files/") && strings.HasSuffix(rest, "/raw"):
+		enc := strings.TrimSuffix(strings.TrimPrefix(rest, "/repository/files/"), "/raw")
+		if strings.Contains(enc, "/") {
+			http.NotFound(w, r) // GitLab names the file as one escaped segment
+			return
+		}
+		path, _ = url.PathUnescape(enc)
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	text, ok := f.contents[r.URL.Query().Get("ref")][path]
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	w.Write([]byte(text))
 }

@@ -1,0 +1,239 @@
+package forge
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/BlackVS/aicrew/internal/forge/fakeforge"
+)
+
+var kinds = []Kind{GitHub, Gitea, GitLab}
+
+func openTestPull(t *testing.T, k Kind) (*fakeforge.Forge, *Client) {
+	t.Helper()
+	f := fakeforge.New(t, string(k))
+	c := &Client{HTTP: f.Client}
+	if _, err := c.OpenPull(context.Background(), f.Host, k, fakeforge.Token, fakeforge.Repo,
+		NewPull{Title: "Fix the parser", Head: "feat/parser", Base: "main"}); err != nil {
+		t.Fatal(err)
+	}
+	return f, c
+}
+
+// Each dialect's merge sends squash and the head it was given, and the pull
+// request comes back merged.
+func TestMergePull(t *testing.T) {
+	ctx := context.Background()
+	for _, k := range kinds {
+		t.Run(string(k), func(t *testing.T) {
+			f, c := openTestPull(t, k)
+			p, err := c.MergePull(ctx, f.Host, k, fakeforge.Token, fakeforge.Repo, 1, fakeforge.HeadCommit)
+			if err != nil || p.State != PullMerged || p.MergeCommit == "" {
+				t.Fatalf("merge: %+v, %v", p, err)
+			}
+			if got := f.Pull(1).Merged; len(got) != 1 || got[0] != "squash "+fakeforge.HeadCommit {
+				t.Errorf("the forge merged %v", got)
+			}
+		})
+	}
+}
+
+// A moved head merges nothing, whether the client sees it before the
+// request or the forge refuses the request with 409; a pull request that
+// is not open, an abbreviated head and a refusal for the pull request's
+// state merge nothing either.
+func TestMergePullRefusals(t *testing.T) {
+	ctx := context.Background()
+	moved := "0123456789abcdef0123456789abcdef01234567"
+	for _, k := range kinds {
+		t.Run(string(k), func(t *testing.T) {
+			f, c := openTestPull(t, k)
+			merge := func(head string) error {
+				_, err := c.MergePull(ctx, f.Host, k, fakeforge.Token, fakeforge.Repo, 1, head)
+				return err
+			}
+			// The client read the head before the request.
+			f.SetPull(1, func(p *fakeforge.Pull) { p.HeadSHA = moved })
+			if err := merge(fakeforge.HeadCommit); !errors.Is(err, ErrHeadMoved) {
+				t.Errorf("a moved head: %v", err)
+			}
+			if slicesHas(f.Requests, "/merge") {
+				t.Errorf("a merge request was sent for a moved head: %v", f.Requests)
+			}
+			// The head moves between the client's read and the request: the
+			// forge's match-head condition refuses it.
+			f.SetPull(1, func(p *fakeforge.Pull) { p.HeadSHA = "" })
+			reads := 0
+			racing := *f.Client
+			racing.Transport = afterGet{base: f.Client.Transport, then: func() {
+				if reads++; reads == 1 {
+					f.SetPull(1, func(p *fakeforge.Pull) { p.HeadSHA = moved })
+				}
+			}}
+			c2 := &Client{HTTP: &racing}
+			if _, err := c2.MergePull(ctx, f.Host, k, fakeforge.Token, fakeforge.Repo, 1, fakeforge.HeadCommit); !errors.Is(err, ErrHeadMoved) {
+				t.Errorf("a head moved during the merge: %v", err)
+			}
+			if !slicesHas(f.Requests, "/merge") {
+				t.Errorf("the forge was not asked: %v", f.Requests)
+			}
+			if got := f.Pull(1); got.State != "" || len(got.Merged) != 0 {
+				t.Errorf("a moved head was merged: %+v", got.Merged)
+			}
+			f.SetPull(1, func(p *fakeforge.Pull) { p.HeadSHA = "" })
+			f.SetPull(1, func(p *fakeforge.Pull) { p.Conflict = true })
+			if err := merge(fakeforge.HeadCommit); !errors.Is(err, ErrNotMergeable) {
+				t.Errorf("a conflict: %v", err)
+			}
+			if err := merge(fakeforge.HeadCommit[:12]); err == nil || !strings.Contains(err.Error(), "full commit SHA") {
+				t.Errorf("an abbreviated head: %v", err)
+			}
+			// The forge accepts the merge and the pull request reads open: the
+			// call does not report it merged.
+			f.SetPull(1, func(p *fakeforge.Pull) { p.Conflict, p.MergeLater = false, true })
+			if p, err := c.MergePull(ctx, f.Host, k, fakeforge.Token, fakeforge.Repo, 1, fakeforge.HeadCommit); err == nil ||
+				!strings.Contains(err.Error(), "reads as open") || p.State != PullOpen {
+				t.Errorf("a merge answered and not done: %+v, %v", p, err)
+			}
+			f.SetPull(1, func(p *fakeforge.Pull) { p.MergeLater = false; p.State = "closed" })
+			if err := merge(fakeforge.HeadCommit); !errors.Is(err, ErrNotOpen) {
+				t.Errorf("a closed pull request: %v", err)
+			}
+			if got := f.Pull(1).Merged; len(got) != 0 {
+				t.Errorf("the forge merged %v", got)
+			}
+		})
+	}
+}
+
+// PullFiles reads every page, normalizes each dialect's statuses and keeps
+// a rename's old path; a count the forge reports that the list does not
+// reach, a count it does not report, and a head that moves while the list
+// is read are never a complete list.
+func TestPullFiles(t *testing.T) {
+	ctx := context.Background()
+	for _, k := range kinds {
+		t.Run(string(k), func(t *testing.T) {
+			f, c := openTestPull(t, k)
+			var files []fakeforge.File
+			for i := range 230 {
+				files = append(files, fakeforge.File{Path: fmt.Sprintf("docs/f%03d.md", i), Status: "modified"})
+			}
+			files = append(files,
+				fakeforge.File{Path: "internal/new.go", Status: "added"},
+				fakeforge.File{Path: "internal/gone.go", Status: "removed"},
+				fakeforge.File{Path: "docs/moved.md", Previous: "internal/store/schema.sql", Status: "renamed"})
+			f.SetPull(1, func(p *fakeforge.Pull) { p.Files = files })
+			read := func() (PullFiles, error) {
+				return c.PullFiles(ctx, f.Host, k, fakeforge.Token, fakeforge.Repo, 1)
+			}
+			got, err := read()
+			if err != nil || !got.Complete || got.Head != fakeforge.HeadCommit || len(got.Files) != len(files) {
+				t.Fatalf("files: complete %v, head %s, %d files, %v", got.Complete, got.Head, len(got.Files), err)
+			}
+			want := map[string]ChangedFile{
+				"internal/new.go":  {Path: "internal/new.go", Status: FileAdded},
+				"internal/gone.go": {Path: "internal/gone.go", Status: FileRemoved},
+				"docs/moved.md":    {Path: "docs/moved.md", PreviousPath: "internal/store/schema.sql", Status: FileRenamed},
+				"docs/f000.md":     {Path: "docs/f000.md", Status: FileModified},
+			}
+			for _, cf := range got.Files {
+				if w, ok := want[cf.Path]; ok && cf != w {
+					t.Errorf("%s: %+v, want %+v", cf.Path, cf, w)
+				}
+			}
+			more := len(files) + 1
+			f.SetPull(1, func(p *fakeforge.Pull) { p.FileCount = &more })
+			if got, err := read(); err != nil || got.Complete {
+				t.Errorf("a count the list does not reach: complete %v, %v", got.Complete, err)
+			}
+			none := -1
+			f.SetPull(1, func(p *fakeforge.Pull) { p.FileCount = &none })
+			if got, err := read(); err != nil || got.Complete {
+				t.Errorf("no count: complete %v, %v", got.Complete, err)
+			}
+			f.SetPull(1, func(p *fakeforge.Pull) {
+				p.FileCount = nil
+				p.OnFiles = func(p *fakeforge.Pull) { p.HeadSHA = "0123456789abcdef0123456789abcdef01234567" }
+			})
+			if _, err := read(); !errors.Is(err, ErrHeadMoved) {
+				t.Errorf("a head moved during the read: %v", err)
+			}
+		})
+	}
+}
+
+// GitLab's "N+" count, written when it stopped counting, is never a
+// complete list.
+func TestPullFilesGitLabOverflow(t *testing.T) {
+	w := wirePull{}
+	for _, tc := range []struct {
+		count string
+		ok    bool
+	}{{"3", true}, {"1000+", false}, {"", false}, {"-1", false}} {
+		v := tc.count
+		w.ChangesCount = &v
+		if _, ok := w.fileCount(GitLab); ok != tc.ok {
+			t.Errorf("changes_count %q: %v", tc.count, ok)
+		}
+	}
+	w.ChangesCount = nil
+	if _, ok := w.fileCount(GitLab); ok {
+		t.Error("no changes_count is a count")
+	}
+}
+
+// FileAt reads a file at a branch or a commit in each dialect, says a
+// missing one is not found, and refuses one longer than its bound.
+func TestFileAt(t *testing.T) {
+	ctx := context.Background()
+	for _, k := range kinds {
+		t.Run(string(k), func(t *testing.T) {
+			f, c := openTestPull(t, k)
+			f.SetFile("main", ".aicrew/sensitive-paths", "internal/store/\n")
+			f.SetFile(fakeforge.HeadCommit, "docs/a b.md", "x")
+			at := func(ref, file string, limit int64) ([]byte, bool, error) {
+				return c.FileAt(ctx, f.Host, k, fakeforge.Token, fakeforge.Repo, ref, file, limit)
+			}
+			if b, ok, err := at("main", ".aicrew/sensitive-paths", 100); err != nil || !ok || string(b) != "internal/store/\n" {
+				t.Errorf("the list: %q %v %v", b, ok, err)
+			}
+			if b, ok, err := at(fakeforge.HeadCommit, "docs/a b.md", 100); err != nil || !ok || string(b) != "x" {
+				t.Errorf("a path with a space: %q %v %v", b, ok, err)
+			}
+			if _, ok, err := at(fakeforge.HeadCommit, ".aicrew/sensitive-paths", 100); err != nil || ok {
+				t.Errorf("a file missing at the ref: %v %v", ok, err)
+			}
+			if _, _, err := at("main", ".aicrew/sensitive-paths", 4); err == nil {
+				t.Error("a file over the bound was read")
+			}
+		})
+	}
+}
+
+// afterGet runs then after each GET the forge answered.
+type afterGet struct {
+	base http.RoundTripper
+	then func()
+}
+
+func (a afterGet) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := a.base.RoundTrip(r)
+	if err == nil && r.Method == http.MethodGet {
+		a.then()
+	}
+	return resp, err
+}
+
+func slicesHas(reqs []string, suffix string) bool {
+	for _, r := range reqs {
+		if strings.HasSuffix(r, suffix) {
+			return true
+		}
+	}
+	return false
+}

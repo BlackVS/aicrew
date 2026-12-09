@@ -138,6 +138,15 @@ func TestGuardSkillsReturn1(t *testing.T) {
 		"pwsh -SettingsFile ./evil.json -File .claude/skills/x/f.ps1",
 		"node --inspect .claude/skills/x/f.js",
 		"python --unknown .claude/skills/x/f.py",
+		// The script is the only word of a run that may name a protected
+		// path: a script may write to an argument.
+		"python .claude/skills/x/f.py --out .claude/skills/forge-gates/scripts",
+		"python .claude/skills/x/f.py --out=.claude/skills/y",
+		"python .claude/skills/x/f.py -o.claude/skills/y",
+		"python .claude/skills/x/f.py .claude/skills/y",
+		"python -X utf8 .claude/skills/x/f.py ~/.claude",
+		// A script outside on a line another command names.
+		"cat .claude/skills/x/SKILL.md; python /tmp/evil.py",
 		// Finding 7 (rejected as a blocker): the indirect read stays
 		// refused, a stated false refusal.
 	}

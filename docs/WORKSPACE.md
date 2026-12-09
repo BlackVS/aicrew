@@ -290,7 +290,8 @@ survey, the options and the decision (D-STORE) are recorded in
     `echo` and a variable assignment;
   - a run: `python`, `python3`, `py`, `bash`, `sh`, `pwsh`, `powershell`
     or `node` with a script file inside a protected directory, with its
-    arguments. Each interpreter's options before the script come from a
+    arguments, of which none may name a protected path (a script may take
+    an output path, and the guard does not know the scripts). Each interpreter's options before the script come from a
     closed table: plain flags (`bash -e`, `-x`, `python -B`, `py -3`,
     `node --no-warnings`, `pwsh -NoProfile`) and options with a value
     (`bash -o pipefail`, `python -X utf8`, `pwsh -ExecutionPolicy

@@ -894,9 +894,9 @@ func (e guardEnv) skillsRun(c skillsCommand, vars map[string]string) bool {
 		option := strings.HasPrefix(a, "-") || o.plus && strings.HasPrefix(a, "+")
 		switch {
 		case !option:
-			return e.skillsScript(args[i], c.dir, vars)
+			return e.skillsScriptRun(args, i, c.dir, vars)
 		case a == "--" && !o.fold || slices.Contains(o.file, a):
-			return i+1 < len(args) && e.skillsScript(args[i+1], c.dir, vars)
+			return i+1 < len(args) && e.skillsScriptRun(args, i+1, c.dir, vars)
 		case slices.Contains(o.code, a):
 			return false
 		case slices.Contains(o.value, a):
@@ -913,6 +913,22 @@ func (e guardEnv) skillsRun(c skillsCommand, vars map[string]string) bool {
 		}
 	}
 	return false
+}
+
+// skillsScriptRun reports whether args[script] is a script inside a
+// protected directory and it is the only word of args that names a
+// protected path: a script may take an output path as an argument, and
+// the rule does not know the scripts.
+func (e guardEnv) skillsScriptRun(args []string, script int, dir string, vars map[string]string) bool {
+	if !e.skillsScript(args[script], dir, vars) {
+		return false
+	}
+	for k, w := range args {
+		if k != script && e.skillsNames(w, dir, vars) {
+			return false
+		}
+	}
+	return true
 }
 
 // cluster judges a cluster of one-letter options (ex of -ex): false when

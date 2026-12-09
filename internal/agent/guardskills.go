@@ -446,12 +446,31 @@ func (e guardEnv) skillsAllowed(c skillsCommand, vars map[string]string) bool {
 	if _, ok := changedDir(c.dir, e.skillsExpandWords(c.words, vars)); ok {
 		return true
 	}
-	first := c.words[0]
-	if m := redirectOp.FindString(first); m != "" || strings.Trim(first, "0123456789") == "" {
-		// The rest of a redirect the splitter cut at its &: its target is
-		// judged as a redirect's.
+	// Redirects may stand before the program (2>/dev/null rm f), and the
+	// splitter leaves the rest of one it cut at its & as a word of digits
+	// (2>&1 rm f gives the command 1 rm f): skip them, with a lone
+	// operator's target, and judge the program after them. The targets are
+	// judged as a redirect's.
+	for len(c.words) > 0 {
+		w := c.words[0]
+		if m := redirectOp.FindString(w); m != "" {
+			if w == m && !strings.HasSuffix(m, "&") && len(c.words) > 1 {
+				c.words = c.words[2:]
+			} else {
+				c.words = c.words[1:]
+			}
+			continue
+		}
+		if strings.Trim(w, "0123456789") == "" {
+			c.words = c.words[1:]
+			continue
+		}
+		break
+	}
+	if len(c.words) == 0 {
 		return true
 	}
+	first := c.words[0]
 	prog, args := program(first), c.words[1:]
 	switch c.shell {
 	case "powershell":

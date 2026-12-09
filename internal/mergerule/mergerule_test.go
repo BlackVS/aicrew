@@ -93,7 +93,9 @@ func TestDecide(t *testing.T) {
 			return r
 		}, Ordinary, ""},
 		{"ordinary: the release file removed", func() *fakeReader {
-			return reader(forge.ChangedFile{Path: "CHANGELOG.md", Status: forge.FileRemoved})
+			r := reader(forge.ChangedFile{Path: "CHANGELOG.md", Status: forge.FileRemoved})
+			delete(r.at[head], "CHANGELOG.md")
+			return r
 		}, Ordinary, ""},
 		{"the files could not be read", func() *fakeReader {
 			r := reader()
@@ -190,6 +192,7 @@ func TestDecide(t *testing.T) {
 		}, Release, "## [0.19.0] - 2026-12-09"},
 		{"a release file added with a heading", func() *fakeReader {
 			r := reader(forge.ChangedFile{Path: "CHANGELOG.md", Status: forge.FileAdded})
+			delete(r.at["main"], "CHANGELOG.md")
 			r.at[head]["CHANGELOG.md"] = withHeading
 			return r
 		}, Release, "adds a release heading"},
@@ -205,36 +208,6 @@ func TestDecide(t *testing.T) {
 			r.atErr["main:CHANGELOG.md"] = forge.ErrUnreachable
 			return r
 		}, Release, "could not be read at main"},
-		{"the release file a link at the base", func() *fakeReader {
-			r := reader(mod("CHANGELOG.md"))
-			r.kinds["main:CHANGELOG.md"] = forge.PathLink
-			return r
-		}, Release, "at main is a symbolic link"},
-		{"the release file a link at the head", func() *fakeReader {
-			r := reader(mod("CHANGELOG.md"))
-			r.kinds[head+":CHANGELOG.md"] = forge.PathLink
-			return r
-		}, Release, "is a symbolic link"},
-		{"the release file a submodule at the head", func() *fakeReader {
-			r := reader(mod("CHANGELOG.md"))
-			r.kinds[head+":CHANGELOG.md"] = forge.PathSubmodule
-			return r
-		}, Release, "is a submodule"},
-		{"the release file a directory at the head", func() *fakeReader {
-			r := reader(mod("CHANGELOG.md"))
-			r.kinds[head+":CHANGELOG.md"] = forge.PathDir
-			return r
-		}, Release, "is a directory"},
-		{"the release file's type not stated at the head", func() *fakeReader {
-			r := reader(forge.ChangedFile{Path: "CHANGELOG.md", Status: forge.FileAdded})
-			r.kinds[head+":CHANGELOG.md"] = forge.PathOther
-			return r
-		}, Release, "of a type the forge did not state"},
-		{"the release file missing at the head", func() *fakeReader {
-			r := reader(mod("CHANGELOG.md"))
-			delete(r.at[head], "CHANGELOG.md")
-			return r
-		}, Release, "is missing at " + head},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -246,6 +219,66 @@ func TestDecide(t *testing.T) {
 				t.Errorf("an ordinary decision: %+v", d)
 			}
 		})
+	}
+}
+
+// The release file's whole table: each status by the kind on each side.
+// Only added (missing, file), removed (file, missing) and modified (file,
+// file) are not a release; a side that could not be read is one too.
+func TestReleaseTable(t *testing.T) {
+	kinds := []string{forge.PathFile, forge.PathMissing, forge.PathLink, forge.PathSubmodule, forge.PathDir, forge.PathOther}
+	ordinary := map[[3]string]bool{
+		{forge.FileAdded, forge.PathMissing, forge.PathFile}:   true,
+		{forge.FileRemoved, forge.PathFile, forge.PathMissing}: true,
+		{forge.FileModified, forge.PathFile, forge.PathFile}:   true,
+	}
+	set := func(r *fakeReader, ref, kind string) {
+		delete(r.at[ref], "CHANGELOG.md")
+		switch kind {
+		case forge.PathFile:
+			r.at[ref]["CHANGELOG.md"] = "# Changelog\n"
+		case forge.PathMissing:
+		default:
+			r.kinds[ref+":CHANGELOG.md"] = kind
+		}
+	}
+	cells := 0
+	for _, status := range []string{forge.FileAdded, forge.FileRemoved, forge.FileModified} {
+		for _, bk := range kinds {
+			for _, hk := range kinds {
+				r := reader(forge.ChangedFile{Path: "CHANGELOG.md", Status: status})
+				set(r, "main", bk)
+				set(r, head, hk)
+				d := Decide(context.Background(), r, 1)
+				want := Release
+				if ordinary[[3]string{status, bk, hk}] {
+					want = Ordinary
+				}
+				if d.Surface != want {
+					t.Errorf("%s with %s at the base and %s at the head: %s %q, want %s", status, bk, hk, d.Surface, d.Reason, want)
+				}
+				cells++
+			}
+		}
+		for _, ref := range []string{"main", head} {
+			// The other side as the status needs it, so only the error is wrong.
+			r := reader(forge.ChangedFile{Path: "CHANGELOG.md", Status: status})
+			set(r, "main", releaseKinds[status][0])
+			set(r, head, releaseKinds[status][1])
+			r.atErr[ref+":CHANGELOG.md"] = forge.ErrUnreachable
+			if d := Decide(context.Background(), r, 1); d.Surface != Release || !strings.Contains(d.Reason, "could not be read at "+ref) {
+				t.Errorf("%s unreadable at %s: %s %q", status, ref, d.Surface, d.Reason)
+			}
+		}
+	}
+	if cells != 108 {
+		t.Errorf("%d cells, want 108", cells)
+	}
+	// The returned case: the file removed and a directory of its name added.
+	r := reader(forge.ChangedFile{Path: "CHANGELOG.md", Status: forge.FileRemoved})
+	set(r, head, forge.PathDir)
+	if d := Decide(context.Background(), r, 1); d.Surface != Release || !strings.Contains(d.Reason, "is removed, but at "+head+" it is a directory") {
+		t.Errorf("a file replaced by a directory: %s %q", d.Surface, d.Reason)
 	}
 }
 

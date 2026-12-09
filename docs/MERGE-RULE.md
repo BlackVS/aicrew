@@ -78,10 +78,13 @@ names.
    path, and the old path of a renamed or copied file, is a
    valid path (the characters a list line may use, without `*`) and is on
    no line, and none is the list file.
-4. The release file, when the change touches it, is a regular file at the
-   base and at the head and was read on both sides (at most 8 MiB each),
-   and the head adds no line matching the release heading. A release file
-   that is a link, a submodule or a directory on either side is a release.
+4. The release file, when the change touches it, is read on both sides
+   whatever its status (at most 8 MiB each), and the head adds no line
+   matching the release heading. Only three pairs are not a release: added
+   (missing at the base, a regular file at the head), removed (a regular
+   file at the base, missing at the head) and modified (a regular file on
+   both). Every other pair, such as the file removed and a directory of its
+   name added, or a link on either side, is a release.
 
 Anything else answers `sensitive` or `release`, with a reason that names
 what was found or what could not be read. A changed path with a space, a

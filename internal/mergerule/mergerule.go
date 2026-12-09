@@ -173,7 +173,11 @@ func changedPaths(f forge.ChangedFile) []string {
 // releaseReason is why a change of the release file prepares a release, or
 // "" when it adds no release heading. A rename or copy of it, another
 // file whose name differs from it only in case, and a side that could not
-// be read or is not a regular file are a release.
+// be read are a release. The path is read on both sides whatever the
+// status says, and only three pairs of kinds are not a release: added
+// (missing at the base, a regular file at the head), removed (a regular
+// file at the base, missing at the head) and modified (a regular file on
+// both).
 func releaseReason(ctx context.Context, r Reader, files forge.PullFiles, list List, changed []forge.ChangedFile) string {
 	if len(changed) > 1 {
 		return "more than one changed file is named like the release file " + list.ReleaseFile
@@ -185,41 +189,45 @@ func releaseReason(ctx context.Context, r Reader, files forge.PullFiles, list Li
 	case f.Path != list.ReleaseFile:
 		return "a file named like the release file in another case changed: " + f.Path
 	}
-	// Decide has read every other status as sensitive: f is added,
-	// modified or removed.
-	var base, head []byte
-	if f.Status != forge.FileAdded {
-		b, kind, err := r.FileAt(ctx, files.Base, f.Path, maxReleaseFile)
-		if reason := unreadRelease(list.ReleaseFile, files.Base, kind, err); reason != "" {
+	// Decide has read every other status as sensitive; one it did not
+	// would want no kind, and every pair would be a release.
+	want := releaseKinds[f.Status]
+	var text [2][]byte
+	for i, ref := range [2]string{files.Base, files.Head} {
+		b, kind, err := r.FileAt(ctx, ref, f.Path, maxReleaseFile)
+		if reason := releaseSide(list.ReleaseFile, f.Status, ref, want[i], kind, err); reason != "" {
 			return reason
 		}
-		base = b
+		text[i] = b
 	}
-	if f.Status != forge.FileRemoved {
-		h, kind, err := r.FileAt(ctx, files.Head, f.Path, maxReleaseFile)
-		if reason := unreadRelease(list.ReleaseFile, files.Head, kind, err); reason != "" {
-			return reason
-		}
-		head = h
-	}
-	if added := addedHeadings(list.Release, base, head); len(added) > 0 {
+	if added := addedHeadings(list.Release, text[0], text[1]); len(added) > 0 {
 		return "the change adds a release heading to " + list.ReleaseFile + ": " + added[0]
 	}
 	return ""
 }
 
-// unreadRelease is why one side's read of the release file cannot be used,
-// or "" when it is a regular file that was read.
-func unreadRelease(file, ref, kind string, err error) string {
+// releaseKinds is, for each status of the release file, the kind it must
+// have at the base and at the head for the change not to be a release.
+var releaseKinds = map[string][2]string{
+	forge.FileAdded:    {forge.PathMissing, forge.PathFile},
+	forge.FileRemoved:  {forge.PathFile, forge.PathMissing},
+	forge.FileModified: {forge.PathFile, forge.PathFile},
+}
+
+// releaseSide is why one side of the release file makes the change a
+// release, or "" when that side has the kind the status needs.
+func releaseSide(file, status, ref, want, kind string, err error) string {
 	switch {
 	case err != nil:
 		return "the release file " + file + " could not be read at " + ref + ": " + err.Error()
+	case kind == want:
+		return ""
 	case kind == forge.PathMissing:
 		return "the release file " + file + " is missing at " + ref
-	case kind != forge.PathFile:
-		return "the release file " + file + " at " + ref + " is " + kindName(kind) + ", not a regular file"
+	case want == forge.PathMissing:
+		return "the release file " + file + " is " + status + ", but at " + ref + " it is " + kindName(kind)
 	}
-	return ""
+	return "the release file " + file + " at " + ref + " is " + kindName(kind) + ", not a regular file"
 }
 
 // kindName is a path's kind in a reason.
@@ -231,6 +239,8 @@ func kindName(kind string) string {
 		return "a submodule (or below one)"
 	case forge.PathDir:
 		return "a directory"
+	case forge.PathFile:
+		return "a regular file"
 	}
 	return "an entry of a type the forge did not state"
 }

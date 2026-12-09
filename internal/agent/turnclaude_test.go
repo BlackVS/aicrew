@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math"
 	"os"
@@ -96,6 +97,7 @@ func TestReadTurnStream(t *testing.T) {
 	if res.Outcome != TurnLimitReached || res.LimitKind != "provider" || !res.ResetAt.Equal(time.Unix(1900000000, 0)) {
 		t.Errorf("a provider limit: %+v", res)
 	}
+	readRateLimitCells(t)
 	res, _ = read(stream(`{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["boom"]}`))
 	if res.Outcome != TurnFailed || !strings.Contains(res.Error, "boom") {
 		t.Errorf("an error: %+v", res)
@@ -273,5 +275,72 @@ func TestReadTurnStreamRefusedWriteIsNoFailure(t *testing.T) {
 		streamCommented, streamCorrected)), func() { t.Error("the turn was aborted") })
 	if res.Outcome != TurnFinished || res.Error != "" || len(res.Denials) != 0 || res.LimitKind != "" {
 		t.Fatalf("a turn that corrected a refused write: %+v", res)
+	}
+}
+
+// The rate-limit events, in the shape a member's turn recorded with Claude
+// Code 2.1.286 (top-level status, resetsAt, rateLimitType, the overage
+// fields and unifiedWindows), with the statuses Claude Code 2.1.337's
+// event schema names: allowed, allowed_warning (past a warning threshold)
+// and rejected (at or past the limit).
+func rateLimitEvent(status, window string, resetsAt int64) string {
+	reset := ""
+	if resetsAt > 0 {
+		reset = fmt.Sprintf(`"resetsAt":%d,`, resetsAt)
+	}
+	return fmt.Sprintf(`{"type":"rate_limit_event","rate_limit_info":{"status":%q,%s"rateLimitType":%q,`+
+		`"overageStatus":"rejected","overageDisabledReason":"org_level_disabled","isUsingOverage":false,`+
+		`"unifiedWindows":{%q:{"utilization":0.92,%s"status":%q}}}}`, status, reset, window, window, reset, status)
+}
+
+// Only a rejected event, or a result answered 429, is the provider's limit,
+// and its reset time is the rejecting event's own.
+func readRateLimitCells(t *testing.T) {
+	t.Helper()
+	const (
+		weekReset = 1900000000
+		hourReset = 1800000000
+	)
+	failed := `{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["boom"]}`
+	refused := `{"type":"result","subtype":"success","is_error":true,"api_error_status":429}`
+	for _, c := range []struct {
+		name    string
+		lines   []string
+		outcome string
+		reset   int64
+	}{
+		{"a warning, then a failure", []string{rateLimitEvent("allowed_warning", "seven_day", weekReset), failed}, TurnFailed, 0},
+		{"a warning, then a finished turn", []string{rateLimitEvent("allowed_warning", "seven_day", weekReset), streamSuccess},
+			TurnFinished, 0},
+		{"allowed with the overage rejected, then a failure",
+			[]string{rateLimitEvent("allowed", "seven_day", weekReset), failed}, TurnFailed, 0},
+		{"a warning, then a 429 with no rejected event",
+			[]string{rateLimitEvent("allowed_warning", "seven_day", weekReset), refused}, TurnLimitReached, 0},
+		{"a 429 with no event", []string{refused}, TurnLimitReached, 0},
+		{"rejected, then a failure", []string{rateLimitEvent("rejected", "five_hour", hourReset), failed}, TurnLimitReached,
+			hourReset},
+		{"a warning of one window, then another rejected",
+			[]string{rateLimitEvent("allowed_warning", "seven_day", weekReset), rateLimitEvent("rejected", "five_hour", hourReset),
+				refused}, TurnLimitReached, hourReset},
+		{"a warning with a reset, then rejected without one",
+			[]string{rateLimitEvent("allowed_warning", "seven_day", weekReset), rateLimitEvent("rejected", "five_hour", 0), failed},
+			TurnLimitReached, 0},
+		{"rejected, then allowed again, then a failure",
+			[]string{rateLimitEvent("rejected", "five_hour", hourReset), rateLimitEvent("allowed", "five_hour", hourReset), failed},
+			TurnFailed, 0},
+	} {
+		res := ReadTurnStream(strings.NewReader(stream(c.lines...)), func() {})
+		wantKind := ""
+		if c.outcome == TurnLimitReached {
+			wantKind = "provider"
+		}
+		wantReset := time.Time{}
+		if c.reset > 0 {
+			wantReset = time.Unix(c.reset, 0).UTC()
+		}
+		if res.Outcome != c.outcome || res.LimitKind != wantKind || !res.ResetAt.Equal(wantReset) {
+			t.Errorf("%s: %s/%s reset %s, want %s/%s reset %s", c.name, res.Outcome, res.LimitKind, res.ResetAt, c.outcome,
+				wantKind, wantReset)
+		}
 	}
 }

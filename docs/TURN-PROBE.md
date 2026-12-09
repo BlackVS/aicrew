@@ -80,7 +80,14 @@ model call.
   So the reset time §3.4 needs comes with every turn, and a scheduler can
   hold turns before a window is exhausted rather than after. A `status`
   other than `allowed` was not provoked: exhausting a quota on purpose is
-  not safe.
+  not safe. Claude Code 2.1.337's own event schema names three statuses:
+  `allowed`, `allowed_warning` (past a warning threshold) and `rejected`
+  (at or past the limit). The `overageStatus` beside them is the paid
+  overage's own state, not the window's. A turn is the provider's limit
+  only on a `rejected` event, as the latest event of the turn, or on a
+  result answered 429. Its reset time is that rejecting event's own
+  `resetsAt`, never an earlier event's of another window; a 429 with no
+  rejected event has none.
 - **Claude Code's own budget.** `--max-budget-usd` ends the turn with:
   - `subtype: error_max_budget_usd`, `is_error: true`;
   - `terminal_reason: budget_exhausted`;
@@ -477,7 +484,7 @@ so only the daily budget, checked before each turn, bounds such a run.
 | PowerShell allow rules admit nothing narrower than the whole tool | §8.4, the apply turn on Windows; E5 | Exact per-turn allows work for Bash, not PowerShell. On Windows, either the runner runs the approved commands itself and gives the model their output, or the apply turn allows `PowerShell` under the deny rules, with JEA on the host as the boundary (D19). Recommended: the runner runs approved commands itself, on both platforms, which also removes the text match from the apply. |
 | A wrong `apiKeyHelper` key retries for minutes | §3.3; A5 | The runner ends a turn at the first `system/api_retry` with `authentication_failed` and reports `needs_login`. |
 | `--max-budget-usd` overshoots by one model call | §3.4 | The turn budget is a soft ceiling. The attempt and daily budgets the scheduler applies before a turn are the hard ones. |
-| Every turn reports the provider's windows and reset time | §3.4; A5 | `limit_reached` takes its reset time from `rate_limit_event`. The scheduler may hold turns when a window's utilization nears its end. |
+| Every turn reports the provider's windows and reset time | §3.4; A5 | `limit_reached` takes its reset time from a `rejected` `rate_limit_event`. The scheduler may hold turns when a window's utilization nears its end. |
 | Codex reports tokens but no cost | §3.5; A7a | Codex's cost is computed from a price table or left empty. Its tokens are recorded either way. |
 | Claude Code and Codex wait on an open stdin | §1.4; A3, A7 | The runner starts each turn with stdin closed. |
 | A fresh turn's first model call holds about 34 thousand tokens before any read, in both roles | DESIGN-TURNS §3, the target | The 25 thousand tokens of the target are the brief and the role rules on top of the client's floor: a fresh start writes about 59 thousand at today's floor ($0.47), not 25. The floor's composition is measured by increment 3b when it sizes the brief, with one bare client run; the per-turn tool set is the lever if the tool schemas are its bulk. |

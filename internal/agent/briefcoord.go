@@ -80,7 +80,7 @@ func (l *TurnLoop) briefEscalations(ctx context.Context, b *strings.Builder, fir
 		var err error
 		if page, err = l.escalationPage(ctx, ""); err != nil {
 			fmt.Fprintf(b, "The open escalations could not be read for the brief (%s): run `aicrew-agent escalations`.\n",
-				redactBrief(l.Home, err.Error(), maxBriefText))
+				l.redactBrief(err.Error(), maxBriefText))
 			return
 		}
 	}
@@ -98,9 +98,9 @@ func (l *TurnLoop) briefEscalations(ctx context.Context, b *strings.Builder, fir
 	for i, e := range page.Escalations {
 		// Each text is redacted before it is cut, so a cut never leaves part
 		// of a token the redaction no longer recognises.
-		lines[i] = redactBrief(l.Home, fmt.Sprintf("- Escalation %s (%s, %s, open for %s, task %s): %s", e.ID,
+		lines[i] = l.redactBrief(fmt.Sprintf("- Escalation %s (%s, %s, open for %s, task %s): %s", e.ID,
 			orUnknown(e.Category), orUnknown(e.Urgency), age(now, e.CreatedAt), orUnknown(e.Task.TaskID),
-			redactBrief(l.Home, firstLine(e.Question), maxEscalationLine)), maxBriefText) + "\n"
+			l.redactBrief(firstLine(e.Question), maxEscalationLine)), maxBriefText) + "\n"
 		total += len(lines[i])
 	}
 	room := maxBriefTeam - len(head) - len(intro)
@@ -158,7 +158,7 @@ func (l *TurnLoop) briefHandled(b *strings.Builder) {
 	switch {
 	case err != nil:
 		fmt.Fprintf(b, "The launcher's mechanics log could not be read for the brief (%s): it is `%s`.\n",
-			redactBrief(l.Home, err.Error(), maxBriefText), MechanicsLogFile)
+			l.redactBrief(err.Error(), maxBriefText), MechanicsLogFile)
 		return
 	case !known:
 		intro = fmt.Sprintf("The start of the last turn is not known, so these are the last actions in `%s`, oldest "+
@@ -171,7 +171,7 @@ func (l *TurnLoop) briefHandled(b *strings.Builder) {
 	}
 	b.WriteString(intro)
 	for i := range lines {
-		lines[i] = redactBrief(l.Home, lines[i], maxBriefText) + "\n"
+		lines[i] = l.redactBrief(lines[i], maxBriefText) + "\n"
 	}
 	// The notice takes at most its longest form, with a 10-digit count.
 	room := maxBriefTeam - len(head) - len(intro)

@@ -355,7 +355,15 @@ func (l *TurnLoop) pushHandoff(ctx context.Context, attemptID string, a *attempt
 	if !ok || strings.TrimSpace(raw) == "" {
 		return
 	}
-	doc := fitHandoffPush(tokenShapes.ReplaceAllString(RedactForgeTokens(l.Home, raw), "[redacted]"))
+	// A handoff that cannot be redacted is not pushed: the notice would
+	// replace aicrewd's last good copy. The next push carries it.
+	red, err := loadRedactor(l.Home)
+	if err != nil {
+		l.Log.Warn("the handoff was not pushed to aicrewd: it could not be redacted; the home keeps it",
+			"attempt", attemptID, "error", err.Error())
+		return
+	}
+	doc := fitHandoffPush(red.text(raw))
 	h := docHash(doc)
 	if h == a.Pushed {
 		return
@@ -431,7 +439,7 @@ func (l *TurnLoop) appendLedger(attemptID string, e ledgerEntry) {
 	if !attemptFileName(attemptID) {
 		return
 	}
-	e.Summary = firstSentence(tokenShapes.ReplaceAllString(RedactForgeTokens(l.Home, e.Summary), "[redacted]"))
+	e.Summary = firstSentence(homeRedactor(l.Home).text(e.Summary))
 	lines := readLedger(l.Home, attemptID)
 	lines = append(lines, e)
 	if len(lines) > maxLedgerLines {

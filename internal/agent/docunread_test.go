@@ -154,7 +154,14 @@ func TestAgentDocOpenRetry(t *testing.T) {
 		}
 		agentDocInUse = func(err error) bool { return errors.Is(err, inUse) }
 		agentDocNow = func() time.Time { return now }
-		agentDocSleep = func(time.Duration) { now = now.Add(step) }
+		// The pause asked for is the reader's own; the late row moves the
+		// clock further than that, never the pause (task 01a257a7, 6).
+		agentDocSleep = func(d time.Duration) {
+			if d != agentDocPause {
+				t.Errorf("the retry paused %s, not %s", d, agentDocPause)
+			}
+			now = now.Add(step)
+		}
 		t.Cleanup(func() { openAgent, agentDocInUse, agentDocNow, agentDocSleep = oldOpen, oldUse, oldNow, oldSleep })
 	}
 	swap(3, agentDocPause)
@@ -334,7 +341,10 @@ func TestAllowListWithUnreadableDocument(t *testing.T) {
 	}
 	unreadableDocs[0].make(t, s.cfg.Home)
 	for _, cmdline := range [][]string{{"go", "version"}, {"git", "rev-parse", "--git-dir"}} {
-		if rep := run(cmdline...); rep.Outcome != runFailed || rep.Exit != nil || !strings.Contains(rep.Error, "the turn's allow list") {
+		// The command does not run (no exit). The refusal's text, which
+		// names the allow list, is itself withheld: the redactor cannot
+		// read the document either (task 01a257a7, row 11).
+		if rep := run(cmdline...); rep.Outcome != runFailed || rep.Exit != nil || rep.Error != WithheldNotice {
 			t.Errorf("%q, unreadable: %s %q exit %v", cmdline, rep.Outcome, rep.Error, rep.Exit)
 		}
 	}

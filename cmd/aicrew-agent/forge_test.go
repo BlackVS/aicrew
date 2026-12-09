@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -300,5 +301,78 @@ func TestForgePRReviewCommand(t *testing.T) {
 	if got := f.Pull(1).Comments; len(got) != 1 ||
 		!strings.HasPrefix(got[0], "[oh-code-review (high) review] reviewed at head "+fakeforge.HeadCommit+"\n\nCURRENT OBJECTIVE\n") {
 		t.Fatalf("the forge holds %q", got)
+	}
+}
+
+// afterResponse runs after each answer the forge gives, as the home can
+// change between the forge's answer and the report's redaction.
+type afterResponse struct {
+	base  http.RoundTripper
+	after func()
+}
+
+func (a afterResponse) RoundTrip(r *http.Request) (*http.Response, error) {
+	res, err := a.base.RoundTrip(r)
+	if a.after != nil {
+		a.after()
+	}
+	return res, err
+}
+
+// `forge pr` in a home whose forge tokens cannot be read (task 01a257a7,
+// rows 19 and 20): an error is the notice, at exit 1; an action that
+// happened reports nothing on stdout and the notice on stderr, at exit 0,
+// so the client does not do it again. runForge fails on the token in any
+// output.
+func TestForgePRWithUnredactableHome(t *testing.T) {
+	breaks := []struct {
+		name string
+		make func(t *testing.T, home string)
+	}{
+		{"agent.json not JSON", func(t *testing.T, home string) {
+			os.WriteFile(filepath.Join(home, "agent.json"), []byte("{"), 0o600)
+		}},
+		{"agent.json a directory", func(t *testing.T, home string) {
+			os.Remove(filepath.Join(home, "agent.json"))
+			os.Mkdir(filepath.Join(home, "agent.json"), 0o700)
+		}},
+		{"agent.json absent", func(t *testing.T, home string) { os.Remove(filepath.Join(home, "agent.json")) }},
+		{"the credential file missing", func(t *testing.T, home string) {
+			ents, _ := os.ReadDir(filepath.Join(home, "creds"))
+			for _, e := range ents {
+				os.Remove(filepath.Join(home, "creds", e.Name()))
+			}
+		}},
+	}
+	for _, b := range breaks {
+		t.Run(b.name, func(t *testing.T) {
+			f := fakeforge.New(t, "gitea")
+			home := forgeHome(t, f)
+			repo := "--repository=https://" + f.Host + "/team/app.git"
+			if code, _, errOut := runForge(t, home, "body", "pr", "open", repo, "--title", "T", "--body-file", "-", "--head", "feat/x"); code != exitOK {
+				t.Fatalf("open: %d %s", code, errOut)
+			}
+			// Row 20: the label is added, then the home fails before the report.
+			broke := false
+			prev := newPullAPI
+			newPullAPI = func() agent.PullAPI {
+				return &forge.Client{HTTP: &http.Client{Transport: afterResponse{base: f.Client.Transport, after: func() {
+					if !broke {
+						broke = true
+						b.make(t, home)
+					}
+				}}}}
+			}
+			code, out, errOut := runForge(t, home, "", "pr", "label", "add", repo, "--pr", "1", "review-this")
+			newPullAPI = prev
+			if code != exitOK || out != "" || errOut != agent.WithheldNotice+"\n" || !slices.Contains(f.Pull(1).Labels, "review-this") {
+				t.Fatalf("the report: %d %q %q, labels %v", code, out, errOut, f.Pull(1).Labels)
+			}
+			// Row 19: an error, with the home still failing.
+			code, out, errOut = runForge(t, home, "", "pr", "show", repo, "--pr", "1")
+			if code != exitFailed || out != "" || errOut != agent.WithheldNotice+"\n" {
+				t.Fatalf("the error: %d %q %q", code, out, errOut)
+			}
+		})
 	}
 }

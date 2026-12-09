@@ -144,7 +144,7 @@ func unackedHold(st turnState) *holdReport {
 // redacted, on one line with no control character, at most maxHoldSummary
 // bytes.
 func holdSummary(home, s string) string {
-	s = tokenShapes.ReplaceAllString(RedactForgeTokens(home, s), "[redacted]")
+	s = homeRedactor(home).text(s)
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return ' '

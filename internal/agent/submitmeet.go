@@ -80,7 +80,10 @@ func (d *Driver) noteSubmit(p *pendingStep) {
 // writeSubmitRecord writes ref as attempt's record at path, atomically; it
 // is false when nothing was written.
 func writeSubmitRecord(path, attempt, ref, home string) bool {
-	if ref == "" || redactText(home, ref) != ref {
+	// Only a redactor that was built decides: one that failed gives the
+	// notice, which a ref can equal (#325, external review 1).
+	red, err := loadRedactor(home)
+	if ref == "" || err != nil || red.text(ref) != ref {
 		return false
 	}
 	raw, err := json.Marshal(committedSubmit{Version: 1, AttemptID: attempt, Ref: ref})

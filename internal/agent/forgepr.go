@@ -130,18 +130,14 @@ const redacted = "[a forge credential]"
 // RedactForgeTokens replaces in s every forge token home records, for any
 // host. `forge pr` passes everything it prints through it, so an input that
 // carried a token and was quoted before any check could refuse it (a file
-// name, a host) still never shows the token.
-func RedactForgeTokens(home, s string) string {
-	doc, _, err := readAgentDoc(home)
-	if err != nil {
-		return s
-	}
-	for host := range doc.forgeEntries() {
-		if _, tok, err := forgeTokenFor(home, doc, host); err == nil && tok != "" {
-			s = strings.ReplaceAll(s, tok, redacted)
-		}
-	}
-	return s
+// name, a host) still never shows the token. A text it cannot redact is
+// WithheldNotice (loadRedactor).
+func RedactForgeTokens(home, s string) string { return homeRedactor(home).forge(s) }
+
+// RedactForgeOutput is RedactForgeTokens, and false when s was withheld.
+func RedactForgeOutput(home, s string) (string, bool) {
+	r := homeRedactor(home)
+	return r.forge(s), !r.withheld
 }
 
 // errHoldsToken refuses a text that carries the host's token.

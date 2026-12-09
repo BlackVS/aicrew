@@ -113,7 +113,7 @@ func (l *TurnLoop) briefTeam(ctx context.Context, b *strings.Builder) *OpenAttem
 	switch {
 	case err != nil:
 		fmt.Fprintf(b, "The team's open attempts could not be read for the brief (%s): run `aicrew-agent attempts`.\n",
-			redactBrief(l.Home, err.Error(), maxBriefText))
+			l.redactBrief(err.Error(), maxBriefText))
 		return nil
 	case len(o.Attempts) == 0:
 		b.WriteString("The team has no open attempts.\n")
@@ -121,7 +121,7 @@ func (l *TurnLoop) briefTeam(ctx context.Context, b *strings.Builder) *OpenAttem
 		b.WriteString("The team's open attempts as aicrewd lists them now:\n\n")
 		size := 0
 		for i, a := range o.Attempts {
-			line := redactBrief(l.Home, a.Line(), maxBriefText) + "\n"
+			line := l.redactBrief(a.Line(), maxBriefText) + "\n"
 			if size += len(line); size > maxBriefTeam {
 				fmt.Fprintf(b, "\n%d more open attempt(s) were left out at the brief's bound: `aicrew-agent attempts` "+
 					"lists them all.\n", len(o.Attempts)-i)

@@ -23,8 +23,10 @@ type fakeStatus struct {
 	reads    int
 	contents int
 	token    string
-	// contentErr fails each content read while set.
+	// contentErr fails each content read while set; beforeErr runs before
+	// it is answered.
 	contentErr error
+	beforeErr  func()
 }
 
 func (f *fakeStatus) GetPullContent(_ context.Context, host string, k forge.Kind, token, path string, n int64) (forge.Pull, forge.PullContent, error) {
@@ -35,6 +37,9 @@ func (f *fakeStatus) GetPullContent(_ context.Context, host string, k forge.Kind
 		return forge.Pull{}, forge.PullContent{}, forge.ErrNotFound
 	}
 	if f.contentErr != nil {
+		if f.beforeErr != nil {
+			f.beforeErr()
+		}
 		return forge.Pull{}, forge.PullContent{}, f.contentErr
 	}
 	return f.st.Pull, f.content, nil

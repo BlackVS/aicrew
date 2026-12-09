@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -38,8 +39,6 @@ const (
 	// mergeDay is how long a pull request may wait on CI or on the external
 	// reviewer before it is left for a person.
 	mergeDay = 24 * time.Hour
-	// mergeKeep is how long a finished record is kept.
-	mergeKeep = 7 * 24 * time.Hour
 	// maxMergeRequests is how many merge calls one head gets.
 	maxMergeRequests = 2
 	// maxHeadMoves is how many reads in a row may find the head moved
@@ -174,8 +173,9 @@ func (l *TurnLoop) merges(ctx context.Context, st *turnState) {
 				delete(st.Merges, id)
 			}
 		case !accepted[id] && r.Stage != mergeRequesting:
-			delete(st.Merges, id)
-		case r.done() && now.Sub(r.Since) > mergeKeep:
+			// Only an attempt no longer accepted, or a replaced result
+			// (above), ends a record: a left record is final for its result
+			// however long the result stays accepted.
 			delete(st.Merges, id)
 		}
 	}
@@ -213,9 +213,14 @@ func (l *TurnLoop) mergeOne(ctx context.Context, st *turnState, id string, r *me
 		l.leave(ctx, id, r, r.Head, code, why)
 		return
 	}
+	// The binding comes before any read of the pull request, except for a
+	// merge of its own the step must read back (row 20).
+	if r.Stage != mergeRequesting && !l.bound(ctx, id, r, t) {
+		return
+	}
 	c := l.forgeClient()
 	if r.Stage == mergeRequesting {
-		if !l.readBack(ctx, c, t, id, r) {
+		if !l.readBack(ctx, c, t, id, r) || !l.bound(ctx, id, r, t) {
 			return
 		}
 	}
@@ -225,10 +230,6 @@ func (l *TurnLoop) mergeOne(ctx context.Context, st *turnState, id string, r *me
 		return
 	}
 	if l.settled(id, r, p, t) {
-		return
-	}
-	if code, why := l.boundTarget(ctx, r, t); code != "" {
-		l.leave(ctx, id, r, p.HeadCommit, code, why)
 		return
 	}
 	if code, why := l.stopCheck(id); code != "" {
@@ -290,6 +291,10 @@ func (l *TurnLoop) mergeOne(ctx context.Context, st *turnState, id string, r *me
 	}
 	d := mergerule.Decide(ctx, mergerule.ForgeReader{Client: c, Host: t.Host, Kind: t.Kind, Token: t.Token, Path: t.Path},
 		t.Number)
+	if d.Head == "" {
+		l.leave(ctx, id, r, g.Head, "sensitive", "the decision could not be made: "+d.Reason)
+		return
+	}
 	if d.Head != g.Head || p.HeadCommit != g.Head {
 		r.MovedFrom, r.Moves = g.Head, r.Moves+1
 		if r.Moves >= maxHeadMoves {
@@ -315,7 +320,7 @@ func (l *TurnLoop) mergeOne(ctx context.Context, st *turnState, id string, r *me
 			first(g.Base, d.Base, p.Base), base))
 		return
 	}
-	l.request(ctx, st, c, t, id, r, g.Head)
+	l.request(ctx, st, c, t, id, r, base, g.Head)
 }
 
 // settled records a pull request that is merged or closed already, and
@@ -364,7 +369,10 @@ func (l *TurnLoop) readBack(ctx context.Context, c *forge.Client, t mergeTarget,
 // request records the merge it is about to ask for, asks the forge to merge
 // head, and reads the answer back.
 func (l *TurnLoop) request(ctx context.Context, st *turnState, c *forge.Client, t mergeTarget, id string,
-	r *mergeRecord, head string) {
+	r *mergeRecord, base, head string) {
+	if !l.stillAccepted(ctx, id, r) {
+		return
+	}
 	r.Stage, r.Head, r.Requests, r.RequestedAt, r.WaitSince, r.Reason = mergeRequesting, head, r.Requests+1, l.Now(),
 		time.Time{}, ""
 	if err := writeTurnState(l.Home, *st); err != nil {
@@ -374,7 +382,7 @@ func (l *TurnLoop) request(ctx context.Context, st *turnState, c *forge.Client, 
 		return
 	}
 	m := l.mechanicsStart(mechanicsEntry{Action: "merge", Attempt: id, Key: r.Pull + "@" + head})
-	p, err := c.MergePull(ctx, t.Host, t.Kind, t.Token, t.Path, t.Number, head)
+	p, err := c.MergePull(ctx, t.Host, t.Kind, t.Token, t.Path, t.Number, base, head)
 	ans := StepAnswer{OK: err == nil}
 	if err != nil {
 		r.LastError = cutText(err.Error(), 300)
@@ -389,6 +397,26 @@ func (l *TurnLoop) request(ctx context.Context, st *turnState, c *forge.Client, 
 	if l.readBack(ctx, c, t, id, r) {
 		l.Log.Warn("the merge was not done: the next look reads it again", "attempt", id, "error", r.LastError)
 	}
+}
+
+// stillAccepted reads the open attempts again just before a merge call: the
+// call is made only while the attempt is still accepted with the record's
+// result and reference.
+func (l *TurnLoop) stillAccepted(ctx context.Context, id string, r *mergeRecord) bool {
+	open, err := l.Host.OpenAttempts(ctx)
+	if err != nil {
+		l.Log.Warn("the merge was not asked: the open attempts were not read again", "attempt", id,
+			"error", err.Error())
+		return false
+	}
+	for _, a := range open.Attempts {
+		if a.ID == id && a.Phase == "accepted" && a.LatestResult != nil && a.LatestResult.Kind == resultPullRequest &&
+			a.LatestResult.ResultSeq == r.ResultSeq && a.LatestResult.Ref == r.Pull {
+			return true
+		}
+	}
+	l.Log.Info("the merge was not asked: the attempt's accepted result changed during the look", "attempt", id)
+	return false
 }
 
 // mergeTarget resolves the record's pull request: it must parse in the
@@ -414,30 +442,47 @@ func (l *TurnLoop) mergeTarget(_ context.Context, r *mergeRecord) (mergeTarget, 
 	return t, "", ""
 }
 
+// bound reads the team's projects and says whether the step may go on with
+// the record: a pull request outside the binding is left, and projects that
+// could not be read are read again at the next look.
+func (l *TurnLoop) bound(ctx context.Context, id string, r *mergeRecord, t mergeTarget) bool {
+	projects, err := l.Host.Projects(ctx)
+	if err != nil {
+		l.Log.Warn("the merge step did not read the team's projects: read again later", "attempt", id,
+			"error", err.Error())
+		return false
+	}
+	if code, why := l.boundTarget(projects, r, t); code != "" {
+		l.leave(ctx, id, r, r.Head, code, why)
+		return false
+	}
+	return true
+}
+
 // boundTarget leaves a pull request that is not of the repository the hub
 // binds to the attempt's project, in the same forge dialect (row 20), and
 // one on a forge kind where the reproducers were not observed (row 19).
 // The attempt's result reference may be a text a worker's turn supplied,
 // so this check, not the reference, holds the merge to the project.
-func (l *TurnLoop) boundTarget(ctx context.Context, r *mergeRecord, t mergeTarget) (string, string) {
+func (l *TurnLoop) boundTarget(projects []TeamProject, r *mergeRecord, t mergeTarget) (string, string) {
 	host, kind := t.Host, t.Kind
-	projects, err := l.Host.Projects(ctx)
-	if err != nil {
-		return "repository", "the team's projects were not read: " + err.Error()
-	}
-	var bound string
+	var bound, access string
 	for _, p := range projects {
 		if p.HubID == r.Task.HubID && p.ProjectID == r.Task.ProjectID && p.Repository != nil {
 			bh, bp, berr := forge.Repository(p.Repository.URL)
 			if berr == nil && strings.EqualFold(bh, host) && strings.EqualFold(bp, t.Path) &&
 				forge.Kind(p.Repository.Kind) == kind {
-				bound = bp
+				bound, access = bp, p.Repository.Access
 			}
 		}
 	}
 	if bound == "" {
 		return "repository", fmt.Sprintf("%s is not a pull request of the repository the hub binds to project %s",
 			r.Pull, r.Task.ProjectID)
+	}
+	if access != "write" {
+		return "repository", fmt.Sprintf("the hub binds %s to project %s with access %q, not write: a person merges",
+			bound, r.Task.ProjectID, access)
 	}
 	if !mergeKinds[kind] {
 		return "forge_kind", fmt.Sprintf("the product's merge is not observed on %s: a person merges", kind)
@@ -657,11 +702,20 @@ func (l *TurnLoop) gatesVersion() string {
 				"later is needed: the operator upgrades the skills in this home", d, minGatesVersion)
 		}
 		var m struct {
-			Version string `json:"version"`
+			Version string   `json:"version"`
+			Skills  []string `json:"skills"`
 		}
 		v, dev, ok := semver{}, false, false
 		if json.Unmarshal(raw, &m) == nil {
 			v, dev, ok = parseVersion(m.Version)
+		}
+		// The installer writes the version of the run and the skills that run
+		// installed: a run that installed other skills leaves an older
+		// forge-gates under a newer version.
+		if !slices.Contains(m.Skills, "forge-gates") {
+			return fmt.Sprintf("the version record in %s does not list forge-gates among the skills it installed, so "+
+				"the installed forge-gates is of an unknown release; ai-skills %s or later is needed: the operator "+
+				"installs forge-gates in this home", d, minGatesVersion)
 		}
 		if !ok || dev || v.less(minGatesVersion) {
 			return fmt.Sprintf("the forge-gates installation in %s is ai-skills %q; %s or later is needed, whose "+

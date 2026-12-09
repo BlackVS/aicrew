@@ -75,6 +75,9 @@ type fakeHost struct {
 	// The team's open attempts a coordinator's brief reads.
 	open    OpenAttempts
 	openErr error
+	// openHook runs at each read of the open attempts, with its count.
+	openReads int
+	openHook  func(n int)
 	// The holds reported to aicrewd, and the error a report gets.
 	holds   []holdReport
 	holdErr error
@@ -98,6 +101,13 @@ func (h *fakeHost) ReportHold(_ context.Context, r holdReport) error {
 }
 
 func (h *fakeHost) OpenAttempts(context.Context) (OpenAttempts, error) {
+	h.mu.Lock()
+	h.openReads++
+	n, hook := h.openReads, h.openHook
+	h.mu.Unlock()
+	if hook != nil {
+		hook(n)
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.open, h.openErr

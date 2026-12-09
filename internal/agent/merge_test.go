@@ -3,7 +3,9 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -89,9 +91,32 @@ func newMergeEnv(t *testing.T, kind forge.Kind) *mergeEnv {
 
 // skills writes the installer's record beside the skills.
 func (m *mergeEnv) skills(version string) {
+	m.record_(`{"version":"` + version + `","skills":["forge-gates","oh-code-review","verify-delivery"]}`)
+}
+
+// record_ writes the installer's record beside the skills as raw.
+func (m *mergeEnv) record_(raw string) {
 	dir := filepath.Join(m.home, ".claude", "skills")
 	os.MkdirAll(dir, 0o700)
-	os.WriteFile(filepath.Join(dir, ".ai-skills.json"), []byte(`{"version":"`+version+`"}`), 0o600)
+	os.WriteFile(filepath.Join(dir, ".ai-skills.json"), []byte(raw), 0o600)
+}
+
+// hookForge makes the step's forge client run fn before each request; an
+// error from fn is the request's.
+func (m *mergeEnv) hookForge(fn func(r *http.Request) error) {
+	m.loop.Forge = &forge.Client{HTTP: &http.Client{Transport: hookTransport{base: m.f.Client.Transport, fn: fn}}}
+}
+
+type hookTransport struct {
+	base http.RoundTripper
+	fn   func(r *http.Request) error
+}
+
+func (h hookTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if err := h.fn(r); err != nil {
+		return nil, err
+	}
+	return h.base.RoundTrip(r)
 }
 
 // gates makes the stand-in readiness check answer out with exit code.
@@ -215,12 +240,18 @@ func TestMergeLeftForAPerson(t *testing.T) {
 	h := fakeforge.HeadCommit
 	// reasons are what a row's escalation must say, beyond its code.
 	reasons := map[string]string{
-		"7 a sensitive path":                              "internal/store/schema.sql",
-		"1 no external reviewer configured":               "external_reviewer is empty (join --reviewer",
-		"1 the external reviewer is the worker's account": "is an account of this team",
-		"1 the external reviewer is the home's account":   "is an account of this team",
-		"14 an old checker":                               `"1.49.2"; 1.50.0 or later is needed`,
-		"14 no version record":                            "no readable version record; ai-skills 1.50.0 or later is needed",
+		"7 a sensitive path":                                     "internal/store/schema.sql",
+		"1 no external reviewer configured":                      "external_reviewer is empty (join --reviewer",
+		"1 the external reviewer is the worker's account":        "is an account of this team",
+		"1 the external reviewer is the home's account":          "is an account of this team",
+		"14 a partial install: the record lists other skills":    "does not list forge-gates",
+		"14 a record without a skills list":                      "does not list forge-gates",
+		"20 a read binding":                                      `with access "read", not write`,
+		"20 another repository, its pull request unreadable":     "is not a pull request of the repository",
+		"20 another repository, its pull request already merged": "is not a pull request of the repository",
+		"9o the changed files not read":                          "the decision could not be made",
+		"14 an old checker":                                      `"1.49.2"; 1.50.0 or later is needed`,
+		"14 no version record":                                   "no readable version record; ai-skills 1.50.0 or later is needed",
 	}
 	rows := []struct {
 		name  string
@@ -250,6 +281,10 @@ func TestMergeLeftForAPerson(t *testing.T) {
 			os.Remove(filepath.Join(m.home, ".claude", "skills", filepath.FromSlash(gatesScript)))
 		}, "checker"},
 		{"14 an old checker", func(m *mergeEnv) { m.skills("1.49.2") }, "checker"},
+		{"14 a partial install: the record lists other skills", func(m *mergeEnv) {
+			m.record_(`{"version":"1.50.3","skills":["oh-code-review","verify-delivery"]}`)
+		}, "checker"},
+		{"14 a record without a skills list", func(m *mergeEnv) { m.record_(`{"version":"1.50.3"}`) }, "checker"},
 		{"14 no version record", func(m *mergeEnv) { os.Remove(filepath.Join(m.home, ".claude", "skills", ".ai-skills.json")) },
 			"checker"},
 		{"14 an answer that does not parse", func(m *mergeEnv) { m.gates(0, "ready") }, "checker"},
@@ -285,6 +320,26 @@ func TestMergeLeftForAPerson(t *testing.T) {
 			_ = json.Unmarshal([]byte(`[{"hub_id":"hub","project_id":"proj","repository":{"kind":"github",`+
 				`"url":"https://`+m.f.Host+`/team/other.git","access":"write"}}]`), &m.host.projects)
 		}, "repository"},
+		{"20 a read binding", func(m *mergeEnv) { m.host.projects[0].Repository.Access = "read" }, "repository"},
+		{"20 a binding without access", func(m *mergeEnv) { m.host.projects[0].Repository.Access = "" }, "repository"},
+		{"20 another repository, its pull request unreadable", func(m *mergeEnv) {
+			_ = json.Unmarshal([]byte(`[{"hub_id":"hub","project_id":"proj","repository":{"kind":"github",`+
+				`"url":"https://`+m.f.Host+`/team/other.git","access":"write"}}]`), &m.host.projects)
+			m.host.open.Attempts[0].LatestResult.Ref = strings.Replace(m.pull, "/pull/1", "/pull/99", 1)
+		}, "repository"},
+		{"20 another repository, its pull request already merged", func(m *mergeEnv) {
+			_ = json.Unmarshal([]byte(`[{"hub_id":"hub","project_id":"proj","repository":{"kind":"github",`+
+				`"url":"https://`+m.f.Host+`/team/other.git","access":"write"}}]`), &m.host.projects)
+			m.f.SetPull(1, func(p *fakeforge.Pull) { p.State, p.MergedBy = "merged", "a-person" })
+		}, "repository"},
+		{"9o the changed files not read", func(m *mergeEnv) {
+			m.hookForge(func(r *http.Request) error {
+				if strings.HasSuffix(r.URL.Path, "/files") {
+					return errors.New("the files are not served")
+				}
+				return nil
+			})
+		}, "sensitive"},
 		{"20 another project", func(m *mergeEnv) {
 			m.host.open.Attempts[0].Task.ProjectID = "elsewhere"
 		}, "repository"},
@@ -739,5 +794,83 @@ func TestStopNotedBeforeTheStep(t *testing.T) {
 	}
 	if err := noteStop(home, "att-10", time.Now()); err == nil {
 		t.Error("a note over an unreadable record")
+	}
+}
+
+// Return 1, B2: the pull request is retargeted after the decision. The
+// forge's read before the call names the new base: no merge call, and the
+// next look leaves it with base.
+func TestMergeRetargetedAfterTheDecision(t *testing.T) {
+	m := newMergeEnv(t, forge.GitHub)
+	m.f.SetFile("release", ".aicrew/sensitive-paths", testList)
+	m.hookForge(func(r *http.Request) error {
+		if strings.Contains(r.URL.Path, "/git/blobs/") {
+			m.f.SetPull(1, func(p *fakeforge.Pull) { p.Base = "release" })
+		}
+		return nil
+	})
+	m.tick()
+	if strings.Contains(strings.Join(m.f.Requests, "\n"), "/merge") || len(m.merges()) != 0 {
+		t.Fatalf("a merge call into a retargeted pull request: %v", m.f.Requests)
+	}
+	m.later(10 * time.Minute)
+	if r := m.record(); r == nil || r.Code != "base" || len(m.merges()) != 0 || len(m.escalations()) != 1 {
+		t.Fatalf("the next look: %+v, escalations %v", r, m.escalations())
+	}
+}
+
+// Return 1, B3: the attempt is sent back during the look: the open
+// attempts read again before the call show it, and no call is made.
+func TestMergeAcceptanceReadAgainBeforeTheCall(t *testing.T) {
+	m := newMergeEnv(t, forge.GitHub)
+	m.host.openHook = func(n int) {
+		if n == 2 {
+			m.host.open.Attempts[0].Phase = "rework"
+		}
+	}
+	m.tick()
+	if m.host.openReads < 2 || strings.Contains(strings.Join(m.f.Requests, "\n"), "/merge") || len(m.merges()) != 0 {
+		t.Fatalf("reads %d, requests %v", m.host.openReads, m.f.Requests)
+	}
+	// Still accepted at the second read: the call is made.
+	m = newMergeEnv(t, forge.GitHub)
+	m.tick()
+	if m.host.openReads < 2 || len(m.merges()) != 1 {
+		t.Fatalf("reads %d, merges %v", m.host.openReads, m.merges())
+	}
+}
+
+// Return 1, B4: a left record is final for its result however long the
+// result stays accepted: at day eight, with CI recovered, no merge and no
+// second escalation.
+func TestMergeLeftRecordKept(t *testing.T) {
+	m := newMergeEnv(t, forge.GitHub)
+	m.gates(3, gatesDoc("not_ready", fakeforge.HeadCommit, "main", "ci"))
+	m.tick()
+	if r := m.record(); r == nil || r.Code != "ci" || len(m.escalations()) != 1 {
+		t.Fatalf("left: %+v", r)
+	}
+	m.gates(0, gatesDoc("ready", fakeforge.HeadCommit, "main"))
+	for range 8 {
+		m.later(24 * time.Hour)
+	}
+	if r := m.record(); r == nil || r.Code != "ci" || len(m.merges()) != 0 || len(m.escalations()) != 1 {
+		t.Fatalf("day eight: %+v, merges %v, escalations %v", r, m.merges(), m.escalations())
+	}
+}
+
+// The team's projects not read: nothing is left for a person, and the next
+// look, with the projects read, merges.
+func TestMergeProjectsNotRead(t *testing.T) {
+	m := newMergeEnv(t, forge.GitHub)
+	m.host.projectsErr = errors.New("aicrewd did not answer")
+	m.tick()
+	if r := m.record(); (r != nil && r.Stage == mergeLeft) || len(m.escalations()) != 0 || len(m.merges()) != 0 {
+		t.Fatalf("after a failed read: %+v, escalations %v", r, m.escalations())
+	}
+	m.host.projectsErr = nil
+	m.later(10 * time.Minute)
+	if len(m.merges()) != 1 || len(m.escalations()) != 0 {
+		t.Fatalf("the next look: merges %v, escalations %v", m.merges(), m.escalations())
 	}
 }

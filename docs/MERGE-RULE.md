@@ -126,9 +126,12 @@ It merges only when all of these hold, read in this order:
    URL is a pull request in that forge's dialect (`/pull/N` on GitHub,
    `/pulls/N` on Gitea).
 2. The pull request is of the repository the hub binds to the attempt's
-   project (host, path and forge kind), read live from aicrewd. The
+   project (host, path and forge kind), with the binding's access `write`,
+   read live from aicrewd before the pull request itself is read. The
    attempt's result reference can be a text a worker's turn wrote, so this
-   check, not the reference, holds the merge to the project.
+   check, not the reference, holds the merge to the project. Any other
+   access, or none, is left for a person; projects that could not be read
+   are read again at the next look.
 3. The forge is GitHub or Gitea, where both reproducers (a merge naming a
    stale head merges nothing; a tag named as the base does not shadow the
    branch) were observed. On any other kind a person merges.
@@ -147,7 +150,11 @@ It merges only when all of these hold, read in this order:
    lists GitHub's checker would trust any collaborator, the worker's account
    included, as the external review's author.
 7. The installed forge-gates is from ai-skills 1.50.0 or later, as the
-   installer's record `.ai-skills.json` beside the skill says. Earlier
+   installer's record `.ai-skills.json` beside the skill says: its version,
+   and its `skills` list naming `forge-gates`. The installer writes the
+   version of the run and the skills that run installed, so a run that
+   installed other skills leaves an older forge-gates under a newer version;
+   a record without the list or without the name is an unrecorded checker. Earlier
    releases answer `ready` for a pull request with an `OWNER-RISK:` line,
    and their answer has the same shape as a later one's, so only the record
    can tell them apart. A home with an older or unrecorded skill set gets no
@@ -160,9 +167,13 @@ It merges only when all of these hold, read in this order:
 10. The pull request's base is the repository's default branch, as `gates`,
     the decision and the forge all name it.
 
-Then the step records the stage `requesting` and the head in the home's
-`state/turns.json` (`merges`, by attempt), and only after that record is
-written asks the forge to merge by squash at that head. It records the
+Then the step reads the open attempts again and goes on only while the
+attempt is still accepted with the same result and reference. It records
+the stage `requesting` and the head in the home's `state/turns.json`
+(`merges`, by attempt), and only after that record is written asks the
+forge to merge by squash at that head into the approved base. The forge
+client reads the pull request just before the call and makes no call when
+the head or the base differs. It records the
 merge only after it read the pull request back as merged; a merge by the
 home's own account after its request is the product's, any other merge is
 recorded as another account's. Whatever the answer, the pull request is
@@ -189,7 +200,9 @@ After the merge the delivery check runs as for a person's merge: aicrewd's
 message that the pull request was merged starts it.
 
 A left record is final for its result: the step does not look at it again
-until the attempt has a new result. In a team, the accept comes after both
+until the attempt has a new result, however long that result stays
+accepted. A record is removed only when its attempt is no longer accepted
+or its result was replaced. In a team, the accept comes after both
 reviews: with `gates-green` in the worker's set the launcher submits only
 once the worker's review and the external one are READY at the head and CI
 is green there, and where a process disables it the worker submits when its

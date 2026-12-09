@@ -122,6 +122,9 @@ func TestGuardSkillsReturn1(t *testing.T) {
 		"d=.claude/skills; d=/tmp true; echo x > $d/f",
 		"d=.claude/skills; d=/tmp | true; echo x > $d/f",
 		"d=.claude/skills; (d=/tmp); cd $d; echo x > f",
+		// Order is not read (external return 2): a value assigned after
+		// the write is among the possible ones too, the rule's stated cost.
+		"d=/tmp; echo x > $d/f; d=.claude/skills",
 		// Finding 4: a word past the brace limit counts as naming.
 		"rm -r .claude/{" + strings.Join(many, ",") + "}",
 		// Finding 6: options that run other code than the script.
@@ -159,8 +162,6 @@ func TestGuardSkillsReturn1(t *testing.T) {
 		t.Error("the PowerShell variable read passed; the documents name it a false refusal")
 	}
 	passed := []string{
-		// Finding 3: a value assigned after the write is not the write's.
-		"d=/tmp; echo x > $d/f; d=.claude/skills",
 		// Finding 6: plain flags and values before the script.
 		"bash -e .claude/skills/x/f.sh",
 		"bash -x .claude/skills/x/f.sh a b",
@@ -178,6 +179,104 @@ func TestGuardSkillsReturn1(t *testing.T) {
 	for _, line := range passed {
 		if got := e.skillsRefusal("bash", line); got.what != "" {
 			t.Errorf("%s refused: %s", line, got.what)
+		}
+	}
+}
+
+// External return 2, finding 1: a variable has every value an assignment of
+// the line gives it, in any scope, and its value in the environment; a word
+// is judged in every combination. One row per scope.
+func TestGuardSkillsVariableScopes(t *testing.T) {
+	e := skillsEnv(skillsVars)
+	refused := []struct{ scope, line string }{
+		{"plain", "d=.claude/skills; echo x > $d/f"},
+		{"plain, reassigned", "d=.claude/skills; d=/tmp; echo x > $d/f"},
+		{"subshell", "d=.claude/skills; (d=/tmp); echo x > $d/f"},
+		{"pipeline part", "d=.claude/skills; d=/tmp | true; echo x > $d/f"},
+		{"prefix assignment", "d=.claude/skills; d=/tmp true; echo x > $d/f"},
+		{"environment set, shadowed in a subshell", "(HOME=/tmp); echo x > $HOME/.claude/skills/f"},
+		{"environment unset, assigned in a subshell", "(NEW=.claude); echo x > $NEW/skills/f"},
+		{"two variables restored together", "a=.claude; b=skills; (a=x; b=y); echo x > $a/$b/f"},
+		{"a value built from another", "a=.claude; b=$a/skills; (a=x); echo x > $b/f"},
+		{"a value built from itself", "d=x; d=$d/x; d=$d/x; d=$d/x; d=$d/x; d=$d/x; echo x > $d/f"},
+		{"a script word that differs", "s=.claude/skills/x/f.py; (s=/tmp/evil.py); python $s"},
+		{"a cd that differs", "d=.claude/skills; (d=/tmp); cd $d; echo x > f"},
+		// The environment's value (here none) is always possible, so a run
+		// through a variable has no one script word: a stated false refusal.
+		{"a run through a variable assigned once", "s=.claude/skills/x/f.py; python $s"},
+	}
+	for _, c := range refused {
+		if got := e.skillsRefusal("bash", c.line); got.what == "" {
+			t.Errorf("%s: %s passed", c.scope, c.line)
+		}
+	}
+	passed := []struct{ scope, line string }{
+		{"a variable assigned twice on a line that names nothing", "F=a; echo x; F=b; go test > $F"},
+		{"one value, a read", "d=.claude/skills; cat $d/x/SKILL.md"},
+		{"a value built from itself, a read", "PATH=$PATH:/x; cat .claude/skills/x/SKILL.md"},
+		{"one-letter variables, past the bound if a letter were a use",
+			"c=1; l=2; a=3; u=4; d=5; e=6; s=7; cat .claude/skills/x/SKILL.md; echo $c$l"},
+		{"a run after a leader whose directory is unknown", "env -C $UNSET python .claude/skills/x/f.py"},
+	}
+	for _, c := range passed {
+		if got := e.skillsRefusal("bash", c.line); got.what != "" {
+			t.Errorf("%s: %s refused: %s", c.scope, c.line, got.what)
+		}
+	}
+}
+
+// External return 2, finding 2: a redirect is opened from the shell's
+// directory, a leader moves only the program.
+func TestGuardSkillsLeaderDirectory(t *testing.T) {
+	in := skillsEnv(skillsVars)
+	in.dir = "/hm/.claude/skills/x"
+	if got := in.skillsRefusal("bash", "env -C /tmp cat f > out"); got.what == "" {
+		t.Error("a redirect from inside, the program moved out: passed")
+	}
+	if got := skillsEnv(skillsVars).skillsRefusal("bash", "env -C .claude/skills/x cat f > out"); got.what != "" {
+		t.Errorf("a read moved inside, its output in the home: %s", got.what)
+	}
+}
+
+// External return 2, finding 3, and the closed list: every character the
+// splitter cuts a line on, by the redirect operators of the three shells
+// that contain it, and what the rule answers. T is a target named like an
+// allowed read, so that a refusal can only come from the redirect.
+func TestGuardSkillsCutOperators(t *testing.T) {
+	const tgt = ".claude/skills/x/cat"
+	e := skillsEnv(skillsVars)
+	rows := []struct {
+		char, op, shell, line string
+		refused               bool
+	}{
+		{"|", ">|", "bash", "cat .claude/skills/x/f >| " + tgt, true},
+		{"|", ">| joined", "bash", "cat .claude/skills/x/f >|" + tgt, true},
+		{"|", "|&", "bash", "cat .claude/skills/x/f |& cat", false},
+		{"&", ">& to a file", "bash", "cat .claude/skills/x/f >&" + tgt, true},
+		{"&", ">& to a descriptor", "bash", "cat .claude/skills/x/f >&2", false},
+		{"&", ">&- (a close)", "bash", "cat .claude/skills/x/f 2>&-", false},
+		{"&", "N>&M", "bash", "cat .claude/skills/x/f 2>&1", false},
+		{"&", "&> to the target", "bash", "cat f &>" + tgt, true},
+		{"&", "&>> to the target", "bash", "cat f &>> " + tgt, true},
+		{"&", "&> elsewhere", "bash", "cat .claude/skills/x/f &>out", false},
+		{"&", "<& (an input duplication)", "bash", "cat .claude/skills/x/f <&0", false},
+		{"&", "2>&1 merged", "powershell", `Get-Content .claude\skills\x\f 2>&1`, false},
+		{"&", "*>&1 merged", "powershell", `Get-Content .claude\skills\x\f *>&1`, false},
+		{"&", "3>&1 then a redirect", "powershell", `Get-Content f 3>&1 > ` + tgt, true},
+		{"&", "2>&1 merged", "cmd", `type .claude\skills\x\f 2>&1`, false},
+		{"&", "1>&2 merged", "cmd", `type .claude\skills\x\f 1>&2`, false},
+		{"(", "a process substitution to the target", "bash", "cat f > >(cat > " + tgt + ")", true},
+		{"(", "a process substitution read", "bash", "diff <(cat .claude/skills/x/f) b", false},
+		{";", "(no redirect operator holds it)", "bash", "cat .claude/skills/x/f; echo x", false},
+		{"newline", "(no redirect operator holds it)", "bash", "cat .claude/skills/x/f\necho x", false},
+	}
+	for _, r := range rows {
+		got := e.skillsRefusal(r.shell, r.line)
+		switch {
+		case r.refused && !strings.Contains(got.what, "redirect"):
+			t.Errorf("%s %s (%s): %q gave %q, not a redirect refusal", r.char, r.op, r.shell, r.line, got.what)
+		case !r.refused && got.what != "":
+			t.Errorf("%s %s (%s): %q refused: %s", r.char, r.op, r.shell, r.line, got.what)
 		}
 	}
 }

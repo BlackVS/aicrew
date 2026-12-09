@@ -300,7 +300,9 @@ survey, the options and the decision (D-STORE) are recorded in
     -s`, `--rcfile`, `node -e`, `-r`, `--import`, `pwsh -Command`,
     `-WorkingDirectory`) and any option outside the table are refused;
 
-  and no redirect of the line writes to a protected path. A copy is not
+  and no redirect of the line writes to a protected path, a redirect being
+  opened from the shell's directory even where a leader (`env -C`) moved
+  the program. A copy is not
   among the shapes: `cp` and `Copy-Item` on such a line are refused like
   any other program, so a turn reads a skill's file instead of copying it.
   A redirect is then the only way an allowed command writes, and the guard
@@ -309,7 +311,9 @@ survey, the options and the decision (D-STORE) are recorded in
   wherever the `>` stands in a word, so `cat f>.claude/skills/x`, `2>`,
   `&>`, `>|`, `>&file`, `<>`, PowerShell's numbered and `*>` streams and
   cmd's forms are all seen; a quoted `>` is judged too, which only refuses
-  more. The whole line is judged because a read can feed a writer: `ls -d
+  more. Where the line splitter cuts a redirect at its `|` or `&` (`>|`,
+  `>&file`), the target is out of reach and the command is refused; a
+  descriptor's duplication or close (`2>&1`, `>&2`, `2>&-`) passes. The whole line is judged because a read can feed a writer: `ls -d
   .claude/skills/* | xargs rm`, `rm $(ls -d .claude/skills/*)` and
   `Get-ChildItem .claude\skills | Remove-Item` are refused. A word is read as the shell will hand it to
   the program (the closed list is in pull request 329's description, one
@@ -320,12 +324,13 @@ survey, the options and the decision (D-STORE) are recorded in
     `~`, `~+`, `~-` and `~user`; `$HOME` (in PowerShell the profile
     directory), `$PWD`, `${NAME}`, `$env:NAME`, `${env:NAME}`, `%NAME%`,
     `$CLAUDE_CONFIG_DIR`, the turn's environment, the variables assigned
-    earlier in the line (PowerShell's `$name = value` included; each
-    command is judged with the values assigned before it, and with each
-    earlier value of a variable assigned again, since a subshell's, a
-    pipeline part's or a command's own assignment does not outlive it; a
-    `cd` whose directory depends on which of them is in effect is refused)
-    and bash's `${NAME:-word}` and its kin; bash's `$'...'` and `$"..."` without
+    anywhere in the line (PowerShell's `$name = value` included): a
+    variable may hold any value an assignment of the line gives it, in any
+    scope and order, or its value in the turn's environment, and a word is
+    judged in every combination; it names a protected path when any does,
+    or when the combinations pass a fixed bound, and a script word or a
+    `cd` whose answer differs between them is refused; and bash's
+    `${NAME:-word}` and its kin; bash's `$'...'` and `$"..."` without
     escapes; `cd`, with `cd -` read as `$OLDPWD`, a bare `cd`
     as the home, and the directory before a `cd` (or `env -C`, `sudo -D`)
     it cannot follow kept for the words after it; a brace with a comma, expanded as bash
@@ -351,6 +356,11 @@ survey, the options and the decision (D-STORE) are recorded in
   itself, `.`, `~` or `.claude` must also have an allowed shape: `find .
   -name x` and `du -sh .` run in the home are refused, while `ls` and `grep
   -r x .` pass. In a worktree, `.` is the worktree and nothing is refused.
+  Since order is not read, a line that assigns a protected path to a
+  variable and another value to it is judged with both (`d=/tmp; echo x >
+  $d/f; d=.claude/skills` is refused), and a run through a variable is
+  refused, since the variable's environment value is possible too (`s=...;
+  python $s`); write the script's path out.
   A read through a PowerShell variable assigned on the same line (`$p =
   '.claude\skills\x\SKILL.md'; Get-Content $p`) is refused too, since the
   assignment is judged as a command; the read with its path written out
@@ -361,7 +371,8 @@ survey, the options and the decision (D-STORE) are recorded in
 
   The residue, which the rule does not stop: a path that a command
   substitution or an unknown variable gives whole (`rm -r $(cat list)`),
-  bash's `$'...'` with escapes, the search path `CDPATH` taken from the
+  bash's `$'...'` with escapes, a value a loop builds from its own
+  variable past four levels, the search path `CDPATH` taken from the
   turn's environment (which can change where a relative `cd` lands; set on
   the same line, its value is judged), a path composed across several commands of
   a turn (a link made earlier included), a program or script the turn wrote

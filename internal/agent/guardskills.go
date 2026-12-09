@@ -50,49 +50,156 @@ func protectedSkills(home string) []string {
 }
 
 // skillsCommand is one command of a line as the rule sees it: its words
-// after the leaders and its working directory ("" when unknown).
+// after the leaders and its working directories ("" when unknown).
 type skillsCommand struct {
 	shell string
 	words []string
-	dir   string
+	// dir is the program's directory, where a leader (env -C) moved it,
+	// from which its operands are resolved; shellDir is the shell's, from
+	// which its redirects are opened and the "inside" answer is taken.
+	dir, shellDir string
 	// all is the command's words before the leaders and assignments were
 	// skipped, which the naming judges.
 	all []string
-	// binds are the variables' values the command is judged with, each
-	// a whole set (skillsLineVars.bindings).
-	binds []map[string]string
-	// unsure is a cd whose directory depends on which value of a
+	// unsure is a cd whose directory depends on which possible value of a
 	// variable is in effect.
 	unsure bool
+	// remainder marks a command whose first word is what the splitter left
+	// of a descriptor's duplication it cut at its & (>&2, >&-).
+	remainder bool
 }
 
-// skillsLineVars are the variables a line assigns, as the collection reaches
-// each command: the last value of each, and every value it had.
+// skillsLineVars are the variables a line assigns: every value an
+// assignment gives each, in whatever scope (a subshell, a pipeline's part,
+// a command's own prefix, the line), unexpanded. Order and scope are not
+// read: a variable may hold any of them, or its value in the turn's
+// environment.
 type skillsLineVars struct {
-	last map[string]string
-	hist map[string][]string
+	raw map[string][]string
+	// opts are each variable's possible values once resolved, and over
+	// marks one with more than the rule reads; frozen stops recording.
+	opts   map[string][]skillsOpt
+	over   map[string]bool
+	frozen bool
 }
 
-func (v *skillsLineVars) set(name, value string) {
-	v.last[name] = value
-	v.hist[name] = append(v.hist[name], value)
+// skillsOpt is one possible value of a variable; set false is its value in
+// the turn's environment, or the reference left unexpanded without one.
+type skillsOpt struct {
+	v   string
+	set bool
 }
 
-// bindings are the value sets a command is judged with, as the line stands
-// before it: the last values, and for each variable assigned more than
-// once, each earlier value in its place. A value assigned in a subshell, a
-// pipeline's part or before a program does not outlive its command in the
-// shell, so an earlier value may still be the one in effect.
-func (v *skillsLineVars) bindings() []map[string]string {
-	out := []map[string]string{maps.Clone(v.last)}
-	for name, values := range v.hist {
-		for _, old := range values[:len(values)-1] {
-			b := maps.Clone(v.last)
-			b[name] = old
-			out = append(out, b)
+// maxSkillsValues and maxSkillsCombos bound the possible values of one
+// variable and the combinations of one command's words; past them a word
+// counts as naming a protected path.
+const (
+	maxSkillsValues = 16
+	maxSkillsCombos = 64
+)
+
+func (v *skillsLineVars) set(name, raw string) {
+	if !v.frozen {
+		v.raw[name] = append(v.raw[name], raw)
+	}
+}
+
+// skillsResolve gives each assigned variable its possible values: its
+// environment value (or none), and each assigned value expanded in every
+// combination of the others' possible values, four levels deep (a value
+// built from its own variable, PATH=$PATH:x, grows a level each round). A
+// variable with more than maxSkillsValues is marked over.
+func (e guardEnv) skillsResolve(v *skillsLineVars) {
+	v.opts, v.over = map[string][]skillsOpt{}, map[string]bool{}
+	for name := range v.raw {
+		v.opts[name] = []skillsOpt{{}}
+	}
+	for round := 0; round < 4; round++ {
+		grew := map[string]bool{}
+		for _, name := range slices.Sorted(maps.Keys(v.raw)) {
+			for _, r := range v.raw[name] {
+				if v.over[name] {
+					break
+				}
+				combos, over := e.skillsCombos(v, []string{r})
+				if over {
+					v.over[name] = true
+					break
+				}
+				for _, m := range combos {
+					x := skillsOpt{e.skillsExpand(r, m), true}
+					if !slices.Contains(v.opts[name], x) {
+						v.opts[name] = append(v.opts[name], x)
+						grew[name] = true
+					}
+				}
+				if len(v.opts[name]) > maxSkillsValues {
+					v.over[name] = true
+				}
+			}
+		}
+		if len(grew) == 0 {
+			return
 		}
 	}
-	return out
+}
+
+// skillsCombos are the combinations of the possible values of the
+// variables words may use, each as the map skillsExpand reads (a variable
+// left out takes its environment value); over when one of them is over or
+// the combinations pass maxSkillsCombos.
+func (e guardEnv) skillsCombos(v *skillsLineVars, words []string) ([]map[string]string, bool) {
+	out := []map[string]string{{}}
+	for _, name := range slices.Sorted(maps.Keys(v.opts)) {
+		used := false
+		for _, w := range words {
+			used = used || skillsUses(w, name)
+		}
+		if !used {
+			continue
+		}
+		if v.over[name] {
+			return nil, true
+		}
+		var next []map[string]string
+		for _, m := range out {
+			for _, o := range v.opts[name] {
+				c := maps.Clone(m)
+				if o.set {
+					c[name] = o.v
+				}
+				next = append(next, c)
+			}
+		}
+		if len(next) > maxSkillsCombos {
+			return nil, true
+		}
+		out = next
+	}
+	return out, false
+}
+
+// skillsUses reports whether w refers to the variable name: $name, ${name,
+// $env:name, ${env:name or %name%, in any letter case.
+func skillsUses(w, name string) bool {
+	l, n := strings.ToLower(w), strings.ToLower(name)
+	for _, ref := range []string{"${" + n, "$env:" + n, "${env:" + n, "%" + n + "%"} {
+		if strings.Contains(l, ref) {
+			return true
+		}
+	}
+	for k := strings.Index(l, "$"+n); k >= 0; {
+		end := k + 1 + len(n)
+		if end == len(l) || !isLetter(l[end]) && !strings.ContainsRune("0123456789_", rune(l[end])) {
+			return true
+		}
+		next := strings.Index(l[k+1:], "$"+n)
+		if next < 0 {
+			break
+		}
+		k += 1 + next
+	}
+	return false
 }
 
 // skillsRefusal judges a command line by the skills rule.
@@ -108,37 +215,58 @@ func (e guardEnv) skillsRefusal(shell, line string) refusal {
 		}
 	}
 	e.protected = norm
-	vars := &skillsLineVars{last: map[string]string{}, hist: map[string][]string{}}
+	// Two passes: the first records every assignment of the line, the
+	// second judges with all of them.
+	segs := splitSegments(shell, line, 0)
+	vars := &skillsLineVars{raw: map[string][]string{}}
 	var cmds []skillsCommand
-	if !e.skillsCollect(shell, splitSegments(shell, line, 0), e.dir, vars, &cmds, 0) {
+	if !e.skillsCollect(shell, segs, e.dir, vars, &cmds, 0) {
 		return refusal{"a command nested too deep to judge", "Run the command directly, without nesting shells."}
 	}
+	e.skillsResolve(vars)
+	vars.frozen = true
+	cmds = nil
+	e.skillsCollect(shell, segs, e.dir, vars, &cmds, 0)
 	named := false
 	for _, c := range cmds {
-		if e.skillsInside(c.dir) {
-			named = true
-		}
+		combos, over := e.skillsCombos(vars, c.all)
+		named = named || over || e.skillsInside(c.shellDir)
 		for _, w := range c.all {
-			for _, b := range c.binds {
-				named = named || e.skillsNames(w, c.dir, b)
+			for _, m := range combos {
+				named = named || e.skillsNames(w, c.shellDir, m) || c.dir != c.shellDir && e.skillsNames(w, c.dir, m)
 			}
 		}
 	}
 	if !named {
 		return refusal{}
 	}
-	for _, c := range cmds {
+	for i := range cmds {
+		c := cmds[i]
 		if c.unsure {
-			return refusal{"a cd whose directory depends on a variable the line assigns twice", nextSkills}
+			return refusal{"a cd whose directory depends on which value of a variable is in effect", nextSkills}
 		}
-		for _, b := range c.binds {
-			if t := e.skillsRedirectTarget(c, b); t != "" {
+		combos, over := e.skillsCombos(vars, c.all)
+		if over {
+			return refusal{"a word with more possible values than the rule reads", nextSkills}
+		}
+		if n := len(c.all); n > 0 && skillsCutRedirect(c.all[n-1]) {
+			// The splitter cut a redirect at its | or & (>|, >&): its
+			// target opens the next command. Only a descriptor's
+			// duplication (>&2, >&-) is told.
+			if i+1 < len(cmds) && len(cmds[i+1].words) > 0 && skillsDescriptor(cmds[i+1].words[0]) {
+				cmds[i+1].remainder = true
+			} else {
+				return refusal{"a redirect whose target the rule cannot read (" + c.all[n-1] + ")", nextSkills}
+			}
+		}
+		for _, m := range combos {
+			if t := e.skillsRedirectTarget(c, m); t != "" {
 				return refusal{"a write to the skill directories (a redirect to " + t + ")", nextSkills}
 			}
 		}
 		allowed := true
-		for _, b := range c.binds {
-			allowed = allowed && e.skillsAllowed(c, b)
+		for _, m := range combos {
+			allowed = allowed && e.skillsAllowed(c, m)
 		}
 		if !allowed {
 			what := "a command in a line that names the skill directories"
@@ -149,6 +277,19 @@ func (e guardEnv) skillsRefusal(shell, line string) refusal {
 		}
 	}
 	return refusal{}
+}
+
+// skillsCutRedirect reports whether w ends in a redirect operator that
+// writes, with no target after it.
+func skillsCutRedirect(w string) bool {
+	tails := redirectTails(w, ">")
+	return len(tails) > 0 && tails[len(tails)-1].target == ""
+}
+
+// skillsDescriptor reports whether w is a descriptor's number or -, what a
+// duplication (>&2) or a close (>&-) leaves after its &.
+func skillsDescriptor(w string) bool {
+	return w == "-" || w != "" && strings.Trim(w, "0123456789") == ""
 }
 
 // skillsCollect flattens segs into cmds: the cd among them followed with
@@ -179,27 +320,30 @@ func (e guardEnv) skillsCollect(shell string, segs []segment, dir string, vars *
 			if !ok || !shellName.MatchString(name) {
 				break
 			}
-			vars.set(name, e.skillsExpand(value, vars.last))
+			vars.set(name, value)
 		}
 		// PowerShell's $name = value. The command still runs as judged (a
 		// value may be a command, $x = Remove-Item …); only the value is
 		// recorded for the words after it.
 		if shell == "powershell" && len(words) == 3 && words[1] == "=" && strings.HasPrefix(words[0], "$") &&
 			shellName.MatchString(words[0][1:]) {
-			vars.set(words[0][1:], e.skillsExpand(words[2], vars.last))
+			vars.set(words[0][1:], words[2])
 		}
-		if expanded := e.skillsExpandWords(words, vars.last); len(expanded) > 0 {
+		combos, over := e.skillsCombos(vars, words)
+		if over {
+			combos = []map[string]string{{}}
+		}
+		if expanded := e.skillsExpandWords(words, combos[0]); len(expanded) > 0 {
 			if d, ok := changedDir(dir, expanded); ok {
-				binds := vars.bindings()
-				// A cd whose directory depends on which value of a
-				// variable is in effect cannot be followed.
-				unsure := false
-				for _, b := range binds[1:] {
-					if other, _ := changedDir(dir, e.skillsExpandWords(words, b)); other != d {
+				// A cd whose directory depends on which possible value of
+				// a variable is in effect cannot be followed.
+				unsure := over
+				for _, m := range combos[1:] {
+					if other, _ := changedDir(dir, e.skillsExpandWords(words, m)); other != d {
 						unsure = true
 					}
 				}
-				*cmds = append(*cmds, skillsCommand{shell: shell, words: words, dir: dir, all: words, binds: binds,
+				*cmds = append(*cmds, skillsCommand{shell: shell, words: words, dir: dir, shellDir: dir, all: words,
 					unsure: unsure})
 				if d == "" {
 					d = e.skillsCdTarget(expanded, dir)
@@ -230,7 +374,7 @@ func (e guardEnv) skillsCollect(shell string, segs []segment, dir string, vars *
 				lead.dir = dir
 			}
 			if inner != "" {
-				*cmds = append(*cmds, skillsCommand{shell: shell, words: words, dir: dir, all: words, binds: vars.bindings()})
+				*cmds = append(*cmds, skillsCommand{shell: shell, words: words, dir: dir, shellDir: dir, all: words})
 				if !e.skillsCollect(shell, splitSegments(shell, inner, 0), lead.dir, vars, cmds, depth+1) {
 					return false
 				}
@@ -239,11 +383,11 @@ func (e guardEnv) skillsCollect(shell string, segs []segment, dir string, vars *
 		}
 		if len(rest) == 0 {
 			if len(words) > 0 {
-				*cmds = append(*cmds, skillsCommand{shell: shell, words: words, dir: dir, all: words, binds: vars.bindings()})
+				*cmds = append(*cmds, skillsCommand{shell: shell, words: words, dir: dir, shellDir: dir, all: words})
 			}
 			continue
 		}
-		*cmds = append(*cmds, skillsCommand{shell: shell, words: rest, dir: lead.dir, all: words, binds: vars.bindings()})
+		*cmds = append(*cmds, skillsCommand{shell: shell, words: rest, dir: lead.dir, shellDir: dir, all: words})
 		if inner, innerShell := wrappedScript(shell, rest); innerShell != "" {
 			if !e.skillsCollect(innerShell, splitSegments(innerShell, inner, 0), lead.dir, vars, cmds, depth+1) {
 				return false
@@ -726,7 +870,7 @@ func (e guardEnv) skillsRedirectTarget(c skillsCommand, vars map[string]string) 
 			if target == "" && i+1 < len(c.all) {
 				target = c.all[i+1]
 			}
-			if target != "" && e.skillsNames(target, c.dir, vars) {
+			if target != "" && e.skillsNames(target, c.shellDir, vars) {
 				return target
 			}
 		}
@@ -773,7 +917,7 @@ func (e guardEnv) skillsAllowed(c skillsCommand, vars map[string]string) bool {
 			}
 			continue
 		}
-		if strings.Trim(w, "0123456789") == "" {
+		if strings.Trim(w, "0123456789") == "" || c.remainder && w == "-" {
 			c.words = c.words[1:]
 			continue
 		}

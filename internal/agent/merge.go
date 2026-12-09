@@ -728,10 +728,12 @@ func (l *TurnLoop) gatesVersion() string {
 }
 
 // leave records that the pull request is left for a person and raises the
-// escalation once for the attempt, the head and the reason.
+// escalation once for the attempt, the result, the head and the reason.
 func (l *TurnLoop) leave(ctx context.Context, id string, r *mergeRecord, head, code, why string) {
 	r.Stage, r.Code, r.Reason, r.Head = mergeLeft, code, cutText(why, 1000), head
-	r.Key = "merge:" + id + ":" + first(head, "unknown") + ":" + code
+	// The result is in the key: a new accepted result raises its own
+	// escalation even at a head, or with no head, an answered one named.
+	r.Key = fmt.Sprintf("merge:%s:%d:%s:%s", id, r.ResultSeq, first(head, "unknown"), code)
 	r.Raised, r.Escalation = false, ""
 	l.Log.Info("the merge step left the pull request for a person", "attempt", id, "pull", r.Pull, "reason", code)
 	l.raiseMerge(ctx, id, r)

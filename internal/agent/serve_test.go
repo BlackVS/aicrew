@@ -78,6 +78,8 @@ type fakeHost struct {
 	// openHook runs at each read of the open attempts, with its count.
 	openReads int
 	openHook  func(n int)
+	// escKeys are the escalations raised, by key, for aicrewd's replay.
+	escKeys map[string]string
 	// The holds reported to aicrewd, and the error a report gets.
 	holds   []holdReport
 	holdErr error
@@ -255,12 +257,21 @@ func (h *fakeHost) Do(_ context.Context, call StepCall) StepAnswer {
 	case "members":
 		return StepAnswer{OK: true, Status: StepDone, Result: h.members}
 	case "escalate":
+		// As aicrewd: a key already raised replays its escalation, answered
+		// or not, and opens nothing.
+		if id, ok := h.escKeys[call.Key]; ok && call.Key != "" {
+			return StepAnswer{OK: true, Status: StepDone, Result: json.RawMessage(fmt.Sprintf(`{"id":%q}`, id))}
+		}
 		h.escalations++
 		var in struct {
 			Question string `json:"question"`
 		}
 		_ = json.Unmarshal(call.Body, &in)
 		id := fmt.Sprintf("esc-%d", h.escalations)
+		if h.escKeys == nil {
+			h.escKeys = map[string]string{}
+		}
+		h.escKeys[call.Key] = id
 		h.openEsc = append(h.openEsc, fakeEsc{ID: id, Question: in.Question})
 		return StepAnswer{OK: true, Status: StepDone, Result: json.RawMessage(fmt.Sprintf(`{"id":%q}`, id))}
 	case "escalations":

@@ -582,7 +582,7 @@ func TestMergeRestartAfterTheRequest(t *testing.T) {
 			t.Fatalf("record %+v, requests %v", r, m.f.Requests)
 		}
 	})
-	t.Run("a left record raised again with its key", func(t *testing.T) {
+	t.Run("a left record raised again with its key, in the shape before the result was in it", func(t *testing.T) {
 		m := newMergeEnv(t, forge.GitHub)
 		st := readTurnState(m.home)
 		st.Merges = map[string]*mergeRecord{testAttempt: {Pull: m.pull, ResultSeq: 2, Task: m.host.open.Attempts[0].Task,
@@ -872,5 +872,49 @@ func TestMergeProjectsNotRead(t *testing.T) {
 	m.later(10 * time.Minute)
 	if len(m.merges()) != 1 || len(m.escalations()) != 0 {
 		t.Fatalf("the next look: merges %v, escalations %v", m.merges(), m.escalations())
+	}
+}
+
+// Return 2: two accepted results of one attempt, the first one's escalation
+// answered between them, each left for a person, give a second open
+// escalation: before the read (the binding refuses) and after it at an
+// unchanged head (CI red).
+func TestMergeNewResultRaisesItsOwn(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		setup func(m *mergeEnv)
+		code  string
+	}{
+		{"the binding refuses before the read", func(m *mergeEnv) { m.host.projects[0].Repository.Access = "read" },
+			"repository"},
+		{"CI red at an unchanged head", func(m *mergeEnv) {
+			m.gates(3, gatesDoc("not_ready", fakeforge.HeadCommit, "main", "ci"))
+		}, "ci"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := newMergeEnv(t, forge.GitHub)
+			c.setup(m)
+			m.tick()
+			first := m.record()
+			if first == nil || first.Code != c.code || len(m.host.openEsc) != 1 {
+				t.Fatalf("the first result: %+v, open %v", first, m.host.openEsc)
+			}
+			// A person answers it, and the attempt comes back with result 3.
+			m.host.mu.Lock()
+			m.host.openEsc = nil
+			m.host.open.Attempts[0].LatestResult.ResultSeq = 3
+			m.host.mu.Unlock()
+			m.later(10 * time.Minute)
+			second := m.record()
+			if second == nil || second.ResultSeq != 3 || second.Code != c.code || second.Key == first.Key ||
+				second.Escalation == first.Escalation || len(m.host.openEsc) != 1 || len(m.merges()) != 0 {
+				t.Fatalf("the second result: %+v (first key %s), open %v", second, first.Key, m.host.openEsc)
+			}
+			// Within one result, a repeat is still a replay.
+			m.later(10 * time.Minute)
+			if len(m.host.openEsc) != 1 || m.record().Key != second.Key {
+				t.Fatalf("a repeat: open %v", m.host.openEsc)
+			}
+		})
 	}
 }

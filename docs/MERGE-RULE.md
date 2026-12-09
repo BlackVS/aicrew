@@ -185,11 +185,15 @@ merge or a close is recorded, and otherwise the record is dropped; no merge
 call is made for it.
 
 What waits, with no message: CI pending, the external review in progress
-(`hands-reviewing`), and a head that moved between the reads. A wait longer
+(`hands-reviewing`), and a head that moved between the reads. A decision
+that names no head (the changed files could not be read, a head that moved
+during that read included) is left at once; the allowance of three reads is
+for a decision whose head differs from the other reads. A wait longer
 than a day, a head that moved during three reads in a row, and every other
 answer are left for a person: no merge call, and one escalation of category
-`merge`, urgency `today`, with the key `merge:<attempt>:<head>:<reason>`, so
-a repeat is a replay. The reasons: `reviews`, `ci`, `draft`, `owner_risk`,
+`merge`, urgency `today`, with the key `merge:<attempt>:<result>:<head>:<reason>` (`unknown` for a head not yet read),
+so a repeat is a replay, and a new accepted result of the same attempt
+raises its own escalation even at the same head. The reasons: `reviews`, `ci`, `draft`, `owner_risk`,
 `sensitive`, `release`, `checker`, `base`, `author`, `repository`,
 `forge_kind`, `credential`, `reviewer`, `stopped`, `head_moving`,
 `merge_failed` and `waiting`. A

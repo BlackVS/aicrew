@@ -36,6 +36,11 @@ func TestMergePull(t *testing.T) {
 			if err != nil || p.State != PullMerged || p.MergeCommit == "" {
 				t.Fatalf("merge: %+v, %v", p, err)
 			}
+			// The author and the merger are read in each dialect, and are
+			// two accounts.
+			if p.Author != fakeforge.Author || p.MergedBy != fakeforge.Merger {
+				t.Errorf("author %q, merged by %q", p.Author, p.MergedBy)
+			}
 			if got := f.Pull(1).Merged; len(got) != 1 || got[0] != "squash "+fakeforge.HeadCommit {
 				t.Errorf("the forge merged %v", got)
 			}

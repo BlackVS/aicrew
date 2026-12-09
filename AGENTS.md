@@ -33,7 +33,10 @@ review and the external review are both `READY_FOR_HUMAN_MERGE` at its
 head and CI is green there. The operator merges a pull request on a
 sensitive surface (the list under "Delivery") and a release-preparation
 pull request. No other session merges, and no merge happens with a gate
-open at the head. Parallel work across
+open at the head. In a team the product runs, the coordinator's launcher
+applies the same rule itself (docs/MERGE-RULE.md, "The merge step"): it
+merges an ordinary pull request of an accepted attempt and leaves every
+other one to a person with an escalation. Parallel work across
 the two repositories is allowed; within this repository use one work PR at a
 time, targeting `main`.
 

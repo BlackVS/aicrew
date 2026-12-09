@@ -1,10 +1,8 @@
 # Merge rule A: which pull requests the product may merge
 
-Status: **part 1 of 2.** The forge calls and the decision described here
-exist in `internal/forge` and `internal/mergerule`, and nothing in the
-product calls them yet: after part 1 a person still merges every pull
-request. Part 2 gives the coordinator's launcher the merge step (task
-`01a186a3-6b24`).
+The forge calls and the decision are in `internal/forge` and
+`internal/mergerule`; the coordinator's launcher calls them in its merge
+step (`internal/agent/merge.go`), described under "The merge step" below.
 
 ## The rule
 
@@ -17,8 +15,8 @@ The product reads the two halves of that rule from two places:
 
 - **Readiness** (the reviews at the head, CI, a draft, an `OWNER-RISK:`
   line) is read by the forge-gates skill's `gates`, the same rules the
-  delivery check applies after the merge. Part 2 runs it; an answer that is
-  not `ready`, or no answer, never merges.
+  delivery check applies after the merge. The merge step runs it; an
+  answer that is not `ready`, or no answer, never merges.
 - **The surface** is decided by `mergerule.Decide` at the merge, from the
   pull request's changed files at its head and the project's declared list
   read from the base branch. This document describes that half.
@@ -113,3 +111,68 @@ read, by its blob's SHA from the same listing, at most a given length, so a
 symbolic link is never followed. GitHub's listing is the git tree, Gitea's
 the contents listing with its stated type, GitLab's the repository tree
 with each entry's mode.
+
+## The merge step
+
+The coordinator's launcher (`aicrew-agent serve` in a coordinator's home)
+reads the team's open attempts at its first tick, every five minutes and
+after each turn. An attempt whose result the coordinator accepted, and whose
+result is a pull request, is taken one step further at each look. A worker's
+launcher has no merge step. The step spends no model turn.
+
+It merges only when all of these hold, read in this order:
+
+1. The home has a forge credential for the pull request's host, and the
+   URL is a pull request in that forge's dialect (`/pull/N` on GitHub,
+   `/pulls/N` on Gitea).
+2. The pull request is of the repository the hub binds to the attempt's
+   project (host, path and forge kind), read live from aicrewd. The
+   attempt's result reference can be a text a worker's turn wrote, so this
+   check, not the reference, holds the merge to the project.
+3. The forge is GitHub or Gitea, where both reproducers (a merge naming a
+   stale head merges nothing; a tag named as the base does not shadow the
+   branch) were observed. On any other kind a person merges.
+4. The installed forge-gates is from ai-skills 1.50.0 or later, as the
+   installer's record `.ai-skills.json` beside the skill says. Earlier
+   releases answer `ready` for a pull request with an `OWNER-RISK:` line,
+   and their answer has the same shape as a later one's, so only the record
+   can tell them apart. A home with an older or unrecorded skill set gets no
+   merges by the product until the operator upgrades the skills there; the
+   escalation names the version found and the version needed.
+5. `gates` answers `ready`, with an exit code that matches its status, a
+   full 40-character head and a base branch. It runs with the delivery
+   check's review authors.
+6. `mergerule.Decide` answers `ordinary` at the same head `gates` answered
+   for, and the pull request still has that head.
+7. The pull request's base is the repository's default branch, as `gates`,
+   the decision and the forge all name it.
+8. The pull request's author is the attempt's worker's account on the host.
+
+Then the step records the stage `requesting` and the head in the home's
+`state/turns.json` (`merges`, by attempt), and only after that record is
+written asks the forge to merge by squash at that head. It records the
+merge only after it read the pull request back as merged; a merge by the
+home's own account after its request is the product's, any other merge is
+recorded as another account's. Whatever the answer, the pull request is
+read again before another merge call, and a head gets at most two calls.
+After a restart, a record in `requesting` is read back first.
+
+What waits, with no message: CI pending, the external review in progress
+(`hands-reviewing`), and a head that moved between the reads. A wait longer
+than a day, a head that moved during three reads in a row, and every other
+answer are left for a person: no merge call, and one escalation of category
+`merge`, urgency `today`, with the key `merge:<attempt>:<head>:<reason>`, so
+a repeat is a replay. The reasons: `reviews`, `ci`, `draft`, `owner_risk`,
+`sensitive`, `release`, `checker`, `base`, `author`, `repository`,
+`forge_kind`, `credential`, `head_moving`, `merge_failed` and `waiting`. A
+person sees them in `aicrew escalations list --open`. A pull request merged
+or closed by anyone else is recorded as such and needs nothing.
+
+After the merge the delivery check runs as for a person's merge: aicrewd's
+message that the pull request was merged starts it.
+
+The stated limits: the team's members may share one forge account, and the
+forge then cannot tell the worker from the coordinator; and the checker's
+files: a turn's file tools cannot change the checker; a turn's shell command
+can. A shell deny pattern for the skills is a separate task, required before
+the first run of a team in which the product merges.

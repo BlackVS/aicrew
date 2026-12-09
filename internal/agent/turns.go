@@ -190,6 +190,9 @@ type turnState struct {
 	DeliveryLinesWoke bool              `json:"delivery_lines_woke,omitempty"`
 	DeliveryEarly     map[string]string `json:"delivery_early,omitempty"`
 	DeliveryEarlyNext time.Time         `json:"delivery_early_next,omitzero"`
+	// Merges are the coordinator's merge records, by attempt (merge.go):
+	// only the merge step changes them.
+	Merges map[string]*mergeRecord `json:"merges,omitempty"`
 }
 
 func turnStatePath(home string) string { return filepath.Join(home, filepath.FromSlash(TurnStateFile)) }

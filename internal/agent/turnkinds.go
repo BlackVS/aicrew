@@ -139,6 +139,12 @@ func (s *StepServer) OpenAttempts(ctx context.Context) (OpenAttempts, error) {
 	return ReadOpenAttempts(ctx, s.local, s.driver.Session.stepToken())
 }
 
+// Projects reads the team's projects from aicrewd, as the launcher's
+// session: the repository the hub binds to each (merge.go).
+func (s *StepServer) Projects(ctx context.Context) ([]TeamProject, error) {
+	return ReadTeamProjects(ctx, s.local, s.driver.Session.stepToken())
+}
+
 // The coordinator's handoff in its brief: the heading, and the line that
 // names how much of the file a cut left out.
 const (

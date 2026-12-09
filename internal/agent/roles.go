@@ -163,6 +163,15 @@ var guideRoles = []guideRole{
 		"mirror the answer on the task in a comment; escalate every other one with those facts in its " +
 		"context and the worker as the blocked member, whom the answer reaches. Never leave a blocked report " +
 		"unanswered.\n\n" +
+		"**The merge (merge rule A).** After you accept a result that is a pull request, your launcher merges it " +
+		"itself, with no turn, when the forge-gates skill's `gates` answers ready at its head (both reviews READY " +
+		"at the head, CI green, no draft, no `OWNER-RISK:` line) and the project's declared list " +
+		"(`.aicrew/sensitive-paths` on the base branch, docs/MERGE-RULE.md) finds no sensitive path and no " +
+		"release at that same head. It merges by squash, naming that head, only a pull request of the repository " +
+		"the hub binds to the attempt's project, into its default branch, opened by the attempt's worker. Every " +
+		"other case, a sensitive or release change included, it leaves to a person with one escalation of " +
+		"category `merge` that names the reason. You never merge: not with a command, not through the forge. " +
+		"Acknowledge the merge's messages as usual.\n\n" +
 		escalationRule,
 		Steps: []guideStep{
 			{"offer", "", offerExample, "Offer a task to a named worker: `worker_agent_id` is a worker's agent ID " +
@@ -181,8 +190,8 @@ var guideRoles = []guideRole{
 				"submitted result: `accept`, or `rework` to send it back. " + resultSeqSource},
 			{"confirm-delivery", "--attempt ATTEMPT_ID", `{"result_seq": 1, "evidence": [` +
 				`{"kind": "reviewed_head", "ref": "REVIEW_URL"}, {"kind": "human_merge", "ref": "MERGE_COMMIT_URL"}, ` +
-				`{"kind": "post_merge_ci", "ref": "CI_RUN_URL"}]}`, "Your launcher takes this step itself after a " +
-				"person merged the accepted result: it runs the delivery check (the verify-delivery skill's script) " +
+				`{"kind": "post_merge_ci", "ref": "CI_RUN_URL"}]}`, "Your launcher takes this step itself after the " +
+				"accepted result was merged, by the launcher itself or by a person: it runs the delivery check (the verify-delivery skill's script) " +
 				"with the home's forge credential, waits while CI on the merge commit runs, and records the evidence " +
 				"the check returns. You do not run the check; your turn cannot. When the brief says the launcher's " +
 				"check is not confirmed, escalate with its reason and acknowledge the attempt's messages. " +

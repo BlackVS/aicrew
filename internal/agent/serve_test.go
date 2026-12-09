@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -81,6 +82,9 @@ type fakeHost struct {
 	// answer.
 	refuse  map[string]*StepError
 	members json.RawMessage
+	// The team's projects the merge step reads, and the read's error.
+	projects    []TeamProject
+	projectsErr error
 }
 
 func (h *fakeHost) ReportHold(_ context.Context, r holdReport) error {
@@ -97,6 +101,12 @@ func (h *fakeHost) OpenAttempts(context.Context) (OpenAttempts, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.open, h.openErr
+}
+
+func (h *fakeHost) Projects(context.Context) ([]TeamProject, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.projects, h.projectsErr
 }
 
 func (h *fakeHost) ReportTurn(_ context.Context, r turnReport) error {
@@ -340,6 +350,8 @@ func newLoopEnv(t *testing.T) *loopEnv {
 		return TurnResult{Outcome: TurnFinished, CostUSD: 0.5, Denials: []string{}}
 	}
 	e.loop = &TurnLoop{Home: e.home, Client: "claude", Host: e.host, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		// No test reaches a real forge: a test of the merge step sets its own.
+		Forge: &forge.Client{HTTP: &http.Client{Transport: noForge{}}},
 		Now:   func() time.Time { return e.clock },
 		Head:  func(context.Context, string) string { return e.head },
 		Clean: func(context.Context, string) bool { return !e.dirty },
@@ -1493,4 +1505,11 @@ func TestTurnLoopRefusedWriteIsNoFailure(t *testing.T) {
 	if len(e.specs) != 2 {
 		t.Errorf("%d turns; the next message got none", len(e.specs))
 	}
+}
+
+// noForge refuses every request: the forge of a test that sets none.
+type noForge struct{}
+
+func (noForge) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("no forge in this test")
 }

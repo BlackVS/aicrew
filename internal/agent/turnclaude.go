@@ -247,10 +247,15 @@ func ReadTurnStream(r io.Reader, abort func()) TurnResult {
 			}
 			return res
 		case ev.Type == "rate_limit_event" && ev.RateLimitInfo != nil:
-			if ev.RateLimitInfo.ResetsAt > 0 {
+			// The latest event stands. Only "rejected" refuses requests:
+			// "allowed_warning" is past a warning threshold (Claude Code
+			// 2.1.337's event schema). The reset is the rejecting event's
+			// own, never an earlier event's of another window.
+			limited = ev.RateLimitInfo.Status == "rejected"
+			res.ResetAt = time.Time{}
+			if limited && ev.RateLimitInfo.ResetsAt > 0 {
 				res.ResetAt = time.Unix(ev.RateLimitInfo.ResetsAt, 0).UTC()
 			}
-			limited = ev.RateLimitInfo.Status != "" && ev.RateLimitInfo.Status != "allowed"
 		case ev.Type == "assistant" && ev.Message != nil:
 			noModel = noModel || ev.Error == "model_not_found"
 			if u := ev.Message.Usage; u != nil {

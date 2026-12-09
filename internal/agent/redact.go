@@ -20,7 +20,8 @@ var errWithheld = errors.New(WithheldNotice)
 // redactor removes the home's forge tokens from a text, as read once for
 // one operation (a brief, a host call, a run, a record, a command), so
 // every piece of that operation is redacted against the same tokens. A
-// redactor that could not be built withholds every text that is not empty.
+// redactor that could not be built, or never was (the zero value),
+// withholds every text that is not empty.
 type redactor struct {
 	// built is false for the zero value, which no operation has read.
 	built    bool
@@ -84,7 +85,7 @@ func (r redactor) forge(s string) string {
 	if s == "" {
 		return s
 	}
-	if r.withheld {
+	if r.withheld || !r.built {
 		return WithheldNotice
 	}
 	for _, t := range r.toks {
@@ -94,10 +95,7 @@ func (r redactor) forge(s string) string {
 }
 
 // text is s without the home's forge tokens and the known token shapes, or
-// the notice.
+// the notice, which has no token shape (TestWithheldNotice).
 func (r redactor) text(s string) string {
-	if s == "" || r.withheld {
-		return r.forge(s)
-	}
 	return tokenShapes.ReplaceAllString(r.forge(s), "[redacted]")
 }

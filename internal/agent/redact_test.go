@@ -152,6 +152,13 @@ func TestRedactorWithholds(t *testing.T) {
 			t.Errorf("%s: an empty text became the notice", c.name)
 		}
 	}
+	// A redactor that was never built fails closed too.
+	if s := (redactor{}).text("a " + redactToken + " ghp_ABCDEFGHIJKLMNOPQRSTUV"); s != WithheldNotice {
+		t.Errorf("the zero redactor: %q", s)
+	}
+	if s := (redactor{}).forge(redactToken); s != WithheldNotice {
+		t.Errorf("the zero redactor's forge: %q", s)
+	}
 	// The notice through a working redactor stays the notice.
 	if s := redactText(redactHome(t), WithheldNotice); s != WithheldNotice {
 		t.Errorf("a second pass: %q", s)

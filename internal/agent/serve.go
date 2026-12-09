@@ -124,6 +124,9 @@ type turnHost interface {
 	// OpenAttempts reads the team's open attempts, for a coordinator's
 	// brief (turnkinds.go).
 	OpenAttempts(ctx context.Context) (OpenAttempts, error)
+	// Projects reads the team's projects with their bound repositories,
+	// for a coordinator's merge step (merge.go).
+	Projects(ctx context.Context) ([]TeamProject, error)
 }
 
 // TurnLoop is one home's turn loop.
@@ -144,8 +147,13 @@ type TurnLoop struct {
 	// tracked file; false when it cannot tell, or when it is nil.
 	// An untracked file is no change (worktreeClean).
 	Clean func(ctx context.Context, worktree string) bool
+	// Forge is the forge client a coordinator's merge step uses; nil is
+	// forge.NewClient() (merge.go).
+	Forge *forge.Client
 
 	lastStart time.Time
+	// mergeRead is when the merge step last read the accepted attempts.
+	mergeRead time.Time
 	nextPoll  time.Time
 	// holdsUnsupported records that aicrewd answered the holds' route
 	// not_found, so the launcher says it once.
@@ -262,6 +270,9 @@ func (l *TurnLoop) Tick(ctx context.Context) {
 	var deliveryLines, handed []string
 	var escalations *escalationPage
 	if status.Session.Role == "coordinator" {
+		// The merge step comes first: a pull request it merges is then
+		// confirmed by the delivery check as any merge is (merge.go).
+		l.merges(ctx, &st)
 		before := deliveryState(st)
 		pending, held, deliveryLines, handed = l.deliveries(ctx, &st, pending)
 		l.uncountHeld(&st, held)

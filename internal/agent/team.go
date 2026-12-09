@@ -53,18 +53,28 @@ const projectsPath = "/v1/crew/projects"
 // RecordTeam reads the team's projects as the session of token and records
 // them in home, with the home's hub alias and the session's team and role.
 func RecordTeam(ctx context.Context, home, hubAlias string, session Session, crew SessionReader, token string) error {
-	raw, err := crew.Read(ctx, token, projectsPath)
+	projects, err := ReadTeamProjects(ctx, crew, token)
 	if err != nil {
 		return err
+	}
+	return SaveTeam(home, TeamRecord{ReadAt: time.Now().UTC(), HubAlias: hubAlias, TeamID: session.TeamID,
+		Role: session.Role, Projects: projects})
+}
+
+// ReadTeamProjects reads the team's projects, with the repository the hub
+// binds to each, as the session of token.
+func ReadTeamProjects(ctx context.Context, crew SessionReader, token string) ([]TeamProject, error) {
+	raw, err := crew.Read(ctx, token, projectsPath)
+	if err != nil {
+		return nil, err
 	}
 	var answer struct {
 		Projects []TeamProject `json:"projects"`
 	}
 	if err := json.Unmarshal(raw, &answer); err != nil {
-		return fmt.Errorf("the team's projects: %w", err)
+		return nil, fmt.Errorf("the team's projects: %w", err)
 	}
-	return SaveTeam(home, TeamRecord{ReadAt: time.Now().UTC(), HubAlias: hubAlias, TeamID: session.TeamID,
-		Role: session.Role, Projects: answer.Projects})
+	return answer.Projects, nil
 }
 
 func teamPath(home string) string { return filepath.Join(home, "state", "team.json") }

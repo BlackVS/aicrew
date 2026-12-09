@@ -839,19 +839,66 @@ func deliveryTokenVar(k forge.Kind) string {
 // Windows, which the interpreter needs there), a timeout and a bound on its
 // output. The token's value is never in an argument or a log line.
 func (l *TurnLoop) verify(ctx context.Context, run deliveryRun) deliveryResult {
-	fault := func(f string, a ...any) deliveryResult {
-		return deliveryResult{Verdict: deliveryFault, Reason: fmt.Sprintf(f, a...)}
+	var extra []string
+	for _, a := range run.Local {
+		extra = append(extra, "--review-author", "local="+a)
 	}
+	if run.External != "" {
+		extra = append(extra, "--review-author", "external="+run.External)
+	}
+	r := l.runSkill(ctx, skillCall{Script: deliveryScript, What: "the delivery check", Args: []string{"--pr", run.Pull},
+		Pull: run.Pull, Extra: extra, Timeout: deliveryTimeout})
+	switch {
+	case r.Stopped:
+		return deliveryResult{Verdict: deliveryStopped}
+	case r.Unread != "":
+		return deliveryResult{Verdict: deliveryUnread, Reason: r.Unread}
+	case r.Fault != "":
+		return deliveryResult{Verdict: deliveryFault, Reason: r.Fault}
+	}
+	return parseDelivery(r.Raw, r.Code, r.Stderr)
+}
+
+// skillCall is one run of an installed skill's script for a pull request:
+// the script under a skill directory, what the run is called in a fault,
+// the arguments before and after the forge's own, and its time bound.
+type skillCall struct {
+	Script, What, Pull string
+	Args, Extra        []string
+	Timeout            time.Duration
+}
+
+// skillOutput is a run's answer: its output, exit code and error stream,
+// or why it gave none. Stopped is the launcher's own stop; Unread a home's
+// agent.json that could not be read.
+type skillOutput struct {
+	Raw     []byte
+	Code    int
+	Stderr  string
+	Fault   string
+	Unread  string
+	Stopped bool
+}
+
+// runSkill runs an installed script once: a fixed argument list and no
+// shell, the interpreter in isolated mode, the home's state directory as
+// its working directory, an environment of PATH and the token file's
+// variable (with SSL_CERT_FILE when the launcher has one, and SYSTEMROOT on
+// Windows, which the interpreter needs there), a timeout and a bound on its
+// output. The token's value is never in an argument or a log line.
+func (l *TurnLoop) runSkill(ctx context.Context, c skillCall) skillOutput {
+	fault := func(f string, a ...any) skillOutput { return skillOutput{Fault: fmt.Sprintf(f, a...)} }
+	skill, _, _ := strings.Cut(c.Script, "/")
 	script := ""
 	for _, d := range skillDirs("claude", l.Home) {
-		p := filepath.Join(d, filepath.FromSlash(deliveryScript))
+		p := filepath.Join(d, filepath.FromSlash(c.Script))
 		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
 			script = p
 			break
 		}
 	}
 	if script == "" {
-		return fault("the verify-delivery skill's script %s is not installed", deliveryScript)
+		return fault("the %s skill's script %s is not installed", skill, c.Script)
 	}
 	names := l.Interpreters
 	if len(names) == 0 {
@@ -865,34 +912,29 @@ func (l *TurnLoop) verify(ctx context.Context, run deliveryRun) deliveryResult {
 		}
 	}
 	if interp == "" {
-		return fault("no interpreter for the delivery check: none of %s is on PATH", strings.Join(names, ", "))
+		return fault("no interpreter for %s: none of %s is on PATH", c.What, strings.Join(names, ", "))
 	}
-	host, err := pullHost(run.Pull)
+	host, err := pullHost(c.Pull)
 	if err != nil {
 		return fault("%s", err.Error())
 	}
 	doc, err := readJoinedDoc(l.Home)
 	if err != nil {
-		return deliveryResult{Verdict: deliveryUnread, Reason: err.Error()}
+		return skillOutput{Unread: err.Error()}
 	}
 	e := doc.forgeEntries()[host]
 	if e.File == "" {
 		return fault("the home has no forge credential for %s", host)
 	}
 	kind := forge.Kind(e.Kind)
-	args := []string{"-I", script, "--pr", run.Pull}
+	args := append([]string{"-I", script}, c.Args...)
 	switch kind {
 	case forge.Gitea:
 		args = append(args, "--forge", "gitea", "--api-base", "https://"+host+"/api/v1")
 	case forge.GitLab:
 		args = append(args, "--forge", "gitlab")
 	}
-	for _, a := range run.Local {
-		args = append(args, "--review-author", "local="+a)
-	}
-	if run.External != "" {
-		args = append(args, "--review-author", "external="+run.External)
-	}
+	args = append(args, c.Extra...)
 	env := []string{"PATH=" + os.Getenv("PATH"),
 		deliveryTokenVar(kind) + "=" + filepath.Join(l.Home, "creds", e.File)}
 	if v := os.Getenv("SSL_CERT_FILE"); v != "" {
@@ -905,7 +947,7 @@ func (l *TurnLoop) verify(ctx context.Context, run deliveryRun) deliveryResult {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fault("the check's working directory: %v", err)
 	}
-	cctx, cancel := context.WithTimeout(ctx, deliveryTimeout)
+	cctx, cancel := context.WithTimeout(ctx, c.Timeout)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, interp, args...)
 	cmd.Dir, cmd.Env = dir, env
@@ -924,9 +966,9 @@ func (l *TurnLoop) verify(ctx context.Context, run deliveryRun) deliveryResult {
 	werr := cmd.Wait()
 	switch {
 	case cctx.Err() != nil && ctx.Err() == nil:
-		return fault("the check did not end within %s", deliveryTimeout)
+		return fault("the check did not end within %s", c.Timeout)
 	case ctx.Err() != nil:
-		return deliveryResult{Verdict: deliveryStopped}
+		return skillOutput{Stopped: true}
 	case rerr != nil:
 		return fault("the check's output was not read: %v", rerr)
 	case len(raw) > maxDeliveryOutput:
@@ -939,7 +981,7 @@ func (l *TurnLoop) verify(ctx context.Context, run deliveryRun) deliveryResult {
 	} else if werr != nil {
 		return fault("the check failed: %v", werr)
 	}
-	return parseDelivery(raw, code, strings.TrimSpace(stderr.String()))
+	return skillOutput{Raw: raw, Code: code, Stderr: strings.TrimSpace(stderr.String())}
 }
 
 // parseDelivery reads the script's answer. Only exit code 0 with the

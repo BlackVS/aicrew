@@ -37,7 +37,8 @@ func TestMain(m *testing.M) {
 		os.Exit(neverReturnsMain())
 	}
 	// The delivery check's interpreter: the script's file says what to do.
-	if len(os.Args) >= 3 && os.Args[1] == "-I" && strings.HasSuffix(os.Args[2], "verify_delivery.py") {
+	if len(os.Args) >= 3 && os.Args[1] == "-I" && (strings.HasSuffix(os.Args[2], "verify_delivery.py") ||
+		strings.HasSuffix(os.Args[2], "forge_gates.py")) {
 		os.Exit(fakeVerifyMain(os.Args[2:]))
 	}
 	if os.Getenv(fakeTurnEnv) != "" {

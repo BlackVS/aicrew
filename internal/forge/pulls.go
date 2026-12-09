@@ -43,6 +43,10 @@ type Pull struct {
 	Base        string   `json:"base"`
 	Labels      []string `json:"labels"`
 	MergeCommit string   `json:"merge_commit,omitempty"`
+	// Author is the account that opened the pull request, and MergedBy the
+	// one that merged it ("" when the forge names none or it is not merged).
+	Author   string `json:"author,omitempty"`
+	MergedBy string `json:"merged_by,omitempty"`
 	// Mergeable says the forge reports that the pull request merges into
 	// its base without a conflict. False also covers a forge that has not
 	// computed it yet (GitHub's null) and a pull request that is not open.
@@ -462,6 +466,29 @@ type wirePull struct {
 	ChangesCount *string `json:"changes_count"`
 	// Labels are objects in GitHub and Gitea, names in GitLab.
 	Labels []any `json:"labels"`
+	// User and MergedBy are GitHub's and Gitea's accounts (login); Author,
+	// MergeUser and MergedBy are GitLab's (username, merge_user first).
+	User      wireAccount  `json:"user"`
+	Author    wireAccount  `json:"author"`
+	MergedBy  *wireAccount `json:"merged_by"`
+	MergeUser *wireAccount `json:"merge_user"`
+}
+
+// wireAccount is an account as a forge names it in a pull request.
+type wireAccount struct {
+	Login    string `json:"login"`
+	Username string `json:"username"`
+}
+
+// name is the account's name in its dialect.
+func (a *wireAccount) name(k Kind) string {
+	if a == nil {
+		return ""
+	}
+	if k == GitLab {
+		return a.Username
+	}
+	return a.Login
 }
 
 type wireLabel struct {
@@ -495,6 +522,7 @@ func (w wirePull) pull(k Kind) (Pull, error) {
 		p.Draft = w.Draft || w.WIP
 		p.MergeCommit = first(w.MergeCommitSHA, w.SquashCommit)
 		p.Mergeable = w.MergeStatus == "can_be_merged"
+		p.Author, p.MergedBy = w.Author.name(k), first(w.MergeUser.name(k), w.MergedBy.name(k))
 		switch w.State {
 		case "opened", "locked":
 			p.State = PullOpen
@@ -515,6 +543,7 @@ func (w wirePull) pull(k Kind) (Pull, error) {
 			p.Draft = p.Draft || hasDraftPrefix(k, w.Title)
 		}
 		p.Mergeable = w.Mergeable != nil && *w.Mergeable
+		p.Author, p.MergedBy = w.User.name(k), w.MergedBy.name(k)
 	}
 	for _, l := range w.labels() {
 		p.Labels = append(p.Labels, l.name)

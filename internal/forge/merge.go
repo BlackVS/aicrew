@@ -22,23 +22,31 @@ import (
 // though Gitea also answers 409 to a conflict.
 var ErrHeadMoved = errors.New("the pull request's head is not the commit named")
 
+// ErrBaseChanged is a pull request whose base branch is not the one a
+// merge was approved for: no merge request was sent.
+var ErrBaseChanged = errors.New("the pull request's base is not the branch approved")
+
 // ErrNotMergeable is a merge the forge refused for the pull request's state
 // (GitHub's 405 and 422, GitLab's 405, 406 and 422, Gitea's 405): a draft,
 // a conflict, a branch rule, a check the forge requires. Nothing was merged.
 var ErrNotMergeable = errors.New("the forge refused to merge the pull request")
 
-// MergePull merges pull request n by squash, only while its head is the
-// commit head (a full 40-digit SHA): the request names head to the forge
-// (GitHub's sha, Gitea's head_commit_id, GitLab's sha), which then merges
-// nothing when the head moved. The pull request is read before and after:
-// a head that is not head is ErrHeadMoved without a merge request, a pull
-// request that is not open ErrNotOpen, and the result is the pull request
-// as read back, which is merged or an error. Whatever the error, the
+// MergePull merges pull request n by squash into base, only while its head
+// is the commit head (a full 40-digit SHA): the request names head to the
+// forge (GitHub's sha, Gitea's head_commit_id, GitLab's sha), which then
+// merges nothing when the head moved. The pull request is read before and
+// after: a head that is not head is ErrHeadMoved and a base that is not base
+// ErrBaseChanged, both without a merge request, a pull request that is not
+// open ErrNotOpen, and the result is the pull request as read back, which is
+// merged or an error. Whatever the error, the
 // caller reads the pull request before it does anything else: a merge
 // whose answer was lost may still have happened.
-func (c *Client) MergePull(ctx context.Context, host string, k Kind, token, path string, n int64, head string) (Pull, error) {
+func (c *Client) MergePull(ctx context.Context, host string, k Kind, token, path string, n int64, base, head string) (Pull, error) {
 	if !commitShape.MatchString(head) {
 		return Pull{}, fmt.Errorf("the head to merge %q is not a full commit SHA", head)
+	}
+	if base == "" {
+		return Pull{}, errors.New("no base branch was approved for the merge")
 	}
 	before, err := c.GetPull(ctx, host, k, token, path, n)
 	if err != nil {
@@ -49,6 +57,9 @@ func (c *Client) MergePull(ctx context.Context, host string, k Kind, token, path
 	}
 	if !strings.EqualFold(before.HeadCommit, head) {
 		return Pull{}, fmt.Errorf("%w: the head is %s", ErrHeadMoved, before.HeadCommit)
+	}
+	if before.Base != base {
+		return Pull{}, fmt.Errorf("%w: it targets %s, not %s", ErrBaseChanged, before.Base, base)
 	}
 	var method string
 	var in map[string]any

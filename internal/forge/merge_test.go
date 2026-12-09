@@ -32,9 +32,14 @@ func TestMergePull(t *testing.T) {
 	for _, k := range kinds {
 		t.Run(string(k), func(t *testing.T) {
 			f, c := openTestPull(t, k)
-			p, err := c.MergePull(ctx, f.Host, k, fakeforge.Token, fakeforge.Repo, 1, fakeforge.HeadCommit)
+			p, err := c.MergePull(ctx, f.Host, k, fakeforge.Token, fakeforge.Repo, 1, "main", fakeforge.HeadCommit)
 			if err != nil || p.State != PullMerged || p.MergeCommit == "" {
 				t.Fatalf("merge: %+v, %v", p, err)
+			}
+			// The author and the merger are read in each dialect, and are
+			// two accounts.
+			if p.Author != fakeforge.Author || p.MergedBy != fakeforge.Merger {
+				t.Errorf("author %q, merged by %q", p.Author, p.MergedBy)
 			}
 			if got := f.Pull(1).Merged; len(got) != 1 || got[0] != "squash "+fakeforge.HeadCommit {
 				t.Errorf("the forge merged %v", got)
@@ -54,7 +59,7 @@ func TestMergePullRefusals(t *testing.T) {
 		t.Run(string(k), func(t *testing.T) {
 			f, c := openTestPull(t, k)
 			merge := func(head string) error {
-				_, err := c.MergePull(ctx, f.Host, k, fakeforge.Token, fakeforge.Repo, 1, head)
+				_, err := c.MergePull(ctx, f.Host, k, fakeforge.Token, fakeforge.Repo, 1, "main", head)
 				return err
 			}
 			// The client read the head before the request.
@@ -65,6 +70,21 @@ func TestMergePullRefusals(t *testing.T) {
 			if slicesHas(f.Requests, "/merge") {
 				t.Errorf("a merge request was sent for a moved head: %v", f.Requests)
 			}
+			// The pull request was retargeted after the approval: no request.
+			f.SetPull(1, func(p *fakeforge.Pull) { p.HeadSHA, p.Base = "", "release" })
+			if err := merge(fakeforge.HeadCommit); !errors.Is(err, ErrBaseChanged) {
+				t.Errorf("a retargeted pull request: %v", err)
+			}
+			// No approved base, against a pull request whose base reads as
+			// none: still no request.
+			f.SetPull(1, func(p *fakeforge.Pull) { p.Base = "" })
+			if _, err := c.MergePull(ctx, f.Host, k, fakeforge.Token, fakeforge.Repo, 1, "", fakeforge.HeadCommit); err == nil {
+				t.Error("a merge with no approved base")
+			}
+			if slicesHas(f.Requests, "/merge") {
+				t.Errorf("a merge request was sent for another base: %v", f.Requests)
+			}
+			f.SetPull(1, func(p *fakeforge.Pull) { p.Base = "main" })
 			// The head moves between the client's read and the request: the
 			// forge's match-head condition refuses it.
 			f.SetPull(1, func(p *fakeforge.Pull) { p.HeadSHA = "" })
@@ -76,7 +96,7 @@ func TestMergePullRefusals(t *testing.T) {
 				}
 			}}
 			c2 := &Client{HTTP: &racing}
-			if _, err := c2.MergePull(ctx, f.Host, k, fakeforge.Token, fakeforge.Repo, 1, fakeforge.HeadCommit); !errors.Is(err, ErrHeadMoved) {
+			if _, err := c2.MergePull(ctx, f.Host, k, fakeforge.Token, fakeforge.Repo, 1, "main", fakeforge.HeadCommit); !errors.Is(err, ErrHeadMoved) {
 				t.Errorf("a head moved during the merge: %v", err)
 			}
 			if !slicesHas(f.Requests, "/merge") {
@@ -96,7 +116,7 @@ func TestMergePullRefusals(t *testing.T) {
 			// The forge accepts the merge and the pull request reads open: the
 			// call does not report it merged.
 			f.SetPull(1, func(p *fakeforge.Pull) { p.Conflict, p.MergeLater = false, true })
-			if p, err := c.MergePull(ctx, f.Host, k, fakeforge.Token, fakeforge.Repo, 1, fakeforge.HeadCommit); err == nil ||
+			if p, err := c.MergePull(ctx, f.Host, k, fakeforge.Token, fakeforge.Repo, 1, "main", fakeforge.HeadCommit); err == nil ||
 				!strings.Contains(err.Error(), "reads as open") || p.State != PullOpen {
 				t.Errorf("a merge answered and not done: %+v, %v", p, err)
 			}

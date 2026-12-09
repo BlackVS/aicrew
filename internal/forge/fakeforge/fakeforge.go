@@ -69,8 +69,14 @@ type Pull struct {
 	// merge_method, Gitea's Do, GitLab's "squash" or "merge").
 	Merged []string
 	// MergeLater makes the forge accept a merge and leave the pull request
-	// open, as a merge it performs later would.
+	// open, as a merge it performs later would. OnMerge runs as a merge
+	// request arrives, before the forge answers it.
 	MergeLater bool
+	OnMerge    func(p *Pull)
+	// Author is the account that opened the pull request, "" for Author
+	// (the package's constant); MergedBy is the account that merged it,
+	// which a merge through the API sets to Merger.
+	Author, MergedBy string
 
 	// meta is each comment's author and time, by index.
 	meta []meta
@@ -102,6 +108,20 @@ type Check struct {
 // removed, renamed, copied, ...), served in each dialect's shape.
 type File struct {
 	Path, Previous, Status string
+}
+
+// Author is the account that opens a pull request unless the test names
+// another, and Merger the account a merge through the API is made as.
+const (
+	Author = "worker-bot"
+	Merger = "coord-bot"
+)
+
+func (p *Pull) author() string {
+	if p.Author == "" {
+		return Author
+	}
+	return p.Author
 }
 
 func (p *Pull) head() string {
@@ -434,6 +454,9 @@ func (f *Forge) pullURL(p *Pull) string {
 	if f.Kind == "gitlab" {
 		return fmt.Sprintf("https://%s/%s/-/merge_requests/%d", f.Host, Repo, p.Number)
 	}
+	if f.Kind == "gitea" {
+		return fmt.Sprintf("https://%s/%s/pulls/%d", f.Host, Repo, p.Number)
+	}
 	return fmt.Sprintf("https://%s/%s/pull/%d", f.Host, Repo, p.Number)
 }
 
@@ -445,7 +468,11 @@ func (f *Forge) writePull(w http.ResponseWriter, p *Pull) {
 		out = map[string]any{"iid": p.Number, "id": 9000 + p.Number, "web_url": f.pullURL(p), "title": p.Title,
 			"state": state, "draft": strings.HasPrefix(p.Title, "Draft: "), "source_branch": p.Head,
 			"target_branch": p.Base, "sha": p.head(), "labels": append([]string{}, p.Labels...),
-			"user_notes_count": len(p.Comments), "merge_status": "can_be_merged"}
+			"user_notes_count": len(p.Comments), "merge_status": "can_be_merged",
+			"author": map[string]any{"username": p.author()}}
+		if p.MergedBy != "" {
+			out["merge_user"] = map[string]any{"username": p.MergedBy}
+		}
 		if p.Conflict {
 			out["merge_status"] = "cannot_be_merged"
 		}
@@ -470,7 +497,11 @@ func (f *Forge) writePull(w http.ResponseWriter, p *Pull) {
 		}
 		out = map[string]any{"number": p.Number, "html_url": f.pullURL(p), "title": p.Title, "state": state,
 			"merged": p.State == "merged", "head": map[string]any{"ref": p.Head, "sha": p.head()},
-			"base": map[string]any{"ref": p.Base}, "labels": labels, "comments": len(p.Comments), "mergeable": !p.Conflict}
+			"base": map[string]any{"ref": p.Base}, "labels": labels, "comments": len(p.Comments), "mergeable": !p.Conflict,
+			"user": map[string]any{"login": p.author()}}
+		if p.MergedBy != "" {
+			out["merged_by"] = map[string]any{"login": p.MergedBy}
+		}
 		if p.Unknown && f.Kind == "github" {
 			out["mergeable"] = nil
 		}
@@ -1032,6 +1063,9 @@ func (p *Pull) fileCount() int {
 // request names must be the dialect's, and a head that is not the pull
 // request's is 409 with nothing merged.
 func (f *Forge) merge(w http.ResponseWriter, r *http.Request, p *Pull, in map[string]any) {
+	if p.OnMerge != nil {
+		p.OnMerge(p)
+	}
 	var sha, how string
 	switch f.Kind {
 	case "github":
@@ -1069,7 +1103,7 @@ func (f *Forge) merge(w http.ResponseWriter, r *http.Request, p *Pull, in map[st
 	case p.MergeLater:
 		w.Write([]byte(`{}`))
 	default:
-		p.State = "merged"
+		p.State, p.MergedBy = "merged", Merger
 		p.Merged = append(p.Merged, how+" "+sha)
 		switch f.Kind {
 		case "github":

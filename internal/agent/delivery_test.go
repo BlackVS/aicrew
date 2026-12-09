@@ -160,6 +160,12 @@ func deliveryEnv(t *testing.T) *loopEnv {
 	e.host.inbox = []inboxMessage{m}
 	e.host.pending = []PendingMessage{{ID: m.ID, Seq: m.Seq, Kind: m.Kind, AttemptID: m.AttemptID}}
 	setScript(t, e, fakeVerify{Exit: 4, Stdout: verdictPending})
+	// The binding of the attempt's repository: the merge step goes on to
+	// read the pull request, which this forge does not serve.
+	if err := json.Unmarshal([]byte(`[{"repository":{"kind":"github","url":"https://github.com/owner/repo.git",`+
+		`"access":"write"}}]`), &e.host.projects); err != nil {
+		t.Fatal(err)
+	}
 	return e
 }
 

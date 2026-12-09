@@ -34,6 +34,14 @@ func TestGuardSkillsWindowsPaths(t *testing.T) {
 			t.Errorf("%s passed", cmd)
 		}
 	}
+	// The normalized value itself (external return 1, finding 5): an
+	// administrative share behind \\?\UNC\ is the drive path.
+	drive := home[:1] + `$` + home[2:]
+	for _, x := range []string{`\\?\UNC\localhost\` + drive, `\\localhost\` + drive, `\\?\` + home} {
+		if got := skillsDevicePath(x, home); !skillsSamePath(slashPath(got), filepath.ToSlash(home)) {
+			t.Errorf("%s normalized to %s, not %s", x, got, home)
+		}
+	}
 	in, _ := windows.UTF16PtrFromString(home + `\.claude`)
 	buf := make([]uint16, windows.MAX_LONG_PATH)
 	n, err := windows.GetShortPathName(in, &buf[0], uint32(len(buf)))

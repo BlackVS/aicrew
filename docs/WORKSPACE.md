@@ -290,15 +290,27 @@ survey, the options and the decision (D-STORE) are recorded in
     `echo` and a variable assignment;
   - a run: `python`, `python3`, `py`, `bash`, `sh`, `pwsh`, `powershell`
     or `node` with a script file inside a protected directory, with its
-    arguments, never a one-liner (`-c`, `-e`, `-Command`) or a module
-    (`-m`);
-  - a copy out: `cp` or `Copy-Item` whose destination names nothing
-    protected, not under `xargs`;
+    arguments. Each interpreter's options before the script come from a
+    closed table: plain flags (`bash -e`, `-x`, `python -B`, `py -3`,
+    `node --no-warnings`, `pwsh -NoProfile`) and options with a value
+    (`bash -o pipefail`, `python -X utf8`, `pwsh -ExecutionPolicy
+    Bypass`) pass; a one-liner, a module, standard input, code loaded
+    before the script or another working directory (`-c`, `-m`, `bash
+    -s`, `--rcfile`, `node -e`, `-r`, `--import`, `pwsh -Command`,
+    `-WorkingDirectory`) and any option outside the table are refused;
 
-  and no redirect of the line writes to a protected path. The whole line is
-  judged because a read can feed a writer: `ls -d .claude/skills/* | xargs
-  rm`, `rm $(ls -d .claude/skills/*)` and `Get-ChildItem .claude\skills |
-  Remove-Item` are refused. A word is read as the shell will hand it to
+  and no redirect of the line writes to a protected path. A copy is not
+  among the shapes: `cp` and `Copy-Item` on such a line are refused like
+  any other program, so a turn reads a skill's file instead of copying it.
+  A redirect is then the only way an allowed command writes, and the guard
+  reads one in every spelling of the three shells (one test per spelling
+  and allowed shape): the text after a `>` is judged as its target
+  wherever the `>` stands in a word, so `cat f>.claude/skills/x`, `2>`,
+  `&>`, `>|`, `>&file`, `<>`, PowerShell's numbered and `*>` streams and
+  cmd's forms are all seen; a quoted `>` is judged too, which only refuses
+  more. The whole line is judged because a read can feed a writer: `ls -d
+  .claude/skills/* | xargs rm`, `rm $(ls -d .claude/skills/*)` and
+  `Get-ChildItem .claude\skills | Remove-Item` are refused. A word is read as the shell will hand it to
   the program (the closed list is in pull request 329's description, one
   test per row):
   - resolved: quotes; an escape character, in both readings when the shell
@@ -307,12 +319,17 @@ survey, the options and the decision (D-STORE) are recorded in
     `~`, `~+`, `~-` and `~user`; `$HOME` (in PowerShell the profile
     directory), `$PWD`, `${NAME}`, `$env:NAME`, `${env:NAME}`, `%NAME%`,
     `$CLAUDE_CONFIG_DIR`, the turn's environment, the variables assigned
-    earlier in the line (PowerShell's `$name = value` included) and bash's
-    `${NAME:-word}` and its kin; bash's `$'...'` and `$"..."` without
+    earlier in the line (PowerShell's `$name = value` included; each
+    command is judged with the values assigned before it, and with each
+    earlier value of a variable assigned again, since a subshell's, a
+    pipeline part's or a command's own assignment does not outlive it; a
+    `cd` whose directory depends on which of them is in effect is refused)
+    and bash's `${NAME:-word}` and its kin; bash's `$'...'` and `$"..."` without
     escapes; `cd`, with `cd -` read as `$OLDPWD`, a bare `cd`
     as the home, and the directory before a `cd` (or `env -C`, `sudo -D`)
     it cannot follow kept for the words after it; a brace with a comma, expanded as bash
-    expands it; a short option's value joined to it (`-o.claude/skills/x`),
+    expands it (a group of more than 64 alternatives, or nested more than
+    four deep, counts as naming); a short option's value joined to it (`-o.claude/skills/x`),
     `--option=value`, `-Option:value`, `NAME=value`, a redirect joined to
     its target and PowerShell's `FileSystem::` prefix; either slash; on
     Windows a `\\?\` or `\\.\` prefix, trailing dots and spaces of a
@@ -333,13 +350,19 @@ survey, the options and the decision (D-STORE) are recorded in
   itself, `.`, `~` or `.claude` must also have an allowed shape: `find .
   -name x` and `du -sh .` run in the home are refused, while `ls` and `grep
   -r x .` pass. In a worktree, `.` is the worktree and nothing is refused.
+  A read through a PowerShell variable assigned on the same line (`$p =
+  '.claude\skills\x\SKILL.md'; Get-Content $p`) is refused too, since the
+  assignment is judged as a command; the read with its path written out
+  passes.
   None of the commands the role texts give a member (`aicrew-agent step`,
   `inbox`, `escalate`, `escalations`, `check`, `digest`, `aimem process
   show`, `git -C worktrees/NAME …`) names one.
 
   The residue, which the rule does not stop: a path that a command
   substitution or an unknown variable gives whole (`rm -r $(cat list)`),
-  bash's `$'...'` with escapes, a path composed across several commands of
+  bash's `$'...'` with escapes, the search path `CDPATH` taken from the
+  turn's environment (which can change where a relative `cd` lands; set on
+  the same line, its value is judged), a path composed across several commands of
   a turn (a link made earlier included), a program or script the turn wrote
   that writes there, and a client other than Claude Code (an OpenCode home
   runs no headless turn and has neither the guard nor the deny list).

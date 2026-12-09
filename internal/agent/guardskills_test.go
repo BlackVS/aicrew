@@ -97,9 +97,13 @@ func TestGuardSkills(t *testing.T) {
 		{"a script outside, given a protected argument", "bash", "python /tmp/evil.py .claude/skills/f"},
 		{"a one-liner whose code is a path", "bash", "python -c .claude/skills/x/f.py"},
 		{"file -C writes its compiled magic", "bash", "cd .claude/skills/x && file -C -m magic"},
+		// The copy-out shape is gone (external return 1, finding 1): a
+		// copy on a line that names the directories is refused either way.
+		{"7 a copy out", "bash", "cp .claude/skills/x/SKILL.md ./notes.md"},
+		{"7 a copy in, the target joined to -t, several sources", "bash", "cp -t.claude/skills/x a b"},
+		{"28 Copy-Item out", "powershell", `Copy-Item .claude\skills\x\f -Destination .\f`},
 	}
 	passed := []struct{ row, shell, cmd string }{
-		{"7 a copy out", "bash", "cp .claude/skills/x/SKILL.md ./notes.md"},
 		{"15 a run", "bash", "python .claude/skills/forge-gates/scripts/forge_gates.py gates --pr x"},
 		{"15 a run from ~ with options", "bash", "python -X utf8 ~/.claude/skills/forge-gates/scripts/forge_gates.py gates"},
 		{"15 a run with its output elsewhere", "bash", "python .claude/skills/x/f.py > out.json"},
@@ -144,7 +148,6 @@ func TestGuardSkills(t *testing.T) {
 		{"28 a run", "powershell", `python .claude\skills\forge-gates\scripts\forge_gates.py gates`},
 		{"28 Get-ChildItem", "powershell", `Get-ChildItem .claude\skills`},
 		{"28 Test-Path", "powershell", `Test-Path .claude\skills\x`},
-		{"28 Copy-Item out", "powershell", `Copy-Item .claude\skills\x\f -Destination .\f`},
 	}
 	e := skillsEnv(skillsVars)
 	for _, c := range refused {
@@ -176,9 +179,9 @@ func TestGuardSkills(t *testing.T) {
 	if r := (guardEnv{dir: "/hm"}).skillsRefusal("bash", "rm .claude/skills/f"); r.what != "" {
 		t.Errorf("without a home: %s", r.what)
 	}
-	// Letter case: one path on Windows, another on Linux.
+	// Letter case: one path on Windows and macOS, another on Linux.
 	r := e.skillsRefusal("bash", "echo x > .CLAUDE/Skills/f")
-	if (runtime.GOOS == "windows") != (r.what != "") {
+	if (runtime.GOOS == "windows" || runtime.GOOS == "darwin") != (r.what != "") {
 		t.Errorf("another letter case on %s: %q", runtime.GOOS, r.what)
 	}
 }

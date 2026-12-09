@@ -1,11 +1,13 @@
 package agent
 
 import (
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -27,8 +29,8 @@ import (
 
 // nextSkills is the refusal's advice.
 const nextSkills = "Read a skill's files with cat, head, tail, grep, ls, wc, stat, file or diff (Get-Content, " +
-	"Select-String, Get-ChildItem, Get-Item, Test-Path), run its scripts with their interpreter, or copy a file out " +
-	"with cp; the skill directories are installed and upgraded only by the operator."
+	"Select-String, Get-ChildItem, Get-Item, Test-Path), or run its scripts with their interpreter; " +
+	"the skill directories are installed and upgraded only by the operator."
 
 // protectedSkills is the skill directories the rule protects for home, as
 // cleaned absolute paths with forward slashes; none without a home.
@@ -54,10 +56,43 @@ type skillsCommand struct {
 	words []string
 	dir   string
 	// all is the command's words before the leaders and assignments were
-	// skipped, which the naming judges; piped is a command under xargs,
-	// whose arguments come from its input.
-	all   []string
-	piped bool
+	// skipped, which the naming judges.
+	all []string
+	// binds are the variables' values the command is judged with, each
+	// a whole set (skillsLineVars.bindings).
+	binds []map[string]string
+	// unsure is a cd whose directory depends on which value of a
+	// variable is in effect.
+	unsure bool
+}
+
+// skillsLineVars are the variables a line assigns, as the collection reaches
+// each command: the last value of each, and every value it had.
+type skillsLineVars struct {
+	last map[string]string
+	hist map[string][]string
+}
+
+func (v *skillsLineVars) set(name, value string) {
+	v.last[name] = value
+	v.hist[name] = append(v.hist[name], value)
+}
+
+// bindings are the value sets a command is judged with, as the line stands
+// before it: the last values, and for each variable assigned more than
+// once, each earlier value in its place. A value assigned in a subshell, a
+// pipeline's part or before a program does not outlive its command in the
+// shell, so an earlier value may still be the one in effect.
+func (v *skillsLineVars) bindings() []map[string]string {
+	out := []map[string]string{maps.Clone(v.last)}
+	for name, values := range v.hist {
+		for _, old := range values[:len(values)-1] {
+			b := maps.Clone(v.last)
+			b[name] = old
+			out = append(out, b)
+		}
+	}
+	return out
 }
 
 // skillsRefusal judges a command line by the skills rule.
@@ -73,7 +108,7 @@ func (e guardEnv) skillsRefusal(shell, line string) refusal {
 		}
 	}
 	e.protected = norm
-	vars := map[string]string{}
+	vars := &skillsLineVars{last: map[string]string{}, hist: map[string][]string{}}
 	var cmds []skillsCommand
 	if !e.skillsCollect(shell, splitSegments(shell, line, 0), e.dir, vars, &cmds, 0) {
 		return refusal{"a command nested too deep to judge", "Run the command directly, without nesting shells."}
@@ -82,12 +117,10 @@ func (e guardEnv) skillsRefusal(shell, line string) refusal {
 	for _, c := range cmds {
 		if e.skillsInside(c.dir) {
 			named = true
-			break
 		}
 		for _, w := range c.all {
-			if e.skillsNames(w, c.dir, vars) {
-				named = true
-				break
+			for _, b := range c.binds {
+				named = named || e.skillsNames(w, c.dir, b)
 			}
 		}
 	}
@@ -95,10 +128,19 @@ func (e guardEnv) skillsRefusal(shell, line string) refusal {
 		return refusal{}
 	}
 	for _, c := range cmds {
-		if t := e.skillsRedirectTarget(c, vars); t != "" {
-			return refusal{"a write to the skill directories (a redirect to " + t + ")", nextSkills}
+		if c.unsure {
+			return refusal{"a cd whose directory depends on a variable the line assigns twice", nextSkills}
 		}
-		if !e.skillsAllowed(c, vars) {
+		for _, b := range c.binds {
+			if t := e.skillsRedirectTarget(c, b); t != "" {
+				return refusal{"a write to the skill directories (a redirect to " + t + ")", nextSkills}
+			}
+		}
+		allowed := true
+		for _, b := range c.binds {
+			allowed = allowed && e.skillsAllowed(c, b)
+		}
+		if !allowed {
 			what := "a command in a line that names the skill directories"
 			if len(c.words) > 0 {
 				what = "a command (" + program(c.words[0]) + ") in a line that names the skill directories"
@@ -114,7 +156,7 @@ func (e guardEnv) skillsRefusal(shell, line string) refusal {
 // that run another command line opened, and the variables assigned earlier
 // in the line recorded in vars. It reports false when the nesting is too
 // deep to follow.
-func (e guardEnv) skillsCollect(shell string, segs []segment, dir string, vars map[string]string,
+func (e guardEnv) skillsCollect(shell string, segs []segment, dir string, vars *skillsLineVars,
 	cmds *[]skillsCommand, depth int) bool {
 	if depth > maxGuardDepth {
 		return false
@@ -137,18 +179,28 @@ func (e guardEnv) skillsCollect(shell string, segs []segment, dir string, vars m
 			if !ok || !shellName.MatchString(name) {
 				break
 			}
-			vars[name] = e.skillsExpand(value, vars)
+			vars.set(name, e.skillsExpand(value, vars.last))
 		}
 		// PowerShell's $name = value. The command still runs as judged (a
 		// value may be a command, $x = Remove-Item …); only the value is
 		// recorded for the words after it.
 		if shell == "powershell" && len(words) == 3 && words[1] == "=" && strings.HasPrefix(words[0], "$") &&
 			shellName.MatchString(words[0][1:]) {
-			vars[words[0][1:]] = e.skillsExpand(words[2], vars)
+			vars.set(words[0][1:], e.skillsExpand(words[2], vars.last))
 		}
-		if expanded := e.skillsExpandWords(words, vars); len(expanded) > 0 {
+		if expanded := e.skillsExpandWords(words, vars.last); len(expanded) > 0 {
 			if d, ok := changedDir(dir, expanded); ok {
-				*cmds = append(*cmds, skillsCommand{shell: shell, words: words, dir: dir, all: words})
+				binds := vars.bindings()
+				// A cd whose directory depends on which value of a
+				// variable is in effect cannot be followed.
+				unsure := false
+				for _, b := range binds[1:] {
+					if other, _ := changedDir(dir, e.skillsExpandWords(words, b)); other != d {
+						unsure = true
+					}
+				}
+				*cmds = append(*cmds, skillsCommand{shell: shell, words: words, dir: dir, all: words, binds: binds,
+					unsure: unsure})
 				if d == "" {
 					d = e.skillsCdTarget(expanded, dir)
 				}
@@ -161,9 +213,8 @@ func (e guardEnv) skillsCollect(shell string, segs []segment, dir string, vars m
 			}
 		}
 		lead := guardEnv{dir: dir}
-		rest, piped := words, false
+		rest := words
 		for len(rest) > 0 {
-			piped = piped || program(rest[0]) == "xargs"
 			if _, ok := leaders[program(rest[0])]; !ok {
 				if n := assignments(rest); n > 0 {
 					rest = rest[n:]
@@ -179,7 +230,7 @@ func (e guardEnv) skillsCollect(shell string, segs []segment, dir string, vars m
 				lead.dir = dir
 			}
 			if inner != "" {
-				*cmds = append(*cmds, skillsCommand{shell: shell, words: words, dir: dir, all: words})
+				*cmds = append(*cmds, skillsCommand{shell: shell, words: words, dir: dir, all: words, binds: vars.bindings()})
 				if !e.skillsCollect(shell, splitSegments(shell, inner, 0), lead.dir, vars, cmds, depth+1) {
 					return false
 				}
@@ -188,11 +239,11 @@ func (e guardEnv) skillsCollect(shell string, segs []segment, dir string, vars m
 		}
 		if len(rest) == 0 {
 			if len(words) > 0 {
-				*cmds = append(*cmds, skillsCommand{shell: shell, words: words, dir: dir, all: words})
+				*cmds = append(*cmds, skillsCommand{shell: shell, words: words, dir: dir, all: words, binds: vars.bindings()})
 			}
 			continue
 		}
-		*cmds = append(*cmds, skillsCommand{shell: shell, words: rest, dir: lead.dir, all: words, piped: piped})
+		*cmds = append(*cmds, skillsCommand{shell: shell, words: rest, dir: lead.dir, all: words, binds: vars.bindings()})
 		if inner, innerShell := wrappedScript(shell, rest); innerShell != "" {
 			if !e.skillsCollect(innerShell, splitSegments(innerShell, inner, 0), lead.dir, vars, cmds, depth+1) {
 				return false
@@ -377,16 +428,19 @@ func (e guardEnv) getenv(name string) string {
 // N>, N>>, &>, <, <<, with no target or with the target joined to it.
 var redirectOp = regexp.MustCompile(`^([0-9]*|&)(>>?\|?|<<?)&?`)
 
-// skillsCandidates are the paths a word may name: the word with a leading
-// redirect operator removed, an option's value after = or :, and the value
-// of a NAME=value word.
+// skillsCandidates are the paths a word may name: the text after each
+// redirect operator within it (>x, 2>x, and f>x, since the splitter keeps
+// an operator joined to the word before it), the word, an option's value
+// after = or :, and the value of a NAME=value word.
 func skillsCandidates(w string) []string {
-	if m := redirectOp.FindString(w); m != "" && (strings.ContainsAny(m, "<>")) {
-		w = w[len(m):]
+	var out []string
+	for _, t := range redirectTails(w, "<>") {
+		if t.target != "" {
+			out = append(out, t.target)
+		}
 	}
-	out := []string{w}
+	out = append(out, w)
 	if strings.HasPrefix(w, "-") {
-		out = out[:0]
 		if _, v, ok := strings.Cut(w, "="); ok {
 			out = append(out, v)
 		} else if _, v, ok := strings.Cut(w, ":"); ok {
@@ -401,6 +455,36 @@ func skillsCandidates(w string) []string {
 		out = append(out, v)
 	} else if name, v, ok := strings.Cut(w, "="); ok && !strings.ContainsAny(name, `/\`) {
 		out = append(out, v)
+	}
+	return out
+}
+
+// redirectTail is the text after one redirect operator in a word: its
+// target when joined (>x), "" when the operator ends the word (the target
+// is the next word); dup marks an operator that duplicates or closes a
+// descriptor (>&2, >&-), which writes no file.
+type redirectTail struct {
+	target string
+	dup    bool
+}
+
+// redirectTails are the tails of the operator characters of ops in w,
+// wherever they stand: each run of operator characters with the | and &
+// that may follow them (>, >>, >|, &>, *>, N>, >&N) counts once.
+func redirectTails(w, ops string) []redirectTail {
+	var out []redirectTail
+	for k := 0; k < len(w); k++ {
+		if !strings.ContainsRune(ops, rune(w[k])) {
+			continue
+		}
+		end := k + 1
+		for end < len(w) && strings.ContainsRune(ops+"|&", rune(w[end])) {
+			end++
+		}
+		rest := w[end:]
+		dup := strings.HasSuffix(w[k:end], "&") && (rest == "-" || rest != "" && strings.Trim(rest, "0123456789") == "")
+		out = append(out, redirectTail{target: rest, dup: dup})
+		k = end - 1
 	}
 	return out
 }
@@ -441,13 +525,7 @@ func (e guardEnv) skillsNamesPath(x, dir string) bool {
 }
 
 func (e guardEnv) skillsNamesDepth(x, dir string, depth int) bool {
-	// Windows' device prefixes \\?\ and \\.\ name the path after them.
-	for _, pre := range []string{"//?/", "//./"} {
-		if strings.HasPrefix(slashPath(x), pre) {
-			x = x[len(pre):]
-		}
-	}
-	x = windowsDrivePath(x, dir)
+	x = skillsDevicePath(x, dir)
 	if x == "" {
 		// An expansion to nothing: the shell drops the word.
 		return false
@@ -460,7 +538,11 @@ func (e guardEnv) skillsNamesDepth(x, dir string, depth int) bool {
 	if skillsText(x) {
 		return true
 	}
-	if alts := braceAlternatives(x); alts != nil && depth < 4 {
+	if alts, whole := braceAlternatives(x); alts != nil {
+		if !whole || depth >= 4 {
+			// More alternatives than the rule expands: counted as naming.
+			return true
+		}
 		for _, a := range alts {
 			if e.skillsNamesDepth(a, dir, depth+1) {
 				return true
@@ -488,8 +570,10 @@ func (e guardEnv) skillsNamesDepth(x, dir string, depth int) bool {
 
 // braceAlternatives is x with its first brace group that holds a comma at
 // its own level expanded, as bash does (a{b,c}d gives abd and acd); nil
-// when x has none. Nested groups are left to the next call.
-func braceAlternatives(x string) []string {
+// when x has none. Nested groups are left to the next call. whole is false
+// when the group has more alternatives than maxBraceAlternatives, of which
+// only the first are given.
+func braceAlternatives(x string) (alts []string, whole bool) {
 	for start := 0; start < len(x); start++ {
 		if x[start] != '{' {
 			continue
@@ -512,14 +596,31 @@ func braceAlternatives(x string) []string {
 				}
 				cuts = append(cuts, k)
 				var out []string
-				for c := 0; c+1 < len(cuts) && len(out) < 64; c++ {
+				for c := 0; c+1 < len(cuts) && len(out) < maxBraceAlternatives; c++ {
 					out = append(out, x[:start]+x[cuts[c]+1:cuts[c+1]]+x[k+1:])
 				}
-				return out
+				return out, len(cuts)-1 <= maxBraceAlternatives
 			}
 		}
 	}
-	return nil
+	return nil, true
+}
+
+// maxBraceAlternatives is how many alternatives of one brace group the
+// rule expands.
+const maxBraceAlternatives = 64
+
+// skillsDevicePath is x with Windows' other spellings of a local path made
+// plain: a local administrative share as its drive (also behind \\?\UNC\),
+// then the device prefixes \\?\ and \\.\, which name the path after them.
+func skillsDevicePath(x, dir string) string {
+	x = windowsDrivePath(x, dir)
+	for _, pre := range []string{"//?/", "//./"} {
+		if strings.HasPrefix(slashPath(x), pre) {
+			x = x[len(pre):]
+		}
+	}
+	return windowsDrivePath(x, dir)
 }
 
 // skillsReadings are the readings of a word whose escape character the
@@ -612,19 +713,22 @@ func hasPathPrefix(p, dir string) bool {
 }
 
 // skillsRedirectTarget is the protected path a redirect of c writes to,
-// "" when none: a word that starts with >, or the word after a lone one.
+// "" when none: in every word, the text after each > wherever it stands,
+// or the word after one that ends its word. A quoted > is judged too,
+// which only refuses more.
 func (e guardEnv) skillsRedirectTarget(c skillsCommand, vars map[string]string) string {
-	for i, w := range c.words {
-		m := redirectOp.FindString(w)
-		if m == "" || !strings.Contains(m, ">") || strings.HasSuffix(m, "&") {
-			continue
-		}
-		target := w[len(m):]
-		if target == "" && i+1 < len(c.words) {
-			target = c.words[i+1]
-		}
-		if target != "" && e.skillsNames(target, c.dir, vars) {
-			return target
+	for i, w := range c.all {
+		for _, t := range redirectTails(w, ">") {
+			if t.dup {
+				continue
+			}
+			target := t.target
+			if target == "" && i+1 < len(c.all) {
+				target = c.all[i+1]
+			}
+			if target != "" && e.skillsNames(target, c.dir, vars) {
+				return target
+			}
 		}
 	}
 	return ""
@@ -644,13 +748,9 @@ var skillsPowerShellReads = map[string]bool{
 
 var skillsCmdReads = map[string]bool{"type": true, "dir": true, "echo": true}
 
-// skillsInterpreters are the programs that run a script file.
-var skillsInterpreters = map[string]bool{"python": true, "python3": true, "py": true, "bash": true, "sh": true,
-	"pwsh": true, "powershell": true, "node": true}
-
 // skillsAllowed reports whether c has a shape of the allowed list: an
 // assignment, a cd, a redirect's own word, a read, a script run with its
-// interpreter, or a copy out.
+// interpreter.
 func (e guardEnv) skillsAllowed(c skillsCommand, vars map[string]string) bool {
 	if len(c.words) == 0 || assignments(c.words) == len(c.words) {
 		return true
@@ -689,9 +789,6 @@ func (e guardEnv) skillsAllowed(c skillsCommand, vars map[string]string) bool {
 		if skillsPowerShellReads[prog] {
 			return true
 		}
-		if prog == "copy-item" || prog == "cpi" || prog == "copy" || prog == "cp" {
-			return !c.piped && e.skillsCopyOut(c, vars, true)
-		}
 	case "cmd":
 		if skillsCmdReads[prog] {
 			return true
@@ -703,11 +800,8 @@ func (e guardEnv) skillsAllowed(c skillsCommand, vars map[string]string) bool {
 		if skillsReads[prog] {
 			return true
 		}
-		if prog == "cp" {
-			return !c.piped && e.skillsCopyOut(c, vars, false)
-		}
 	}
-	if skillsInterpreters[prog] || strings.HasPrefix(prog, "python3.") {
+	if _, ok := skillsInterpreterOptions[skillsInterpreterKind(prog)]; ok {
 		return e.skillsRun(c, vars)
 	}
 	return false
@@ -724,28 +818,121 @@ func slicesAnyPrefix(words []string, prefixes ...string) bool {
 	return false
 }
 
+// skillsInterpreterOptions is the closed table of each interpreter's
+// options before its script. A code option makes the run something other
+// than the script file (a one-liner, a module, standard input, code loaded
+// before the script, another working directory for its path) and refuses
+// it; a value option takes the next word, or the rest of its cluster; a
+// plain option is a flag; file names the script next. An option in none of
+// them is refused. short holds the one-letter options that cluster after a
+// single - (and +, for bash), by kind.
+type skillsInterpreter struct {
+	shortCode, shortValue, shortPlain string
+	plus                              bool
+	code, value, plain, file          []string
+	// fold: options are matched in any letter case (PowerShell).
+	fold bool
+	// launcher: py's version selectors (-3, -3.12-64, -V:3.12).
+	launcher *regexp.Regexp
+}
+
+var skillsInterpreterOptions = map[string]skillsInterpreter{
+	"python": {
+		shortCode: "cm", shortValue: "WX", shortPlain: "bBdEhiIOPqsSuvVx",
+		launcher: regexp.MustCompile(`^-(?:[23](?:\.[0-9]+)?(?:-(?:32|64))?|V:\S+)$`),
+	},
+	"bash": {
+		shortCode: "cs", shortValue: "oO", shortPlain: "abefhkmnptuvxBCEHPTlri", plus: true,
+		code:  []string{"--rcfile", "--init-file"},
+		plain: []string{"--norc", "--noprofile", "--posix", "--login", "--verbose"},
+	},
+	"node": {
+		code: []string{"-e", "--eval", "-p", "--print", "-r", "--require", "--import", "--loader",
+			"--experimental-loader", "-i", "--interactive"},
+		plain: []string{"--no-warnings", "--no-deprecation", "--trace-warnings", "--trace-deprecation",
+			"--trace-uncaught", "--enable-source-maps", "--preserve-symlinks", "--throw-deprecation"},
+	},
+	"powershell": {
+		fold: true,
+		code: []string{"-command", "-c", "-encodedcommand", "-e", "-ec", "-commandwithargs", "-cwa",
+			"-workingdirectory", "-wd"},
+		value: []string{"-executionpolicy", "-ex", "-ep", "-outputformat", "-of", "-o", "-inputformat", "-if",
+			"-inp", "-windowstyle", "-w"},
+		plain: []string{"-noprofile", "-nop", "-noninteractive", "-noni", "-nologo", "-nol"},
+		file:  []string{"-file", "-f"},
+	},
+}
+
+// skillsInterpreterKind is the table's key for an interpreter program.
+func skillsInterpreterKind(prog string) string {
+	switch {
+	case prog == "python" || prog == "python3" || prog == "py" || strings.HasPrefix(prog, "python3."):
+		return "python"
+	case prog == "bash" || prog == "sh":
+		return "bash"
+	case prog == "pwsh" || prog == "powershell":
+		return "powershell"
+	}
+	return prog
+}
+
 // skillsRun reports whether c runs a script file inside a protected
-// directory with its interpreter: the first word that is not an option is
-// the script, and no option before it makes the run a one-liner or a
-// module.
+// directory with its interpreter: every option before the script is in the
+// interpreter's table and none of them is a code option, and the first word
+// that is not an option is the script.
 func (e guardEnv) skillsRun(c skillsCommand, vars map[string]string) bool {
+	o, ok := skillsInterpreterOptions[skillsInterpreterKind(program(c.words[0]))]
+	if !ok {
+		return false
+	}
 	args := c.words[1:]
 	for i := 0; i < len(args); i++ {
-		a := strings.ToLower(args[i])
+		a := args[i]
+		if o.fold {
+			a = strings.ToLower(a)
+		}
+		option := strings.HasPrefix(a, "-") || o.plus && strings.HasPrefix(a, "+")
 		switch {
-		case a == "-c" || a == "-e" || a == "-p" || a == "-m" || a == "--eval" || a == "--print" ||
-			isPrefixOf(a, "-command", 2) || isPrefixOf(a, "-encodedcommand", 3) || a == "-ec":
-			return false
-		case isPrefixOf(a, "-file", 2):
-			return i+1 < len(args) && e.skillsScript(args[i+1], c.dir, vars)
-		case a == "-x" || a == "-w" || a == "-r" || a == "-o" || a == "--require":
-			i++
-		case strings.HasPrefix(a, "-"):
-		default:
+		case !option:
 			return e.skillsScript(args[i], c.dir, vars)
+		case a == "--" && !o.fold || slices.Contains(o.file, a):
+			return i+1 < len(args) && e.skillsScript(args[i+1], c.dir, vars)
+		case slices.Contains(o.code, a):
+			return false
+		case slices.Contains(o.value, a):
+			i++
+		case slices.Contains(o.plain, a), o.launcher != nil && o.launcher.MatchString(a):
+		case o.shortPlain != "" && len(a) > 1 && a[1] != '-':
+			skip, ok := o.cluster(a[1:])
+			if !ok {
+				return false
+			}
+			i += skip
+		default:
+			return false
 		}
 	}
 	return false
+}
+
+// cluster judges a cluster of one-letter options (ex of -ex): false when
+// one is a code option or not in the table, and how many words after it a
+// value option at its end takes.
+func (o skillsInterpreter) cluster(letters string) (skip int, ok bool) {
+	for k, ch := range letters {
+		switch {
+		case strings.ContainsRune(o.shortCode, ch):
+			return 0, false
+		case strings.ContainsRune(o.shortValue, ch):
+			if k+1 < len(letters) {
+				return 0, true
+			}
+			return 1, true
+		case !strings.ContainsRune(o.shortPlain, ch):
+			return 0, false
+		}
+	}
+	return 0, true
 }
 
 // skillsScript reports whether w names a file inside a protected
@@ -766,48 +953,4 @@ func (e guardEnv) skillsScript(w, dir string, vars map[string]string) bool {
 		}
 	}
 	return false
-}
-
-// skillsCopyOut reports whether c copies files out of the protected
-// directories: its destination (the last word that is not an option, or
-// the value of -t, --target-directory, -Destination) names nothing
-// protected.
-func (e guardEnv) skillsCopyOut(c skillsCommand, vars map[string]string, ps bool) bool {
-	var plain []string
-	dest := ""
-	args := c.words[1:]
-	for i := 0; i < len(args); i++ {
-		a, la := args[i], strings.ToLower(args[i])
-		switch {
-		case !ps && (a == "-t" || a == "--target-directory"):
-			if i+1 < len(args) {
-				dest = args[i+1]
-				i++
-			}
-		case !ps && strings.HasPrefix(a, "--target-directory="):
-			dest = a[len("--target-directory="):]
-		case ps && isPrefixOf(strings.SplitN(la, ":", 2)[0], "-destination", 2):
-			if _, v, ok := strings.Cut(a, ":"); ok {
-				dest = v
-			} else if i+1 < len(args) {
-				dest = args[i+1]
-				i++
-			}
-		case ps && (isPrefixOf(la, "-path", 2) || isPrefixOf(la, "-literalpath", 2)):
-			if i+1 < len(args) {
-				plain = append(plain, args[i+1])
-				i++
-			}
-		case strings.HasPrefix(a, "-"):
-		default:
-			plain = append(plain, a)
-		}
-	}
-	if dest == "" {
-		if len(plain) < 2 {
-			return false
-		}
-		dest = plain[len(plain)-1]
-	}
-	return !e.skillsNames(dest, c.dir, vars)
 }

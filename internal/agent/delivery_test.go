@@ -153,7 +153,7 @@ func deliveryEnv(t *testing.T) *loopEnv {
 	writeAgentDoc(t, e.home, map[string]any{"forge": map[string]any{"github.com": map[string]any{
 		"kind": "github", "account": "coord", "purpose": "repo-write", "file": "github-com.coord.repo-write"}}})
 	os.MkdirAll(filepath.Join(e.home, "creds"), 0o700)
-	os.WriteFile(filepath.Join(e.home, "creds", "github-com.coord.repo-write"), []byte("tok\n"), 0o600)
+	tokenFile(t, filepath.Join(e.home, "creds"), "github-com.coord.repo-write", "tok")
 	e.host.open = OpenAttempts{Attempts: []OpenAttempt{{ID: testAttempt, State: "running", Phase: "accepted",
 		WorkerAgentID: "worker-1", LatestResult: &LatestResult{ResultSeq: 2, Kind: "pull_request", Ref: testPull}}}}
 	m := mergedMessage("m1", testAttempt)
@@ -429,7 +429,7 @@ func TestDeliveryGiteaAuthors(t *testing.T) {
 	const pull = "https://git.example.org/owner/repo/pulls/7"
 	writeAgentDoc(t, e.home, map[string]any{"forge": map[string]any{"git.example.org": map[string]any{
 		"kind": "gitea", "account": "coord", "purpose": "repo-write", "file": "git-example-org.coord.repo-write"}}})
-	os.WriteFile(filepath.Join(e.home, "creds", "git-example-org.coord.repo-write"), []byte("tok\n"), 0o600)
+	tokenFile(t, filepath.Join(e.home, "creds"), "git-example-org.coord.repo-write", "tok")
 	e.host.inbox[0].Action.Subjects[0].Pull.URL = pull
 	e.host.open.Attempts[0].LatestResult.Ref = pull
 	e.next = func(_ TurnSpec, h *fakeHost) TurnResult { h.ack("m1"); return TurnResult{Outcome: TurnFinished} }
@@ -469,7 +469,7 @@ func TestDeliveryGitLabAuthors(t *testing.T) {
 	writeAgentDoc(t, e.home, map[string]any{"forge": map[string]any{"gitlab.example.org": map[string]any{
 		"kind": "gitlab", "account": "coord", "purpose": "repo-write", "file": "gitlab-example-org.coord.repo-write",
 		"external_reviewer": "hands-bot"}}})
-	os.WriteFile(filepath.Join(e.home, "creds", "gitlab-example-org.coord.repo-write"), []byte("tok\n"), 0o600)
+	tokenFile(t, filepath.Join(e.home, "creds"), "gitlab-example-org.coord.repo-write", "tok")
 	e.host.inbox[0].Action.Subjects[0].Pull.URL = pull
 	e.host.open.Attempts[0].LatestResult.Ref = pull
 	record := filepath.Join(t.TempDir(), "run.json")

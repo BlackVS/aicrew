@@ -153,6 +153,9 @@ type briefCheck struct {
 
 // briefInput is what a turn's brief is written from.
 type briefInput struct {
+	// red is the tick's redactor: the brief's every piece is redacted with
+	// the tokens read once, by a build that succeeded (Tick).
+	red redactor
 	// deliveryEnd, set by the brief, is where its delivery section ends.
 	deliveryEnd  *int
 	status       memberStatus
@@ -207,6 +210,13 @@ type briefOut struct {
 
 // brief writes the turn's brief.
 func (l *TurnLoop) brief(ctx context.Context, in briefInput) briefOut {
+	// A brief written without the tick's redactor, as in tests, reads the
+	// home once for it.
+	if !in.red.built {
+		in.red = homeRedactor(l.Home)
+	}
+	l.red = in.red
+	defer func() { l.red = redactor{} }()
 	var out briefOut
 	var b strings.Builder
 	deliveryEnd, stuckEnd := -1, -1
@@ -226,7 +236,7 @@ func (l *TurnLoop) brief(ctx context.Context, in briefInput) briefOut {
 		l.briefHandled(&b)
 	}
 	l.briefPulls(&b)
-	redact := func(s string) string { return tokenShapes.ReplaceAllString(RedactForgeTokens(l.Home, s), "[redacted]") }
+	redact := l.briefRedactor().text
 	rest0 := b.String()
 	rest := redact(rest0)
 	fetch := briefFetch(role, kind)
@@ -311,7 +321,7 @@ func (l *TurnLoop) briefTask(ctx context.Context, b *strings.Builder, a *memberA
 	snap, fresh, err := l.frozenTask(ctx, a)
 	if err != nil {
 		fmt.Fprintf(b, "Task %s could not be read for the brief (%s): read it with aimem's `get_task`.\n",
-			a.Task.TaskID, redactBrief(l.Home, err.Error(), maxBriefText))
+			a.Task.TaskID, l.redactBrief(err.Error(), maxBriefText))
 		// The attempt names its project without the snapshot.
 		briefToolchain(b, l.Home, a)
 		return
@@ -386,7 +396,7 @@ func (l *TurnLoop) frozenTask(ctx context.Context, a *memberAttempt) (snap taskS
 	field := func(name string) string {
 		var s string
 		_ = json.Unmarshal(doc.Fields[name], &s)
-		return redactBrief(l.Home, s, maxBriefTaskBytes)
+		return l.redactBrief(s, maxBriefTaskBytes)
 	}
 	snap.Title, snap.Objective = field("title"), field("objective")
 	snap.AcceptanceCriteria, snap.NonGoals = field("acceptance_criteria"), field("non_goals")
@@ -451,7 +461,7 @@ func (l *TurnLoop) briefTrigger(ctx context.Context, b *strings.Builder, in brie
 	}
 	if err != nil {
 		fmt.Fprintf(b, "The messages could not be read for the brief (%s): run `aicrew-agent inbox`.\n",
-			redactBrief(l.Home, err.Error(), maxBriefText))
+			l.redactBrief(err.Error(), maxBriefText))
 		briefUnacked(b, in.unacked)
 		return nil
 	}
@@ -484,7 +494,7 @@ func (l *TurnLoop) deliverySection(lines []string) string {
 	var b strings.Builder
 	b.WriteString("\nDelivery checks:\n")
 	for _, s := range lines {
-		b.WriteString("- " + redactBrief(l.Home, s, maxBriefText) + "\n")
+		b.WriteString("- " + l.redactBrief(s, maxBriefText) + "\n")
 	}
 	return b.String()
 }
@@ -507,16 +517,16 @@ func (l *TurnLoop) briefMessage(b *strings.Builder, m inboxMessage) {
 	}
 	b.WriteString(")")
 	if t := strings.TrimSpace(m.Text); t != "" {
-		b.WriteString(": " + redactBrief(l.Home, t, maxBriefText))
+		b.WriteString(": " + l.redactBrief(t, maxBriefText))
 	}
 	b.WriteString("\n")
 	if o := m.Operator; o != nil {
-		fmt.Fprintf(b, "  - The operator's note (%s): %s\n", o.By, redactBrief(l.Home, o.Note, maxBriefText))
+		fmt.Fprintf(b, "  - The operator's note (%s): %s\n", o.By, l.redactBrief(o.Note, maxBriefText))
 	}
 	if e := m.Escalation; e != nil {
 		fmt.Fprintf(b, "  - Escalation %s (%s) answered. Question: %s Decision: %s Rationale: %s\n", e.ID, e.Category,
-			redactBrief(l.Home, e.Question, maxBriefText), redactBrief(l.Home, e.Decision, maxBriefText),
-			redactBrief(l.Home, e.Rationale, maxBriefText))
+			l.redactBrief(e.Question, maxBriefText), l.redactBrief(e.Decision, maxBriefText),
+			l.redactBrief(e.Rationale, maxBriefText))
 	}
 	if bd := m.Board; bd != nil {
 		fmt.Fprintf(b, "  - Board: %s to %s, revision %d.\n", bd.From, bd.To, bd.Revision)
@@ -554,7 +564,7 @@ func (l *TurnLoop) briefSubject(b *strings.Builder, s actionSubject) {
 		fmt.Fprintf(b, "    - Failed check %s (%s) %s", c.Name, orUnknown(c.Conclusion), c.URL)
 		switch {
 		case c.Excerpt != "":
-			b.WriteString(":\n      " + indented(redactBrief(l.Home, c.Excerpt, maxBriefText)))
+			b.WriteString(":\n      " + indented(l.redactBrief(c.Excerpt, maxBriefText)))
 		case c.NoLog != "":
 			b.WriteString(": no log (" + c.NoLog + ")")
 		}
@@ -568,14 +578,14 @@ func (l *TurnLoop) briefSubject(b *strings.Builder, s actionSubject) {
 		fmt.Fprintf(b, "    - Passed checks: %s.\n", strings.Join(names, ", "))
 	}
 	if bl := s.Blocked; bl != nil {
-		fmt.Fprintf(b, "    - Blocked by worker %s: %s\n", bl.Worker, redactBrief(l.Home, bl.Reason, maxBriefText))
+		fmt.Fprintf(b, "    - Blocked by worker %s: %s\n", bl.Worker, l.redactBrief(bl.Reason, maxBriefText))
 	}
 	if c := s.Conflict; c != nil {
 		fmt.Fprintf(b, "    - Conflict with base %s in: %s.\n", c.Base, strings.Join(c.Files, ", "))
 	}
 	if p := s.PrePush; p != nil {
 		fmt.Fprintf(b, "    - Pre-push check failed (exit %d): %s\n      %s\n", p.Exit, p.Command,
-			indented(redactBrief(l.Home, p.Output, maxBriefText)))
+			indented(l.redactBrief(p.Output, maxBriefText)))
 	}
 	if bd := s.Board; bd != nil {
 		fmt.Fprintf(b, "    - Board: %s to %s, revision %d.\n", bd.From, bd.To, bd.Revision)
@@ -680,7 +690,7 @@ func (l *TurnLoop) reviewLine(author, url, head string, atHead bool, verdict str
 		s += ", a blocker"
 	}
 	if body != "" {
-		s += ":\n      " + indented(redactBrief(l.Home, body, maxBriefText))
+		s += ":\n      " + indented(l.redactBrief(body, maxBriefText))
 	}
 	return s
 }
@@ -689,9 +699,18 @@ func (l *TurnLoop) reviewLine(author, url, head string, atHead bool, verdict str
 func indented(s string) string { return strings.ReplaceAll(s, "\n", "\n      ") }
 
 // redactBrief is s without the home's forge tokens and the known token
-// shapes, at most n bytes (its head).
-func redactBrief(home, s string, n int) string {
-	return cutText(tokenShapes.ReplaceAllString(RedactForgeTokens(home, s), "[redacted]"), n)
+// shapes, at most n bytes (its head), with the brief's one redactor.
+func (l *TurnLoop) redactBrief(s string, n int) string {
+	return cutText(l.briefRedactor().text(s), n)
+}
+
+// briefRedactor is the redactor of the brief being written; outside a
+// brief, the home read now.
+func (l *TurnLoop) briefRedactor() redactor {
+	if l.red.built {
+		return l.red
+	}
+	return homeRedactor(l.Home)
 }
 
 // cutText is s cut to at most n bytes on a rune boundary, ending in an

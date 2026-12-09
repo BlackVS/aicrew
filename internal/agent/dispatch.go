@@ -1018,7 +1018,7 @@ func (s *StepServer) runCommand(ctx context.Context, rep *automationReport, cmdl
 		// The launcher is stopping and cut the command.
 		return
 	}
-	text, _ := automation.Bound(hostRedactor(s.home)(out.b.String()), automation.MaxRunOutput)
+	text, _ := automation.Bound(homeRedactor(s.home).text(out.b.String()), automation.MaxRunOutput)
 	var exit *exec.ExitError
 	switch {
 	case errors.As(err, &exit) || err == nil:

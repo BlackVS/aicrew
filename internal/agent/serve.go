@@ -156,6 +156,11 @@ type TurnLoop struct {
 	// settingsUnread records a stretch of turns whose toolchain settings
 	// could not be written because agent.json could not be read.
 	settingsUnread bool
+	// briefWithheld records a stretch of ticks whose brief could not be
+	// redacted, so the launcher says it once.
+	briefWithheld bool
+	// red is the redactor of the brief being written (brief).
+	red redactor
 }
 
 // Loop runs ticks every wakePoll until ctx ends. A turn left running by an
@@ -350,12 +355,29 @@ func (l *TurnLoop) Tick(ctx context.Context) {
 		l.syncHold(ctx, &st)
 		return
 	}
+	// The brief is redacted with the home's tokens read once, here, before
+	// anything of the turn is set: a brief that cannot be redacted is not
+	// written with the notice in it (its messages would count as carried),
+	// so no turn starts and no hold changes.
+	red, err := loadRedactor(l.Home)
+	if err != nil {
+		if !l.briefWithheld {
+			l.Log.Warn("the brief could not be redacted: no turn starts until the home's settings and credentials are read",
+				"error", err.Error())
+			l.briefWithheld = true
+		}
+		return
+	}
+	if l.briefWithheld {
+		l.Log.Info("the home's settings and credentials are read again")
+		l.briefWithheld = false
+	}
 	// The admitted turn ends the hold aicrewd shows, but for the count's,
 	// which only an acknowledgement or a pause ends.
 	setHold(&st, unackedHold(st))
 	l.syncHold(ctx, &st)
 	l.lastStart = now
-	l.turn(ctx, &st, status, attempt, trigger, pending, continuation, limits, held, deliveryLines, handed, escalations)
+	l.turn(ctx, &st, status, attempt, trigger, pending, continuation, limits, held, deliveryLines, handed, escalations, red)
 }
 
 // settingsFile is the per-turn settings of a member in role. A coordinator's
@@ -431,7 +453,7 @@ func (l *TurnLoop) hold(st *turnState, until time.Time, why string) {
 // (docs/DESIGN-TURNS.md, T1) whose prompt is the brief written now.
 func (l *TurnLoop) turn(ctx context.Context, st *turnState, status memberStatus, attempt *memberAttempt, trigger string,
 	pending []PendingMessage, continuation bool, limits TurnLimits, held heldMessages, deliveryLines, handed []string,
-	escalations *escalationPage) {
+	escalations *escalationPage, red redactor) {
 	now := l.Now()
 	var a *attemptTurns
 	if attempt != nil {
@@ -481,7 +503,7 @@ func (l *TurnLoop) turn(ctx context.Context, st *turnState, status memberStatus,
 	if status.Session.Role == "coordinator" {
 		stuck = st.Stuck
 	}
-	out := l.brief(ctx, briefInput{status: status, attempt: attempt, trigger: trigger,
+	out := l.brief(ctx, briefInput{red: red, status: status, attempt: attempt, trigger: trigger,
 		pending: pending, continuation: continuation, handoff: doc, unacked: unacked, held: held, deliveries: deliveryLines,
 		stuck: stuck, escalations: escalations})
 	brief, carried, whole, delivered, stuckShown := out.text, out.ids, out.whole, out.delivered, out.stuckCarried

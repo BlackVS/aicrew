@@ -347,8 +347,9 @@ const TurnLogFile = "logs/turns.jsonl"
 
 // appendTurnRecord appends r, redacted, to the home's turn log.
 func appendTurnRecord(home string, r TurnRecord) error {
-	r.Summary = redactTurnText(home, r.Summary)
-	r.Error = redactTurnText(home, r.Error)
+	red := homeRedactor(home)
+	r.Summary = redactTurnText(red, r.Summary)
+	r.Error = redactTurnText(red, r.Error)
 	b, err := json.Marshal(r)
 	if err != nil {
 		return err
@@ -367,8 +368,8 @@ const maxTurnSummary = 2 << 10
 
 // redactTurnText is s without the home's forge tokens and the known token
 // shapes, and at most maxTurnSummary bytes (its tail).
-func redactTurnText(home, s string) string {
-	s = tokenShapes.ReplaceAllString(RedactForgeTokens(home, s), "[redacted]")
+func redactTurnText(red redactor, s string) string {
+	s = red.text(s)
 	if len(s) > maxTurnSummary {
 		s = strings.ToValidUTF8("…"+s[len(s)-maxTurnSummary:], "")
 	}

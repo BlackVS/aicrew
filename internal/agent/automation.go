@@ -266,7 +266,13 @@ func (s *StepServer) RunAutomation(ctx context.Context, r AutomationRun) (Automa
 	}
 	// The event's texts are redacted as pr()'s are: the script sees the
 	// redacted event, and the run's record holds the same value.
-	r.Event = redactEvent(hostRedactor(s.home), r.Event)
+	// An event that cannot be redacted is not given to a script with the
+	// notice in place of its IDs: the run fails before the script starts.
+	red, err := loadRedactor(s.home)
+	if err != nil {
+		return AutomationResult{}, errWithheld
+	}
+	r.Event = redactEvent(red.text, r.Event)
 	in, _ := json.Marshal(automationRequest{Version: 1, Socket: sock, Token: token, Name: r.Name, Source: string(r.Source),
 		Event: r.Event, Allow: allow, Deny: deny, Memory: memory, Steps: r.Limits.Steps, Wall: wall})
 	cmd := exec.CommandContext(runCtx, selfExecutable(), "automation", "run")
@@ -341,7 +347,7 @@ func (s *StepServer) RunAutomation(ctx context.Context, r AutomationRun) (Automa
 		}
 	}
 	if res.Failed != "" {
-		res.Failed = redactTurnText(s.home, res.Failed)
+		res.Failed = redactTurnText(homeRedactor(s.home), res.Failed)
 	}
 	s.recordRun(run, r.Event, res)
 	run.stepsMu.Lock()
@@ -450,9 +456,7 @@ func (s *StepServer) recordStep(run *liveRun, kind, text string) error {
 
 // redactText is s without the home's forge tokens and the known token
 // shapes.
-func redactText(home, s string) string {
-	return tokenShapes.ReplaceAllString(RedactForgeTokens(home, s), "[redacted]")
-}
+func redactText(home, s string) string { return homeRedactor(home).text(s) }
 
 func appendAutomationRecord(home string, r automationRecord) error {
 	b, err := json.Marshal(r)
@@ -536,7 +540,13 @@ func (s *StepServer) serveAutomation(call StepCall) StepAnswer {
 		if err != nil {
 			return s.hostErr(err)
 		}
-		p = redactPR(hostRedactor(s.home), p)
+		// A pull request with the notice in place of its head or URL would
+		// be a false fact: the call fails instead.
+		red, err := loadRedactor(s.home)
+		if err != nil {
+			return s.hostErr(errWithheld)
+		}
+		p = redactPR(red.text, p)
 		run.recordFacts(func(f *automation.Facts) { f.AddPR(p) })
 		return done(p)
 	case "attempt":
@@ -594,27 +604,6 @@ func (s *StepServer) serveAutomation(call StepCall) StepAnswer {
 		return done(res)
 	}
 	return refuse("invalid_request", "Unknown host call "+in.Call+".", "Use pr, attempt, run, step, comment, label, ready, submit, rerun or update_base.")
-}
-
-// hostRedactor removes the home's forge tokens and the known token shapes
-// from a text, the tokens read once. Every text a host call gives the
-// child passes through it: what the forge, a review, a job's log or a
-// command says may quote a credential.
-func hostRedactor(home string) func(string) string {
-	var toks []string
-	if doc, _, err := readAgentDoc(home); err == nil {
-		for host := range doc.forgeEntries() {
-			if _, tok, err := forgeTokenFor(home, doc, host); err == nil && tok != "" {
-				toks = append(toks, tok)
-			}
-		}
-	}
-	return func(s string) string {
-		for _, t := range toks {
-			s = strings.ReplaceAll(s, t, redacted)
-		}
-		return tokenShapes.ReplaceAllString(s, "[redacted]")
-	}
 }
 
 // redactPR is p with every text redacted.
@@ -1149,7 +1138,7 @@ func fastForward(ctx context.Context, git GitRunner, worktree, old, head string)
 
 // updateBaseResult redacts res, records it as a step and returns it.
 func (s *StepServer) updateBaseResult(run *liveRun, res automation.UpdateBaseResult) (automation.UpdateBaseResult, error) {
-	red := hostRedactor(s.home)
+	red := homeRedactor(s.home).text
 	res.Reason = red(res.Reason)
 	text := "not updated: " + res.Reason
 	switch {
@@ -1246,7 +1235,7 @@ func (s *StepServer) hostRun(ctx context.Context, run *liveRun, name string, arg
 	case err != nil:
 		return automation.RunResult{}, err
 	}
-	text, _ := automation.Bound(hostRedactor(s.home)(out.b.String()), automation.MaxRunOutput)
+	text, _ := automation.Bound(homeRedactor(s.home).text(out.b.String()), automation.MaxRunOutput)
 	return automation.RunResult{Exit: cmd.ProcessState.ExitCode(), Output: text}, nil
 }
 

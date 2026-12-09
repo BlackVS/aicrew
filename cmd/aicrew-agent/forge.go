@@ -155,7 +155,14 @@ func forgeCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	} else {
 		printPull(&out, rep)
 	}
-	fmt.Fprint(stdout, agent.RedactForgeTokens(f.Home, out.String()))
+	text, ok := agent.RedactForgeOutput(f.Home, out.String())
+	if !ok {
+		// The action happened on the forge; only its report is withheld:
+		// exit 0, so the client does not do it again, and nothing on stdout.
+		fmt.Fprintln(stderr, text)
+		return exitOK
+	}
+	fmt.Fprint(stdout, text)
 	return exitOK
 }
 

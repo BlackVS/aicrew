@@ -48,6 +48,9 @@ type automationForge struct {
 	ready   int
 	reruns  [][]string
 	noRerun bool
+	// afterContent runs after a content read answers, as the home can
+	// change between that read and the answer's redaction.
+	afterContent func()
 }
 
 func (f *automationForge) ours(host string, token, path string, n int64) bool {
@@ -116,6 +119,9 @@ func (f *automationForge) RerunFailed(_ context.Context, host string, _ forge.Ki
 func (f *automationForge) GetPullContent(_ context.Context, host string, k forge.Kind, token, path string, n int64) (forge.Pull, forge.PullContent, error) {
 	if token != f.token || host != "git.example.test" || k != forge.Gitea || path != "crew/project-t" || n != f.pull.Number {
 		return forge.Pull{}, forge.PullContent{}, forge.ErrNotFound
+	}
+	if f.afterContent != nil {
+		f.afterContent()
 	}
 	return f.pull, f.content, nil
 }

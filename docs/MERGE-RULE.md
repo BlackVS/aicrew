@@ -2,9 +2,9 @@
 
 Status: **part 1 of 2.** The forge calls and the decision described here
 exist in `internal/forge` and `internal/mergerule`, and nothing in the
-product calls them yet: after part 1 a person, or the architect session by
-hand, still merges every pull request. Part 2 gives the coordinator's
-launcher the merge step (task `01a186a3-6b24`, the architect's comment 901).
+product calls them yet: after part 1 a person still merges every pull
+request. Part 2 gives the coordinator's launcher the merge step (task
+`01a186a3-6b24`).
 
 ## The rule
 
@@ -66,7 +66,9 @@ names.
    head did not move while they were read. That head is the decision's
    `Head`, and the merge names it.
 2. The list was read from the base branch and every line of it is valid.
-3. Every changed path, and the old path of a renamed or copied file, is a
+3. Every changed file has a status the decision reads (added, modified,
+   removed, or renamed or copied with the path it had), and every changed
+   path, and the old path of a renamed or copied file, is a
    valid path (the characters a list line may use, without `*`) and is on
    no line, and none is the list file.
 4. The release file, when the change touches it, was read at the base and at
@@ -75,9 +77,9 @@ names.
 
 Anything else answers `sensitive` or `release`, with a reason that names
 what was found or what could not be read. A changed path with a space, a
-backslash or a character outside ASCII is never read as ordinary. A release
-file renamed, copied, changed with a status the forge did not name plainly,
-or present in another case is a release.
+backslash or a character outside ASCII is never read as ordinary. Another status, or a rename or copy without the path it had, is
+sensitive. A release file renamed, copied, or present in another case is a
+release.
 
 The known limit: a sensitive file that no line matches is merged as
 ordinary. The list decides only which paths are sensitive; what a change

@@ -42,9 +42,45 @@ internal/agent/crew*
 internal/mergerule/
 internal/agent/delivery*
 
-# What builds, tests and releases the product.
+# What builds, tests and releases the product, and its dependencies.
 .github/
-scripts/release*
+scripts/
+go.mod
+go.sum
+
+# The process the agents follow, the review guide with its scope owners,
+# the license, the client wiring, and this list's own directory.
+.agents/
+AGENTS.md
+CLAUDE.md
+LICENSE
+.mcp.json
+.gitattributes
+.aicrew/
+
+# Credentials' handling and what a member's turn may run: owner-only
+# files, the home's managed files and client settings, invitations and
+# join, the step channel, redaction, the client's launch and turn flags,
+# the launcher's forge writes and clone and the automations, which use
+# the member's credential, and the command that writes a secret.
+internal/privatefile/
+internal/managedfiles/
+internal/automation/
+defaults/automations/
+internal/agent/forge*
+internal/agent/clone*
+cmd/aicrew-agent/forge*
+cmd/aicrew-agent/clone*
+internal/agent/redact*
+internal/agent/stepserver*
+internal/agent/invitation*
+internal/agent/join*
+internal/agent/provision*
+internal/agent/home*
+internal/agent/check_installation*
+internal/agent/launch*
+internal/agent/turn*
+cmd/aicrew/secretout*
 
 # A release preparation adds a version heading to the changelog.
 release CHANGELOG.md ^## \[[0-9]+\.[0-9]+\.[0-9]+\]

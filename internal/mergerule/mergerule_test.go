@@ -137,6 +137,15 @@ func TestDecide(t *testing.T) {
 		{"a rename into the list", func() *fakeReader {
 			return reader(forge.ChangedFile{Path: "internal/store/x.go", PreviousPath: "docs/x.go", Status: forge.FileRenamed})
 		}, Sensitive, "internal/store/x.go"},
+		{"a status the decision does not read", func() *fakeReader {
+			return reader(mod("docs/A.md"), forge.ChangedFile{Path: "docs/B.md", Status: forge.FileOther})
+		}, Sensitive, "a status the decision does not read"},
+		{"a rename without its old path", func() *fakeReader {
+			return reader(forge.ChangedFile{Path: "docs/B.md", Status: forge.FileRenamed})
+		}, Sensitive, "as renamed without the path it had"},
+		{"a copy without its old path", func() *fakeReader {
+			return reader(forge.ChangedFile{Path: "docs/B.md", Status: forge.FileCopied})
+		}, Sensitive, "as copied without the path it had"},
 		{"more paths than a reason names", func() *fakeReader {
 			var fs []forge.ChangedFile
 			for i := range 7 {
@@ -158,9 +167,9 @@ func TestDecide(t *testing.T) {
 			return reader(forge.ChangedFile{Path: "docs/CHANGELOG.md", PreviousPath: "CHANGELOG.md", Status: forge.FileRenamed})
 		}, Release, "renamed or copied"},
 		{"the release file in another case", func() *fakeReader { return reader(mod("changelog.md")) }, Release, "another case"},
-		{"the release file with a status not named plainly", func() *fakeReader {
+		{"the release file with a status the decision does not read", func() *fakeReader {
 			return reader(forge.ChangedFile{Path: "CHANGELOG.md", Status: forge.FileOther})
-		}, Release, "did not name plainly"},
+		}, Sensitive, "a status the decision does not read"},
 		{"the release file unreadable at the base", func() *fakeReader {
 			r := reader(mod("CHANGELOG.md"))
 			r.atErr["main:CHANGELOG.md"] = forge.ErrUnreachable
@@ -310,12 +319,19 @@ func TestRepositoryList(t *testing.T) {
 		"internal/agent/guard.go", "install-aicrewd.sh", "boot.ps1", "internal/server/routes.txt",
 		"internal/store/migrate.go", "internal/forge/merge.go", "internal/mergerule/mergerule.go",
 		"internal/agent/delivery.go", ".github/workflows/ci.yml", "cmd/aicrewd/main.go",
+		".agents/skills/custom-codereview-guide/SKILL.md", "AGENTS.md", "CLAUDE.md", ".aicrew/other", "go.mod", "go.sum",
+		"scripts/ci-gate.sh", "LICENSE", ".mcp.json", ".gitattributes", "internal/privatefile/check_other.go",
+		"internal/managedfiles/x.go", "internal/automation/automation.go", "defaults/automations/gates-green.star",
+		"internal/agent/forgecred.go", "internal/agent/redact.go", "internal/agent/stepserver.go",
+		"internal/agent/turnclaude.go", "internal/agent/homeaimem.go", "internal/agent/launch_linux.go",
+		"cmd/aicrew/secretout.go", "internal/agent/forgepr.go", "internal/agent/clone.go", "cmd/aicrew-agent/forge.go",
 	} {
 		if !l.Match(p) {
 			t.Errorf("%s is not on the list", p)
 		}
 	}
-	for _, p := range []string{"internal/agent/turnclaude.go", "docs/DEVELOPMENT.md", "README.md", "CHANGELOG.md"} {
+	for _, p := range []string{"internal/agent/dispatch.go", "internal/version/version.go", "docs/DEVELOPMENT.md",
+		"README.md", "CHANGELOG.md", "e2e/pilotsim/cycle_test.py", "cmd/aicrew/merges.go"} {
 		if l.Match(p) {
 			t.Errorf("%s is on the list", p)
 		}

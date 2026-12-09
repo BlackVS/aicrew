@@ -81,9 +81,10 @@ func (f ForgeReader) FileAt(ctx context.Context, ref, file string, limit int64) 
 // Decide reads pull request n and returns its surface. Ordinary needs all
 // of: the changed files read whole at one head; the list read from the base
 // branch the pull request targets, with every line valid; every changed
-// path (a rename's old path too) valid and on no line, and none the list
-// itself; and the release file, when changed, read on both sides with no
-// release heading added.
+// file with a status the decision reads (a rename or copy with the path it
+// had); every changed path (a rename's old path too) valid and on no line,
+// and none the list itself; and the release file, when changed, read on
+// both sides with no release heading added.
 func Decide(ctx context.Context, r Reader, n int64) Decision {
 	files, err := r.PullFiles(ctx, n)
 	if err != nil {
@@ -117,6 +118,12 @@ func Decide(ctx context.Context, r Reader, n int64) Decision {
 	var matched []string
 	var releaseFiles []forge.ChangedFile
 	for _, f := range files.Files {
+		switch {
+		case f.Status == forge.FileOther:
+			return sensitive("the forge names the change of %q with a status the decision does not read", bounded(f.Path))
+		case (f.Status == forge.FileRenamed || f.Status == forge.FileCopied) && f.PreviousPath == "":
+			return sensitive("the forge names %q as %s without the path it had", bounded(f.Path), f.Status)
+		}
 		for _, p := range changedPaths(f) {
 			if err := ValidPath(p); err != nil {
 				return sensitive("a changed path could not be read: %v", err)
@@ -162,8 +169,8 @@ func changedPaths(f forge.ChangedFile) []string {
 
 // releaseReason is why a change of the release file prepares a release, or
 // "" when it adds no release heading. A rename or copy of it, another
-// file whose name differs from it only in case, a status the forge did not
-// name plainly, and a side that could not be read are a release.
+// file whose name differs from it only in case, and a side that could not
+// be read are a release.
 func releaseReason(ctx context.Context, r Reader, files forge.PullFiles, list List, changed []forge.ChangedFile) string {
 	if len(changed) > 1 {
 		return "more than one changed file is named like the release file " + list.ReleaseFile
@@ -175,12 +182,9 @@ func releaseReason(ctx context.Context, r Reader, files forge.PullFiles, list Li
 	case f.Path != list.ReleaseFile:
 		return "a file named like the release file in another case changed: " + f.Path
 	}
+	// Decide has read every other status as sensitive: f is added,
+	// modified or removed.
 	var base, head []byte
-	switch f.Status {
-	case forge.FileAdded, forge.FileModified, forge.FileRemoved:
-	default:
-		return "the release file " + list.ReleaseFile + " changed in a way the forge did not name plainly"
-	}
 	if f.Status != forge.FileAdded {
 		b, found, err := r.FileAt(ctx, files.Base, f.Path, maxReleaseFile)
 		if err != nil || !found {

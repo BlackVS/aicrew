@@ -476,7 +476,7 @@ func (c *Client) githubRulePages(ctx context.Context, host, token, list string) 
 			return rules, nil
 		}
 	}
-	return nil, fmt.Errorf("more than %d rules apply, and the rest are not read", rulePage*maxRulePages)
+	return nil, fmt.Errorf("the limit of %d rules read was reached, and whether more apply is not known", rulePage*maxRulePages)
 }
 
 // githubBypass keeps a ruleset's present verdict only while the ruleset is
@@ -626,18 +626,24 @@ func (c *Client) gitlabRule(ctx context.Context, host, token, path, branch strin
 			uncertain = errField{"merge_access_levels", "list of objects"}
 			continue
 		}
-		if g, has := m["group_id"]; has && g != nil {
+		g, hasGroup := m["group_id"]
+		u, hasUser := m["user_id"]
+		if id, ok := intOf(u); ok && id == me {
+			return append(answers, finding("the member's identity is named among those allowed to merge"))
+		}
+		// Both keys are sent on every entry, null where they do not apply;
+		// an omitted one leaves the entry's recipient unknown.
+		if !hasGroup || !hasUser {
+			uncertain = errField{"merge_access_levels.group_id and user_id", "integer or null"}
+			continue
+		}
+		if g != nil {
 			uncertain = errors.New("a group may merge into it, and the member's groups are not read")
 			continue
 		}
-		if u, has := m["user_id"]; has && u != nil {
-			id, ok := intOf(u)
-			if !ok {
+		if u != nil {
+			if _, ok := intOf(u); !ok {
 				uncertain = errField{"merge_access_levels.user_id", "integer"}
-				continue
-			}
-			if id == me {
-				return append(answers, finding("the member's identity is named among those allowed to merge"))
 			}
 			continue
 		}

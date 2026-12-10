@@ -1,7 +1,8 @@
 # The boundary on a member's host
 
 Status: **design for review** (task `01a25e29-a4be`). Nothing here is
-implemented. It lays out two variants side by side and does not choose one:
+implemented. Section 3 awaits the observed lab run, one per client: until
+it is recorded, its statements are the clients' documentation only. It lays out two variants side by side and does not choose one:
 the owner picks the variant (section 8), and no implementation task is set
 READY before he accepts the design.
 
@@ -20,6 +21,13 @@ line that catches mistakes; nothing below depends on them.
   installer.
 - Non-goals: no implementation here; no reading of shell command lines as a
   means of control; no change on the workstation.
+
+**The edge of the claim.** Sections 2a and 4 rest on two finite lists read
+from the code: every `aicrew-agent` command a turn is told to run (section
+2a), and every place where the launcher itself runs git or a command, or
+opens a file by name, in what the turn's user owns or writes under A
+(section 4, "The launcher in the turn's area"). A command or a place that
+is not on these lists is outside this document's claim.
 
 **Sources.** A statement about what the code does names the file and line
 it is read from, at commit `c7df6b7`. "Measured" means the architect's
@@ -79,10 +87,12 @@ today a turn can:
   runs git: that is how the turn pushes today;
 - forge or remove the launcher's state (C1).
 
-**A finding from the code.** No turn runs inside the client's own sandbox
-today: the turn settings the code writes carry no `sandbox` key
-(`internal/agent/homeaimem.go`, `turnSettings`), and Claude Code's sandbox is
-off by default (section 3).
+**A finding from the code.** The turn settings the code writes carry no
+`sandbox` key (`internal/agent/homeaimem.go`, `turnSettings`), so our
+settings do not turn Claude Code's sandbox on, and its documented default,
+off (section 3, C1), applies. A turn also starts in the home, not in the
+worktree: the launcher runs the client with `H` as its working directory
+(`internal/agent/serve.go:537`, `internal/agent/turnclaude.go:102`).
 
 ## 2. What a turn legitimately needs from the host
 
@@ -99,8 +109,44 @@ instructions (`internal/agent/roles.go`) and the code:
    with `AIMEM_STATE_DIR` and `AIMEM_SOCKET` pointing at B2.
 4. Call the launcher's steps (`aicrew-agent step …`) through
    `H/state/step.sock` (C1).
-5. Read the home's guidance (A7) and write `H/docs/HANDOFF.md` (C3).
-6. Use the client's login (A9) and the model provider's network.
+5. Use the forge's API for its pull request. The roles have the turn run
+   `aicrew-agent forge pr open|show|label|comment|review|ready` itself: the
+   worker opens, labels, comments on, reviews and marks ready its own pull
+   request, and the coordinator reads, reviews, labels and marks ready the
+   pull request it reviews (`internal/agent/commands.go:116` to `:123`,
+   `:163` to `:172`, and ROLES.md's rule at `:321`). Each of those commands
+   reads the home's forge credential (B1) as whoever runs it.
+6. Read the home's guidance (A7) and write `H/docs/HANDOFF.md` (C3).
+7. Use the client's login (A9) and the model provider's network.
+
+## 2a. The commands a turn is told to run
+
+Read from the slash commands (`internal/agent/commands.go`), ROLES.md and
+the brief (`internal/agent/roles.go`, `internal/agent/brief*.go`) and
+START.md (`internal/agent/home.go`). Each row gives what the command reads
+or writes as its caller, and what it becomes under each variant.
+
+| # | Command | Reads or writes, as its caller | Under A | Under B |
+| --- | --- | --- | --- | --- |
+| T1 | `inbox [--json\|--ack]`, `escalations`, `escalate --body -`, `members`, `attempts` | the step socket only (`cmd/aicrew-agent/{inbox,escalations,escalate,members,attempts}.go`, `CallStep`) | the shared socket (section 4, change 4) | unchanged |
+| T2 | `step <op>` | the step socket; with `--repository` on an offer or a claim, B1 and the forge (`ResolveBase`, `forgecred.go:484`; `step.go:87`); with `--process` on an offer, A7 and the home's aimem with B2 (`step.go:43` to `:48`) | the launcher resolves the base and the pin inside the step | unchanged |
+| T3 | `session status` | A7, C1's session and team records, a lock in C1, and the home's aimem with B2 (`cmd/aicrew-agent/main.go:394` to `:407`) | answered by a step over the socket | unchanged |
+| T4 | reading `state/open-attempts.md` (the coordinator is told to: `commands.go:34`, `roles.go:146`, `home.go:348`) | C1 | the roles point at `attempts` (T1) only | unchanged |
+| T5 | `digest` | fetches the process repository into `H/repos` with the clone's helper (B1), writes A6 (`internal/agent/digest.go:52` to `:102`) | a step the launcher computes in its own clone | unchanged |
+| T6 | `clone --repository --attempt --base --branch` | writes A6 and `H/worktrees`, reads B1 through the helper to fetch (`clone.go:114` to `:179`) | the per-attempt clone owned by the turn user, filled from a bundle of the launcher's own clone or with P2's token (section 4, change 1) | unchanged |
+| T7 | `forge pr open\|show\|label\|comment\|review\|ready` | B1 (`cmd/aicrew-agent/forge.go:145`) | launcher steps checked to the attempt's own pull request (section 4, change 5) | unchanged |
+| T8 | `check`, from which the turn reads its effective set (`commands.go:303`) | A1 to A9, the client's user configuration and the skills; runs the client discovery and the home's aimem with B2 | the effective set comes from a step; `check` run as the turn user judges the turn user's view, not the launcher's | unchanged |
+| T9 | `git-credential`, run by git for every fetch and push in a clone (A6's helper) | B1 | not configured in the turn user's clone; the push and fetch follow section 4, changes 1 and 2 | unchanged |
+
+Beside the commands: `git push` and `git fetch` in the worktree go through
+T9; `aimem mcp` (A8, B2) is section 4, change 3; the turn writes
+`H/docs/HANDOFF.md` (C3) under change 7.
+
+Not rows: the turn is told not to run `session start`, `session leave`,
+`run` and `serve` (`commands.go:39`, `:79`). `join` appears in the turn's
+texts only as a note on who manages a file (`home.go:287`, `:360`), and
+`service start` and `run --client` only as how a person started this home
+(`home.go:327` to `:329`); none of them is an instruction to the turn.
 
 ## 3. What the clients' own sandboxes add, on Linux
 
@@ -145,9 +191,15 @@ the lab already: bubblewrap and socat are absent there, and Claude Code
   are not prompted unless you add a rule."
 
 **What follows for this design.** Claude Code's sandbox, turned on with
-`failIfUnavailable` and `allowUnsandboxedCommands: false`, would keep a
-turn's shell commands from writing outside the worktree and from reading a
-path we deny. It does not cover the file tools, MCP servers or hooks (C5),
+`failIfUnavailable` and `allowUnsandboxedCommands: false`, would let a
+turn's shell commands write only in their working directory, the per-user
+temporary directory and the directories added to it (C3), and keep them
+from reading a path we deny (C4). Today that working directory is the whole
+home `H`, not the worktree, so the sandbox alone would still let a shell
+command write every file of section 1 that lives in `H`. To narrow it to
+the worktree, the turn settings would name the worktree in
+`sandbox.filesystem.allowWrite` and the rest of `H` in `denyWrite`, or the
+launcher would start the turn in the worktree. It does not cover the file tools, MCP servers or hooks (C5),
 which keep the user's full authority, and it depends on two packages a
 member host may lack (C2). OpenCode adds no such layer (O1). A client's
 sandbox is therefore a second measure in either variant below, never the
@@ -169,6 +221,17 @@ directory can rename any file in it away and put its own in its place,
 whatever the file's owner. So every directory on the path to a trusted file
 is the launcher user's (or root's) and not writable by the turn user.
 
+**Files the turn must read.** The settings the client is started with
+(`--settings`, `internal/agent/turnclaude.go:86`), the rest of A7, A8 and
+the skills' guidance must stay readable by the turn user after every write,
+not only after the first. Today a managed update replaces a file through a
+temporary file, which leaves it 0600 (`managedfiles.go:119` to `:135`; the
+measured host shows the settings at 600). Under A every writer of these
+files (`join`'s managed writer, the skills install) sets the mode
+explicitly after the write: owned by the launcher user, group-readable for
+the group the two users share, writable by neither the group nor others.
+The installer task carries this, and `check` tests it (section 10).
+
 **What changes, by need (section 2).**
 
 1. *The working copy.* A worktree of the launcher's clone shares its
@@ -182,7 +245,9 @@ is the launcher user's (or root's) and not writable by the turn user.
    (`internal/agent/automation.go:942`). Under A that becomes a step the
    turn does itself, or a note in the step's answer that the branch moved.
    git's `safe.directory` check refuses to operate in a repository owned
-   by another user, which makes a slip here fail loudly.
+   by another user, which makes a slip here fail loudly. Filling that clone
+   needs a credential too: the launcher fetches into its own clone and hands
+   the turn a bundle to clone from, or P2's token reads (section 2a, T6).
 2. *The push: the open part.* The turn must not hold the launcher's forge
    credential. The options:
    - **P1, the launcher pushes.** The turn commits; a new step asks the
@@ -223,11 +288,39 @@ is the launcher user's (or root's) and not writable by the turn user.
    turn today; what the step server checks of a call is unchanged by the
    move, and its review against a caller of another user is part of
    implementation task 2.
-5. *The guidance and the handoff.* A7 and A8 stay readable by the turn user.
-   `H/docs/HANDOFF.md` (C3) becomes a file in the shared area that the turn
-   user writes and the launcher reads; the launcher already reads it as the
-   agent's text, not as an instruction.
-6. *Starting the turn as the other user.* The launcher cannot switch users
+5. *The forge's API.* Each `aicrew-agent forge pr` command (section 2,
+   need 5) becomes a step the launcher performs with its own credential,
+   called over the step socket. The step checks that the request concerns
+   the attempt's own pull request and nothing else:
+   - `open`: only from the attempt's branch, recorded by the launcher at the
+     clone, into the attempt's base branch, once per attempt; the launcher
+     records the pull request it opened;
+   - `show`, `label`, `comment`, `review` and `ready`: only on the pull
+     request recorded for the attempt. For a coordinator, that is the pull
+     request submitted on an attempt it reviews. `review` keeps today's
+     rule that the header names the pull request's head.
+   - A request for any other pull request, branch or repository is refused
+     with the reason, and the turn sees the refusal as the command's
+     answer.
+
+   Under P2 the turn user's own token would need pull-request write as
+   well. That covers every pull request of the repository, so the
+   per-attempt check above is lost, and the forge's branch protection is
+   all that stands between the turn and other pull requests. That is a
+   further cost of P2.
+6. *Files in places both users touch.* The shared directories (the step
+   socket's, P1's bundle drop and the handoff's) follow one rule. The
+   launcher writes nothing there. It reads a file there only as a regular
+   file opened without following links, with a size bound. Content it reads
+   is the turn's data, never an instruction or a path it acts on.
+7. *The guidance and the handoff.* A7 and A8 stay readable by the turn user.
+   `H/docs/HANDOFF.md` (C3) moves to the shared area; the turn user writes
+   it and the launcher reads it under the rule above. This is a change:
+   today the launcher writes the handoff's CURRENT ATTEMPT section itself
+   (`internal/agent/handoff.go:294`). Under A it gives the section's opening
+   text in the turn's brief, the turn writes it, and the launcher's stall
+   check reads the file as data.
+8. *Starting the turn as the other user.* The launcher cannot switch users
    by itself. The options:
    - **S1.** A sudoers rule lets the launcher user run exactly one command
      as the turn user (`aicrew-agent turn-exec …`), with no password.
@@ -236,9 +329,33 @@ is the launcher user's (or root's) and not writable by the turn user.
    - Running the launcher as root and dropping privileges is not proposed:
      it puts a root daemon on every member host.
 
-**The client's own sandbox in A.** Optional and additive: with it on,
-a turn's shell commands are also kept inside the working copy (C3), which
-narrows what the turn user's home exposes.
+   The same start serves L5 and L6 below: the launcher runs the team's
+   build and test commands and the automations' host commands as the turn
+   user too.
+
+**The launcher in the turn's area.** Every place where the launcher itself
+runs git or a command, or opens a file by name, inside the attempt's working
+copy or the handoff, read from the code; each one changes under A as the row
+says. The launcher reads the turn's output only through the pipes it
+opened: it writes the per-turn transcript itself from the client's output
+pipe (`internal/agent/serve.go:766`), and opens no file the client writes,
+neither the client's session files nor any result file.
+
+| # | Where | What it does there | Under A |
+| --- | --- | --- | --- |
+| L1 | `serve.go:814` to `:830` (`head`) and `:840` to `:845` (`worktreeClean`), both in `waitingOnGates` (`serve.go:784` to `:795`) | `git rev-parse HEAD` and `git status --porcelain` in the worktree | the head from the launcher's own clone (after P1's bundle or a fetch from origin); the clean state reported by the turn in its step call |
+| L2 | `dispatch.go:703` to `:765` (`baseOnly`, `patchIdentity`) | fetch, rev-parse, merge-base, diff and patch-id in the worktree | in the launcher's own clone |
+| L3 | `automation.go`, `update_base` (`hostUpdateBase`, from `:944`, in the attempt's worktree) and `fastForward` (`:1129` to `:1136`) | merge-base, the patch identity, a `.base-update` worktree created beside the attempt's in `H/worktrees`, the push, and the fast-forward | all of it in the launcher's own clone and outside the turn's area; the fast-forward is the turn's, from a note in the step's answer |
+| L4 | `automation.go:1185` to `:1189` (`behindBase`, called by `hostPR`, `:688`) | merge-base in the worktree | in the launcher's own clone |
+| L5 | `automation.go:1220` to `:1225` (`hostRun`) | an automation script's host command runs with the worktree as its directory, as the launcher's OS user | run as the turn user (S1 or S2): files the turn controls, such as a Makefile or a script, would otherwise run as the launcher user |
+| L6 | `dispatch.go:968` to `:1010` (`runCommand`) | the team's declared commands (build and test) run in the worktree under the turn's allow list, without the home's environment, as the launcher's OS user | run as the turn user (S1 or S2) |
+| L7 | `automation.go:223` to `:224`, `dispatch.go:980` to `:981` | `os.Stat` of the worktree as an existence check | an `Lstat` under the shared-file rule, or a fact the launcher records at the clone |
+| L8 | `handoff.go:237`, `:294` (the CURRENT ATTEMPT section written), `:343` (the stall check's read), `briefhandoff.go` (the brief's read) | writes and reads `H/docs/HANDOFF.md` | change 7: the turn writes it, and the launcher reads it as data under the shared-file rule |
+
+**The client's own sandbox in A.** Optional and additive. With it on and
+the write paths named as section 3 says, a turn's shell commands are also
+kept to the working copy and the temporary directory, which narrows what
+the turn user's own home exposes.
 
 ## 5. Variant B: one user, with the trusted files out of its reach
 
@@ -278,6 +395,12 @@ that the launcher's own git operations then run. The client's user-level
 configuration (A9) stays writable too, so a turn can add hooks to later
 turns.
 
+The turn's `aicrew-agent forge pr` commands (section 2, need 5) work
+unchanged under B, with the credential the turn can read anyway. By the
+lists: L1 to L4 run the launcher's git in a directory whose `.git` config
+and hooks the turn can write, and L5 and L6 run commands among files the
+turn controls, as the user that holds B1. B accepts these as residue.
+
 ## 6. The installer's and the upgrade's writes, per variant
 
 Today `boot.sh` runs as the member user with no root (it holds no `sudo`)
@@ -288,7 +411,7 @@ A9's hooks.
 
 | Write | Variant A | Variant B |
 | --- | --- | --- |
-| First install | **Changes:** root once, to create the turn user, the shared group, S1's sudoers rule or S2's unit, and the shared directories. The rest runs as the launcher user as today. | **Changes:** root, to create the root-owned directories, the system unit and the root-owned `H` (or settings directory). |
+| First install | **Changes:** root once, to create the turn user, the shared group, S1's sudoers rule or S2's unit, and the shared directories. The rest runs as the launcher user as today. | **Changes:** root, to create the root-owned directories, the system unit and the root-owned `H` (or settings directory). A root-owned `H` must also sit under ancestors the member cannot write, so not under `U` as the layout puts it today (`U/aicrew/agents/<member>`): for example `/srv/aicrew/<member>`, with only its writable parts owned by the member. |
 | `boot.sh` upgrade of A1 | Works unchanged, as the launcher user. | **Breaks:** the binaries are root-owned; the upgrade needs root every time. |
 | `join` rerun: managed files A7, A8 | Works unchanged (launcher user); the turn user reads them. | **Breaks:** they are root-owned; the managed update needs root. |
 | Skills install and update (A3, `aimem skills install`) | Works unchanged, as the launcher user. | **Breaks:** the skills live in a root-owned directory; the install needs root, and the binary's embedded digests must match the installed release. |
@@ -296,6 +419,7 @@ A9's hooks.
 | Forge credential (B1) and aimem provision (B2) | Works, as the launcher user; P2 adds the turn user's own token; M2 adds the turn user's own aimem state. | Works unchanged. |
 | Clone and worktree (A6) | **Changes:** each attempt gets a clone owned by the turn user; the launcher's clone stays its own. | Works unchanged (and stays writable by the turn). |
 | Client install and login (A9) | **Changes:** the client is installed for, and logged in as, the turn user. | Works unchanged. |
+| The turn's forge commands (`aicrew-agent forge pr`) | **Changes:** each becomes a step the launcher performs, checked against the attempt's own pull request (section 4, change 5); the command line the roles give the turn stays. | Works unchanged. |
 | aimem's installer (A2, A9 hooks) | **Changes:** the hooks go into the turn user's client settings. | **Changes:** aimem's binary must be root-owned or out of the launcher's `PATH`. |
 
 ## 7. Side by side
@@ -305,9 +429,10 @@ A9's hooks.
 | Turn cannot change what the launcher runs | yes: A1 to A8 are the other user's | yes for A1, A3, A5, A7, A8 if every parent directory is out of reach; not for the clones' config and hooks (A6) |
 | Turn cannot read the forge credential | yes with P1 or P2; no with P3 | **no** |
 | Turn cannot forge the launcher's state | yes | **no** |
+| Turn's use of the forge's API | through the launcher's steps, only on the attempt's own pull request (with P2, the turn user's token covers every pull request) | direct, with the credential the turn can read |
 | Skill checksum before the merge step | possible as a second measure | required, its digests out of the user's reach |
 | Root on the member host | once, at install | at install and at every upgrade of a trusted file |
-| New product parts | the turn user's start (S1 or S2), the push (P1 or P2), aimem's path (M1 or M2), the shared socket and handoff, per-attempt clones, `check` for both users | root-owned layout, system unit, the binary's skill digests, `check` for ownership |
+| New product parts | the turn user's start (S1 or S2), the push (P1 or P2), the forge commands as steps, aimem's path (M1 or M2), the shared socket and handoff with the shared-file rule, per-attempt clones, `check` for both users | root-owned layout, system unit, the binary's skill digests, `check` for ownership |
 | Residue (section 9) | the turn user's own home and client configuration; the push option's cost | credential secrecy, state, clones, the client's user configuration |
 
 ## 8. The owner's decisions
@@ -332,9 +457,17 @@ items of section 5's last paragraph.
 
 `aicrew-agent check` gains a host check that reads the ownership and mode of
 every path of section 1 (and of each parent directory up to the root or to
-the boundary) and reports `blocked` when a path the turn must not write is
-writable by the turn's user: under A by the turn user, under B by the
-member user. It reads metadata only, as the measurement above did.
+the boundary). It reports `blocked`, naming the path and the rule, in three
+cases:
+- a forbidden write: a path the turn must not write is writable by the
+  turn's user (under A the turn user, under B the member user);
+- a forbidden read: under A, a path the turn must not read (B1, C1, and B2
+  under M1) is readable by the turn user;
+- a missing read: under A, a path the turn must read (its settings, A7, A8,
+  the skills' guidance, the shared socket's directory) is not readable or
+  reachable by the turn user, which would stop a turn from starting.
+
+It reads metadata only, as the measurement above did.
 
 ## 11. The implementation tasks that follow
 
@@ -344,14 +477,21 @@ before the first run of a team in which the product merges (criterion 5).
 Variant A:
 1. **Required.** The installer's two-user setup and `check`'s host check
    (section 10). M.
-2. **Required.** Starting the turn as the turn user (S1 or S2), with the
-   shared step socket and handoff. M.
-3. **Required.** Per-attempt clones owned by the turn user, and the push
-   (P1 or P2). M.
-4. **Required.** aimem's path for the turn (M1 or M2), with aimem's
+2. **Required.** Starting the turn as the turn user (S1 or S2), also for
+   the team's commands and the automations' host commands (L5, L6), with
+   the shared step socket, the shared-file rule, and the handoff's CURRENT
+   ATTEMPT section moved to the turn (section 4, changes 6 and 7; L8). M.
+3. **Required.** Per-attempt clones owned by the turn user, filled
+   without the launcher's credential (T6), the push (P1 or P2), and the
+   launcher's git moved to its own clone (L1 to L4, L7). M.
+4. **Required.** The `aicrew-agent forge pr` commands as launcher steps,
+   each checked against the attempt's own pull request (section 4,
+   change 5), and the other commands of section 2a that read B1, C1 or B2
+   answered as steps (T2 to T5, T8). M.
+5. **Required.** aimem's path for the turn (M1 or M2), with aimem's
    dependency if M1 needs one. S.
-5. The skill checksum before the merge step, if decision 3 says so. S.
-6. Turn settings with Claude Code's sandbox on where it is available, if
+6. The skill checksum before the merge step, if decision 3 says so. S.
+7. Turn settings with Claude Code's sandbox on where it is available, if
    decision 4 says so. S.
 
 Variant B:

@@ -608,6 +608,11 @@ func (c *Client) gitlabRule(ctx context.Context, host, token, path, branch strin
 	if err != nil {
 		return append(answers, unknown(err))
 	}
+	// A protected branch lists at least one level ("No one" is 0), so an
+	// empty list is not an answer this reader understands.
+	if len(levels) == 0 {
+		return append(answers, unknown(errors.New("its merge rule lists no level")))
+	}
 	me, err := c.gitlabUserID(ctx, host, token)
 	if err != nil {
 		return append(answers, unknown(err))

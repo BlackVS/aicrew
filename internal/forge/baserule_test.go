@@ -397,6 +397,7 @@ func TestBaseRuleGitLab(t *testing.T) {
 		"protected rule refused":       {with(gitlab(), pb, canned{http.StatusForbidden, `{"message":"403 Forbidden"}`}), Present, Unknown},
 		"protected rule missing":       {with(gitlab(), pb, canned{}), Present, Unknown},
 		"merge levels missing":         {with(gitlab(), pb, ok(`{"name":"main"}`)), Present, Unknown},
+		"merge levels empty":           {with(gitlab(), pb, ok(`{"name":"main","merge_access_levels":[]}`)), Present, Unknown},
 		"a group may merge":            {with(gitlab(), pb, ok(`{"merge_access_levels":[`+group+`]}`)), Present, Unknown},
 		"level of another type":        {with(gitlab(), pb, ok(`{"merge_access_levels":[{"access_level":"40","user_id":null,"group_id":null}]}`)), Present, Unknown},
 		"user unreadable":              {with(gitlab(), "/api/v4/user", canned{}), Present, Unknown},

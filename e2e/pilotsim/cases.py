@@ -271,6 +271,75 @@ def e1_answered(d, q, ids, a, expect):
     expect(creds == ["aicrew.architect"], "architect: creds/ holds %s" % creds)
 
 
+# E2: the operator's own command line (docs/DESIGN-OPERATOR-SEAT.md, section 6).
+E2_USER = "sim-operator"
+E2_ANSWERER = "operator:aicrew-operator"
+
+
+def e2_answered(d, q, ids, a, expect):
+    rows = escalation_on(q, ids["task"])
+    expect(len(rows) == 1, "aicrewd: %d escalations on the task, not 1" % len(rows))
+    if not rows:
+        return
+    e = rows[0]
+    facts = loadj(d, "facts.json", {}) or {}
+    comments = items(loadj(d, "aimem/comments.json", []), "comments")
+    # 1. The block and the raise: the coordinator raised it on the blocked attempt, naming the
+    # worker, with urgency now.
+    expect(e["coordinator_agent_id"] == ids["coordinator"], "aicrewd: raised by %s" % e["coordinator_agent_id"])
+    expect(e["attempt_id"] == a["id"], "aicrewd: the escalation names attempt %r" % e["attempt_id"])
+    expect(e["blocked_agent_id"] == ids["worker"], "aicrewd: the escalation's blocked is %r" % e["blocked_agent_id"])
+    urgency = (json.loads(e["request"] or "{}") or {}).get("urgency")
+    expect(urgency == "now", "aicrewd: the urgency is %r" % urgency)
+    # 2. The variant: aicrew escalations list --open told it while the attempt was blocked (the
+    # runner's check, recorded). The comment on the held task is asserted once the simulation's
+    # aimem pin takes a coordinator's comment on a held task.
+    expect(facts.get("told_blocked") is True, "operator: the list did not tell it while the attempt was blocked")
+    # 3. The operator answered from aicrewd's container, which held no architect directory, under
+    # the operator credential; no architect caller took part between the raise and the answer.
+    expect(facts.get("arch_dir_absent") is True, "aicrewd's container held an architect directory at the answer")
+    expect(e["answered_by"] == E2_ANSWERER, "aicrewd: answered by %r" % e["answered_by"])
+    audited = q("SELECT caller_kind FROM audit WHERE operation = 'escalation.answer' AND scope = ?", e["id"])
+    expect([r["caller_kind"] for r in audited] == ["operator"],
+           "aicrewd: the answer's audit rows are %s" % [tuple(r) for r in audited])
+    raised, answered = instant(e["created_at"]), instant(e["answered_at"])
+    for r in q("SELECT at, operation, caller_id FROM audit WHERE caller_kind = 'architect'"):
+        t = instant(r["at"])
+        expect(not (raised and answered and t and raised <= t <= answered),
+               "aicrewd: an architect caller called %s at %s, between the raise and the answer" %
+               (r["operation"], r["at"]))
+    expect(not e["answered_by"].startswith("architect:"), "aicrewd: an architect credential answered")
+    # 4. The mirror as printed, pasted with the operator's own aimem user, not the hub admin.
+    printed = facts.get("mirror_printed") or ""
+    head = "[escalation.answer %s]" % e["id"]
+    expect(head in printed.splitlines(), "aicrew: the printed mirror has no line %s: %r" % (head, printed[:300]))
+    posted = facts.get("mirror_posted") or {}
+    actor = (posted.get("actor") or {}).get("name")
+    expect((posted.get("body") or "").startswith(head), "aimem: the posted comment is %r" % (posted.get("body") or "")[:200])
+    expect(actor == E2_USER and (posted.get("actor") or {}).get("kind") == "user",
+           "aimem: the mirror's actor is %r, not the user %s" % (posted.get("actor"), E2_USER))
+    # The comment on the task is the body the runner sent: the printed lines after the introducing
+    # one, as e2_paste (cases.sh) builds it from the same printed text.
+    sent = "\n".join(printed.split("\n")[2:]).strip()
+    mine = [c for c in comments if (c.get("body") or "").startswith(head)]
+    expect(len(mine) == 1 and mine[0].get("body") == sent,
+           "aimem: the task's comment is %r, not the body sent %r" % (mine and mine[0].get("body"), sent))
+    expect(len(mine) == 1 and (mine[0].get("actor") or {}).get("name") == E2_USER,
+           "aimem: the task's %s comments are %s" % (head, [(c.get("actor") or {}).get("name") for c in mine]))
+    # 5. The return: each member received the answer's message, took a turn from it and acked it;
+    # the attempt left blocked.
+    msgs = answer_messages(q, ids["task"])
+    for role in ("coordinator", "worker"):
+        got = [r for r in msgs if r["agent_id"] == ids[role]]
+        expect(len(got) == 1 and got[0]["acknowledged_at"], "aicrewd: the %s's answer message: %s" %
+               (role, [tuple(r) for r in got]))
+        turns = [json.loads(l) for l in (load(d, "homes/%s/turns.jsonl" % role, "") or "").splitlines() if l.strip()]
+        expect(got and any(got[0]["id"] in (tr.get("trigger") or "") for tr in turns),
+               "%s: no turn started from the answer's message" % role)
+    expect(a["phase"] != "blocked", "aicrewd: the attempt is still %s/%s" % (a["state"], a["phase"]))
+    expect(E1_DECISION in e["answer"], "aicrewd: the answer is %s" % e["answer"])
+
+
 def p5_submit(d, q, ids, a, expect):
     first = ids.get("first_head", "")
     pr = loadj(d, "forge/pull.json", {})
@@ -674,6 +743,7 @@ CHECKS = {
     ("P4", "answered"): p4_answered,
     ("E1", "blocked"): p4_blocked,
     ("E1", "answered"): e1_answered,
+    ("E2", "answered"): e2_answered,
     ("P5", "submit"): p5_submit,
     ("P5", "anyway"): p5_anyway,
     ("P5", "pending"): p5_pending,

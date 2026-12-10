@@ -484,7 +484,7 @@ case_e1() {
 opjson() {
   local id=$1 file=$2
   shift 2
-  doc op /home/sessiond "$id" "$@" > "$CYC/$file" || fail "case O1: docs/BRING-UP.md's step $id"
+  doc op /home/sessiond "$id" "$@" > "$CYC/$file" || fail "case $CYCLE: docs/BRING-UP.md's step $id"
 }
 # open_escalation: aicrew escalations list --open lists one for the task;
 # its id goes to CYC/escalation.
@@ -551,6 +551,93 @@ case_o1() {
   asserted pause-resume
   case_done O1
   hold coordinator "case O1: its scenario's end"
+  member_scenario coordinator '{}'
+  member resume coordinator
+}
+
+# E2: the operator answers from the operator's own command line
+# (docs/DESIGN-OPERATOR-SEAT.md, section 6; docs/E2E-PILOT-SIM.md, "The
+# operator's own command line"). It runs before E1, so aicrewd's container,
+# which holds the operator credential, holds no architect directory yet;
+# the case checks that at the answer. The worker stalls and the coordinator
+# raises an escalation on the blocked attempt, as in O1. While the attempt
+# is blocked, `aicrew escalations list --open` lists it: the comment on the
+# held task is the request's mirror only once the hold ends with the aimem
+# release this simulation pins (step 2's variant). The operator's login
+# runs the three lines of docs/DEVELOPMENT.md ("The operator's own command
+# line"); the runner pastes the mirror that `answer` printed with an
+# ordinary aimem user's token, the operator's own aimem user, not the hub
+# admin's.
+E2_USER=sim-operator
+# e2_user: the operator's own aimem user on the hub, with a grant on the
+# project and a token for this case; the token stays in the hub's
+# container, which the run's `down -v` removes.
+e2_user() {
+  hub sh -c 'rm -rf ~/e2 && install -d -m 700 ~/e2' || fail "case E2: the operator user's directory on the hub"
+  hub aimem access user-add --user-name "$E2_USER" > "$CYC/user-add.json" || fail "case E2: aimem access user-add"
+  hub aimem access grant add --project "$PROJECT" --user-name "$E2_USER" > /dev/null ||
+    fail "case E2: aimem access grant add"
+  hub aimem access token-issue-user --user-name "$E2_USER" --label "$E2_USER" --expires +1d \
+    --output /home/aimem/e2/op.token > /dev/null || fail "case E2: aimem access token-issue-user"
+  known_secret hub /home/aimem/e2/op.token
+}
+# e2_paste FILE: the mirror's comment (FILE's lines after the introducing
+# one) posted on the task with the operator's own aimem token.
+e2_paste() {
+  python3 -c 'import json,sys
+lines = open(sys.argv[1]).read().split("\n")
+assert lines[0].startswith("Paste this as a comment on task ") and lines[1] == ""
+print(json.dumps({"body": "\n".join(lines[2:]).strip()}))' "$1" > "$CYC/mirror.json" || fail "case E2: the printed mirror ($1)"
+  hub sh -c 'curl -fsS --cacert /sim/tls/ca.pem -X POST -H "Authorization: Bearer $(cat ~/e2/op.token)" \
+    -H "Content-Type: application/json" -H "Idempotency-Key: sim-e2-mirror" --data-binary @- \
+    "https://sim-aimem:8440/v1/tasks/$1/comments"' sh "$TASK" < "$CYC/mirror.json" > "$CYC/mirror-posted.json" ||
+    fail "case E2: the mirror's comment with the operator's own aimem token"
+}
+attempt_blocked() {
+  team_state blocked-told '(m["worker"].get("open_attempt") or {}).get("phase") == "blocked"'
+}
+case_e2() {
+  local esc
+  case_start E2
+  scenario "{$CASE_SCENARIO}"
+  e2_user
+  hold coordinator "case E2: its scenario"
+  member_scenario coordinator '{"escalate_blocked":true}'
+  member resume coordinator
+  hold worker "case E2: its scenario"
+  member_scenario worker '{"stall":true}'
+  offered
+  member resume worker
+  waitfor "the launcher's block of the stalled attempt" 300 at 'running/blocked *'
+  hold worker "case E2: the block"
+  member_scenario worker '{}'
+  member resume worker
+  # Step 2's variant: told through the list while the attempt is blocked.
+  waitfor "the coordinator's escalation in aicrew escalations list --open" 300 open_escalation
+  attempt_blocked || fail "case E2: the attempt is not blocked when the list tells the escalation ($CYC/state-blocked-told.json)"
+  esc=$(cat "$CYC/escalation")
+  fact told_blocked true
+  # Step 3: the operator's login, which holds the operator credential and
+  # no architect directory, runs docs/DEVELOPMENT.md's three lines.
+  op sh -c 'test ! -e "$1"' sh "$ARCH_DIR" || fail "case E2: aicrewd's container holds an architect directory ($ARCH_DIR)"
+  fact arch_dir_absent true
+  op aicrew escalations list --open > "$CYC/list-op.json" || fail "case E2: aicrew escalations list --open"
+  op aicrew escalations show --id "${esc:0:13}" > "$CYC/show.json" || fail "case E2: aicrew escalations show"
+  op aicrew escalations answer --id "${esc:0:13}" --decision "go on" \
+    --rationale "The stall was the case's fault; nothing else blocks the task." \
+    > "$CYC/answer.json" 2> "$CYC/mirror.txt" || fail "case E2: aicrew escalations answer ($CYC/mirror.txt)"
+  # Step 4: the mirror, as printed, pasted with the operator's own token.
+  e2_paste "$CYC/mirror.txt"
+  fact_of mirror_posted cat "$CYC/mirror-posted.json"
+  fact_of mirror_printed cat "$CYC/mirror.txt"
+  # Step 5: the return.
+  waitfor "the members' acks of the answer" 300 answer_acked
+  waitfor "the coordinator's answer to the worker" 300 has_op attempt.answer
+  waitfor "the attempt to leave blocked" 300 not_blocked
+  waitfor "sim-coordinator's turn to end" 120 idle coordinator
+  check_case E2 answered
+  case_done E2
+  hold coordinator "case E2: its scenario's end"
   member_scenario coordinator '{}'
   member resume coordinator
 }
@@ -673,7 +760,7 @@ case_p5() {
 . "$SIM/faults.sh"
 
 # A skipped fault runs only its case: F1-claim-request runs F1.
-for c in P2 P5 P4 E1 O1 U1 P1 F1 F2 F3 F4 F5 F6 F7 P3; do
+for c in P2 P5 P4 E2 E1 O1 U1 P1 F1 F2 F3 F4 F5 F6 F7 P3; do
   [ -z "$SKIP" ] || [ "${SKIP%%-*}" = "$c" ] || continue
   "case_${c,,}"
 done
@@ -684,4 +771,4 @@ SCENARIO=
 
 docsteps_verify pilot-sim
 collect
-step "pilot-sim: green: the three members checked, listed and serving; the stubs' fixtures confirmed, refused and released; two cycles from a filed task to DONE with the delivery record; the pilot cases P1 to P5, the escalation case E1, the operator case O1, the unacknowledged case U1 and the fault cases F1 to F7, expected-to-fail parts in $XFAIL (reports in $OUT)"
+step "pilot-sim: green: the three members checked, listed and serving; the stubs' fixtures confirmed, refused and released; two cycles from a filed task to DONE with the delivery record; the pilot cases P1 to P5, the operator's own command line E2, the escalation case E1, the operator case O1, the unacknowledged case U1 and the fault cases F1 to F7, expected-to-fail parts in $XFAIL (reports in $OUT)"

@@ -1198,8 +1198,9 @@ it.
 
 After the two cycles, `e2e/pilotsim/cases.sh` runs the pilot cases of
 [DESIGN-PILOT-SIMULATION.md](DESIGN-PILOT-SIMULATION.md), section 6.2, in
-the order P2, P5, P4, the escalation case E1, the operator case O1, the
-unacknowledged case U1 (all three below), P1 and, after the fault cases
+the order P2, P5, P4, the operator's own command line E2, the escalation
+case E1, the operator case O1, the unacknowledged case U1 (all four below),
+P1 and, after the fault cases
 below, P3. Each is one fault on a cycle of its own, set
 through the stubs' scenario or the member's: `/sim/scenario/member.json`
 in each member's container, which only the script writes, and only while
@@ -1227,6 +1228,7 @@ cycle's checks at the step done, without the plain cycle's external RETURN.
 | P5 | sim-ci leaves the merge commit pending | pending | the coordinator's launcher logged its delivery check as pending, and the attempt has no delivery, no finalize and no `confirm-delivery` step; the task stays in REVIEW. Once sim-ci succeeds, the launcher's next read confirms it with no wake, and the cycle ends with its delivery record |
 | P4 | the worker stalls after its accept | blocked | the launcher's stall rule blocked the attempt; the coordinator's blocked report; the task BLOCKED in aimem |
 | P4 | | answered | the coordinator's `answer` step and its handoff; the worker then resumes and the cycle reaches DONE |
+| E2 | the worker stalls after its accept, and the coordinator escalates the block | answered | the five steps of "The operator's own command line" below; the worker then resumes and the cycle reaches DONE |
 | E1 | the worker stalls after its accept, and the coordinator escalates the block | blocked | as P4's |
 | E1 | | answered | the five steps of "The escalation case" below; the worker then resumes and the cycle reaches DONE |
 | P1 | the worker never acks | unacked | the offer delivered to the worker and not acked |
@@ -1259,6 +1261,40 @@ first head's CI failure, the block or the hold never comes. A case that passes w
 fault fails the run. The snapshots stay in `DIR/case-<case>/<point>/`, or
 `DIR/case-<case>/<subcase>/` for a subcase such as F1-claim-request: no
 snapshot is taken twice, so the report's diff of each step is its own.
+
+### The operator's own command line
+
+E2 is the operator answering an escalation with no session at all
+([DESIGN-OPERATOR-SEAT.md](DESIGN-OPERATOR-SEAT.md), section 6;
+DEVELOPMENT.md, "The operator's own command line"). It runs before E1, so
+sim-aicrewd, where the operator credential is, holds no architect
+directory yet, and the case checks that at the answer. The worker stalls
+and the coordinator raises an escalation on the blocked attempt, as in E1.
+The checks at the point answered, one for each step:
+
+1. The coordinator raised the escalation on the blocked attempt, naming the
+   worker as blocked, with urgency `now`.
+2. `aicrew escalations list --open` listed it while the attempt was still
+   blocked. This is the variant of the design's step 2: the comment on the
+   held task is asserted once the simulation's pinned aimem (the `tested`
+   version of `internal/agent/supported.json`) is a release that takes a
+   coordinator's comment on a held task.
+3. The operator's login ran the three lines of DEVELOPMENT.md (`list
+   --open`, `show`, `answer`) under the operator credential. The record's
+   `answered_by` is `operator:aicrew-operator`, the audit has the answer
+   under the `operator` caller kind, and no architect caller is in the
+   audit between the raise and the answer.
+4. The runner pasted the mirror that `answer` printed on standard error,
+   as printed, with the token of an ordinary aimem user made for the case
+   (`sim-operator`, with a grant on the project), not the hub's admin. The
+   comment begins `[escalation.answer ID]` with the full ID, and aimem
+   names that user as its actor. In a real team a person pastes it, and
+   nothing checks that it was pasted.
+5. Each member received the answer's message, took a turn from it and
+   acknowledged it, and the attempt left `blocked`.
+
+The cycle then ends as every case's does, with the cycle's checks at the
+step done (the one escalation on the task answered by the operator).
 
 ### The operator case
 

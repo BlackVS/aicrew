@@ -1785,6 +1785,11 @@ command then exits 1 and names the merge to do.
     `aicrew status` ("The team's state from the architect seat", above),
     and points out a member that looks stalled. It never pauses, resumes
     or nudges.
+- An escalation need not wait for this session: the operator can answer
+  it from the operator's own command line, outside any session ("The
+  operator's own command line", under the escalations). The record then
+  names `operator:aicrew-operator`, not this directory's credential, and the
+  operator pastes the mirror that `answer` prints.
 - `.claude/settings.json` denies the session the directory's `creds/`,
   through the Read and Edit tools and in Bash or PowerShell command text,
   with the limit `docs/WORKSPACE.md` states. `creds/` is created
@@ -3707,6 +3712,34 @@ bin/aicrew escalations wait [--team TEAM] [--interval SECONDS] [--seen FILE]
   one escalation's ID. An ambiguous prefix is refused, and the refusal
   lists the IDs it starts, at most 10.
 - **Once only:** an answer is recorded once.
+- **Who answered:** the record's `answered_by` names the credential the
+  answer came with: `operator:aicrew-operator` under the operator
+  credential, `architect:<credential ID>` under an architect credential.
+- **The operator's own command line:** the operator answers without any
+  session, where the operator's `aicrew` commands run (BRING-UP.md,
+  "Where the operator's `aicrew` commands run"), as the operator's login:
+
+  ```sh
+  aicrew escalations list --open
+  aicrew escalations show --id ID
+  aicrew escalations answer --id ID --decision TEXT --rationale TEXT
+  ```
+
+  The answer is recorded with `answered_by` `operator:aicrew-operator`, and
+  the audit has the call under the `operator` caller kind. The question is
+  read on the board too, in the task's `[escalation.request ID]` comment,
+  but it is answered here: the board's page writes no answer. This is one
+  client of aicrewd's answer route, which an architect directory's session
+  uses as well. The record tells this answer apart only by custody: an AI
+  session that can read the operator credential's file answers under the
+  same name (DESIGN-OPERATOR-SEAT.md, section 1).
+- **The mirror:** `answer` prints the recorded escalation as JSON on
+  standard output and, on standard error, the comment to paste on the
+  task, whose first line is `[escalation.answer ID]` with the full ID,
+  followed by the decision and the rationale, each on one line (line
+  breaks in them become spaces; the record keeps them). A person pastes it on the
+  board; aicrew does not post it, and nothing checks that it was posted.
+  The members act on the recorded answer, never on the comment.
 - **The wait** tells the architect's session of a new escalation without a
   command run by hand (`docs/DESIGN-CONTROL-PLANE.md`, section 7.7). It is
   a client command on the list route, with no route of its own.
@@ -3739,8 +3772,12 @@ bin/aicrew escalations wait [--team TEAM] [--interval SECONDS] [--seen FILE]
   - Being told is not handling it. Only the recorded answer ends an
     escalation.
 - **Delivery:** the answer reaches the coordinator's inbox, and the blocked
-  member's, as a lifecycle message carrying the escalation. The keep-alive
-  loop then wakes them as for any message.
+  member's, as a lifecycle message carrying the escalation. It is an
+  ordinary inbox message: under the turns model, the launcher's wake sees
+  it in `GET /v1/crew/inbox/pending` and starts the member's turn, whose
+  trigger names the message; the turn reads and acknowledges it
+  (CREW-CONTRACT.md, "Escalations"). The pilot simulation's cases E1 and
+  E2 show this for both recipients.
 - **The task comment:** mirroring the request and the answer on the task,
   as comments headed `[escalation.request ID]` and `[escalation.answer ID]`,
   is the members' and the architect's guidance. A comment authorizes

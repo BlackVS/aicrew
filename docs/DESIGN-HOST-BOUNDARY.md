@@ -438,7 +438,7 @@ A9's hooks.
 | Turn cannot change what the launcher runs | yes: A1 to A8 are the other user's | yes for A1, A3, A5, A7, A8 if every parent directory is out of reach; not for the clones' config and hooks (A6) | not needed: the launcher decides no merge |
 | Turn cannot read the forge credential | yes with P1 or P2; no with P3 | **no** | the member's credential: no, and it need not be kept; the merging credential is not on the host |
 | Turn cannot forge the launcher's state | yes | **no** | not needed: the hub reads the forge, not the member's report |
-| Turn's use of the forge's API | through the launcher's steps, only on the attempt's own pull request, under P1 and P2 alike (P2's token is push authority only) | direct, with the credential the turn can read | direct, with the member's credential, which cannot merge into the base branch |
+| Turn's use of the forge's API | through the launcher's steps, only on the attempt's own pull request, under P1 and P2 alike (P2's token is push authority only) | direct, with the credential the turn can read | direct, with the member's credential; no head reaches the base branch without the hub's decision |
 | Skill checksum before the merge step | possible as a second measure | required, its digests out of the user's reach | not needed: no merge step runs on the member's host |
 | Root on the member host | once, at install (under S2, if the runner takes up an upgraded binary without root) | at install and at every upgrade of a trusted file | none beyond today's |
 | New product parts | the turn user's start (S1 or S2), the push (P1 or P2), the forge commands as steps, aimem's path (M1 or M2), the shared socket and handoff with the shared-file rule, per-attempt clones, `check` for both users | root-owned layout, system unit, the binary's skill digests, `check` for ownership | aicrewd's forge identity per project, its gate check and merge job; the base branch's rule on each forge |
@@ -456,8 +456,10 @@ Taken:
    The limit is the member's machine and the client's own controls.
 3. **The hub never counts a review posted by the identity that authored
    the pull request, and counts a review from any other identity the
-   project names as a reviewer** (comment 921). Section 12.2 states what
-   follows.
+   project names as a reviewer** (comment 921). An internal review (a team
+   member's, the architect's) is a record on the task on the board,
+   written with the reviewer's own hub credential; the external review
+   stays on the forge (comment 922). Section 12.2 states what follows.
 
 Open:
 4. Whether turns run with Claude Code's sandbox on where bubblewrap and
@@ -467,6 +469,9 @@ Open:
 
 ## 9. Accepted residue
 
+This section describes the variants not chosen. Variant C's residue is
+section 12.5.
+
 In both variants: anything the turn can do through the forge with the
 access it is given (its branch, its pull request), through aimem with the
 member's identity, and through the model provider's network. Under A: the
@@ -475,6 +480,10 @@ can change its own later turns but nothing the launcher runs. Under B: the
 items of section 5's last paragraph.
 
 ## 10. How `check` verifies it
+
+This section describes the variants not chosen. Under variant C, the
+report of a project whose base branch lacks its rule is section 11's
+task 3.
 
 `aicrew-agent check` reports `blocked`, naming the path and the rule, in
 three cases:
@@ -502,15 +511,21 @@ Variant C (chosen):
    authentication, a new credential); its fault model is section 12.6's
    sentence. M.
 2. **Required.** aicrewd merges an accepted attempt's pull request when
-   task 1's check holds, under merge rule A; the merge step leaves the
-   coordinator's launcher (`internal/agent/merge.go`), and a member's
-   credential is the member's own. Sensitive. M.
+   task 1's check holds, under merge rule A; on GitHub it sets its bound
+   check green only for a head it decided to merge (section 12.2). The
+   merge step leaves the coordinator's launcher (`internal/agent/merge.go`),
+   and a member's credential is the member's own. Sensitive. M.
 3. **Required.** The base branch's rule on each supported forge (section
-   12.2), set and reported: a project whose base branch lacks it, or whose
-   member identity can merge into it or change its rules, is reported
-   before the team's first merging run. Its bounds carry the reproducers
-   of section 12.7 against a scratch repository. M.
-4. Claude Code's sandbox in turn settings where it is available, if
+   12.2), set and reported: a project in which a head could reach the base
+   branch without the hub's decision, or whose member identity can change
+   the branch's rules, is reported before the team's first merging run.
+   Its bounds carry the reproducers of section 12.7 against a scratch
+   repository. M.
+4. **Required.** The team's reviewer role, assigned by the team's setup
+   and read by the hub from its own records, and internal reviews as board
+   records that name the head they read (section 12.2, item 2). Sensitive
+   (it decides what the hub counts). M.
+5. Claude Code's sandbox in turn settings where it is available, if
    decision 4 says so. S.
 
 Variant A (not chosen):
@@ -573,13 +588,13 @@ level stated above: what must hold, not how it is built.
 
 Under C every row of the two lists stays on the member's host as it is
 today, and none is relevant to the threat model, because nothing it
-reaches can merge into the base branch:
+reaches can bring a head into the base branch without the hub's decision:
 
 | Rows | Under C | Why it is not relevant |
 | --- | --- | --- |
 | T1 to T5, T8 | stay | they reach the step socket, the launcher's state, the process digest and `check`; none can merge |
-| T6, T9 | stay | they serve the member's own credential, which cannot merge into the base branch (section 12.2) |
-| T7 | stays, with the member's own credential | none of `open`, `show`, `label`, `comment`, `review`, `ready` merges; the forge, not the launcher, refuses a merge into the base branch |
+| T6, T9 | stay | they serve the member's own credential, with which no head reaches the base branch without the hub's decision (section 12.2) |
+| T7 | stays, with the member's own credential | none of `open`, `show`, `label`, `comment`, `review`, `ready` merges; the forge, not the launcher, refuses a merge of a head the hub did not decide |
 | L1 | stays | it decides only when a turn runs: a wrong answer costs a turn, never a merge, and the hub does not read it |
 | L2 | stays | it feeds the member's own automation scripts (`internal/agent/dispatch.go:591` to `:595`); the hub reads its own identity of the change from the forge |
 | L3 | stays | it pushes the attempt's branch with the member's credential; a new head makes the reviews stale in the hub's own check |
@@ -590,34 +605,71 @@ into the coordinator's launcher (pull request 328;
 `internal/agent/merge.go`, `mergeOne`, which runs forge-gates from A3 and
 merges with B1). Under C the hub reads the gates from the forge and merges
 with its own identity. A3's skills are then trusted for no merge, and B1 is
-the member's own credential, which cannot merge.
+the member's own credential, with which no head reaches the base branch
+without the hub's decision.
 
 ### 12.2 What must hold on the forge
 
 Three things, none of which a member's credential can satisfy on its own:
-1. **A member's credential cannot merge into the base branch, and cannot
-   change the base branch's rules.** A member's identity holds no owner or
-   admin role on the repository.
+1. **No head reaches the base branch without the hub's own merge decision
+   for that head** (comment 925), and a member's credential cannot change
+   the base branch's rules: a member's identity holds no owner or admin
+   role on the repository. On Gitea and GitLab the means is a restriction
+   of who merges and pushes to the base branch; on GitHub it is a required
+   check bound to the hub's application (below).
 2. **The reviews the hub counts come from an identity other than the pull
-   request's author** (section 8, decision 3). The author cannot post as
+   request's author** (section 8, decision 3). The author cannot write as
    another member, which lives on another machine with another
    credential; two models on two machines agreeing to cheat is a compound
-   fault, not the plain path. What the hub counts:
+   fault, not the plain path. Where each review is read:
+   - an **internal review** (another member's, the architect's) is a
+     record on the task on the board, written with the reviewer's own hub
+     credential. The hub knows which identity wrote each board record, so
+     "the reviewer is not the author" is checked on the hub's own
+     identities. The record names the head it read, and it counts only for
+     that head;
+   - the **external review** stays on the forge, read from the account the
+     project's review gates name.
+
+   From the forge the hub reads the external review, the pull request's
+   head and CI's result; nothing else read from the forge decides a merge.
+   The same rule serves a project without a repository: its reviews are
+   board records. What the hub counts:
    - a project with an external reviewer: the external review and CI, for
      an ordinary pull request;
-   - a project without one: the review of another member the project names
-     as a reviewer (the coordinator, or a second worker) and CI;
-   - an M pull request or a sensitive surface: the same, plus the
-     architect's review; a person merges, as today.
+   - a project without one: the internal review of the member who holds
+     the team's reviewer role and is not the author, and CI;
+   - an M pull request: the same, plus the architect's review, and the
+     product merges it once these hold, as today;
+   - a sensitive surface or a release preparation: a person merges, as
+     today.
 
    The author's own high review stays required in every case, as the
-   author's record and first filter; it is no gate for the hub. Which
-   identities may review is the project's list of trusted review authors;
-   the hub adds one check, that the review's account is not the author's.
-   A team with no second identity that reviews (one worker, no external
-   reviewer, no reviewing coordinator) has nothing the hub can count, so the
-   product merges nothing there and every pull request goes to a person.
-   This is intended.
+   author's record and first filter, on the board as well; it is no gate
+   for the hub. A team with no second identity that reviews (one worker, no
+   external reviewer, no reviewing coordinator) has nothing the hub can
+   count, so the product merges nothing there and every pull request goes
+   to a person. This is intended. How the hub knows which identity is the
+   architect is not settled (the hub has no stable role for it today); it
+   goes to the bounds of section 11's task 1, as the owner's point.
+
+   **The reviewer role** (comments 923 and 924). A team has a reviewer
+   role, and the internal review the hub counts is the board record of the
+   identity that holds it, when that identity is not the pull request's
+   author. What must hold: the role is assigned by the team's setup, never
+   taken by a member for itself, and the hub reads it from its own records.
+   It is an assignment, not a kind of member: it may be held alone or
+   beside another role, and by the architect, who stands outside the team.
+   Whatever roles an identity holds, the hub never counts its review of a
+   pull request it authored. A team in which nobody holds the role has no
+   internal review the hub can count. Today aicrew's team registry knows
+   the roles coordinator, worker and independent
+   (`internal/store/registry.go:16` to `:18`), ROLES.md has sections for
+   the coordinator and the worker only (`internal/agent/roles.go`), and the
+   one reviewer aicrew configures is the external one, per host
+   (`join --reviewer HOST=ACCOUNT`, `cmd/aicrew-agent/join.go:160`). aimem's
+   team sessions name a reviewer role (aimem v0.19.0, as the aimem worker
+   read it); that aicrew assigns it is new (section 11, task 4).
 3. **CI's result comes from the CI's own identity**, read by the hub at
    the head. A status that any identity with write access can set (a
    commit status of the same name) is not CI's result: on GitHub the
@@ -625,23 +677,30 @@ Three things, none of which a member's credential can satisfy on its own:
    request's branch defines, so a change to the CI configuration or to the
    tests is part of the diff the counted reviewers read (section 12.5).
 
-**Per forge.** On all three, the credential that merges and the member's
-credential are two identities, never two tokens of one account: no token
-permission or scope pushes without being able to merge.
+**Per forge.** On all three, the hub's identity and a member's are two
+identities, never two tokens of one account: no token permission or scope
+pushes without being able to merge. Members may share one forge account
+among themselves; the identities that must be distinct on the forge are the
+hub's own and the external reviewer's (comment 922).
 
-| Forge | Push versus merge on a token | The means that keeps a member from merging into the base branch | Where the means is absent |
+| Forge | Push versus merge on a token | How no head reaches the base branch without the hub's decision | Where the means is absent |
 | --- | --- | --- | --- |
 | GitHub | Merging a pull request needs the fine-grained permission Contents: write, the same one that updates refs: the row `PUT /repos/{owner}/{repo}/pulls/{pull_number}/merge` is listed under "Contents", write ([permissions for fine-grained tokens](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens)). | **A required status check bound to the hub's application**: "you can select an app as the expected source of status updates"; "The app must be installed in the repository with the `statuses:write` permission"; "If the status is set by any other person or integration, merging won't be allowed" ([available rules for rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets); the same for branch protection: "you may only want to accept a status check from a specific GitHub App", [about protected branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)). The hub's identity is a GitHub App: "API requests made by an app installation are attributed to the app" ([authenticating as an installation](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-as-a-github-app-installation)). | Protected branches in private repositories are listed for GitHub Pro and Team, not Free ([GitHub's plans](https://docs.github.com/en/get-started/learning-about-github/githubs-plans), "Advanced tools and insights in private repositories"). For public repositories on Free the page names a "full feature set" but not protected branches by name: not established from the documentation (section 12.7). |
-| Gitea | Scopes are per unit, read or write: "Each permission may be set to `read` or `write`" ([API usage](https://docs.gitea.com/development/api-usage/)). | **The protected branch's merge allowlist**: "enable the allowlist to restrict merges to selected users/teams" ([protected branches](https://docs.gitea.com/usage/access-control/protected-branches)); the hub's account is on it, the members' are not. | Gitea has no paid plan. The version that introduced the allowlist is not on that page. |
-| GitLab | No scope separates push from merge: `write_repository` "Grants read and write access (pull and push) to repositories" and "Does not support API authentication" ([token scopes](https://docs.gitlab.com/ee/security/tokens/access_token_scopes.html)). | **The protected branch's "Allowed to merge" by role**: "Select the roles that can merge into this branch" ([protected branches](https://docs.gitlab.com/user/project/repository/branches/protected/), tiers Free, Premium, Ultimate). A member's account has the Developer role; merging is allowed to Maintainers; the hub's identity is the Maintainer. A project access token is its own identity: "GitLab creates a bot user and associates it with the token", with its own role ([project access tokens](https://docs.gitlab.com/ee/user/project/settings/project_access_tokens.html)). | Naming users or groups in "Allowed to merge" needs Premium or Ultimate ("In GitLab Premium and Ultimate, you can also add groups or individual users"); roles work on Free. Project access tokens "require a Premium or Ultimate subscription" on GitLab.com and "are available with any license" on self-managed. |
+| Gitea | Scopes are per unit, read or write: "Each permission may be set to `read` or `write`" ([API usage](https://docs.gitea.com/development/api-usage/)). | **The protected branch's merge allowlist and its push rule, both on the base branch**: "enable the allowlist to restrict merges to selected users/teams", and, for direct pushes, "Disable push makes the branch read-only" or "Allowlist restricted push requires being on the allowlist" ([protected branches](https://docs.gitea.com/usage/access-control/protected-branches)). The hub's account is on the merge allowlist and no member's is; the push rule admits no member. A rule applies to the branches its name pattern matches, so a member keeps write access on its working branches. | Gitea has no paid plan. The merge allowlist came in Gitea 1.5.0: "Add protected branch whitelists for merging (#3689)" ([release v1.5.0](https://github.com/go-gitea/gitea/releases/tag/v1.5.0)). |
+| GitLab | No scope separates push from merge: `write_repository` "Grants read and write access (pull and push) to repositories" and "Does not support API authentication" ([token scopes](https://docs.gitlab.com/ee/security/tokens/access_token_scopes.html)). | **The protected branch's "Allowed to merge" by role**: "Select the roles that can merge into this branch" ([protected branches](https://docs.gitlab.com/user/project/repository/branches/protected/), tiers Free, Premium, Ultimate). A member's account has the Developer role; merging is allowed to Maintainers; the hub's identity is the Maintainer. No member's role may hold "Allowed to push and merge" on the base branch either: "Users with this permission can merge through merge requests even without Allowed to merge permission" (same page). A project access token is its own identity: "GitLab creates a bot user and associates it with the token", with its own role ([project access tokens](https://docs.gitlab.com/ee/user/project/settings/project_access_tokens.html)). | Naming users or groups in "Allowed to merge" needs Premium or Ultimate ("In GitLab Premium and Ultimate, you can also add groups or individual users"); roles work on Free. Project access tokens "require a Premium or Ultimate subscription" on GitLab.com and "are available with any license" on self-managed. |
 
-**GitHub's means, and who presses merge.** With a required check bound to
-the hub's application, the hub's identity needs only the right to set that
-check, and it does not matter who presses merge: the forge refuses every
-merge until the hub's check is green at that head. This section proposes
-that the hub still performs the merge, so the step is the same on all
-three forges, and that the bound check is what makes a member's own merge
-attempt fail. GitHub's other means restrict who may update the branch:
+**GitHub's means: a check that is the hub's decision.** A required check
+bound to the hub's application does not restrict who merges: once it is
+green at a head, a member with write access can press merge. So the check
+carries one meaning: the hub sets it green only for a head whose merge the
+hub itself decided, and never for a pull request that stays with a person
+(a sensitive surface, a release preparation), whom the forge lets merge
+with the repository's admin role. The forge then refuses every
+merge of a head the hub did not decide, whoever presses the button, and it
+does not matter whether the hub or a member presses it. The hub still
+performs the merge, so the step is the same on all three forges. GitHub's
+other means are stronger, not required: they restrict who may update the
+branch:
 branch protection's "Restrict who can push to matching branches", offered
 for "all repositories owned by an organization using GitHub Team or GitHub
 Enterprise Cloud" and for "public repositories owned by a GitHub Free
@@ -654,13 +713,13 @@ merge is not established from the documentation (section 12.7). For branch
 protection, "Actors may only be added to bypass lists when the repository
 belongs to an organization" ([managing a branch protection rule](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/managing-a-branch-protection-rule)).
 
-**Preconditions, stated as facts.** On every forge each member's identity
-is an account of its own, distinct from the other members', from the
-hub's, and from the repository's owner and admin role. A member that holds
-the owner or admin role can change the base branch's rule, and no means
-above then holds. Where every session posts through one account, the hub
-cannot tell a pull request's author from its reviewer, so it can count no
-review (this repository on GitHub today).
+**Preconditions, stated as facts.** On every forge the hub's identity and
+the external reviewer's are distinct from each other and from every
+member's, and no member's identity holds the owner or admin role: a
+member that holds it can change the base branch's rule, and no means above
+then holds. Internal reviews are counted from board records (item 2), so
+members may push through one shared forge account; this repository's
+sessions do so today.
 
 ### 12.3 Where the merging credential is kept
 
@@ -688,10 +747,12 @@ with the same rights and files.
 ### 12.4 What a member's host still holds
 
 The member's own forge credential (it pushes branches, opens and works on
-pull requests, and cannot merge into the base branch), the member's aimem
+pull requests, and brings no head into the base branch without the hub's
+decision), the member's aimem
 credential, the launcher's state and the skills. For this threat model the
 launcher needs no protection from its own turn: the turn already holds the
-member's authority, and nothing on the host can merge. The guard and deny
+member's authority, and nothing on the host can bring a head into the
+base branch without the hub's decision. The guard and deny
 patterns stay as a first line against mistakes.
 
 ### 12.5 Accepted residue
@@ -733,8 +794,12 @@ repository, never against a real one:
   updates" also refuse a pull request's merge into the branch.
 - GitHub: whether repository rulesets, and a required check bound to an
   application, are available on a repository owned by a personal account,
-  public and private, on Free.
+  public and private, on Free (the bound check on such a repository is
+  what this project relies on).
 - GitHub: whether protected branches are available on a public repository
   on Free (the plans page names a "full feature set" only).
+- GitHub: that the repository's admin role can merge past the required
+  check bound to the hub's application, while a collaborator with write
+  access cannot.
 - macOS: whether the Keychain keeps an item from another process of the
   same user.

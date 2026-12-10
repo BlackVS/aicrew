@@ -177,9 +177,12 @@ is the launcher user's (or root's) and not writable by the turn user.
    user (or a worktree of a clone that only the turn user owns). The
    launcher never runs git inside a directory the turn user can write: its
    own operations (`update_base` and the others, `internal/agent/automation.go`)
-   stay in its own clone. git's `safe.directory` check already refuses to
-   operate in a repository owned by another user, which makes a slip here
-   fail loudly.
+   stay in its own clone. One of them reaches into the attempt's worktree
+   today: `update_base` fast-forwards it to the new head when it is clean
+   (`internal/agent/automation.go:942`). Under A that becomes a step the
+   turn does itself, or a note in the step's answer that the branch moved.
+   git's `safe.directory` check refuses to operate in a repository owned
+   by another user, which makes a slip here fail loudly.
 2. *The push: the open part.* The turn must not hold the launcher's forge
    credential. The options:
    - **P1, the launcher pushes.** The turn commits; a new step asks the

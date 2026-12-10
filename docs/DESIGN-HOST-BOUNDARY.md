@@ -437,7 +437,7 @@ A9's hooks.
 | --- | --- | --- | --- |
 | Turn cannot change what the launcher runs | yes: A1 to A8 are the other user's | yes for A1, A3, A5, A7, A8 if every parent directory is out of reach; not for the clones' config and hooks (A6) | not needed: the launcher decides no merge |
 | Turn cannot read the forge credential | yes with P1 or P2; no with P3 | **no** | the member's credential: no, and it need not be kept; the merging credential is not on the host |
-| Turn cannot forge the launcher's state | yes | **no** | not needed: the hub reads the forge, not the member's report |
+| Turn cannot forge the launcher's state | yes | **no** | not needed: the hub reads each gate itself from where it is recorded, never from the member's report (section 12.2) |
 | Turn's use of the forge's API | through the launcher's steps, only on the attempt's own pull request, under P1 and P2 alike (P2's token is push authority only) | direct, with the credential the turn can read | direct, with the member's credential; no head reaches the base branch without the hub's decision |
 | Skill checksum before the merge step | possible as a second measure | required, its digests out of the user's reach | not needed: no merge step runs on the member's host |
 | Root on the member host | once, at install (under S2, if the runner takes up an upgraded binary without root) | at install and at every upgrade of a trusted file | none beyond today's |
@@ -505,14 +505,19 @@ of a team in which the product merges.
 
 Variant C (chosen):
 1. **Required.** aicrewd's forge identity per project, kept only in the
-   hub's store, and its gate check read from the forge at the head: the
-   reviews it counts (section 8, decision 3), CI and the head,
-   never a member's report. Sensitive (aicrewd's routes and
+   hub's store, and its gate check, which reads each gate itself from where
+   it is recorded (section 12.2): the internal reviews it counts (section
+   8, decision 3) from its own authenticated board records, and the
+   external review, the head, CI and merge rule A's inputs from the forge,
+   never from a member's report. Sensitive (aicrewd's routes and
    authentication, a new credential); its fault model is section 12.6's
    sentence. M.
 2. **Required.** aicrewd merges an accepted attempt's pull request when
    task 1's check holds, under merge rule A; on GitHub it sets its bound
-   check green only for a head it decided to merge (section 12.2). The
+   check green only for a head it decided to merge (section 12.2). A
+   commit's status shows on every pull request that has that head, so the
+   check establishes the hub's decision for a head; which accepted attempt
+   and pull request the hub authorized is the hub's own record. The
    merge step leaves the coordinator's launcher (`internal/agent/merge.go`),
    and a member's credential is the member's own. Sensitive. M.
 3. **Required.** The base branch's rule on each supported forge (section
@@ -520,7 +525,10 @@ Variant C (chosen):
    branch without the hub's decision, or whose member identity can change
    the branch's rules, is reported before the team's first merging run.
    Its bounds carry the reproducers of section 12.7 against a scratch
-   repository. M.
+   repository, and GitHub's setup fact that "A required status check must
+   have completed successfully in the chosen repository during the past
+   seven days" ([troubleshooting required status checks](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)):
+   the hub's check runs once before it can be required. M.
 4. **Required.** The team's reviewer role, assigned by the team's setup
    and read by the hub from its own records, and internal reviews as board
    records that name the head they read (section 12.2, item 2). Sensitive
@@ -576,7 +584,8 @@ Variant B (not chosen):
   member.** The check of a pull request's gates and the merge are done by
   aicrewd on the hub, with a credential that exists only there. A member
   (its launcher, or a turn with the member's credential) can only ask; the
-  hub reads the forge itself.
+  hub reads each gate itself from where it is recorded (section 12.2),
+  never from a member's report.
 
 **Bounds for C.** Threat model: a member's model that tries to change what
 decides its merge, or to use a credential that can merge, with any shell
@@ -603,12 +612,12 @@ reaches can bring a head into the base branch without the hub's decision:
 What moves is outside the lists: **the merge step** that merge rule A put
 into the coordinator's launcher (pull request 328;
 `internal/agent/merge.go`, `mergeOne`, which runs forge-gates from A3 and
-merges with B1). Under C the hub reads the gates from the forge and merges
-with its own identity. A3's skills are then trusted for no merge, and B1 is
+merges with B1). Under C the hub reads each gate itself from where it is
+recorded (section 12.2) and merges with its own identity. A3's skills are then trusted for no merge, and B1 is
 the member's own credential, with which no head reaches the base branch
 without the hub's decision.
 
-### 12.2 What must hold on the forge
+### 12.2 What must hold on the forge and on the board
 
 Three things, none of which a member's credential can satisfy on its own:
 1. **No head reaches the base branch without the hub's own merge decision
@@ -631,10 +640,15 @@ Three things, none of which a member's credential can satisfy on its own:
    - the **external review** stays on the forge, read from the account the
      project's review gates name.
 
-   From the forge the hub reads the external review, the pull request's
-   head and CI's result; nothing else read from the forge decides a merge.
-   The same rule serves a project without a repository: its reviews are
-   board records. What the hub counts:
+   **The hub reads each gate itself from where it is recorded**: internal
+   reviews from its own authenticated board records; the external review,
+   the pull request's head, CI's result and merge rule A's inputs from the
+   forge; never from a member's report. Of the review and CI evidence, the
+   forge supplies only the external review and CI's result. Merge rule A's
+   classification (whether a pull request stays with a person) is a
+   separate step with its own forge inputs, the changed files and the base
+   branch's list (`docs/MERGE-RULE.md`, "The decision"). The same rule
+   serves a project without a repository: its reviews are board records. What the hub counts:
    - a project with an external reviewer: the external review and CI, for
      an ordinary pull request;
    - a project without one: the internal review of the member who holds
@@ -693,7 +707,10 @@ hub's own and the external reviewer's (comment 922).
 bound to the hub's application does not restrict who merges: once it is
 green at a head, a member with write access can press merge. So the check
 carries one meaning: the hub sets it green only for a head whose merge the
-hub itself decided, and never for a pull request that stays with a person
+hub itself decided ("Required checks must pass on the latest commit SHA.
+Checks from earlier commits don't satisfy the requirement"; "A protected
+branch can also require a status check from a specific GitHub App",
+[troubleshooting required status checks](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)), and never for a pull request that stays with a person
 (a sensitive surface, a release preparation), whom the forge lets merge
 with the repository's admin role. The forge then refuses every
 merge of a head the hub did not decide, whoever presses the button, and it
@@ -719,7 +736,9 @@ member's, and no member's identity holds the owner or admin role: a
 member that holds it can change the base branch's rule, and no means above
 then holds. Internal reviews are counted from board records (item 2), so
 members may push through one shared forge account; this repository's
-sessions do so today.
+sessions do so today, through the repository owner's own account, so the
+precondition that no member holds the owner or admin role is not met here
+today.
 
 ### 12.3 Where the merging credential is kept
 
@@ -762,8 +781,8 @@ push to a branch the base branch's rule does not cover, comment, label,
 post its own review, work on its own pull request, change the tests and
 the CI configuration on its branch (which the counted reviewers see in the
 diff), and act on the task board as the member. The hub therefore counts only the identities of
-section 12.2 and reads the head and CI from the forge, never from a
-member's report.
+section 12.2 and reads each gate itself from where it is recorded, never
+from a member's report.
 
 Work reaches the base branch through git, so a wrong change merged there
 can be reverted. A revert does not undo what has left the repository: a
@@ -778,12 +797,13 @@ reviews and accepts its team's attempts; the hub merges an accepted
 attempt's pull request once the gates it reads itself hold.
 
 **aicrewd** gains a forge identity per project, kept only in the hub's
-store; a gate check that reads the forge at the head; and a merge job. It
+store; a gate check that reads each gate itself from where it is recorded
+(its own board records, the forge at the head); and a merge job. It
 is a sensitive surface (aicrewd's routes and authentication, a new
 credential), and its implementation task's fault model is: *one report or
 step of a member's host, or one forge action of a member's identity, never
-makes the hub merge a head whose gates the hub did not read on the forge
-itself.*
+makes the hub merge a head whose gates the hub did not read itself, from
+its own board records and from the forge.*
 
 ### 12.7 Not established from the documentation
 

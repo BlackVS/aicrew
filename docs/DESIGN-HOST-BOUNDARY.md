@@ -724,7 +724,11 @@ with the repository's admin role while the rule allows bypassing (observed,
 section 12.7). The forge then refuses every
 merge of a head the hub did not decide, whoever presses the button, and it
 does not matter whether the hub or a member presses it. The hub still
-performs the merge, so the step is the same on all three forges. GitHub's
+performs the merge, so the step is the same on all three forges. The rule
+leaves "Allow force pushes" and "Allow deletions" off on the base branch:
+with deletions allowed, a member could delete a base branch that is not the
+repository's default branch and create it again at any head (the default
+branch cannot be deleted). GitHub's
 other means are stronger, not required: they restrict who may update the
 branch:
 branch protection's "Restrict who can push to matching branches", offered
@@ -763,7 +767,14 @@ ruleset's `current_user_can_bypass`; a read without it is unknown. Observed
 on 2026-12-10: a read without a token of a public repository's branch
 carries its classic required checks with their application IDs, and a read
 without a token of a ruleset does not carry `current_user_can_bypass`. A
-member's own read of a ruleset was not observed. The merge job (section 11,
+member's own read of a ruleset was not observed. Some settings are not
+shown to a member's read, so "present" means present as far as that
+identity's reads show, under a rule set as this section says: classic
+protection's "Allow force pushes" and "Allow deletions" (visible only to
+the admin role), an organization's custom role that may bypass branch
+protection, and whether a check that allows any application reads back
+with the application ID -1 (not observed; such a check is still a
+finding, only its text would differ). The merge job (section 11,
 task 2) runs the same reading before a team's first merging run; until
 then a person runs the command.
 

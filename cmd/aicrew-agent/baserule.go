@@ -34,7 +34,12 @@ const baseRuleUsage = `usage: aicrew-agent forge base-rule [--home DIR] [--repos
   answer is one, else unknown when any is, else present. The repository is
   the current directory's origin unless --repository names it, and the
   branch its default branch unless --branch names it. It only reads: it
-  never sets a rule.
+  never sets a rule. Not read, because a member's read does not show them:
+  GitHub's "Allow force pushes" and "Allow deletions", which must stay off,
+  and an organization's custom role that may bypass branch protection; so
+  present means present as far as the member's reads show. A check that
+  allows any application may be reported as bound to application -1 (not
+  observed); it is a finding either way.
   Exit 0 when the status is present, 1 on a finding, an unknown answer or a
   failed read, 2 on usage.
   --home defaults to $` + agent.HomeEnv + `, which the launcher gives its client.`

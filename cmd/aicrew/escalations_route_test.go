@@ -27,7 +27,8 @@ type listRoute struct {
 	mu      sync.Mutex
 	all     []opapi.Escalation // oldest first
 	queries []string
-	answers int // answers posted
+	answers int  // answers posted
+	accept  bool // the answer route records an answer, as the operator's credential gets
 }
 
 func (lr *listRoute) answered() bool {
@@ -89,7 +90,21 @@ func serveListRoute(t *testing.T) *listRoute {
 		lr.mu.Lock()
 		defer lr.mu.Unlock()
 		lr.answers++
-		http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
+		var req opapi.AnswerRequest
+		if !lr.accept || json.NewDecoder(r.Body).Decode(&req) != nil {
+			http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
+			return
+		}
+		for i := range lr.all {
+			if strings.HasPrefix(lr.all[i].ID, req.ID) {
+				lr.all[i].Answer = &opapi.EscalationAnswer{Decision: req.Decision, Rationale: req.Rationale,
+					AnsweredBy: "operator:aicrew-operator"}
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(lr.all[i])
+				return
+			}
+		}
+		http.Error(w, `{"error":"not_found"}`, http.StatusNotFound)
 	})
 	srv := httptest.NewTLSServer(mux)
 	t.Cleanup(srv.Close)

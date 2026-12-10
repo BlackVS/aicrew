@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"strings"
 
 	"github.com/BlackVS/aicrew/internal/opapi"
 )
@@ -24,6 +25,8 @@ const escalationsUsage = `usage:
   aicrew escalations wait   [--team TEAM] [--interval SECONDS] [--seen FILE]
 ESCALATION is the ID that list prints, or a prefix of it that starts no
 other escalation's ID, of at least 8 characters.
+answer prints the recorded answer as JSON, and on standard error the mirror
+to paste as a comment on the task: aicrew does not post it.
 wait reads the open escalations every --interval seconds (60 by default, at
 least 15) and returns with those not in the seen set, one line each, oldest
 first. The seen set is --seen, else $AICREW_ESCALATIONS_SEEN (the architect
@@ -111,6 +114,22 @@ func runEscalations(ctx context.Context, args []string, stdout, stderr io.Writer
 			return failed(stderr, err)
 		}
 		_ = out.Encode(e)
+		fmt.Fprint(stderr, answerMirror(e))
 	}
 	return 0
+}
+
+// answerMirror is the text a person pastes as a comment on the escalation's
+// task, so the board keeps the decision (docs/DEVELOPMENT.md, the
+// escalations): an introducing line, then the comment, whose first line is
+// [escalation.answer ID] with the full ID. It is output only; nothing
+// posts it, and nothing checks that it was posted.
+func answerMirror(e opapi.Escalation) string {
+	if e.Answer == nil {
+		return ""
+	}
+	one := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	return fmt.Sprintf("Paste this as a comment on task %s (project %s); aicrew does not post it:\n\n"+
+		"[escalation.answer %s]\n\nDecision: %s\nRationale: %s\n",
+		e.Task.TaskID, e.Task.ProjectID, e.ID, one(e.Answer.Decision), one(e.Answer.Rationale))
 }

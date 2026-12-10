@@ -44,6 +44,3 @@ func invitationCodeDigest(code Secret) (string, error) {
 	sum := sha256.Sum256([]byte(codeDigestTag + norm))
 	return hex.EncodeToString(sum[:]), nil
 }
-
-// codeChecksum is invitecode.Checksum, kept for the store's tests.
-func codeChecksum(body string) string { return invitecode.Checksum(body) }

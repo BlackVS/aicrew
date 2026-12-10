@@ -492,7 +492,7 @@ func (j *joiner) readCode() (string, JoinReport, bool) {
 			invitecode.ErrMalformed.Error()+": "))
 		if try == tries {
 			return "", blocked(j.o, "code_malformed", "check the invitation code with the operator who issued "+
-				"it, then rerun"), false
+				"it, then rerun; a code issued before this version needs a new one from the operator"), false
 		}
 	}
 }

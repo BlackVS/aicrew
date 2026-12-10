@@ -161,22 +161,27 @@ func TestWaitReadEndsWithItsContext(t *testing.T) {
 
 // A seen set that is missing while another wait's replace is in flight (its
 // temporary file is there) is read once the replace ends, never as an empty
-// set (01a25731-cee3).
+// set (01a25731-cee3). The replace stays in flight across the reader's first
+// two looks and ends inside its third, in the reader's own goroutine, so no
+// rename runs beside a read. A reader that did not wait after a look that
+// found the replace would stop after two looks with no set, and answer empty.
 func TestSeenSetReadWaitsForAReplaceInFlight(t *testing.T) {
-	withLook(t, replacing)
 	seen := leftTemp(t)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		time.Sleep(50 * time.Millisecond)
-		if err := playReplace(seen, seenFile{Owner: "newer", Seen: []string{"ffffffff-0104"}}); err != nil {
-			t.Error(err)
+	var looks []bool
+	withLook(t, func(path string) bool {
+		inFlight := replacing(path)
+		looks = append(looks, inFlight)
+		if len(looks) == 3 {
+			if err := playReplace(seen, seenFile{Owner: "newer", Seen: []string{"ffffffff-0104"}}); err != nil {
+				t.Fatal(err)
+			}
 		}
-	}()
-	t.Cleanup(func() { <-done })
+		return inFlight
+	})
 	got, err := readSeen(context.Background(), seen)
-	if err != nil || got.Owner != "newer" || !slices.Equal(got.Seen, []string{"ffffffff-0104"}) {
-		t.Fatalf("read during the replace: %+v, %v", got, err)
+	if err != nil || got.Owner != "newer" || !slices.Equal(got.Seen, []string{"ffffffff-0104"}) ||
+		!slices.Equal(looks, []bool{true, true, true}) {
+		t.Fatalf("read during the replace: %+v, %v, looks %v", got, err, looks)
 	}
 }
 

@@ -161,13 +161,21 @@ survey, the options and the decision (D-STORE) are recorded in
     (CREW-CONTRACT.md, "A coordinator's delivery check"; MERGE-RULE.md, "The
     merge step");
   - a Bash or PowerShell command with a redirect (`>`) before
-    `.claude/skills/` (either slash), and PowerShell's `Set-Content`,
-    `Out-File` or `Add-Content` with `.claude` and `skills` after it. These
-    are the command guard's skills rule's second line, below, for when the
-    guard is off or fails. Matching text anywhere in the command, they also
-    refuse a line with a redirect early in it and a read of a skill's file
-    after it, such as `git status > /tmp/s; cat .claude/skills/x/SKILL.md`:
-    run the two separately;
+    `.claude/skills/` (either slash), and a PowerShell command with
+    `Set-Content`, `Out-File` or `Add-Content` before `.claude` and
+    `skills`. They catch a plain write such as `echo x >
+    .claude/skills/x/f.py` or `Set-Content .claude\skills\x\f.py x`.
+    Reading a skill's file and running its scripts are not refused, from
+    the home or from inside the skill's directory. Since a pattern matches
+    text anywhere in the command, a line with a redirect early in it and a
+    skill's path after it (`git status > /tmp/s; cat
+    .claude/skills/x/SKILL.md`) is refused too: run the two separately.
+    These rules and the Edit rule above are a first line against a
+    mistaken write, not a boundary: a shell command can get past them (a
+    copy or move, a program that writes, a path built in a variable or
+    across commands). The boundary is the host's setup: each member works
+    under its own system user on its own host, and what that user must not
+    change is not writable by it;
   - any Bash or PowerShell command naming `creds/` or `aimem/hub.json`
     (with either slash);
   - `config --global` and `config --system`;
@@ -270,132 +278,7 @@ survey, the options and the decision (D-STORE) are recorded in
     not read what a pattern matches, so one like `*.*x` that matches nearly
     everything still passes;
   - formatting a disk (`format`, `Format-Volume`, `mkfs*`);
-  - an encoded PowerShell command, which it cannot read;
-  - a change of the skill directories (the skills rule, task
-    01a25bcd-7f52, below).
-
-  **The skills rule.** The coordinator's launcher runs the forge-gates and
-  verify-delivery scripts from the skill directories Claude Code reads:
-  the home's `.claude/skills` and the Claude user directory's `skills`
-  (`$CLAUDE_CONFIG_DIR/skills`, or `~/.claude/skills`). The guard protects
-  both, in every member's home. Rather than listing the programs that
-  write, which no list closes, it refuses a whole command line when any
-  command of it names a protected directory, a path in one or a parent of
-  one (in any word, a redirect's target included), or runs with its
-  working directory inside one, unless every command of the line has an
-  allowed shape:
-  - a read: `cat`, `head`, `tail`, `grep`, `ls`, `wc`, `stat`, `file` (not
-    `-C`), `diff`; `Get-Content`, `Select-String`, `Get-ChildItem`,
-    `Get-Item`, `Test-Path` and their usual aliases; also `cd`, `pwd`,
-    `echo` and a variable assignment;
-  - a run: `python`, `python3`, `py`, `bash`, `sh`, `pwsh`, `powershell`
-    or `node` with a script file inside a protected directory, with its
-    arguments, of which none may name a protected path, nor may its own
-    assignments or a leader's `NAME=value` (a script may take an output
-    path from either, and the guard does not know the scripts); a run
-    after a leader whose directory the guard cannot tell (`env -C $X`) is
-    refused, since its script would not be the file judged. Each interpreter's options before the script come from a
-    closed table: plain flags (`bash -e`, `-x`, `python -B`, `py -3`,
-    `node --no-warnings`, `pwsh -NoProfile`) and options with a value
-    (`bash -o pipefail`, `python -X utf8`, `pwsh -ExecutionPolicy
-    Bypass`) pass; a one-liner, a module, standard input, code loaded
-    before the script or another working directory (`-c`, `-m`, `bash
-    -s`, `--rcfile`, `node -e`, `-r`, `--import`, `pwsh -Command`,
-    `-WorkingDirectory`) and any option outside the table are refused;
-
-  and no redirect of the line writes to a protected path, a redirect being
-  opened from the shell's directory even where a leader (`env -C`) moved
-  the program. A copy is not
-  among the shapes: `cp` and `Copy-Item` on such a line are refused like
-  any other program, so a turn reads a skill's file instead of copying it.
-  A redirect is then the only way an allowed command writes, and the guard
-  reads one in every spelling of the three shells (one test per spelling
-  and allowed shape): the text after a `>` is judged as its target
-  wherever the `>` stands in a word, so `cat f>.claude/skills/x`, `2>`,
-  `&>`, `>|`, `>&file`, `<>`, PowerShell's numbered and `*>` streams and
-  cmd's forms are all seen; a quoted `>` is judged too, which only refuses
-  more. What the guard cannot read on such a line is refused, not let
-  through: a line with `>|` (the line splitter cuts it at its `|`, and
-  its target opens the next command); a redirect cut at its `&` to a file
-  (`>&file`), while a descriptor's duplication or close (`2>&1`, `>&2`,
-  `2>&-`) passes; a redirect whose target does not resolve, in every
-  value of its variables, to a literal path (`> ${!p}/f`, `> ${d#x}`,
-  `> $UNSET/out`, `> $(mktemp)`), while `/dev/null`, `$null`, a relative
-  name and an environment variable that is set (`$TEMP/out`) pass; and a
-  `cd` whose directory the guard cannot tell (`cd ${!p}`, `cd $(pwd)/x`).
-  The whole line is judged because a read can feed a writer: `ls -d
-  .claude/skills/* | xargs rm`, `rm $(ls -d .claude/skills/*)` and
-  `Get-ChildItem .claude\skills | Remove-Item` are refused. A word is
-  read as the shell will hand it to
-  the program (the closed list is in pull request 329's description, one
-  test per row):
-  - resolved: quotes; an escape character, in both readings when the shell
-    keeps it before an ordinary character (bash's `\`, which the guard
-    could also read as a separator, PowerShell's backquote, cmd's caret);
-    `~`, `~+`, `~-` and `~user`; `$HOME` (in PowerShell the profile
-    directory), `$PWD`, `${NAME}`, `$env:NAME`, `${env:NAME}`, `%NAME%`,
-    `$CLAUDE_CONFIG_DIR`, the turn's environment, the variables assigned
-    anywhere in the line (PowerShell's `$name = value` included): a
-    variable may hold any value an assignment of the line gives it, in any
-    scope and order, or its value in the turn's environment, and a word is
-    judged in every combination; it names a protected path when any does,
-    or when the combinations pass a fixed bound, and a script word or a
-    `cd` whose answer differs between them is refused; and bash's
-    `${NAME:-word}` and its kin; bash's `$'...'` and `$"..."` without
-    escapes; `cd`, with `cd -` read as `$OLDPWD`, a bare `cd`
-    as the home, and the directory before a `cd` (or `env -C`, `sudo -D`)
-    it cannot follow kept for the words after it; a brace with a comma, expanded as bash
-    expands it (a group of more than 64 alternatives, or nested more than
-    four deep, counts as naming); a short option's value joined to it (`-o.claude/skills/x`),
-    `--option=value`, `-Option:value`, `NAME=value`, a redirect joined to
-    its target and PowerShell's `FileSystem::` prefix; either slash; on
-    Windows a `\\?\` or `\\.\` prefix, trailing dots and spaces of a
-    name, a short (8.3) name, a drive-relative path (`C:x`) and a local
-    administrative share (`\\localhost\C$\x`); letter case ignored on
-    Windows and macOS;
-  - by prefix: a glob counts from the directory its literal part reaches,
-    the call's own when it starts with the glob (`rm -r *` in the home
-    names it); an unknown variable, a substitution or a brace without a
-    comma counts from the directory before it when a separator stands
-    before it (`.claude/$X`);
-  - by text: any word that cannot be resolved counts when its text holds
-    `.claude` with a separator and `skills`, or `CLAUDE_CONFIG_DIR`, and so
-    does an option word as a whole. The bare word `skills` does not, so a
-    worktree's own `skills` or `.claude/skills` directory stays workable.
-
-  Because a parent counts, a command in the home that names the home
-  itself, `.`, `~` or `.claude` must also have an allowed shape: `find .
-  -name x` and `du -sh .` run in the home are refused, while `ls` and `grep
-  -r x .` pass. In a worktree, `.` is the worktree and nothing is refused.
-  Since order is not read, a line that assigns a protected path to a
-  variable and another value to it is judged with both (`d=/tmp; echo x >
-  $d/f; d=.claude/skills` is refused), and a run through a variable is
-  refused, since the variable's environment value is possible too (`s=...;
-  python $s`); write the script's path out. For the same reason a
-  redirect through a variable the line assigns is refused (`d=out; cat
-  .claude/skills/x/f > $d`), and so are a redirect to an unset variable
-  or a substitution (`> $UNSET/out`, `> $(mktemp)`) and a `cd` to a
-  substitution (`cd $(git rev-parse --show-toplevel)`) on such a line.
-  A read through a PowerShell variable assigned on the same line (`$p =
-  '.claude\skills\x\SKILL.md'; Get-Content $p`) is refused too, since the
-  assignment is judged as a command; the read with its path written out
-  passes.
-  None of the commands the role texts give a member (`aicrew-agent step`,
-  `inbox`, `escalate`, `escalations`, `check`, `digest`, `aimem process
-  show`, `git -C worktrees/NAME …`) names one.
-
-  The residue, which the rule does not stop: a path that a command
-  substitution or an unknown variable gives whole (`rm -r $(cat list)`),
-  bash's `$'...'` with escapes, a value a loop builds from its own
-  variable past four levels, the search path `CDPATH` taken from the
-  turn's environment (which can change where a relative `cd` lands; set on
-  the same line, its value is judged), a path composed across several commands of
-  a turn (a link made earlier included), an argument of a script run that a
-  substitution or an unknown variable gives whole, a path fed to a script
-  on standard input or exported by an earlier command, a program or script the
-  turn wrote
-  that writes there, and a client other than Claude Code (an OpenCode home
-  runs no headless turn and has neither the guard nor the deny list).
+  - an encoded PowerShell command, which it cannot read.
 
   It refuses discarding work only on `main`, `master` or the default branch
   (the remote's `HEAD`): `git reset --hard`, `git clean -f` (not with `-n`),

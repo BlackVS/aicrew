@@ -31,8 +31,7 @@ import (
 // refusal stops a member that works without a person: a recursive delete
 // outside the working directory, discarding work on main, master or the
 // default branch, rewriting or deleting what others share, skipping hooks,
-// formatting a disk, and changing the skill directories its launcher runs
-// scripts from (guardskills.go). Discarding work on the member's own branch and
+// and formatting a disk. Discarding work on the member's own branch and
 // deleting inside its working directory pass, and so does a find -delete
 // narrowed by name. A command it passes because the branch could not be
 // determined, and a wrapper's script whose program it cannot read, are
@@ -103,11 +102,6 @@ type guardEnv struct {
 	// branch (the remote's HEAD), each "" when it cannot be read.
 	branches func(dir string) (current, def string)
 	blind    func(rule string, words []string, dir string)
-	// protected are the skill directories the skills rule protects
-	// (guardskills.go), and env reads the turn's environment (nil:
-	// os.Getenv).
-	protected []string
-	env       func(name string) string
 }
 
 // RunGuard is `aicrew-agent guard --home HOME`: it reads a PreToolUse
@@ -154,7 +148,6 @@ func RunGuard(in io.Reader, out io.Writer, home string) (code int) {
 		env.dir, _ = os.Getwd()
 	}
 	env.root = env.dir
-	env.protected = protectedSkills(home)
 	r := env.refusal(shell, p.ToolInput.Command)
 	if r.what == "" {
 		return 0
@@ -225,9 +218,6 @@ func logGuardBlind(home, rule string, words []string, dir string) {
 const maxGuardDepth = 8
 
 func (e guardEnv) refusal(shell, line string) refusal {
-	if r := e.skillsRefusal(shell, line); r.what != "" {
-		return r
-	}
 	e.switched = map[string]string{}
 	return e.refusalIn(shell, line, 0)
 }

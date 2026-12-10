@@ -328,12 +328,13 @@ var denyPatterns = []string{
 	"*sslVerify*", "*sslverify*", "*GIT_SSL_NO_VERIFY*",
 }
 
-// denySkillsPatterns are the skills rule's second line (task 01a25bcd-7f52,
-// guardskills.go): only spellings with no read meaning, a redirect or a
-// PowerShell write naming the home's .claude/skills, since a deny pattern
-// matches text anywhere in the command. They also refuse a line with a
-// redirect earlier in it and a read of a skill's file after it, which the
-// documents name.
+// denySkillsPatterns catch a plain shell write to the skill directories
+// (task 01a25bcd-7f52): only spellings with no read meaning, a redirect or a
+// PowerShell write before .claude/skills, since a deny pattern matches text
+// anywhere in the command. They are a first line against a mistaken write,
+// not a boundary: the host's setup keeps the directories unwritable by the
+// member's user. They also refuse a line with a redirect earlier in it and
+// a read of a skill's file after it, which the documents name.
 var denySkillsPatterns = map[string][]string{
 	"Bash": {"*>*.claude/skills/*", `*>*.claude\skills\*`},
 	"PowerShell": {"*>*.claude/skills/*", `*>*.claude\skills\*`, "*Set-Content*.claude*skills*",

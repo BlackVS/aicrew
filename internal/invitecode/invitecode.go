@@ -14,11 +14,10 @@
 // one symbol from an extended set whose * ~ $ = a shell would change. Since
 // 37 is prime and larger than the alphabet, every code that differs from a
 // valid one in exactly one character is refused, and so is every swap of
-// two different neighbouring characters of the body or of the two check
-// characters. A swap of the last body character with the first check
-// character is not guaranteed to be caught, nor are two or more mistakes
-// (about one in 37 passes). The check guards against typing mistakes only;
-// the code's secrecy rests on the body.
+// two different neighbouring characters, the last body character with the
+// first check character included (that swap changes the value by a multiple
+// of 33, never of 37). Several wrong characters can go undetected. The check
+// guards against typing mistakes only; the code's secrecy rests on the body.
 package invitecode
 
 import (

@@ -75,8 +75,8 @@ func TestChecksumValue(t *testing.T) {
 }
 
 // Every code that differs from a valid one in exactly one character, and
-// every swap of two different neighbours other than the last body character
-// with the first check character, is refused (criterion 2).
+// every swap of two different neighbours, the last body character with the
+// first check character included, is refused (criterion 2).
 func TestNormalizeRefusesEverySingleMistake(t *testing.T) {
 	for _, c := range fixedCodes(t) {
 		for i := range len(c) {
@@ -89,7 +89,7 @@ func TestNormalizeRefusesEverySingleMistake(t *testing.T) {
 					t.Errorf("%s: substitution at %d accepted: %v", c, i, err)
 				}
 			}
-			if i+1 == len(c) || c[i] == c[i+1] || i == BodyLen-1 {
+			if i+1 == len(c) || c[i] == c[i+1] {
 				continue
 			}
 			swap := c[:i] + string(c[i+1]) + string(c[i]) + c[i+2:]

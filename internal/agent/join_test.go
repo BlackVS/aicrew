@@ -900,7 +900,8 @@ func TestJoinCodeFile(t *testing.T) {
 			crew := &recCrew{}
 			rep, reads := e.join(t, o, crew, activeAimem(), typoOf(code)+"\n", code)
 			if rep.Status != JoinBlocked || rep.Reason != "code_malformed" || len(crew.beginKeys) != 0 ||
-				reads > 1 || !strings.Contains(e.out.String(), "check characters do not match") {
+				reads > 1 || !strings.Contains(e.out.String(), "check characters do not match") ||
+				!strings.Contains(rep.Instruction, "issued before this version needs a new one") {
 				t.Fatalf("%s: %+v, %d reads", src, rep, reads)
 			}
 			if got := filesUnder(t, e.home); strings.Join(got, " ") != strings.Join(want, " ") {

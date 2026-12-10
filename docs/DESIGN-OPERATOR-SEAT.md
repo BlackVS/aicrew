@@ -429,6 +429,12 @@ is. A case E2 asserts each step:
      comment first appears in a snapshot with no reservation, and the run
      asserts being told from step 3's `aicrew escalations list --open`
      instead.
+   - As built: aimem v0.19.0 takes the comment from the coordinator of the
+     team that holds the task, and the simulation runs that release (the
+     `tested` aimem of `internal/agent/supported.json`), so case E2
+     asserts this step at its point `held`. Pull request 331 first shipped
+     E2 with the `list --open` variant while the simulation ran aimem
+     0.11.5.
 3. **The operator answers.** In a container that holds the operator
    credential and no architect directory, the runner runs
    `aicrew escalations list --open`, `show` and `answer` under the

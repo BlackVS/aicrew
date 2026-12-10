@@ -1144,7 +1144,7 @@ differs from the upgrade above in three places:
    this exact instruction (`smoke.py below`):
 
    ```text
-   aimem 0.11.0 or later is required. Install aimem v0.11.5 (the release this aicrew is tested with) with its verifying installer, from the aiforge export /opt/aicrew-export: `cd "$(mktemp -d)" && AIMEM_BASE='/opt/aicrew-export' AIMEM_VERSION=v0.11.5 bash '/opt/aicrew-export/aimem/v0.11.5/boot.sh'`; then rerun `aicrew-agent check`
+   aimem 0.11.0 or later is required. Install aimem v0.19.0 (the release this aicrew is tested with) with its verifying installer, from the aiforge export /opt/aicrew-export: `cd "$(mktemp -d)" && AIMEM_BASE='/opt/aicrew-export' AIMEM_VERSION=v0.19.0 bash '/opt/aicrew-export/aimem/v0.19.0/boot.sh'`; then rerun `aicrew-agent check`
    ```
 
 2. After the first cycle reads unchanged (`upgrade-after`), the
@@ -1228,7 +1228,8 @@ cycle's checks at the step done, without the plain cycle's external RETURN.
 | P5 | sim-ci leaves the merge commit pending | pending | the coordinator's launcher logged its delivery check as pending, and the attempt has no delivery, no finalize and no `confirm-delivery` step; the task stays in REVIEW. Once sim-ci succeeds, the launcher's next read confirms it with no wake, and the cycle ends with its delivery record |
 | P4 | the worker stalls after its accept | blocked | the launcher's stall rule blocked the attempt; the coordinator's blocked report; the task BLOCKED in aimem |
 | P4 | | answered | the coordinator's `answer` step and its handoff; the worker then resumes and the cycle reaches DONE |
-| E2 | the worker stalls after its accept, and the coordinator escalates the block | answered | the five steps of "The operator's own command line" below; the worker then resumes and the cycle reaches DONE |
+| E2 | the worker stalls after its accept, and the coordinator escalates the block | held | step 2 of "The operator's own command line" below: the request's comment on the task the worker still holds |
+| E2 | | answered | the other four steps; the worker then resumes and the cycle reaches DONE |
 | E1 | the worker stalls after its accept, and the coordinator escalates the block | blocked | as P4's |
 | E1 | | answered | the five steps of "The escalation case" below; the worker then resumes and the cycle reaches DONE |
 | P1 | the worker never acks | unacked | the offer delivered to the worker and not acked |
@@ -1270,15 +1271,18 @@ DEVELOPMENT.md, "The operator's own command line"). It runs before E1, so
 sim-aicrewd, where the operator credential is, holds no architect
 directory yet, and the case checks that at the answer. The worker stalls
 and the coordinator raises an escalation on the blocked attempt, as in E1.
-The checks at the point answered, one for each step:
+One check for each step, step 2 at the point held and the others at the
+point answered:
 
 1. The coordinator raised the escalation on the blocked attempt, naming the
    worker as blocked, with urgency `now`.
-2. `aicrew escalations list --open` listed it while the attempt was still
-   blocked. This is the variant of the design's step 2: the comment on the
-   held task is asserted once the simulation's pinned aimem (the `tested`
-   version of `internal/agent/supported.json`) is a release that takes a
-   coordinator's comment on a held task.
+2. On the board during the hold: one snapshot holds both the
+   coordinator's `[escalation.request ID]` comment among the task's
+   comments and the reservation still naming the worker as its holder. The
+   runner takes it once `aicrew escalations list --open` lists the
+   escalation and the comment is there. aimem takes the comment from the
+   coordinator of the team that holds the task from v0.19.0, the `tested`
+   aimem of `internal/agent/supported.json`.
 3. The operator's login ran the three lines of DEVELOPMENT.md (`list
    --open`, `show`, `answer`) under the operator credential. The record's
    `answered_by` is `operator:aicrew-operator`, the audit has the answer

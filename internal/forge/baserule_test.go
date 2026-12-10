@@ -14,7 +14,8 @@ type canned struct {
 	body string
 }
 
-// routes is a forge's answers by escaped path; any other path is 404.
+// routes is a forge's answers by escaped path, or by path and query where
+// a page is meant; any other path is 404.
 type routes map[string]canned
 
 func ok(body string) canned { return canned{http.StatusOK, body} }
@@ -28,7 +29,10 @@ func ruleForge(t *testing.T, k Kind, rs routes) (*Client, string) {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
-		a, found := rs[r.URL.EscapedPath()]
+		a, found := rs[r.URL.EscapedPath()+"?"+r.URL.RawQuery]
+		if !found {
+			a, found = rs[r.URL.EscapedPath()]
+		}
 		if !found {
 			w.WriteHeader(http.StatusNotFound)
 			w.Write([]byte(`{"message":"Not Found"}`))
@@ -87,6 +91,17 @@ func read(t *testing.T, k Kind, rs routes, o BaseRuleOptions) BaseRuleReport {
 	return r
 }
 
+// want asserts each answer on its own, and the status they make together.
+func want(t *testing.T, r BaseRuleReport, rule, hub Value) {
+	t.Helper()
+	if r.Answers[0].Value != rule || r.Answers[1].Value != hub {
+		t.Errorf("rule_change = %s, hub_decision = %s; want %s, %s\n%+v", r.Answers[0].Value, r.Answers[1].Value, rule, hub, r.Answers)
+	}
+	if s := overall(r.Answers); r.Status != s {
+		t.Errorf("status = %s, want %s", r.Status, s)
+	}
+}
+
 func with(base routes, path string, a canned) routes {
 	rs := routes{}
 	for k, v := range base {
@@ -104,6 +119,7 @@ func TestBaseRuleGitHubPresent(t *testing.T) {
 	for name, rs := range map[string]routes{"ruleset": githubRuleset(), "classic": githubClassic()} {
 		t.Run(name, func(t *testing.T) {
 			r := read(t, GitHub, rs, BaseRuleOptions{Check: "hub-gate", AppID: 999})
+			want(t, r, Present, Present)
 			if r.Status != Present || r.Branch != "main" {
 				t.Fatalf("report = %+v", r)
 			}
@@ -114,41 +130,51 @@ func TestBaseRuleGitHubPresent(t *testing.T) {
 	}
 }
 
-// Every nearest cheat of a present rule is a finding, never present.
+// Every nearest cheat of a present rule is a finding, never present, and
+// each answer is right on its own.
 func TestBaseRuleGitHubCheats(t *testing.T) {
 	rsRules := ghRoot + "/rules/branches/main"
 	rsOne := ghRoot + "/rulesets/7"
 	branch := ghRoot + "/branches/main"
+	admin := ok(`{"default_branch":"main","permissions":{"admin":true}}`)
 	cases := []struct {
-		name   string
-		rs     routes
-		o      BaseRuleOptions
-		q      int
-		expect string
+		name      string
+		rs        routes
+		o         BaseRuleOptions
+		q         int
+		expect    string
+		rule, hub Value
 	}{
-		{"ruleset: same name, no bound source", with(githubRuleset(), rsRules, ok(`[{"type":"required_status_checks","ruleset_id":7,"parameters":{"required_status_checks":[{"context":"hub-gate"}]}}]`)), ghOpts, 1, "has no bound source"},
-		{"ruleset: same name, null source", with(githubRuleset(), rsRules, ok(`[{"type":"required_status_checks","ruleset_id":7,"parameters":{"required_status_checks":[{"context":"hub-gate","integration_id":null}]}}]`)), ghOpts, 1, "has no bound source"},
-		{"ruleset: bound to another application", with(githubRuleset(), rsRules, ok(`[{"type":"required_status_checks","ruleset_id":7,"parameters":{"required_status_checks":[{"context":"hub-gate","integration_id":1234}]}}]`)), ghOpts, 1, "not the hub's application 999"},
-		{"ruleset: bound to GitHub Actions", with(githubRuleset(), rsRules, ok(`[{"type":"required_status_checks","ruleset_id":7,"parameters":{"required_status_checks":[{"context":"hub-gate","integration_id":15368}]}}]`)), BaseRuleOptions{Check: "hub-gate", AppID: 15368}, 1, "GitHub Actions (application 15368)"},
-		{"ruleset: another check only", with(githubRuleset(), rsRules, ok(`[{"type":"required_status_checks","ruleset_id":7,"parameters":{"required_status_checks":[{"context":"hub-gate-2","integration_id":999}]}}]`)), ghOpts, 1, "none requires the check"},
-		{"ruleset: no rule covers the branch", with(githubRuleset(), rsRules, ok(`[]`)), ghOpts, 1, "none requires the check"},
-		{"ruleset: evaluate mode", with(githubRuleset(), rsOne, ok(`{"enforcement":"evaluate","current_user_can_bypass":"never"}`)), ghOpts, 1, `"evaluate", not active`},
-		{"ruleset: disabled", with(githubRuleset(), rsOne, ok(`{"enforcement":"disabled","current_user_can_bypass":"never"}`)), ghOpts, 1, `"disabled", not active`},
-		{"ruleset: member may bypass", with(githubRuleset(), rsOne, ok(`{"enforcement":"active","current_user_can_bypass":"always"}`)), ghOpts, 1, "may bypass it (always)"},
-		{"ruleset: member may bypass through a pull request", with(githubRuleset(), rsOne, ok(`{"enforcement":"active","current_user_can_bypass":"pull_requests_only"}`)), ghOpts, 1, "pull_requests_only"},
-		{"ruleset: member exempt", with(githubRuleset(), rsOne, ok(`{"enforcement":"active","current_user_can_bypass":"exempt"}`)), ghOpts, 1, "exempt"},
-		{"classic: same name, no bound source", with(githubClassic(), branch, ok(`{"protected":true,"protection":{"enabled":true,"required_status_checks":{"enforcement_level":"non_admins","checks":[{"context":"hub-gate","app_id":null}]}}}`)), ghOpts, 1, "has no bound source"},
-		{"classic: bound to another application", with(githubClassic(), branch, ok(`{"protected":true,"protection":{"enabled":true,"required_status_checks":{"enforcement_level":"everyone","checks":[{"context":"hub-gate","app_id":5}]}}}`)), ghOpts, 1, "not the hub's application 999"},
-		{"classic: checks off", with(githubClassic(), branch, ok(`{"protected":true,"protection":{"enabled":true,"required_status_checks":{"enforcement_level":"off","checks":[{"context":"hub-gate","app_id":999}]}}}`)), ghOpts, 1, "required checks are off"},
-		{"classic: protection disabled", with(githubClassic(), branch, ok(`{"protected":true,"protection":{"enabled":false,"required_status_checks":{"enforcement_level":"non_admins","checks":[{"context":"hub-gate","app_id":999}]}}}`)), ghOpts, 1, "no classic protection is enabled"},
-		{"classic: branch not protected", with(githubClassic(), branch, ok(`{"protected":false}`)), ghOpts, 1, "not protected"},
-		{"the member holds the admin role", with(githubRuleset(), ghRoot, ok(`{"default_branch":"main","permissions":{"admin":true}}`)), ghOpts, 0, "can change the base branch's rule"},
+		{"ruleset: same name, no bound source", with(githubRuleset(), rsRules, ok(`[{"type":"required_status_checks","ruleset_id":7,"parameters":{"required_status_checks":[{"context":"hub-gate"}]}}]`)), ghOpts, 1, "names no bound source", Present, Finding},
+		{"ruleset: same name, null source", with(githubRuleset(), rsRules, ok(`[{"type":"required_status_checks","ruleset_id":7,"parameters":{"required_status_checks":[{"context":"hub-gate","integration_id":null}]}}]`)), ghOpts, 1, "names no bound source", Present, Finding},
+		{"ruleset: bound to another application", with(githubRuleset(), rsRules, ok(`[{"type":"required_status_checks","ruleset_id":7,"parameters":{"required_status_checks":[{"context":"hub-gate","integration_id":1234}]}}]`)), ghOpts, 1, "not the hub's application 999", Present, Finding},
+		{"ruleset: bound to GitHub Actions", with(githubRuleset(), rsRules, ok(`[{"type":"required_status_checks","ruleset_id":7,"parameters":{"required_status_checks":[{"context":"hub-gate","integration_id":15368}]}}]`)), BaseRuleOptions{Check: "hub-gate", AppID: 15368}, 1, "GitHub Actions (application 15368)", Present, Finding},
+		{"ruleset: another check only", with(githubRuleset(), rsRules, ok(`[{"type":"required_status_checks","ruleset_id":7,"parameters":{"required_status_checks":[{"context":"hub-gate-2","integration_id":999}]}}]`)), ghOpts, 1, "none requires the check", Present, Finding},
+		{"ruleset: no rule covers the branch", with(githubRuleset(), rsRules, ok(`[]`)), ghOpts, 1, "none requires the check", Present, Finding},
+		{"ruleset: evaluate mode", with(githubRuleset(), rsOne, ok(`{"enforcement":"evaluate","current_user_can_bypass":"never"}`)), ghOpts, 1, `"evaluate", not active`, Present, Finding},
+		{"ruleset: disabled", with(githubRuleset(), rsOne, ok(`{"enforcement":"disabled","current_user_can_bypass":"never"}`)), ghOpts, 1, `"disabled", not active`, Present, Finding},
+		{"ruleset: member may bypass", with(githubRuleset(), rsOne, ok(`{"enforcement":"active","current_user_can_bypass":"always"}`)), ghOpts, 1, "may bypass it (always)", Present, Finding},
+		{"ruleset: member may bypass through a pull request", with(githubRuleset(), rsOne, ok(`{"enforcement":"active","current_user_can_bypass":"pull_requests_only"}`)), ghOpts, 1, "pull_requests_only", Present, Finding},
+		{"ruleset: member exempt", with(githubRuleset(), rsOne, ok(`{"enforcement":"active","current_user_can_bypass":"exempt"}`)), ghOpts, 1, "exempt", Present, Finding},
+		{"classic: same name, no bound source", with(githubClassic(), branch, ok(`{"protected":true,"protection":{"enabled":true,"required_status_checks":{"enforcement_level":"non_admins","checks":[{"context":"hub-gate","app_id":null}]}}}`)), ghOpts, 1, "names no bound source", Present, Finding},
+		{"classic: bound to another application", with(githubClassic(), branch, ok(`{"protected":true,"protection":{"enabled":true,"required_status_checks":{"enforcement_level":"everyone","checks":[{"context":"hub-gate","app_id":5}]}}}`)), ghOpts, 1, "not the hub's application 999", Present, Finding},
+		{"classic: checks off", with(githubClassic(), branch, ok(`{"protected":true,"protection":{"enabled":true,"required_status_checks":{"enforcement_level":"off","checks":[{"context":"hub-gate","app_id":999}]}}}`)), ghOpts, 1, "required checks are off", Present, Finding},
+		{"classic: protection disabled", with(githubClassic(), branch, ok(`{"protected":true,"protection":{"enabled":false,"required_status_checks":{"enforcement_level":"non_admins","checks":[{"context":"hub-gate","app_id":999}]}}}`)), ghOpts, 1, "no classic protection is enabled", Present, Finding},
+		{"classic: branch not protected", with(githubClassic(), branch, ok(`{"protected":false}`)), ghOpts, 1, "not protected", Present, Finding},
+		{"the member holds the admin role", with(githubRuleset(), ghRoot, admin), ghOpts, 0, "can change the base branch's rule", Finding, Present},
+		// The admin role against each source: classic non_admins lets it
+		// merge past the check; everyone does not; a ruleset's bypass
+		// answer covers it.
+		{"classic non_admins, the member is admin", with(githubClassic(), ghRoot, admin), ghOpts, 1, "do not apply to the admin role, which the member's identity holds", Finding, Finding},
+		{"classic everyone, the member is admin", with(with(githubClassic(), ghRoot, admin), branch, ok(`{"protected":true,"protection":{"enabled":true,"required_status_checks":{"enforcement_level":"everyone","checks":[{"context":"hub-gate","app_id":999}]}}}`)), ghOpts, 1, "bound to the hub's application 999", Finding, Present},
+		{"ruleset bypass covers the admin", with(with(githubRuleset(), ghRoot, admin), rsOne, ok(`{"enforcement":"active","current_user_can_bypass":"always"}`)), ghOpts, 1, "may bypass it (always)", Finding, Finding},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			r := read(t, GitHub, tc.rs, tc.o)
+			want(t, r, tc.rule, tc.hub)
 			a := r.Answers[tc.q]
-			if a.Value != Finding || r.Status != Finding {
+			if r.Status != Finding {
 				t.Fatalf("answer = %+v, status %s", a, r.Status)
 			}
 			if !strings.Contains(a.Text+strings.Join(a.Rules, "\n"), tc.expect) {
@@ -166,6 +192,13 @@ func TestBaseRuleGitHubUnreadable(t *testing.T) {
 	type brk struct {
 		path string
 		a    canned
+	}
+	// Each group's broken read leaves these answers.
+	answers := map[string][2]Value{
+		"permissions": {Unknown, Present}, // the ruleset's bypass is read for the identity itself
+		"actions app": {Present, Unknown},
+		"rules":       {Present, Unknown},
+		"ruleset":     {Present, Unknown},
 	}
 	reads := map[string][]brk{
 		"permissions": {{ghRoot, refused}, {ghRoot, ok(`{"default_branch":"main"}`)}, {ghRoot, ok(`{"default_branch":"main","permissions":{"admin":"false"}}`)}},
@@ -188,6 +221,7 @@ func TestBaseRuleGitHubUnreadable(t *testing.T) {
 	for name, breaks := range reads {
 		for i, b := range breaks {
 			r := read(t, GitHub, with(githubRuleset(), b.path, b.a), ghOpts)
+			want(t, r, answers[name][0], answers[name][1])
 			if r.Status == Present {
 				t.Errorf("%s %d: status present after %s answered %+v", name, i, b.path, b.a)
 			}
@@ -207,23 +241,46 @@ func TestBaseRuleGitHubUnreadable(t *testing.T) {
 			ok(`{"protected":true,"protection":{"enabled":true,"required_status_checks":{"enforcement_level":"non_admins","checks":[{"context":"hub-gate","app_id":"999"}]}}}`),
 			ok(`{"protected":true,"protection":{"enabled":true,"required_status_checks":{"enforcement_level":"non_admins","checks":"hub-gate"}}}`)},
 	}
-	for i, a := range classic["branch"] {
+	for _, a := range classic["branch"] {
 		rs := with(githubClassic(), ghRoot+"/branches/main", a)
-		if r := read(t, GitHub, rs, ghOpts); r.Status == Present {
-			t.Errorf("classic %d: status present after the branch answered %+v", i, a)
-		}
+		want(t, read(t, GitHub, rs, ghOpts), Present, Unknown)
 		// The same broken read beside a present ruleset leaves it present:
 		// that ruleset alone keeps every head out.
 		rs = with(githubRuleset(), ghRoot+"/branches/main", a)
-		if r := read(t, GitHub, rs, ghOpts); r.Answers[1].Value != Present {
-			t.Errorf("classic %d beside a ruleset: %+v", i, r.Answers[1])
-		}
+		want(t, read(t, GitHub, rs, ghOpts), Present, Present)
+	}
+	// Classic non_admins with the admin flag unreadable: that source cannot
+	// hold, and there is no ruleset.
+	want(t, read(t, GitHub, with(githubClassic(), ghRoot, ok(`{"default_branch":"main"}`)), ghOpts), Unknown, Unknown)
+}
+
+// The rules that apply are read past the first page: a matching rule on the
+// second is found, and a list longer than the pages read is unknown.
+func TestBaseRuleGitHubRulePages(t *testing.T) {
+	list := ghRoot + "/rules/branches/main"
+	other := make([]string, rulePage)
+	for i := range other {
+		other[i] = `{"type":"deletion","ruleset_id":8}`
+	}
+	full := ok("[" + strings.Join(other, ",") + "]")
+	rs := githubRuleset()
+	match := rs[list]
+	delete(rs, list)
+	rs[list+"?per_page=100&page=1"] = full
+	rs[list+"?per_page=100&page=2"] = match
+	want(t, read(t, GitHub, rs, ghOpts), Present, Present)
+
+	r := read(t, GitHub, with(githubRuleset(), list, full), ghOpts) // every page full
+	want(t, r, Present, Unknown)
+	if !strings.Contains(strings.Join(r.Answers[1].Rules, "\n"), "the rest are not read") {
+		t.Errorf("rules = %q", r.Answers[1].Rules)
 	}
 }
 
 func TestBaseRuleGitHubNeedsTheHubsCheck(t *testing.T) {
 	for _, o := range []BaseRuleOptions{{Branch: "main"}, {Branch: "main", Check: "hub-gate"}, {Branch: "main", AppID: 999}} {
 		r := read(t, GitHub, githubRuleset(), o)
+		want(t, r, Present, Unknown)
 		if r.Answers[1].Value != Unknown || r.Status != Unknown {
 			t.Errorf("%+v: %+v", o, r)
 		}
@@ -236,6 +293,7 @@ func TestBaseRuleGitHubTwoSources(t *testing.T) {
 	rs[ghRoot+"/branches/main"] = githubClassic()[ghRoot+"/branches/main"]
 	rs[ghRoot+"/rulesets/7"] = ok(`{"enforcement":"active","current_user_can_bypass":"always"}`)
 	r := read(t, GitHub, rs, ghOpts)
+	want(t, r, Present, Present)
 	a := r.Answers[1]
 	if a.Value != Present || !strings.HasPrefix(a.Text, "GitHub: branch protection of main") {
 		t.Fatalf("canned = %+v", a)
@@ -268,38 +326,32 @@ func gitea() routes {
 }
 
 func TestBaseRuleGitea(t *testing.T) {
-	if r := read(t, Gitea, gitea(), BaseRuleOptions{}); r.Status != Present {
-		t.Fatalf("report = %+v", r)
-	}
+	want(t, read(t, Gitea, gitea(), BaseRuleOptions{}), Present, Present)
 	branch := gtRoot + "/branches/main"
-	findings := map[string]routes{
-		"not protected":   with(gitea(), branch, ok(`{"protected":false,"user_can_push":true,"user_can_merge":true}`)),
-		"member pushes":   with(gitea(), branch, ok(`{"protected":true,"user_can_push":true,"user_can_merge":false}`)),
-		"member merges":   with(gitea(), branch, ok(`{"protected":true,"user_can_push":false,"user_can_merge":true}`)),
-		"member is admin": with(gitea(), gtRoot, ok(`{"permissions":{"admin":true}}`)),
+	admin := ok(`{"permissions":{"admin":true}}`)
+	cases := map[string]struct {
+		rs        routes
+		rule, hub Value
+	}{
+		"not protected": {with(gitea(), branch, ok(`{"protected":false,"user_can_push":true,"user_can_merge":true}`)), Present, Finding},
+		"member pushes": {with(gitea(), branch, ok(`{"protected":true,"user_can_push":true,"user_can_merge":false}`)), Present, Finding},
+		"member merges": {with(gitea(), branch, ok(`{"protected":true,"user_can_push":false,"user_can_merge":true}`)), Present, Finding},
+		// The forge computes both flags for the token's own identity, the
+		// admin role included, so a second answer of present stays right.
+		"member is admin":         {with(gitea(), gtRoot, admin), Finding, Present},
+		"admin and branch broken": {with(with(gitea(), gtRoot, admin), branch, canned{}), Finding, Unknown},
+		"branch refused":          {with(gitea(), branch, canned{http.StatusForbidden, `{}`}), Present, Unknown},
+		"branch not found":        {with(gitea(), branch, canned{}), Present, Unknown},
+		"push field missing":      {with(gitea(), branch, ok(`{"protected":true,"user_can_merge":false}`)), Present, Unknown},
+		"merge field missing":     {with(gitea(), branch, ok(`{"protected":true,"user_can_push":false}`)), Present, Unknown},
+		"merge of another type":   {with(gitea(), branch, ok(`{"protected":true,"user_can_push":false,"user_can_merge":"no"}`)), Present, Unknown},
+		"permissions missing":     {with(gitea(), gtRoot, ok(`{"default_branch":"main"}`)), Unknown, Present},
+		"repository refused":      {with(gitea(), gtRoot, canned{http.StatusUnauthorized, `{}`}), Unknown, Present},
 	}
-	for name, rs := range findings {
-		if r := read(t, Gitea, rs, BaseRuleOptions{Branch: "main"}); r.Status != Finding {
-			t.Errorf("%s: %+v", name, r)
-		}
-	}
-	if r := read(t, Gitea, findings["member is admin"], BaseRuleOptions{Branch: "main"}); r.Answers[0].Value != Finding ||
-		r.Answers[1].Value != Present {
-		t.Errorf("member is admin: %+v", r.Answers)
-	}
-	unreadable := map[string]routes{
-		"branch refused":        with(gitea(), branch, canned{http.StatusForbidden, `{}`}),
-		"branch not found":      with(gitea(), branch, canned{}),
-		"push field missing":    with(gitea(), branch, ok(`{"protected":true,"user_can_merge":false}`)),
-		"merge field missing":   with(gitea(), branch, ok(`{"protected":true,"user_can_push":false}`)),
-		"merge of another type": with(gitea(), branch, ok(`{"protected":true,"user_can_push":false,"user_can_merge":"no"}`)),
-		"permissions missing":   with(gitea(), gtRoot, ok(`{"default_branch":"main"}`)),
-		"repository refused":    with(gitea(), gtRoot, canned{http.StatusUnauthorized, `{}`}),
-	}
-	for name, rs := range unreadable {
-		if r := read(t, Gitea, rs, BaseRuleOptions{Branch: "main"}); r.Status != Unknown {
-			t.Errorf("%s: %+v", name, r)
-		}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			want(t, read(t, Gitea, tc.rs, BaseRuleOptions{Branch: "main"}), tc.rule, tc.hub)
+		})
 	}
 }
 
@@ -314,41 +366,48 @@ func gitlab() routes {
 }
 
 func TestBaseRuleGitLab(t *testing.T) {
-	if r := read(t, GitLab, gitlab(), BaseRuleOptions{}); r.Status != Present {
-		t.Fatalf("report = %+v", r)
-	}
+	want(t, read(t, GitLab, gitlab(), BaseRuleOptions{}), Present, Present)
 	branch, pb := glRoot+"/repository/branches/main", glRoot+"/protected_branches/main"
-	findings := map[string]routes{
-		"maintainer":       with(gitlab(), glRoot, ok(`{"permissions":{"project_access":{"access_level":30},"group_access":{"access_level":40}}}`)),
-		"not protected":    with(gitlab(), branch, ok(`{"protected":false}`)),
-		"member pushes":    with(gitlab(), branch, ok(`{"protected":true,"can_push":true}`)),
-		"developers merge": with(gitlab(), pb, ok(`{"merge_access_levels":[{"access_level":30,"user_id":null,"group_id":null}]}`)),
-		"member named":     with(gitlab(), pb, ok(`{"merge_access_levels":[{"access_level":40,"user_id":9,"group_id":null}]}`)),
+	maintainer := ok(`{"permissions":{"project_access":{"access_level":30},"group_access":{"access_level":40}}}`)
+	group := `{"access_level":40,"user_id":null,"group_id":3}`
+	named := `{"access_level":40,"user_id":9,"group_id":null}`
+	cases := map[string]struct {
+		rs        routes
+		rule, hub Value
+	}{
+		"maintainer": {with(gitlab(), glRoot, maintainer), Finding, Finding},
+		// A Maintainer where no role may merge: the second answer is right
+		// on its own.
+		"maintainer, no one merges": {with(with(gitlab(), glRoot, maintainer), pb, ok(`{"merge_access_levels":[{"access_level":0,"user_id":null,"group_id":null}]}`)), Finding, Present},
+		"not protected":             {with(gitlab(), branch, ok(`{"protected":false}`)), Present, Finding},
+		"member pushes":             {with(gitlab(), branch, ok(`{"protected":true,"can_push":true}`)), Present, Finding},
+		"developers merge":          {with(gitlab(), pb, ok(`{"merge_access_levels":[{"access_level":30,"user_id":null,"group_id":null}]}`)), Present, Finding},
+		"member named":              {with(gitlab(), pb, ok(`{"merge_access_levels":[`+named+`]}`)), Present, Finding},
+		// A decisive grant wins over an entry left uncertain, in either
+		// order.
+		"group, then member named":     {with(gitlab(), pb, ok(`{"merge_access_levels":[`+group+`,`+named+`]}`)), Present, Finding},
+		"member named, then group":     {with(gitlab(), pb, ok(`{"merge_access_levels":[`+named+`,`+group+`]}`)), Present, Finding},
+		"malformed, then member named": {with(gitlab(), pb, ok(`{"merge_access_levels":[{"access_level":"40","user_id":null,"group_id":null},`+named+`]}`)), Present, Finding},
+		"no role":                      {with(gitlab(), glRoot, ok(`{"permissions":{"project_access":null,"group_access":null}}`)), Unknown, Unknown},
+		"group role not sent":          {with(gitlab(), glRoot, ok(`{"permissions":{"project_access":{"access_level":30}}}`)), Unknown, Unknown},
+		"project role not sent":        {with(gitlab(), glRoot, ok(`{"permissions":{"group_access":null}}`)), Unknown, Unknown},
+		"role of another type":         {with(gitlab(), glRoot, ok(`{"permissions":{"project_access":{"access_level":"30"},"group_access":null}}`)), Unknown, Unknown},
+		"branch refused":               {with(gitlab(), branch, canned{http.StatusForbidden, `{}`}), Present, Unknown},
+		"can_push missing":             {with(gitlab(), branch, ok(`{"protected":true}`)), Present, Unknown},
+		"protected rule refused":       {with(gitlab(), pb, canned{http.StatusForbidden, `{"message":"403 Forbidden"}`}), Present, Unknown},
+		"protected rule missing":       {with(gitlab(), pb, canned{}), Present, Unknown},
+		"merge levels missing":         {with(gitlab(), pb, ok(`{"name":"main"}`)), Present, Unknown},
+		"a group may merge":            {with(gitlab(), pb, ok(`{"merge_access_levels":[`+group+`]}`)), Present, Unknown},
+		"level of another type":        {with(gitlab(), pb, ok(`{"merge_access_levels":[{"access_level":"40","user_id":null,"group_id":null}]}`)), Present, Unknown},
+		"user unreadable":              {with(gitlab(), "/api/v4/user", canned{}), Present, Unknown},
 	}
-	for name, rs := range findings {
-		if r := read(t, GitLab, rs, BaseRuleOptions{Branch: "main"}); r.Status != Finding {
-			t.Errorf("%s: %+v", name, r)
-		}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			want(t, read(t, GitLab, tc.rs, BaseRuleOptions{Branch: "main"}), tc.rule, tc.hub)
+		})
 	}
-	if r := read(t, GitLab, findings["maintainer"], BaseRuleOptions{Branch: "main"}); r.Answers[0].Value != Finding ||
-		!strings.Contains(r.Answers[0].Text, "can change the base branch's rule") {
+	r := read(t, GitLab, cases["maintainer"].rs, BaseRuleOptions{Branch: "main"})
+	if !strings.Contains(r.Answers[0].Text, "can change the base branch's rule") {
 		t.Errorf("maintainer: %+v", r.Answers[0])
-	}
-	unreadable := map[string]routes{
-		"no role":                with(gitlab(), glRoot, ok(`{"permissions":{"project_access":null,"group_access":null}}`)),
-		"role of another type":   with(gitlab(), glRoot, ok(`{"permissions":{"project_access":{"access_level":"30"}}}`)),
-		"branch refused":         with(gitlab(), branch, canned{http.StatusForbidden, `{}`}),
-		"can_push missing":       with(gitlab(), branch, ok(`{"protected":true}`)),
-		"protected rule refused": with(gitlab(), pb, canned{http.StatusForbidden, `{"message":"403 Forbidden"}`}),
-		"protected rule missing": with(gitlab(), pb, canned{}),
-		"merge levels missing":   with(gitlab(), pb, ok(`{"name":"main"}`)),
-		"a group may merge":      with(gitlab(), pb, ok(`{"merge_access_levels":[{"access_level":40,"user_id":null,"group_id":3}]}`)),
-		"level of another type":  with(gitlab(), pb, ok(`{"merge_access_levels":[{"access_level":"40","user_id":null,"group_id":null}]}`)),
-		"user unreadable":        with(gitlab(), "/api/v4/user", canned{}),
-	}
-	for name, rs := range unreadable {
-		if r := read(t, GitLab, rs, BaseRuleOptions{Branch: "main"}); r.Status != Unknown {
-			t.Errorf("%s: %+v", name, r)
-		}
 	}
 }

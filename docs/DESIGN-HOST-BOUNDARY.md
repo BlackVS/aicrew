@@ -761,9 +761,15 @@ without the hub's decision. It only reads and never sets a rule. A read the
 forge refuses, a field it does not send, or a field of another type is
 unknown, never present. On GitHub it reads the branch's classic protection
 and every ruleset that applies to the branch, names the source of each
-answer, and counts a check bound to GitHub Actions as a finding. Whether a
-ruleset may be bypassed by the member's identity is read from the
-ruleset's `current_user_can_bypass`; a read without it is unknown. Observed
+answer, and counts a check bound to GitHub Actions as a finding. Under classic
+protection whose required checks exempt the admin role, an identity that
+holds that role is a finding, and one whose role cannot be read is
+unknown. Whether a ruleset may be bypassed by the member's identity is
+read from the ruleset's `current_user_can_bypass`: "never" keeps the
+ruleset's answer, and a read without the field is unknown. So a project
+held only by a ruleset answers present for a member whose read carries
+"never", and unknown for one whose read does not carry the field; which
+of the two a member with the write role gets is not observed. Observed
 on 2026-12-10: a read without a token of a public repository's branch
 carries its classic required checks with their application IDs, and a read
 without a token of a ruleset does not carry `current_user_can_bypass`. A

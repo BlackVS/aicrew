@@ -250,6 +250,7 @@ func (c *Client) githubRule(ctx context.Context, host, token, path, branch strin
 		admin, err = boolAt(repo, "permissions", "admin")
 	}
 	answers := []Answer{ruleChange(read, admin, err)}
+	adminErr := err
 
 	hub := Answer{Question: QuestionHubDecision}
 	if o.Check == "" || o.AppID <= 0 {
@@ -261,7 +262,7 @@ func (c *Client) githubRule(ctx context.Context, host, token, path, branch strin
 	judge := func(source string, bound int64, isBound bool) ghSource {
 		switch {
 		case !isBound:
-			return ghSource{Finding, fmt.Sprintf("%s: the check %q has no bound source, so any identity with write access can set it", source, o.Check)}
+			return ghSource{Finding, fmt.Sprintf("%s: the check %q names no bound source, so any identity with write access can set it", source, o.Check)}
 		case bound != o.AppID:
 			return ghSource{Finding, fmt.Sprintf("%s: the check %q is bound to application %d, not the hub's application %d", source, o.Check, bound, o.AppID)}
 		case actionsErr != nil:
@@ -273,7 +274,7 @@ func (c *Client) githubRule(ctx context.Context, host, token, path, branch strin
 		return ghSource{Present, fmt.Sprintf("%s: the check %q is required and bound to the hub's application %d", source, o.Check, bound)}
 	}
 	var sources []ghSource
-	sources = append(sources, c.githubClassic(ctx, host, token, path, branch, o.Check, judge))
+	sources = append(sources, c.githubClassic(ctx, host, token, path, branch, o.Check, admin, adminErr, judge))
 	sources = append(sources, c.githubRulesets(ctx, host, token, path, branch, o.Check, judge)...)
 	hub.Value, hub.Text = Finding, fmt.Sprintf("GitHub: no rule that applies to %s requires the check %q bound to the hub's application %d", branch, o.Check, o.AppID)
 	unknown := false
@@ -310,10 +311,11 @@ func (c *Client) appID(ctx context.Context, host, token, slug string) (int64, er
 	return id, nil
 }
 
-// githubClassic reads the branch's classic protection. Only the admin role
-// passes its required checks, and rule_change answers for that role.
+// githubClassic reads the branch's classic protection. Under the enforcement
+// non_admins the admin role merges past its required checks, so there the
+// source holds only for an identity known not to hold that role.
 func (c *Client) githubClassic(ctx context.Context, host, token, path, branch, check string,
-	judge func(string, int64, bool) ghSource) ghSource {
+	admin bool, adminErr error, judge func(string, int64, bool) ghSource) ghSource {
 	source := "GitHub: branch protection of " + branch
 	v, err := c.readJSON(ctx, host, GitHub, token, repoPath(GitHub, path)+"/branches/"+escapePath(branch))
 	if err != nil {
@@ -338,7 +340,14 @@ func (c *Client) githubClassic(ctx context.Context, host, token, path, branch, c
 		return ghSource{Unknown, unknownText("%s", readErr(source, err))}
 	}
 	switch level {
-	case "non_admins", "everyone":
+	case "everyone":
+	case "non_admins":
+		if adminErr != nil {
+			return ghSource{Unknown, unknownText("%s: its required checks do not apply to the admin role, and whether the member's identity holds it is not known", source)}
+		}
+		if admin {
+			return ghSource{Finding, source + ": its required checks do not apply to the admin role, which the member's identity holds"}
+		}
 	case "off":
 		return ghSource{Finding, source + ": its required checks are off"}
 	default:
@@ -377,13 +386,9 @@ func (c *Client) githubClassic(ctx context.Context, host, token, path, branch, c
 func (c *Client) githubRulesets(ctx context.Context, host, token, path, branch, check string,
 	judge func(string, int64, bool) ghSource) []ghSource {
 	source := "GitHub: rulesets that apply to " + branch
-	v, err := c.readJSON(ctx, host, GitHub, token, repoPath(GitHub, path)+"/rules/branches/"+escapePath(branch))
+	rules, err := c.githubRulePages(ctx, host, token, repoPath(GitHub, path)+"/rules/branches/"+escapePath(branch))
 	if err != nil {
 		return []ghSource{{Unknown, unknownText("%s", readErr(source, err))}}
-	}
-	rules, ok := v.([]any)
-	if !ok {
-		return []ghSource{{Unknown, unknownText("%s", readErr(source, errField{"rules", "list"}))}}
 	}
 	var out []ghSource
 	for _, rule := range rules {
@@ -443,6 +448,35 @@ func (c *Client) githubRulesets(ctx context.Context, host, token, path, branch, 
 		out = append(out, ghSource{Finding, fmt.Sprintf("%s: none requires the check %q", source, check)})
 	}
 	return out
+}
+
+// The rules that apply to a branch are read in pages of rulePage, at most
+// maxRulePages of them.
+const (
+	rulePage     = 100
+	maxRulePages = 10
+)
+
+// githubRulePages reads every page of the rules that apply to a branch. A
+// last page that is still full leaves the list incomplete, which is an
+// error, never a shorter list.
+func (c *Client) githubRulePages(ctx context.Context, host, token, list string) ([]any, error) {
+	var rules []any
+	for page := 1; page <= maxRulePages; page++ {
+		v, err := c.readJSON(ctx, host, GitHub, token, fmt.Sprintf("%s?per_page=%d&page=%d", list, rulePage, page))
+		if err != nil {
+			return nil, err
+		}
+		batch, ok := v.([]any)
+		if !ok {
+			return nil, errField{"rules", "list"}
+		}
+		rules = append(rules, batch...)
+		if len(batch) < rulePage {
+			return rules, nil
+		}
+	}
+	return nil, fmt.Errorf("more than %d rules apply, and the rest are not read", rulePage*maxRulePages)
 }
 
 // githubBypass keeps a ruleset's present verdict only while the ruleset is
@@ -578,18 +612,24 @@ func (c *Client) gitlabRule(ctx context.Context, host, token, path, branch strin
 	if err != nil {
 		return append(answers, unknown(err))
 	}
+	// A grant that decides the answer wins over any entry left uncertain,
+	// in whatever order the forge lists them.
+	var uncertain error
 	for _, l := range levels {
 		m, ok := l.(map[string]any)
 		if !ok {
-			return append(answers, unknown(errField{"merge_access_levels", "list of objects"}))
+			uncertain = errField{"merge_access_levels", "list of objects"}
+			continue
 		}
 		if g, has := m["group_id"]; has && g != nil {
-			return append(answers, unknown(fmt.Errorf("a group may merge into it, and the member's groups are not read")))
+			uncertain = errors.New("a group may merge into it, and the member's groups are not read")
+			continue
 		}
 		if u, has := m["user_id"]; has && u != nil {
 			id, ok := intOf(u)
 			if !ok {
-				return append(answers, unknown(errField{"merge_access_levels.user_id", "integer"}))
+				uncertain = errField{"merge_access_levels.user_id", "integer"}
+				continue
 			}
 			if id == me {
 				return append(answers, finding("the member's identity is named among those allowed to merge"))
@@ -598,11 +638,15 @@ func (c *Client) gitlabRule(ctx context.Context, host, token, path, branch strin
 		}
 		al, ok := intOf(m["access_level"])
 		if !ok {
-			return append(answers, unknown(errField{"merge_access_levels.access_level", "integer"}))
+			uncertain = errField{"merge_access_levels.access_level", "integer"}
+			continue
 		}
 		if al > 0 && al <= level {
 			return append(answers, finding(fmt.Sprintf("its merge rule admits role level %d, which the member holds", al)))
 		}
+	}
+	if uncertain != nil {
+		return append(answers, unknown(uncertain))
 	}
 	hub.Value, hub.Text = Present, source+": the member's identity can neither push to nor merge into "+branch
 	return append(answers, hub)
@@ -626,7 +670,10 @@ func (c *Client) gitlabLevel(ctx context.Context, host, token, path string) (int
 	level, seen := int64(0), false
 	for _, key := range []string{"project_access", "group_access"} {
 		a, has := pm[key]
-		if !has || a == nil {
+		if !has {
+			return 0, errField{"permissions." + key, "object or null"}
+		}
+		if a == nil {
 			continue
 		}
 		raw, err := at(a, "integer", "access_level")

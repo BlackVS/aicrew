@@ -69,6 +69,7 @@ const usage = `usage: aicrew-agent session start|status|leave --home DIR   (stat
        aicrew-agent digest [--home DIR] --repository HTTPS_URL --commit COMMIT --manifest PATH [--json]
        aicrew-agent git-credential --home DIR get|store|erase   (git's credential helper in the home's worktrees, run by git)
        aicrew-agent forge pr open|show|label|comment|ready ...   (pull requests with the home's credential; run "aicrew-agent forge" for its usage)
+       aicrew-agent forge base-rule ...                          (reads the base branch's rule with the home's credential; it never sets one)
        aicrew-agent automation run   (the launcher's child process for one workflow script; its request comes on standard input)
        aicrew-agent version [--json]`
 

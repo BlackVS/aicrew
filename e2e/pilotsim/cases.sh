@@ -560,10 +560,8 @@ case_o1() {
 # operator's own command line"). It runs before E1, so aicrewd's container,
 # which holds the operator credential, holds no architect directory yet;
 # the case checks that at the answer. The worker stalls and the coordinator
-# raises an escalation on the blocked attempt, as in O1. While the attempt
-# is blocked, `aicrew escalations list --open` lists it: the comment on the
-# held task is the request's mirror only once the hold ends with the aimem
-# release this simulation pins (step 2's variant). The operator's login
+# raises an escalation on the blocked attempt, as in O1, and mirrors it on
+# the task while the worker still holds it (step 2). The operator's login
 # runs the three lines of docs/DEVELOPMENT.md ("The operator's own command
 # line"); the runner pastes the mirror that `answer` printed with an
 # ordinary aimem user's token, the operator's own aimem user, not the hub
@@ -593,8 +591,13 @@ print(json.dumps({"body": "\n".join(lines[2:]).strip()}))' "$1" > "$CYC/mirror.j
     "https://sim-aimem:8440/v1/tasks/$1/comments"' sh "$TASK" < "$CYC/mirror.json" > "$CYC/mirror-posted.json" ||
     fail "case E2: the mirror's comment with the operator's own aimem token"
 }
-attempt_blocked() {
-  team_state blocked-told '(m["worker"].get("open_attempt") or {}).get("phase") == "blocked"'
+# request_mirrored ID: the task's comments have the request's mirror.
+request_mirrored() {
+  hubapi GET "/v1/tasks/$TASK/comments" |
+    python3 -c 'import json,sys
+d = json.load(sys.stdin)
+cs = d.get("comments", []) if isinstance(d, dict) else d
+sys.exit(0 if any((c.get("body") or "").startswith("[escalation.request %s]" % sys.argv[1]) for c in cs) else 1)' "$1"
 }
 case_e2() {
   local esc
@@ -612,11 +615,12 @@ case_e2() {
   hold worker "case E2: the block"
   member_scenario worker '{}'
   member resume worker
-  # Step 2's variant: told through the list while the attempt is blocked.
   waitfor "the coordinator's escalation in aicrew escalations list --open" 300 open_escalation
-  attempt_blocked || fail "case E2: the attempt is not blocked when the list tells the escalation ($CYC/state-blocked-told.json)"
   esc=$(cat "$CYC/escalation")
-  fact told_blocked true
+  # Step 2: the request's mirror on the board while the worker holds the
+  # task, both in one snapshot.
+  waitfor "the coordinator's [escalation.request] comment on the held task" 300 request_mirrored "$esc"
+  check_case E2 held
   # Step 3: the operator's login, which holds the operator credential and
   # no architect directory, runs docs/DEVELOPMENT.md's three lines.
   op sh -c 'test ! -e "$1"' sh "$ARCH_DIR" || fail "case E2: aicrewd's container holds an architect directory ($ARCH_DIR)"

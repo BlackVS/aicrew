@@ -39,7 +39,7 @@ import (
 	"github.com/BlackVS/aicrew/e2e/testca"
 )
 
-// aimemPin is the aimem commit the harness builds: the v0.11.5 release,
+// aimemPin is the aimem commit the harness builds: the v0.19.0 release,
 // which internal/agent/supported.json names as the tested aimem (the
 // minimum is 0.11.0). Its `aimem skills install` acts as the team
 // conversation AIMEM_TEAM_SESSION names (aimem #404, task 01a1f3a5-e6ed),
@@ -50,7 +50,7 @@ import (
 // and team read, the task_not_ready refusal, `aimem identity peer
 // provision`, the board feed, a task's required capability and team
 // members' report documents).
-const aimemPin = "1496b6cbd3742ea444e4b4f66977f6896da2599e"
+const aimemPin = "9f0be27427bd2802cc2bbab1d451321787a20a2b"
 
 const (
 	serviceID = "aicrew-e2e"
@@ -223,7 +223,7 @@ func (h *harness) build(aimemSrc string) {
 	}
 	h.aimemV = aimemPin
 	// A source install stamps its version as aimem's release build does,
-	// with the commit's `git describe`: v0.11.5 at the pin, which
+	// with the commit's `git describe`: v0.19.0 at the pin, which
 	// aicrew-agent's dependency check reads as the tested release.
 	desc, err := exec.Command("git", "-C", aimemSrc, "describe", "--tags", aimemPin).Output()
 	if err != nil {

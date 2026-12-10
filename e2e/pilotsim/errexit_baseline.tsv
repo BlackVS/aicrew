@@ -210,7 +210,6 @@ H2	e2e/pilotsim/cases.sh	hub aimem access grant add --project "$PROJECT" --user-
 H2	e2e/pilotsim/cases.sh	hub aimem access token-issue-user --user-name "$E2_USER" --label "$E2_USER" --expires +1d --output /home/aimem/e2/op.token > /dev/null || fail "case E2: aimem access token-issue-user"
 H2	e2e/pilotsim/cases.sh	python3 -c 'import json,sys lines = open(sys.argv[1]).read().split("\n") assert lines[0].startswith("Paste this as a comment on task ") and lines[1] == "" print(json.dumps({"body": "\n".join(lines[2:]).strip()}))' "$1" > "$CYC/mirror.json" || fail "case E2: the printed mirror ($1)"
 H2	e2e/pilotsim/cases.sh	hub sh -c 'curl -fsS --cacert /sim/tls/ca.pem -X POST -H "Authorization: Bearer $(cat ~/e2/op.token)" \ -H "Content-Type: application/json" -H "Idempotency-Key: sim-e2-mirror" --data-binary @- \ "https://sim-aimem:8440/v1/tasks/$1/comments"' sh "$TASK" < "$CYC/mirror.json" > "$CYC/mirror-posted.json" || fail "case E2: the mirror's comment with the operator's own aimem token"
-H2	e2e/pilotsim/cases.sh	attempt_blocked || fail "case E2: the attempt is not blocked when the list tells the escalation ($CYC/state-blocked-told.json)"
 H2	e2e/pilotsim/cases.sh	op sh -c 'test ! -e "$1"' sh "$ARCH_DIR" || fail "case E2: aicrewd's container holds an architect directory ($ARCH_DIR)"
 H2	e2e/pilotsim/cases.sh	op aicrew escalations list --open > "$CYC/list-op.json" || fail "case E2: aicrew escalations list --open"
 H2	e2e/pilotsim/cases.sh	op aicrew escalations show --id "${esc:0:13}" > "$CYC/show.json" || fail "case E2: aicrew escalations show"

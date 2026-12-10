@@ -276,6 +276,19 @@ E2_USER = "sim-operator"
 E2_ANSWERER = "operator:aicrew-operator"
 
 
+def e2_held(d, q, ids, a, expect):
+    """Step 2: the request's mirror among the task's comments in one snapshot whose reservation
+    still names the worker as its holder."""
+    rows = escalation_on(q, ids["task"])
+    expect(len(rows) == 1, "aicrewd: %d escalations on the task, not 1" % len(rows))
+    if not rows:
+        return
+    head = "[escalation.request %s]" % rows[0]["id"]
+    bodies = [c.get("body") or "" for c in items(loadj(d, "aimem/comments.json", []), "comments")]
+    expect(any(b.startswith(head) for b in bodies), "aimem: no %s comment on the task" % head)
+    expect(holder_of(d) == ("held", "worker"), "aimem: the hold is %s by %s, not the worker's" % holder_of(d))
+
+
 def e2_answered(d, q, ids, a, expect):
     rows = escalation_on(q, ids["task"])
     expect(len(rows) == 1, "aicrewd: %d escalations on the task, not 1" % len(rows))
@@ -291,10 +304,7 @@ def e2_answered(d, q, ids, a, expect):
     expect(e["blocked_agent_id"] == ids["worker"], "aicrewd: the escalation's blocked is %r" % e["blocked_agent_id"])
     urgency = (json.loads(e["request"] or "{}") or {}).get("urgency")
     expect(urgency == "now", "aicrewd: the urgency is %r" % urgency)
-    # 2. The variant: aicrew escalations list --open told it while the attempt was blocked (the
-    # runner's check, recorded). The comment on the held task is asserted once the simulation's
-    # aimem pin takes a coordinator's comment on a held task.
-    expect(facts.get("told_blocked") is True, "operator: the list did not tell it while the attempt was blocked")
+    # 2. On the board during the hold: e2_held, at the step held.
     # 3. The operator answered from aicrewd's container, which held no architect directory, under
     # the operator credential; no architect caller took part between the raise and the answer.
     expect(facts.get("arch_dir_absent") is True, "aicrewd's container held an architect directory at the answer")
@@ -743,6 +753,7 @@ CHECKS = {
     ("P4", "answered"): p4_answered,
     ("E1", "blocked"): p4_blocked,
     ("E1", "answered"): e1_answered,
+    ("E2", "held"): e2_held,
     ("E2", "answered"): e2_answered,
     ("P5", "submit"): p5_submit,
     ("P5", "anyway"): p5_anyway,

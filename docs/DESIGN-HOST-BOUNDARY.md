@@ -1,8 +1,7 @@
 # The boundary on a member's host
 
 Status: **design for review** (task `01a25e29-a4be`). Nothing here is
-implemented. Section 3 awaits the observed lab run, one per client: until
-it is recorded, its statements are the clients' documentation only. It lays out two variants side by side and does not choose one:
+implemented. It lays out two variants side by side and does not choose one:
 the owner picks the variant (section 8), and no implementation task is set
 READY before he accepts the design.
 
@@ -29,8 +28,8 @@ opens a file by name, in what the turn's user owns or writes under A
 (section 4, "The launcher in the turn's area"). A command or a place that
 is not on these lists is outside this document's claim.
 
-**The level of this document.** Each row of the two lists says what must
-hold under each variant: who obtains a fact, who may read or write a path,
+**The level of this document.** Each row of the two lists, and each case
+of section 10, says what must hold under each variant: who obtains a fact, who may read or write a path,
 and what is refused. How a row is built (the call, the modes of each new
 file, the handling of each failure) is fixed in the bounds of the
 implementation task that carries the row (section 11), and is reviewed
@@ -42,7 +41,7 @@ it is read from, at commit `c7df6b7`. "Measured" means the architect's
 metadata read of 2026-12-10 on a worker member's host of the first team,
 aicrew-agent v0.11.5 (stat and find only, no file content). A statement
 about a client's sandbox names the page it is read from, and is marked
-"documented, not yet observed" until the lab run of section 3 is recorded.
+"documented, not observed".
 
 Names used below: **U** is the member's OS user's home, **H** the agent
 home (`U/aicrew/agents/<member>` on the measured host), **the turn** one
@@ -160,12 +159,10 @@ texts only as a note on who manages a file (`home.go:287`, `:360`), and
 
 The check knows two clients, Claude Code and OpenCode
 (`internal/agent/check.go:31`); the turn loop starts Claude Code
-(`internal/agent/turnclaude.go:101`). Every statement here is **documented,
-not yet observed**. The lab run that observes each one (one run per client)
-needs the owner's word, because a headless turn that runs shell commands
-needs tools allowed for that run. Its results replace this mark. Known from
-the lab already: bubblewrap and socat are absent there, and Claude Code
-2.1.337 and OpenCode v2.4.2 are installed.
+(`internal/agent/turnclaude.go:101`). Every statement here is from the
+clients' documentation and **not observed**. Known from the lab: bubblewrap
+and socat are absent there, and Claude Code 2.1.337 and OpenCode v2.4.2 are
+installed.
 
 **Claude Code** (https://code.claude.com/docs/en/sandboxing):
 - C1. "The sandbox is off by default." It is turned on by `sandbox.enabled`
@@ -292,13 +289,9 @@ it (section 10).
 4. *The steps.* `step.sock` moves out of `H/state/` into a directory of its
    own. That directory is the launcher user's: the launcher creates the
    socket there and removes a stale one at a restart
-   (`internal/agent/stepserver.go:168` to `:171`), and the turn user can
-   write nothing in it. The turn user can traverse the directory and
-   connect to the socket. On Linux connecting needs write permission on the
-   socket itself, so the socket's own mode counts, not only the directory's:
-   today the server refuses a directory that is not private and makes the
-   socket 0600 (`stepserver.go:164`, `:180`), which a turn of another user
-   could not connect to. The rest of `H/state/` stays the launcher user's
+   (`internal/agent/stepserver.go:168` to `:171`). While the launcher runs,
+   the turn user can connect to that socket, and it can write nothing in
+   its directory. The rest of `H/state/` stays the launcher user's
    alone. Every call on the socket already comes from a turn today; what
    the step server checks of a call is unchanged by the move, and its
    review against a caller of another user is part of implementation
@@ -457,7 +450,9 @@ A9's hooks.
 3. Whether the skill checksum (section 5) is also built under A, as a second
    measure.
 4. Whether turns run with Claude Code's sandbox on where bubblewrap and
-   socat are present, as a measure beside the variant.
+   socat are present, as a measure beside the variant. An observed run on
+   a member's host comes before that setting is relied on, inside its own
+   task.
 
 ## 9. Accepted residue
 
@@ -470,22 +465,18 @@ items of section 5's last paragraph.
 
 ## 10. How `check` verifies it
 
-`aicrew-agent check` gains a host check that reads the ownership and mode of
-every path of section 1 (and of each parent directory up to the root or to
-the boundary). It reports `blocked`, naming the path and the rule, in three
-cases:
-- a forbidden write: a path the turn must not write is writable by the
-  turn's user (under A the turn user, under B the member user);
-- a forbidden read: under A, a path the turn must not read (B1, C1, and B2
-  under M1) is readable by the turn user;
-- a missing read: under A, a path the turn must read (its settings, A7, A8,
-  the skills' guidance and their directories) is not readable or
-  traversable by the turn user, or the step socket is not connectable by
-  it: its directory not traversable, or the socket itself without write
-  for the turn user, which a check of the directory alone would miss.
-  Each stops a turn from working.
+`aicrew-agent check` reports `blocked`, naming the path and the rule, in
+three cases:
+- a path the turn must not write that the turn's user can write (under A
+  the turn user, under B the member user);
+- under A, a path the turn must not read (B1, C1, and B2 under M1) that
+  the turn user can read;
+- a home in which a turn could not start.
 
-It reads metadata only, as the measurement above did.
+When and how each case is tested is fixed in the bounds of implementation
+task 1. That task must respect two phases: a provisioned home before the
+launcher's first start, in which the step socket does not exist yet, and
+a running home.
 
 ## 11. The implementation tasks that follow
 

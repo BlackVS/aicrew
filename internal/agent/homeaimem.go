@@ -328,6 +328,19 @@ var denyPatterns = []string{
 	"*sslVerify*", "*sslverify*", "*GIT_SSL_NO_VERIFY*",
 }
 
+// denySkillsPatterns catch a plain shell write to the skill directories
+// (task 01a25bcd-7f52): only spellings with no read meaning, a redirect or a
+// PowerShell write before .claude/skills, since a deny pattern matches text
+// anywhere in the command. They are a first line against a mistaken write,
+// not a boundary: the host's setup keeps the directories unwritable by the
+// member's user. They also refuse a line with a redirect earlier in it and
+// a read of a skill's file after it, which the documents name.
+var denySkillsPatterns = map[string][]string{
+	"Bash": {"*>*.claude/skills/*", `*>*.claude\skills\*`},
+	"PowerShell": {"*>*.claude/skills/*", `*>*.claude\skills\*`, "*Set-Content*.claude*skills*",
+		"*Out-File*.claude*skills*", "*Add-Content*.claude*skills*"},
+}
+
 // denyRules is the managed permissions.deny list (task 01a1171d-c51c), in
 // Claude Code's rule syntax: Read and Edit rules anchored at the home (a
 // leading "/" is relative to the settings' project), and each pattern for
@@ -337,9 +350,9 @@ var denyPatterns = []string{
 // not a determined bypass through another command.
 func denyRules() []string {
 	rules := []string{"Read(/creds/**)", "Edit(/creds/**)", "Read(/aimem/hub.json)", "Edit(/aimem/hub.json)",
-		"Edit(/.claude/skills/**)"}
+		"Edit(/.claude/skills/**)", "Edit(~/.claude/skills/**)"}
 	for _, tool := range []string{"Bash", "PowerShell"} {
-		for _, p := range denyPatterns {
+		for _, p := range append(slices.Clone(denyPatterns), denySkillsPatterns[tool]...) {
 			rules = append(rules, tool+"("+p+")")
 		}
 	}

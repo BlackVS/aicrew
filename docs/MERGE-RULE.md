@@ -216,6 +216,9 @@ result anyway.
 
 The stated limits: the team's members may share one forge account, and the
 forge then cannot tell the worker from the coordinator; and the checker's
-files: a turn's file tools cannot change the checker; a turn's shell command
-can. A shell deny pattern for the skills is a separate task, required before
-the first run of a team in which the product merges.
+files: a turn's file tools cannot change the checker, and the deny list
+refuses a plain shell write to the skill directories (WORKSPACE.md, "Deny
+rules"), but that is a first line against a mistake, not a boundary: a shell
+command can get past it. The boundary is the host's setup, in which the
+member's system user cannot write the skill directories; it is a separate
+task, required before the first run of a team in which the product merges.

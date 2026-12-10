@@ -156,10 +156,26 @@ survey, the options and the decision (D-STORE) are recorded in
   mode:
   - the Read and Edit tools on `creds/**` and `aimem/hub.json` (which also
     covers Write and Claude Code's own file searches);
-  - the Edit tool on `.claude/skills/**`, whose verify-delivery script a
-    coordinator's launcher runs (CREW-CONTRACT.md, "A coordinator's
-    delivery check"). A Bash line can still write there: the rule catches
-    a member's mistake, it is no sandbox;
+  - the Edit tool on `.claude/skills/**` and `~/.claude/skills/**`, whose
+    verify-delivery and forge-gates scripts a coordinator's launcher runs
+    (CREW-CONTRACT.md, "A coordinator's delivery check"; MERGE-RULE.md, "The
+    merge step");
+  - a Bash or PowerShell command with a redirect (`>`) before
+    `.claude/skills/` (either slash), and a PowerShell command with
+    `Set-Content`, `Out-File` or `Add-Content` before `.claude` and
+    `skills`. They catch a plain write such as `echo x >
+    .claude/skills/x/f.py` or `Set-Content .claude\skills\x\f.py x`.
+    Reading a skill's file and running its scripts are not refused, from
+    the home or from inside the skill's directory. Since a pattern matches
+    text anywhere in the command, a line with a redirect early in it and a
+    skill's path after it (`git status > /tmp/s; cat
+    .claude/skills/x/SKILL.md`) is refused too: run the two separately.
+    These rules and the Edit rule above are a first line against a
+    mistaken write, not a boundary: a shell command can get past them (a
+    copy or move, a program that writes, a path built in a variable or
+    across commands). The boundary is the host's setup: each member works
+    under its own system user on its own host, and what that user must not
+    change is not writable by it;
   - any Bash or PowerShell command naming `creds/` or `aimem/hub.json`
     (with either slash);
   - `config --global` and `config --system`;

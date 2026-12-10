@@ -279,8 +279,12 @@ func TestCheckIgnoresAimemInstallerKnobs(t *testing.T) {
 }
 
 // The managed settings carry the deny rules exactly. They were verified
-// against Claude Code 2.1.294: each is refused with the rules and done
-// without them (PR evidence). Changing one needs that smoke again.
+// against Claude Code 2.1.294, the skills rules (task 01a25bcd-7f52)
+// against 2.1.339: each is refused with the rules and done without them (PR
+// evidence; denyskills_test.go keeps their intent). Changing one needs that smoke again. It runs a client with a
+// flag that skips its permission checks, so it runs only on the lab
+// container, never on a workstation, and only with the owner's word for
+// that run.
 func TestClaudeSettingsCarryTheDenyRules(t *testing.T) {
 	var doc struct {
 		Permissions struct {
@@ -292,12 +296,16 @@ func TestClaudeSettingsCarryTheDenyRules(t *testing.T) {
 	}
 	want := []string{
 		"Read(/creds/**)", "Edit(/creds/**)", "Read(/aimem/hub.json)", "Edit(/aimem/hub.json)", "Edit(/.claude/skills/**)",
+		"Edit(~/.claude/skills/**)",
 		"Bash(*creds/*)", `Bash(*creds\*)`, "Bash(*aimem/hub.json*)", `Bash(*aimem\hub.json*)`,
 		"Bash(*config --global*)", "Bash(*config --system*)",
 		"Bash(*sslVerify*)", "Bash(*sslverify*)", "Bash(*GIT_SSL_NO_VERIFY*)",
+		"Bash(*>*.claude/skills/*)", `Bash(*>*.claude\skills\*)`,
 		"PowerShell(*creds/*)", `PowerShell(*creds\*)`, "PowerShell(*aimem/hub.json*)", `PowerShell(*aimem\hub.json*)`,
 		"PowerShell(*config --global*)", "PowerShell(*config --system*)",
 		"PowerShell(*sslVerify*)", "PowerShell(*sslverify*)", "PowerShell(*GIT_SSL_NO_VERIFY*)",
+		"PowerShell(*>*.claude/skills/*)", `PowerShell(*>*.claude\skills\*)`, "PowerShell(*Set-Content*.claude*skills*)",
+		"PowerShell(*Out-File*.claude*skills*)", "PowerShell(*Add-Content*.claude*skills*)",
 	}
 	if strings.Join(doc.Permissions.Deny, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("deny = %q", doc.Permissions.Deny)

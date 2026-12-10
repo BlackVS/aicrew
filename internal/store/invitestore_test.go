@@ -59,7 +59,7 @@ func TestInvitationCodeFormat(t *testing.T) {
 	if got, err := invitationCodeDigest(NewSecret(loose)); err != nil || got != want {
 		t.Fatalf("loosely typed code: %v, digest match %v", err, got == want)
 	}
-	// A typing error fails the checksum.
+	// A typing error fails the check: every other character at a position.
 	body := []byte(strings.ReplaceAll(text, "-", ""))
 	for _, r := range codeAlphabet {
 		if byte(r) == body[3] {
@@ -67,13 +67,9 @@ func TestInvitationCodeFormat(t *testing.T) {
 		}
 		typo := append([]byte(nil), body...)
 		typo[3] = byte(r)
-		if codeChecksum(string(typo[:codeBodyLen])) == string(body[codeBodyLen:]) {
-			continue // this substitution happens to share the checksum
-		}
 		if _, err := invitationCodeDigest(NewSecret(string(typo))); !errors.Is(err, ErrInvalid) {
-			t.Fatalf("typo %q accepted: %v", typo, err)
+			t.Fatalf("a typo at position 3 accepted: %v", err)
 		}
-		break
 	}
 	for _, bad := range []string{"", "short", strings.Repeat("U", 28), text + "X"} {
 		if _, err := invitationCodeDigest(NewSecret(bad)); !errors.Is(err, ErrInvalid) {

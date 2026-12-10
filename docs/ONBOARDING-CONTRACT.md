@@ -85,7 +85,15 @@ An invitation records:
 The invitation code is a bearer capability:
 
 - It has at least 128 bits of randomness, in a form a person can type, with
-  a checksum. The exact format belongs to implementation review.
+  a check. The format: 26 random Crockford base32 characters (130 bits) and
+  two check characters, shown as seven groups of four. The check is
+  Crockford's check value (the body modulo 37) in a two-character spelling
+  from the code's own alphabet; a pair above 36 is refused as malformed. It
+  refuses every code with exactly one wrong character, and every swap of two
+  different neighbours except the last body character with the first check
+  character; two or more mistakes pass about once in 37. A code issued
+  before this check (aicrew 0.11.9 and earlier) is refused as malformed
+  (its pair matches about once in 1024): the operator issues a new one.
 - It is shown once to the operator, and aicrew stores only a digest.
 - The person at the client enters it at a hidden prompt. A headless
   install gives it instead in a file readable by its owner only, or on

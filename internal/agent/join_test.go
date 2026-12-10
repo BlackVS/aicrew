@@ -820,7 +820,7 @@ func TestJoinCodeEntry(t *testing.T) {
 	})
 }
 
-// typoOf is code with its last character changed: its checksum fails.
+// typoOf is code with its last character changed: its check fails.
 func typoOf(code string) string {
 	return code[:len(code)-1] + map[bool]string{true: "1", false: "2"}[code[len(code)-1] != '1']
 }
@@ -900,7 +900,7 @@ func TestJoinCodeFile(t *testing.T) {
 			crew := &recCrew{}
 			rep, reads := e.join(t, o, crew, activeAimem(), typoOf(code)+"\n", code)
 			if rep.Status != JoinBlocked || rep.Reason != "code_malformed" || len(crew.beginKeys) != 0 ||
-				reads > 1 || !strings.Contains(e.out.String(), "checksum does not match") {
+				reads > 1 || !strings.Contains(e.out.String(), "check characters do not match") {
 				t.Fatalf("%s: %+v, %d reads", src, rep, reads)
 			}
 			if got := filesUnder(t, e.home); strings.Join(got, " ") != strings.Join(want, " ") {

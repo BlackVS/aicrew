@@ -128,7 +128,8 @@ func answerMirror(e opapi.Escalation) string {
 	if e.Answer == nil {
 		return ""
 	}
-	one := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	// Each line break becomes one space; every other character stays.
+	one := strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace
 	return fmt.Sprintf("Paste this as a comment on task %s (project %s); aicrew does not post it:\n\n"+
 		"[escalation.answer %s]\n\nDecision: %s\nRationale: %s\n",
 		e.Task.TaskID, e.Task.ProjectID, e.ID, one(e.Answer.Decision), one(e.Answer.Rationale))

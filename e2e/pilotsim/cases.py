@@ -318,7 +318,12 @@ def e2_answered(d, q, ids, a, expect):
     expect((posted.get("body") or "").startswith(head), "aimem: the posted comment is %r" % (posted.get("body") or "")[:200])
     expect(actor == E2_USER and (posted.get("actor") or {}).get("kind") == "user",
            "aimem: the mirror's actor is %r, not the user %s" % (posted.get("actor"), E2_USER))
+    # The comment on the task is the body the runner sent: the printed lines after the introducing
+    # one, as e2_paste (cases.sh) builds it from the same printed text.
+    sent = "\n".join(printed.split("\n")[2:]).strip()
     mine = [c for c in comments if (c.get("body") or "").startswith(head)]
+    expect(len(mine) == 1 and mine[0].get("body") == sent,
+           "aimem: the task's comment is %r, not the body sent %r" % (mine and mine[0].get("body"), sent))
     expect(len(mine) == 1 and (mine[0].get("actor") or {}).get("name") == E2_USER,
            "aimem: the task's %s comments are %s" % (head, [(c.get("actor") or {}).get("name") for c in mine]))
     # 5. The return: each member received the answer's message, took a turn from it and acked it;

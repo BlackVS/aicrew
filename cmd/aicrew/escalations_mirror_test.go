@@ -18,7 +18,7 @@ func TestEscalationsAnswerPrintsTheMirror(t *testing.T) {
 	lr.raise(esc("01a25b7d-0000-7000-8000-000000000001", "q"))
 	var out, errb bytes.Buffer
 	code := run(context.Background(), []string{"escalations", "answer", "--id", "01a25b7d-0000",
-		"--decision", "go on", "--rationale", "The stall was the case's fault;\n nothing else blocks the task."}, &out, &errb)
+		"--decision", `go on with "A  B.csv"`, "--rationale", "The stall was the case's fault;\r\nnothing\relse\nblocks the task."}, &out, &errb)
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errb.String())
 	}
@@ -29,7 +29,7 @@ func TestEscalationsAnswerPrintsTheMirror(t *testing.T) {
 	want := "Paste this as a comment on task task-01a25b7d-0000-7000-8000-000000000001 (project aicrew); " +
 		"aicrew does not post it:\n\n" +
 		"[escalation.answer 01a25b7d-0000-7000-8000-000000000001]\n\n" +
-		"Decision: go on\n" +
+		"Decision: go on with \"A  B.csv\"\n" +
 		"Rationale: The stall was the case's fault; nothing else blocks the task.\n"
 	if errb.String() != want {
 		t.Fatalf("standard error:\n%s\nwant:\n%s", errb.String(), want)

@@ -594,7 +594,7 @@ the member's own credential, which cannot merge.
 
 ### 12.2 What must hold on the forge
 
-Three things, each set by the forge, not by a member:
+Three things, none of which a member's credential can satisfy on its own:
 1. **A member's credential cannot merge into the base branch, and cannot
    change the base branch's rules.** A member's identity holds no owner or
    admin role on the repository.
@@ -618,7 +618,12 @@ Three things, each set by the forge, not by a member:
    reviewer, no reviewing coordinator) has nothing the hub can count, so the
    product merges nothing there and every pull request goes to a person.
    This is intended.
-3. **CI's result is set by the forge's CI**, read by the hub at the head.
+3. **CI's result comes from the CI's own identity**, read by the hub at
+   the head. A status that any identity with write access can set (a
+   commit status of the same name) is not CI's result: on GitHub the
+   required check names its source, as above. CI runs what the pull
+   request's branch defines, so a change to the CI configuration or to the
+   tests is part of the diff the counted reviewers read (section 12.5).
 
 **Per forge.** On all three, the credential that merges and the member's
 credential are two identities, never two tokens of one account: no token
@@ -693,8 +698,9 @@ patterns stay as a first line against mistakes.
 
 What a member's identity can do, by design, on the forge and on the board:
 push to a branch the base branch's rule does not cover, comment, label,
-post its own review, work on its own pull request, and act on the task
-board as the member. The hub therefore counts only the identities of
+post its own review, work on its own pull request, change the tests and
+the CI configuration on its branch (which the counted reviewers see in the
+diff), and act on the task board as the member. The hub therefore counts only the identities of
 section 12.2 and reads the head and CI from the forge, never from a
 member's report.
 

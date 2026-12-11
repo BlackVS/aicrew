@@ -19,6 +19,7 @@ const forgeUsage = `usage: aicrew-agent forge pr open    [--home DIR] [--reposit
        aicrew-agent forge pr comment [--home DIR] [--repository URL] --pr NUMBER --body-file FILE|- [--json]
        aicrew-agent forge pr review  [--home DIR] [--repository URL --head SHA | --head SHA] --pr NUMBER --body-file FILE|- [--json]
        aicrew-agent forge pr ready   [--home DIR] [--repository URL] --pr NUMBER [--json]
+       aicrew-agent forge base-rule  (reads the base branch's rule; run it with --help for its usage)
   Opens, reads, labels and comments on a pull request with this home's own
   forge credential for the repository's host (join --cred), and prints the
   pull request's number and URL. The repository is the current directory's
@@ -64,6 +65,9 @@ var newPullAPI = func() agent.PullAPI { return forge.NewClient() }
 
 // forgeCmd is `aicrew-agent forge pr ...`.
 func forgeCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(string) string) int {
+	if len(args) >= 1 && args[0] == "base-rule" {
+		return baseRuleCmd(ctx, args[1:], stdout, stderr, getenv)
+	}
 	if len(args) < 2 || args[0] != "pr" {
 		fmt.Fprintln(stderr, forgeUsage)
 		return exitUsage

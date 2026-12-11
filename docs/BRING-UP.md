@@ -928,6 +928,14 @@ launcher runs (a CI re-run, a base update, labels, comments and marking a
 pull request ready). The lists below are what those calls need, on each
 repository of the team's projects.
 
+`aicrew-agent forge base-rule` reads the base branch's rule with the same
+token and needs no right beyond reading the repository and its branches
+(not tried for each scope or permission): on GitHub the branch, the
+rulesets that apply to it and GitHub Actions' application record; on Gitea
+the repository and the branch; on GitLab the project, the branch, the
+protected branch and the token's own user. A read the token may not make
+leaves its answer unknown (docs/DESIGN-HOST-BOUNDARY.md, section 12.2).
+
 ### Gitea
 
 | Scope | What needs it |

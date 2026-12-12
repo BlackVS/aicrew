@@ -74,7 +74,7 @@ func (l *liveness) of(sessionID string) sessionSeen {
 }
 
 func (s *Server) teamState(w http.ResponseWriter, r *http.Request, op store.Caller) (string, string) {
-	start := requestNow()
+	start := requestEntry(r)
 	id := r.URL.Query().Get("id")
 	if id == "" {
 		adminRefuse(w, http.StatusBadRequest, opapi.CodeInvalid, "the query names the team: ?id=TEAM")
@@ -96,7 +96,7 @@ func (s *Server) teamState(w http.ResponseWriter, r *http.Request, op store.Call
 // teamStates is GET /v1/admin/team-states[?team=ID], for the operator and
 // an architect credential.
 func (s *Server) teamStates(w http.ResponseWriter, r *http.Request, op store.Caller) (string, string) {
-	start := requestNow()
+	start := requestEntry(r)
 	q := r.URL.Query()
 	for name := range q {
 		if name != "team" {

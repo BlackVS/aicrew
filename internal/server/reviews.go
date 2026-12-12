@@ -38,7 +38,7 @@ const reviewReadBudget = 7 * time.Second
 var internalReviewBudget = reviewReadBudget
 
 // reviewReads is the context for one request's hub reads, from start, the
-// handler's entry (requestNow).
+// request's entry (requestEntry).
 func reviewReads(ctx context.Context, start time.Time) (context.Context, context.CancelFunc) {
 	return context.WithDeadline(ctx, start.Add(internalReviewBudget))
 }

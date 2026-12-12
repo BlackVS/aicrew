@@ -197,7 +197,12 @@ func workerToolchainSettings(home string, names []string) (string, error) {
 // the READY task it was to offer (finding #15).
 var aimemReadTools = []string{"get_task", "list_tasks", "get_task_comment", "list_task_comments", "get_task_history",
 	"get_epic", "list_epics", "list_docs", "read_doc", "get_design_doc", "process_context", "project_repository",
-	"writing_rule"}
+	"writing_rule", "list_task_reviews"}
+
+// reviewRecordTool is the aimem MCP tool every member's turn may call to
+// record a review on a task (ROLES.md, "Internal reviews"): the hub stamps
+// the writer, and a record by the attempt's worker never counts.
+const reviewRecordTool = "mcp__aimem__add_task_review"
 
 // coordinatorTurnAllow is what only a coordinator's turn may do besides:
 // mirror an escalation with add_task_comment, triage with triage_task (ROLES.md,
@@ -232,6 +237,7 @@ func baseTurnAllow(coordinator bool) []string {
 	for _, t := range aimemReadTools {
 		rules = append(rules, "mcp__aimem__"+t)
 	}
+	rules = append(rules, reviewRecordTool)
 	if coordinator {
 		rules = append(rules, coordinatorTurnAllow...)
 	}

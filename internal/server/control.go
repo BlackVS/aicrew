@@ -84,7 +84,9 @@ func (s *Server) teamState(w http.ResponseWriter, r *http.Request, op store.Call
 		return adminFail(w, err), ""
 	}
 	now := time.Now()
-	writeJSON(w, http.StatusOK, s.teamStateOf(st, now))
+	out := s.teamStateOf(st, now)
+	s.withInternalReviews(r.Context(), st, &out)
+	writeJSON(w, http.StatusOK, out)
 	return "ok", st.TeamID
 }
 
@@ -105,7 +107,9 @@ func (s *Server) teamStates(w http.ResponseWriter, r *http.Request, op store.Cal
 	now := time.Now()
 	out := make([]opapi.TeamState, 0, len(list))
 	for _, st := range list {
-		out = append(out, s.teamStateOf(st, now))
+		v := s.teamStateOf(st, now)
+		s.withInternalReviews(r.Context(), st, &v)
+		out = append(out, v)
 	}
 	writeJSON(w, http.StatusOK, out)
 	return "ok", ""

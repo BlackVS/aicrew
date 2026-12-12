@@ -348,6 +348,12 @@ an address; it holds no secret itself:
   others. With it, aicrewd reads the hub's board feed and wakes the
   coordinators on board changes ("Board wake", below). Without it, aicrewd
   logs a warning at start and the hub's board changes wake no one.
+- `review_read_token_file` is optional too. It holds the `review.read`
+  credential (aimem 0.21.0 and later), its own file, checked like the
+  others. With it, the team state (`aicrew status`) reads each open
+  attempt's task's review records and counts the internal reviews at its
+  pull request's head (docs/DESIGN-HOST-BOUNDARY.md, 12.2). Without it,
+  that count says `unknown` with `no_review_read_credential`.
 - The single `aimem` block of earlier releases, without `name` or
   `hub_id`, is still read as the hub `default` and logs a warning: it is
   kept until every member runs a release past it, then removed in a later
@@ -373,8 +379,10 @@ entry, in the block's place:
   `tls_trust_value`, `redemption_token_file` and `read_token_file`;
 - `-hub-id` and the two team credential files are added when given, the
   files as absolute paths;
-- `-cred-dir DIR` takes the hub ID, the two team credential files and the
-  `board.read` credential (`board_read_token_file`) from the directory
+- `-cred-dir DIR` takes the hub ID, the two team credential files, the
+  `board.read` credential (`board_read_token_file`) and, when the
+  directory holds it, the `review.read` credential
+  (`review_read_token_file`) from the directory
   `aimem identity peer provision` wrote, checked as `aicrew hub add` checks
   them. It replaces `-hub-id` and the two file flags, and cannot be given
   with them. The installer passes it;
@@ -433,7 +441,7 @@ side, then carried to this machine. Its files have fixed names:
   missing, empty, multi-line or other file is refused by name.
 - `aimem-redeem.token`, `aimem-read.token`, `aimem-team-register.token`,
   `aimem-team-read.token` and `aimem-board-read.token`: the five peer
-  credentials. Each must be readable by its owner only and hold one peer
+  credentials, and from aimem 0.21.0 a sixth, `aimem-review-read.token`. Each must be readable by its owner only and hold one peer
   credential alone on one line. Two files holding the same credential are
   refused. A credential is never printed.
 - A directory provisioned before aimem 0.10.0 has no
@@ -442,6 +450,11 @@ side, then carried to this machine. Its files have fixed names:
   rerun issues only the missing `board.read` credential and keeps every
   other file. Then run `aicrew hub add` again with the directory: it
   updates the entry in place, and aicrewd reads the board after a restart.
+- A directory provisioned before aimem 0.21.0 has no
+  `aimem-review-read.token`. It is bound without it, and the command says
+  that aicrewd then reads no internal review from the hub. After the hub's
+  upgrade, the same rerun of `aimem identity peer provision` issues it;
+  then run `aicrew hub add` again and restart aicrewd.
 
 Before writing anything, it checks the hub live. It reads this service's
 teams with the team.read credential, under the given trust binding and the

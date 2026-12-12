@@ -73,6 +73,10 @@ func runHub(ctx context.Context, args []string, stdout, stderr io.Writer, now ti
 	if r.ReadScope != "" {
 		fmt.Fprintf(stdout, "%s is not used: hub %s serves the reservation read scope, and only one hub may\n", svcconfig.ReadTokenFile, r.ReadScope)
 	}
+	if r.Hub.ReviewReadTokenFile == "" {
+		fmt.Fprintf(stdout, "%s is absent: the directory was provisioned before aimem 0.21.0, so aicrewd reads no internal review from this hub; "+
+			"after the hub's upgrade, run aimem identity peer provision again with the same arguments, then aicrew hub add again\n", svcconfig.ReviewReadTokenFile)
+	}
 	if len(r.Pending) > 0 {
 		fmt.Fprintf(stdout, "aicrewd refuses this file until these hubs have their hub_id: %s (run aicrew hub add for each); do not restart it yet\n", strings.Join(r.Pending, ", "))
 		return exitIncomplete

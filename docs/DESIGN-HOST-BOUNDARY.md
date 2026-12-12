@@ -671,27 +671,45 @@ Three things, none of which a member's credential can satisfy on its own:
    for the hub. A team with no external reviewer, in which the reviewer
    role is held by nobody or only by the pull request's author, has
    nothing the hub can count, so the product merges nothing there and every pull request goes
-   to a person. This is intended. How the hub knows which identity is the
-   architect is not settled (the hub has no stable role for it today); it
-   goes to the bounds of section 11's task 1, as the owner's point.
+   to a person. This is intended. The hub knows the architect the same way
+   as the reviewer: the architect is a role in the team on the board
+   (aimem 0.21.0), below.
 
-   **The reviewer role** (comments 923 and 924). A team has a reviewer
-   role, and the internal review the hub counts is the board record of the
-   identity that holds it, when that identity is not the pull request's
-   author. What must hold: the role is assigned by the team's setup, never
-   taken by a member for itself, and the hub reads it from its own records.
-   It is an assignment, not a kind of member: it may be held alone or
-   beside another role, and by the architect, who stands outside the team.
-   Whatever roles an identity holds, the hub never counts its review of a
-   pull request it authored. A team in which nobody holds the role has no
-   internal review the hub can count. Today aicrew's team registry knows
-   the roles coordinator, worker and independent
-   (`internal/store/registry.go:16` to `:18`), ROLES.md has sections for
-   the coordinator and the worker only (`internal/agent/roles.go`), and the
-   one reviewer aicrew configures is the external one, per host
-   (`join --reviewer HOST=ACCOUNT`, `cmd/aicrew-agent/join.go:160`). aimem's
-   team sessions name a reviewer role (aimem v0.19.0, as the aimem worker
-   read it); that aicrew assigns it is new (section 11, task 4).
+   **The reviewer and architect roles** (comments 923 and 924; aicrew
+   task 01a2607b-34e1). Since aimem 0.21.0 both are roles of a hub user in
+   a team on the board, and the internal review the hub counts is that
+   user's review record on the task. A role is assigned by the hub
+   administrator (`aimem identity team role-set`), or taken for at most 24
+   hours by a user the administrator marked for it; a taken role counts as
+   an assigned one, since only the administrator opens it. A member never
+   gives itself a role. It is an assignment, not a kind of member: it may
+   be held alone or beside another role, by a member or by the architect,
+   who stands outside the team. aicrewd reads the records of a task with
+   the review.read peer credential (the sixth credential file of a hub
+   binding), each with its writer's roles in the team as of the read, and
+   counts a record only when all of these hold:
+   - it was written for this team, by a hub user;
+   - its writer holds the reviewer or architect role in the team as of the
+     read;
+   - its writer is no author: not the worker of any attempt aicrewd holds,
+     in any team and any state, on the same task or the same pull request,
+     mapped through that worker's verified hub identity. One worker that
+     cannot be mapped makes the whole answer unknown;
+   - the hub administrator has not changed it;
+   - it names the pull request and its head by the full SHA, and no
+     attempt or the current one;
+   - it is its writer's latest record at that head, so a later
+     `RETURN_TO_IMPLEMENTATION` is never hidden by an earlier READY.
+
+   A failed read, or an answer outside the contract, counts nothing: the
+   answer is unknown, never a partial count. A task that holds the 200
+   records the hub keeps takes no further record and is reported as full,
+   even beside a counted READY, whose writer could no longer withdraw it.
+   One user holding both roles is one review. The team state
+   (`aicrew status`) shows the role holders and, per open attempt, the
+   count at the head it compared and where that head came from; until the
+   merge moves to the hub (section 11), nothing decides a merge from it.
+
 3. **CI's result comes from the CI's own identity**, read by the hub at
    the head. A status that any identity with write access can set (a
    commit status of the same name) is not CI's result: on GitHub the

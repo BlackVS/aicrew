@@ -86,13 +86,18 @@ func TestTurnsModeSettings(t *testing.T) {
 			t.Errorf("the coordinator's allow list lacks %s", r)
 		}
 	}
+	// Every member records its reviews on the task (ROLES.md, "Internal
+	// reviews"); the worker's own record never counts.
+	if !slices.Contains(turn.Permissions.Allow, reviewRecordTool) || !slices.Contains(turn.Permissions.Allow, "mcp__aimem__list_task_reviews") {
+		t.Errorf("a member's turn cannot record or read review records: %v", turn.Permissions.Allow)
+	}
 	if !slices.Equal(coord.Permissions.Deny, turn.Permissions.Deny) {
 		t.Errorf("the coordinator's deny rules differ: %v", coord.Permissions.Deny)
 	}
 	for _, r := range coord.Permissions.Allow {
 		if strings.HasPrefix(r, "mcp__") && r != "mcp__aimem__add_task_comment" && r != "mcp__aimem__triage_task" &&
-			!slices.Contains(aimemReadTools, strings.TrimPrefix(r, "mcp__aimem__")) {
-			t.Errorf("an MCP rule beyond the reads, the comment and the triage: %s", r)
+			r != reviewRecordTool && !slices.Contains(aimemReadTools, strings.TrimPrefix(r, "mcp__aimem__")) {
+			t.Errorf("an MCP rule beyond the reads, the comment, the triage and the review record: %s", r)
 		}
 	}
 	if TurnSettingsFor("coordinator") != CoordinatorTurnSettingsFile || TurnSettingsFor("worker") != TurnSettingsFile ||

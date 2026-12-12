@@ -16,8 +16,9 @@ import (
 )
 
 // The files `aimem identity peer provision --output-dir DIR` writes: the
-// hub's ID and the five peer credentials it issues this service, under
-// fixed names. aimem 0.10.0 added the fifth, board.read.
+// hub's ID and the six peer credentials it issues this service, under
+// fixed names. aimem 0.10.0 added the fifth, board.read, and aimem 0.21.0
+// the sixth, review.read.
 const (
 	HubIDFile             = "aimem-hub-id"
 	RedemptionTokenFile   = "aimem-redeem.token"
@@ -25,6 +26,7 @@ const (
 	TeamRegisterTokenFile = "aimem-team-register.token"
 	TeamReadTokenFile     = "aimem-team-read.token"
 	BoardReadTokenFile    = "aimem-board-read.token"
+	ReviewReadTokenFile   = "aimem-review-read.token"
 )
 
 // HubRequest is one hub as the operator names it: its alias, how to reach
@@ -174,11 +176,18 @@ func provisioned(req HubRequest) (AimemHub, error) {
 		{TeamRegisterTokenFile, &h.TeamRegisterTokenFile},
 		{TeamReadTokenFile, &h.TeamReadTokenFile},
 		{BoardReadTokenFile, &h.BoardReadTokenFile},
+		{ReviewReadTokenFile, &h.ReviewReadTokenFile},
 	} {
 		p := filepath.Join(dir, f.name)
 		if _, err := os.Lstat(p); errors.Is(err, os.ErrNotExist) && f.name == BoardReadTokenFile {
 			return AimemHub{}, fmt.Errorf("%s is missing: the directory was provisioned before aimem 0.10.0; run aimem identity "+
 				"peer provision again with the same arguments, which issues only the missing board.read credential", p)
+		}
+		if _, err := os.Lstat(p); errors.Is(err, os.ErrNotExist) && f.name == ReviewReadTokenFile {
+			// A hub before aimem 0.21.0 issues no review.read credential:
+			// the entry is written without it, and no internal review can
+			// be read from that hub until it is provisioned again.
+			continue
 		}
 		if err := privatefile.Check(p); err != nil {
 			return AimemHub{}, err

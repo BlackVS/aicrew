@@ -409,6 +409,61 @@ type TeamState struct {
 	Paused   *Pause        `json:"paused,omitempty"`
 	Members  []MemberState `json:"members"`
 	ReadAt   time.Time     `json:"read_at"`
+	// InternalReview is who holds the architect or reviewer role in the
+	// team, as the team's hub answers at ReadAt (docs/DESIGN-HOST-BOUNDARY.md,
+	// 12.2). With no holder, no internal review the hub can count exists
+	// for any of the team's pull requests.
+	InternalReview *TeamReview `json:"internal_review,omitempty"`
+}
+
+// TeamReview is the team's internal review roles. State is holders,
+// no_holder, or unknown (the hub's read failed or is not configured, with
+// Reason naming why).
+type TeamReview struct {
+	State   string       `json:"state"`
+	Reason  string       `json:"reason,omitempty"`
+	Holders []RoleHolder `json:"holders,omitempty"`
+}
+
+// The states of a TeamReview.
+const (
+	ReviewHolders  = "holders"
+	ReviewNoHolder = "no_holder"
+	ReviewUnknown  = "unknown"
+)
+
+// RoleHolder is one holder of the architect or reviewer role in a team:
+// assigned by the hub administrator, or taken until Until.
+type RoleHolder struct {
+	UserID   string     `json:"user_id"`
+	UserName string     `json:"user_name"`
+	Role     string     `json:"role"`
+	Source   string     `json:"source"`
+	Until    *time.Time `json:"until,omitempty"`
+}
+
+// AttemptReview is an open attempt's internal review, as the team state
+// counts it at the head it names. Head and HeadSource say which head was
+// compared and where it came from: aicrewd records only the head the
+// attempt's worker's launcher last reported (pull_observation), at
+// HeadObservedAt. State is ready, blocked, none, full or unknown
+// (package reviewcount); Reason says why for unknown and full, and
+// no_holder_outside_authors when nobody but an author holds a role.
+// Records counts the task's records by their outcome.
+type AttemptReview struct {
+	PullURL        string         `json:"pull_url"`
+	Head           string         `json:"head"`
+	HeadSource     string         `json:"head_source"`
+	HeadObservedAt string         `json:"head_observed_at,omitempty"`
+	State          string         `json:"state"`
+	Reason         string         `json:"reason,omitempty"`
+	ReadyReviewer  []string       `json:"ready_reviewer,omitempty"`
+	ReadyArchitect []string       `json:"ready_architect,omitempty"`
+	Blocking       []string       `json:"blocking,omitempty"`
+	OwnerRisk      bool           `json:"owner_risk,omitempty"`
+	Full           bool           `json:"full,omitempty"`
+	Records        map[string]int `json:"records,omitempty"`
+	Unmapped       []string       `json:"unmapped_authors,omitempty"`
 }
 
 // MemberState is one member in the team state. State is one of the member
@@ -499,6 +554,9 @@ type MemberAttempt struct {
 	// the external reviewer to pick it up at the head; absent when none
 	// waits.
 	ReviewWait *ReviewWait `json:"review_wait,omitempty"`
+	// InternalReview is the attempt's internal review at its pull
+	// request's head; absent when it has no pull request.
+	InternalReview *AttemptReview `json:"internal_review,omitempty"`
 }
 
 // ReviewWait is a review request waiting at a pull request's head: since

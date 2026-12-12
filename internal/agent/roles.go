@@ -372,6 +372,7 @@ reference is in aicrew's DEVELOPMENT.md and CREW-CONTRACT.md.
   ` + "`docs/HANDOFF.md`" + ` and end your turn. A coordinator escalates instead
   (its section, below).
 - **Pull requests.** ` + pullRequestRule + `
+- **Internal reviews.** ` + internalReviewRule + `
 - **A procedure you work out again.** ` + repetitionRule + `
 - **Worktrees and handoff** follow ` + "`docs/START.md`" + `: one worktree per attempt
   under ` + "`worktrees/`" + `, from the offer's base commit; ` + "`docs/HANDOFF.md`" + ` is yours,

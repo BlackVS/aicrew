@@ -10,6 +10,7 @@ package server
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/BlackVS/aicrew/internal/hubteams"
 	"github.com/BlackVS/aicrew/internal/opapi"
@@ -26,6 +27,9 @@ type hubReviews interface {
 	ReadTaskReviews(ctx context.Context, teamID, project, taskID string) (hubteams.TaskReviews, error)
 }
 
+// internalReviewBudget bounds the hub reads of one team's internal review.
+const internalReviewBudget = 20 * time.Second
+
 // Reasons the internal review is unknown before any read.
 const (
 	reviewNoHub        = "no_hub_client"
@@ -38,6 +42,11 @@ const (
 // withInternalReviews fills the team's and each open attempt's internal
 // review in out, from st as the store read it.
 func (s *Server) withInternalReviews(ctx context.Context, st store.TeamState, out *opapi.TeamState) {
+	// One bound for the team's reads, so that a hub that does not answer
+	// delays the team state once, not once per attempt: a read past it
+	// answers unknown.
+	ctx, cancel := context.WithTimeout(ctx, internalReviewBudget)
+	defer cancel()
 	var rc hubReviews
 	if b, ok := s.hubs[st.Hub]; ok && b.teams != nil {
 		rc, _ = b.teams.(hubReviews)

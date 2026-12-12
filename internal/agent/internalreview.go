@@ -15,4 +15,14 @@ const internalReviewRule = "A review of a pull request by a holder of the archit
 	"counts. `list_task_reviews` reads the task's records. aicrewd counts a record only when its writer holds the " +
 	"architect or reviewer role in the team and is not the worker of any attempt on that task or that pull request, " +
 	"and only at the pull request's current head. A role holder who is not the author records the review on the " +
-	"task only: never post it on the forge, as a comment, a review or a label."
+	"task only: never post it on the forge, as a comment, a review or a label." + forgePostInterim
+
+// forgePostInterim is the one departure from the task's outcome the
+// architect allowed until the owner's word (2026-12-12): the author and the
+// coordinator still post their own review on the forge, because the
+// launcher's merge under rule A reads it there. It goes with the
+// launcher's gates when the merge moves to the hub.
+const forgePostInterim = " The attempt's worker and the coordinator record their own high review on the task the " +
+	"same way, and still post it on the forge as the pull-request rule says: the forge post stays only while the " +
+	"launcher's merge reads it, and is removed when the merge moves to the hub. The worker's own record never counts " +
+	"as an internal review."

@@ -115,7 +115,8 @@ var crewCommands = []crewCommand{
 			"2. Review the submitted pull request at level high with the `oh-code-review` skill, against that " +
 			"scope. Read its head and labels with `aicrew-agent forge pr show --pr N`, post the review with " +
 			"`aicrew-agent forge pr review --pr N --head SHA --body-file FILE`, SHA being the head you reviewed (" +
-			reviewPostRule + "), and request an external review with " +
+			reviewPostRule + "), record it on the task with aimem's `add_task_review` as \"Internal reviews\" in " +
+			"`docs/ROLES.md` says, and request an external review with " +
 			"`aicrew-agent forge pr label add --pr N LABEL` where the project's process asks for one. " +
 			pullRequestNever + "\n" +
 			"3. Decide with the review step below: `accept`, or `rework` to send it back. " + resultSeqSource + " Before you accept a pull " +

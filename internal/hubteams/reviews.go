@@ -151,6 +151,9 @@ func (c *Client) ReadTaskReviews(ctx context.Context, teamID, project, taskID st
 // v0.21.0 always sends whose absence would otherwise read as a valid value:
 // changed and record.owner_risk, each null or an object. A missing one is a
 // malformed entry, not an unchanged record or one without an owner risk.
+// record.attempt_id is omitted when the record names no attempt and is a
+// string otherwise: an explicit null, which would read as no attempt, is a
+// malformed entry too.
 // The other always-sent fields the count reads are refused when absent by
 // valid, since their zero value is not allowed (docs/DESIGN-HOST-BOUNDARY.md,
 // 12.2).
@@ -160,6 +163,7 @@ func alwaysSent(raw []byte) bool {
 			Changed json.RawMessage `json:"changed"`
 			Record  struct {
 				OwnerRisk json.RawMessage `json:"owner_risk"`
+				AttemptID json.RawMessage `json:"attempt_id"`
 			} `json:"record"`
 		} `json:"reviews"`
 	}
@@ -167,7 +171,7 @@ func alwaysSent(raw []byte) bool {
 		return false
 	}
 	for _, r := range p.Reviews {
-		if len(r.Changed) == 0 || len(r.Record.OwnerRisk) == 0 {
+		if len(r.Changed) == 0 || len(r.Record.OwnerRisk) == 0 || bytes.Equal(bytes.TrimSpace(r.Record.AttemptID), []byte("null")) {
 			return false
 		}
 	}

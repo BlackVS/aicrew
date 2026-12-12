@@ -24,7 +24,25 @@ import (
 // The fake aimem's read scope: what it committed under each proof or, for an
 // update, under each key, and the hold it keeps for each task.
 
-func (f *fakeAimem) ReceiptByProof(_ context.Context, digest string) (store.ScopeReceiptLookup, error) {
+// held records a lookup and, from holdFrom on, holds it until ctx ends.
+func (f *fakeAimem) held(ctx context.Context) error {
+	f.mu.Lock()
+	f.lookups++
+	d, _ := ctx.Deadline()
+	f.deadlines = append(f.deadlines, d)
+	hold := f.holdFrom > 0 && f.lookups >= f.holdFrom
+	f.mu.Unlock()
+	if !hold {
+		return nil
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (f *fakeAimem) ReceiptByProof(ctx context.Context, digest string) (store.ScopeReceiptLookup, error) {
+	if err := f.held(ctx); err != nil {
+		return store.ScopeReceiptLookup{}, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if r, ok := f.receipts[digest]; ok {
@@ -33,7 +51,10 @@ func (f *fakeAimem) ReceiptByProof(_ context.Context, digest string) (store.Scop
 	return store.ScopeReceiptLookup{State: store.ScopeNone}, nil
 }
 
-func (f *fakeAimem) ReceiptByKey(_ context.Context, _ store.TaskRef, _ store.ReservationOp, digest string) (store.ScopeReceiptLookup, error) {
+func (f *fakeAimem) ReceiptByKey(ctx context.Context, _ store.TaskRef, _ store.ReservationOp, digest string) (store.ScopeReceiptLookup, error) {
+	if err := f.held(ctx); err != nil {
+		return store.ScopeReceiptLookup{}, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if r, ok := f.byKey[digest]; ok {
@@ -42,7 +63,10 @@ func (f *fakeAimem) ReceiptByKey(_ context.Context, _ store.TaskRef, _ store.Res
 	return store.ScopeReceiptLookup{State: store.ScopeNone}, nil
 }
 
-func (f *fakeAimem) HoldStatus(_ context.Context, task store.TaskRef) (store.ScopeHold, error) {
+func (f *fakeAimem) HoldStatus(ctx context.Context, task store.TaskRef) (store.ScopeHold, error) {
+	if err := f.held(ctx); err != nil {
+		return store.ScopeHold{}, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	h := f.holds[task.TaskID]

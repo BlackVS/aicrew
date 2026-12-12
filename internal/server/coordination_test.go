@@ -417,6 +417,11 @@ type fakeAimem struct {
 	}
 	seen    []seenFact
 	refused []string
+	// holdFrom, when above zero, holds the read scope's lookups from that
+	// one on (counted from one) until the caller's context ends, as a hub
+	// that does not answer; deadlines are every lookup's context deadline.
+	holdFrom, lookups int
+	deadlines         []time.Time
 	// receipts is the read scope: the receipt committed under each proof,
 	// by its p1_ digest, and byKey each update's, by its k1_ digest.
 	receipts map[string]store.ScopeReceiptLookup

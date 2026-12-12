@@ -127,9 +127,9 @@ func (s *Server) attemptReviewOf(ctx context.Context, rc hubReviews, teamID stri
 		}
 	}
 	// The reason explains an attempt with nothing counted only: a role
-	// granted between the two reads leaves a counted READY with no holder
-	// in the earlier team read.
-	if out.Reason == "" && len(out.ReadyReviewer)+len(out.ReadyArchitect) == 0 && !holderOutside(team, subj.Authors) {
+	// granted between the two reads leaves a counted READY or RETURN with
+	// no holder in the earlier team read.
+	if out.Reason == "" && out.State == reviewcount.StateNone && !holderOutside(team, subj.Authors) {
 		out.Reason = reviewNoOutsider
 	}
 	return out

@@ -71,6 +71,13 @@ func TestReadTaskReviews(t *testing.T) {
 	if got.Reviews[0].Record.OwnerRisk != nil || got.Reviews[0].Record.AttemptID != "" {
 		t.Fatalf("null owner_risk or absent attempt_id: %+v", got.Reviews[0].Record)
 	}
+	// An attempt_id sent as a string is kept.
+	hs := reviewHub(t, func() any {
+		return readAnswer(reviewEntry(1, func(e map[string]any) { e["record"].(map[string]any)["attempt_id"] = "att-1" }))
+	})
+	if gs, err := hs.client(t).ReadTaskReviews(context.Background(), teamID, reviewProject, reviewTask); err != nil || gs.Reviews[0].Record.AttemptID != "att-1" {
+		t.Fatalf("a string attempt_id: %v %+v", err, gs)
+	}
 	if len(got.Reviews) != 2 || got.Reviews[0].IsChanged() || !got.Reviews[1].IsChanged() ||
 		len(got.Reviews[0].WriterRoles) != 1 || got.Reviews[1].WriterRoles == nil || got.Reviews[0].Writer.UserID != "u-1" ||
 		got.Reviews[0].Record.Subject.Value != strings.Repeat("ab", 20) {
@@ -113,6 +120,9 @@ func TestReadTaskReviewsUnknownForm(t *testing.T) {
 		"no record":         func(e map[string]any) { delete(e, "record") },
 		"no task_sequence":  func(e map[string]any) { delete(e, "task_sequence") },
 		"null writer_roles": func(e map[string]any) { e["writer_roles"] = nil },
+		// attempt_id: aimem omits it or sends a string; an explicit null
+		// would read as no attempt.
+		"a null attempt_id": func(e map[string]any) { e["record"].(map[string]any)["attempt_id"] = nil },
 	}
 	for name, edit := range cases {
 		t.Run(name, func(t *testing.T) {

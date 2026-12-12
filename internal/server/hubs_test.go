@@ -125,6 +125,9 @@ type grantingHub struct {
 	// answer does.
 	reviewRead, stallReviews bool
 	stalled                  int
+	// reviewClient, when set, answers the review reads: a real hub
+	// client, so that a test reads a hub's raw reply through the decoder.
+	reviewClient hubReviews
 }
 
 func (h *grantingHub) set(down bool, grants ...string) {
@@ -180,7 +183,7 @@ func (h *grantingHub) ReadTeams(_ context.Context) ([]hubteams.Team, error) {
 func (h *grantingHub) CanReadReviews() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.reviewRead
+	return h.reviewRead || h.reviewClient != nil
 }
 func (h *grantingHub) ReadRoleHolders(_ context.Context, teamID string) (hubteams.RoleHolders, error) {
 	return hubteams.RoleHolders{TeamID: teamID, Enabled: true,
@@ -188,6 +191,10 @@ func (h *grantingHub) ReadRoleHolders(_ context.Context, teamID string) (hubteam
 }
 func (h *grantingHub) ReadTaskReviews(ctx context.Context, teamID, project, taskID string) (hubteams.TaskReviews, error) {
 	h.mu.Lock()
+	if c := h.reviewClient; c != nil {
+		h.mu.Unlock()
+		return c.ReadTaskReviews(ctx, teamID, project, taskID)
+	}
 	stall := h.stallReviews
 	if stall {
 		h.stalled++

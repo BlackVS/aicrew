@@ -479,16 +479,10 @@ const stepReadBudget = 7 * time.Second
 // settleReadBudget is stepReadBudget; a test shortens it.
 var settleReadBudget = stepReadBudget
 
-// requestNow is the clock a handler reads at its entry, to start the
-// budget of its hub reads from the request's start: the server's write
-// deadline runs from the end of the request's headers, before the body is
-// read. A test fixes it.
-var requestNow = time.Now
-
 // settle settles a step the member began. It is idempotent: a pending step
 // answers 202 with Retry-After, and the client settles again.
 func (s *Server) settle(w http.ResponseWriter, r *http.Request) {
-	start := requestNow()
+	start := requestEntry(r)
 	id, _, _ := attemptPath(requestPath(r))
 	var in settleBody
 	token, _, ok := s.stepRequest(w, r, false, &in)

@@ -327,12 +327,30 @@ func (s *Server) limitBody(next http.Handler) http.Handler {
 	})
 }
 
+// requestNow is the clock read once at a request's entry (logged). A test
+// replaces it.
+var requestNow = time.Now
+
+type entryKey struct{}
+
+// requestEntry is the time the request entered the service, before its
+// authentication and its body were read: the server's write deadline runs
+// from the end of the request's headers, so a budget of hub reads starts
+// here. A request that did not pass logged has none: the zero time, whose
+// budget is spent, so its hub reads answer unknown.
+func requestEntry(r *http.Request) time.Time {
+	t, _ := r.Context().Value(entryKey{}).(time.Time)
+	return t
+}
+
 // logged records each request's method, matched route, status and duration.
 // It never records headers, bodies, the query string or the raw path, so a
-// secret sent in any of them cannot reach the log.
+// secret sent in any of them cannot reach the log. It also records the
+// request's entry (requestEntry), before any other handler runs.
 func (s *Server) logged(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
+		r = r.WithContext(context.WithValue(r.Context(), entryKey{}, requestNow()))
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rec, r)
 		s.log.Info("request", "method", r.Method, "route", s.routeOf(r), "status", rec.status,

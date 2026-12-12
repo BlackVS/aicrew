@@ -27,6 +27,10 @@ var exempt = map[string]string{
 	"service-stop": "the same; internal/service's TestRealService runs a person's stop through the real " +
 		"service manager on Linux and Windows, and join's service step after it",
 	"enable-linger": "a systemd login setting of a real host, not an aicrew or aimem line",
+	"role-set": "the simulation runs an aimem before 0.21.0, which has no team roles; e2e/realaimem's " +
+		"TestInternalReview runs the line as written against aimem 0.21.0",
+	"role-grant": "the same: e2e/realaimem's TestInternalReview runs it against aimem 0.21.0",
+	"role-clear": "the same: e2e/realaimem's TestInternalReview runs it as written against aimem 0.21.0",
 	"session-leave": "named only in join's skills_conversation reason, which no scenario reaches: it needs the " +
 		"hub to refuse a conversation for a session the home recorded earlier, a hub fault no harness injects",
 }

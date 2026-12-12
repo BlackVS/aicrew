@@ -248,3 +248,67 @@ func TestTeamStatesRoute(t *testing.T) {
 	adminRefused(t, e.adminCall(t, http.MethodGet, opapi.TeamStatesPath, e.opToken, url.Values{"id": {e.team.ID}}, nil, nil),
 		http.StatusBadRequest, opapi.CodeInvalid)
 }
+
+// A per-task review read the hub never answers ends at the request's read
+// budget: the team state is still delivered, through the route, with the
+// attempt's internal review unknown and its reason. The fake holds the read
+// until the budget ends it; nothing here depends on how fast it runs.
+func TestTeamStatesStalledReviewRead(t *testing.T) {
+	saved := internalReviewBudget
+	internalReviewBudget = 100 * time.Millisecond
+	t.Cleanup(func() { internalReviewBudget = saved })
+	e := setupCoordination(t)
+	id := e.runningOffer(t)
+	obs := map[string]any{"host": "git.example.test", "repository": "crew/project-example", "number": 7,
+		"url": "https://git.example.test/crew/project-example/pulls/7", "state": "open", "head": "work/task-1",
+		"head_commit": "0123456789abcdef0123456789abcdef01234567", "labels": []string{}, "checks": "pending", "comments": 0}
+	if got := e.call(t, e.worker.token, PullsPath, "", obs); got.status != http.StatusOK {
+		t.Fatalf("the pull request: %d %s", got.status, got.raw)
+	}
+	e.hub.mu.Lock()
+	e.hub.reviewRead, e.hub.stallReviews = true, true
+	e.hub.mu.Unlock()
+	check := func(name string, st opapi.TeamState, raw string) {
+		t.Helper()
+		if st.TeamID != e.team.ID || st.InternalReview == nil || st.InternalReview.State != opapi.ReviewHolders {
+			t.Fatalf("%s: the team: %s", name, raw)
+		}
+		for _, m := range st.Members {
+			if m.AgentID != e.worker.agent.ID {
+				continue
+			}
+			if a := m.OpenAttempt; a == nil || a.ID != id || a.InternalReview == nil ||
+				a.InternalReview.State != opapi.ReviewUnknown || a.InternalReview.Reason != "hub_unavailable:cancelled" {
+				t.Fatalf("%s: the worker's attempt: %s", name, raw)
+			}
+			return
+		}
+		t.Fatalf("%s: no worker: %s", name, raw)
+	}
+	var list []opapi.TeamState
+	got := e.adminCall(t, http.MethodGet, opapi.TeamStatesPath, e.opToken, nil, nil, &list)
+	if got.status != http.StatusOK || len(list) != 1 {
+		t.Fatalf("team states: %d %s", got.status, got.raw)
+	}
+	check("the list", list[0], string(got.raw))
+	var one opapi.TeamState
+	got = e.adminCall(t, http.MethodGet, opapi.TeamStatePath, e.opToken, url.Values{"id": {e.team.ID}}, nil, &one)
+	if got.status != http.StatusOK {
+		t.Fatalf("team state: %d %s", got.status, got.raw)
+	}
+	check("one team", one, string(got.raw))
+	e.hub.mu.Lock()
+	stalled := e.hub.stalled
+	e.hub.mu.Unlock()
+	if stalled != 2 {
+		t.Fatalf("stalled reads: %d, want 2", stalled)
+	}
+}
+
+// The request's read budget leaves the reply its time inside the server's
+// write deadline, which the CLI's request timeout in turn exceeds.
+func TestReviewReadBudgetInsideWriteDeadline(t *testing.T) {
+	if reviewReadBudget > writeTimeout/2 {
+		t.Fatalf("the read budget %v leaves too little of the write deadline %v", reviewReadBudget, writeTimeout)
+	}
+}

@@ -6,6 +6,8 @@
 //	PUT /v1/identity/peers/{service_id}/team-registrations/{team_id}  team.register
 //	GET /v1/identity/peers/{service_id}/team-reads[/{team_id}]         team.read
 //	GET /v1/identity/peers/{service_id}/board-changes                  board.read
+//	GET /v1/identity/peers/{service_id}/team-reads/{team_id}/roles     team.read
+//	GET /v1/identity/peers/{service_id}/review-reads/{team_id}/tasks/{project}/{task_id}  review.read
 //
 // Each operation has its own peer credential, read from its own private file
 // on every call. The transport is the read scope's (package aimemread): one
@@ -70,6 +72,7 @@ var (
 		"not_found":            false,
 		"invalid_cursor":       false,
 		"cursor_ahead":         false,
+		"task_not_found":       false,
 		"rate_limited":         true,
 		"request_in_progress":  true,
 		"identity_unavailable": true,
@@ -111,6 +114,7 @@ type Config struct {
 	RegisterTokenFile string // the team.register credential
 	ReadTokenFile     string // the team.read credential
 	BoardTokenFile    string // the board.read credential
+	ReviewTokenFile   string // the review.read credential
 }
 
 // Client calls the hub's team operations for one peer.
@@ -133,13 +137,13 @@ func newClient(cfg Config, roots *x509.CertPool) (*Client, error) {
 	if !validID(cfg.ServiceID) {
 		return nil, errors.New("hub teams: the service ID is not a valid identity.v1 ID")
 	}
-	if cfg.RegisterTokenFile == "" && cfg.ReadTokenFile == "" && cfg.BoardTokenFile == "" {
-		return nil, errors.New("hub teams: no team.register, team.read or board.read credential file is configured")
+	if cfg.RegisterTokenFile == "" && cfg.ReadTokenFile == "" && cfg.BoardTokenFile == "" && cfg.ReviewTokenFile == "" {
+		return nil, errors.New("hub teams: no team.register, team.read, board.read or review.read credential file is configured")
 	}
 	files := map[string]bool{}
-	for _, f := range []string{cfg.RegisterTokenFile, cfg.ReadTokenFile, cfg.BoardTokenFile} {
+	for _, f := range cfg.files() {
 		if f != "" && files[f] {
-			return nil, errors.New("hub teams: team.register, team.read and board.read are separate credentials; name a file for each")
+			return nil, errors.New("hub teams: team.register, team.read, board.read and review.read are separate credentials; name a file for each")
 		}
 		files[f] = true
 	}
@@ -156,16 +160,21 @@ func newClient(cfg Config, roots *x509.CertPool) (*Client, error) {
 
 func validID(id string) bool { return idShape.MatchString(id) && id != "." && id != ".." }
 
-// CanRegister, CanRead and CanReadBoard report which operations the client
-// has a credential for.
-func (c *Client) CanRegister() bool  { return c.cfg.RegisterTokenFile != "" }
-func (c *Client) CanRead() bool      { return c.cfg.ReadTokenFile != "" }
-func (c *Client) CanReadBoard() bool { return c.cfg.BoardTokenFile != "" }
+func (cfg Config) files() []string {
+	return []string{cfg.RegisterTokenFile, cfg.ReadTokenFile, cfg.BoardTokenFile, cfg.ReviewTokenFile}
+}
+
+// CanRegister, CanRead, CanReadBoard and CanReadReviews report which
+// operations the client has a credential for.
+func (c *Client) CanRegister() bool    { return c.cfg.RegisterTokenFile != "" }
+func (c *Client) CanRead() bool        { return c.cfg.ReadTokenFile != "" }
+func (c *Client) CanReadBoard() bool   { return c.cfg.BoardTokenFile != "" }
+func (c *Client) CanReadReviews() bool { return c.cfg.ReviewTokenFile != "" }
 
 // CheckCredentials reads each configured bearer as a call would. Its errors
 // name the file, never the content.
 func (c *Client) CheckCredentials() error {
-	for _, f := range []string{c.cfg.RegisterTokenFile, c.cfg.ReadTokenFile, c.cfg.BoardTokenFile} {
+	for _, f := range c.cfg.files() {
 		if f == "" {
 			continue
 		}
@@ -364,15 +373,21 @@ func (t Team) valid() bool {
 	return true
 }
 
-// call is one exchange under this peer's path.
+// call is one exchange under this peer's path, with a reply of at most
+// MaxReply bytes.
 func (c *Client) call(ctx context.Context, method, path, tokenFile string, body []byte, out any) error {
+	return c.callBounded(ctx, method, path, tokenFile, body, out, MaxReply, c.budget)
+}
+
+// callBounded is call with its own reply bound.
+func (c *Client) callBounded(ctx context.Context, method, path, tokenFile string, body []byte, out any, maxReply int64, budget time.Duration) error {
 	bearer, err := readCredential(tokenFile)
 	if err != nil {
 		e := unavailable("credential_file")
 		e.cause = err
 		return e
 	}
-	callCtx, cancel := context.WithTimeout(ctx, c.budget)
+	callCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	endpoint := c.origin + "/v1/identity/peers/" + url.PathEscape(c.cfg.ServiceID) + "/" + path
 	var rd io.Reader
@@ -394,11 +409,11 @@ func (c *Client) call(ctx context.Context, method, path, tokenFile string, body 
 		return transportFailure(ctx, callCtx, err)
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, MaxReply+1))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxReply+1))
 	if err != nil {
 		return transportFailure(ctx, callCtx, err)
 	}
-	if len(data) > MaxReply {
+	if int64(len(data)) > maxReply {
 		return unavailable("oversize")
 	}
 	if resp.StatusCode != http.StatusOK {

@@ -16,6 +16,7 @@
     "architect-carried-rights": ["e2e/docsteps/architect_windows_test.go TestWindowsArchitectCarry"]
   },
   "exempt": {
+    "role-holders": "The simulation runs an aimem before 0.21.0, which has no team roles; e2e/realaimem's TestInternalReview (build tag realaimem) asserts the holder in the team state and each attempt's count against aimem 0.21.0.",
     "service-running": "The simulation's members run without a service manager for a user (AICREW_NO_SERVICE), so no scenario can run aicrew-agent service status; docs/E2E-PILOT-SIM.md names this difference."
   }
 }

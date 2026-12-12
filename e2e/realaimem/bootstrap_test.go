@@ -218,6 +218,7 @@ func (h *harness) checkBoundHub(cfgPath, credDir string) {
 			TeamRegisterTokenFile string `json:"team_register_token_file"`
 			TeamReadTokenFile     string `json:"team_read_token_file"`
 			BoardReadTokenFile    string `json:"board_read_token_file"`
+			ReviewReadTokenFile   string `json:"review_read_token_file"`
 		} `json:"aimem_hubs"`
 	}
 	if err := json.Unmarshal(raw, &c); err != nil || c.Aimem != nil || len(c.AimemHubs) != 1 {
@@ -228,7 +229,8 @@ func (h *harness) checkBoundHub(cfgPath, credDir string) {
 		hb.ReadTokenFile != filepath.Join(credDir, "aimem-read.token") ||
 		hb.TeamRegisterTokenFile != filepath.Join(credDir, "aimem-team-register.token") ||
 		hb.TeamReadTokenFile != filepath.Join(credDir, "aimem-team-read.token") ||
-		hb.BoardReadTokenFile != filepath.Join(credDir, "aimem-board-read.token") {
+		hb.BoardReadTokenFile != filepath.Join(credDir, "aimem-board-read.token") ||
+		hb.ReviewReadTokenFile != filepath.Join(credDir, "aimem-review-read.token") {
 		h.t.Fatalf("the bound hub: %+v", hb)
 	}
 }

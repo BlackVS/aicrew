@@ -289,6 +289,39 @@ carriage return, and the token is then refused (seen on 2026-11-19). The
 aimem and forge tokens can also be typed at join's hidden prompts instead
 (step 6).
 
+**The team's reviewer and architect roles (hub 0.21.0 and later).** An
+internal review counts only when its writer holds the reviewer or
+architect role in the team on the hub and is not the pull request's
+author (docs/DESIGN-HOST-BOUNDARY.md, 12.2). The hub's admin assigns a
+role to a hub user, a member's or the architect's, by the user's ID. A
+holder that records its reviews outside a team conversation, such as the
+architect in its own session, also needs a grant on the project; read is
+enough:
+
+<!-- run: role-set role-grant -->
+```sh
+aimem identity team role-set --peer SERVICE --team-name crew --user-id USER_ID --roles reviewer --hub HUB_URL --admin-token-file ADMIN_TOKEN_FILE
+aimem access grant add --project PROJECT --user-id USER_ID --read
+```
+
+`--roles architect,reviewer` gives both. `role-clear` removes every role
+of the user in the team; it takes the same flags without `--roles`, which
+it refuses:
+
+<!-- run: role-clear -->
+```sh
+aimem identity team role-clear --peer SERVICE --team-name crew --user-id USER_ID --hub HUB_URL --admin-token-file ADMIN_TOKEN_FILE
+```
+
+Without the grant, the holder's record is refused
+with 404; without the role, with `not_a_team_member`. Check: <!-- check: role-holders -->
+`aicrew status` lists the holders under the team's `internal_review`. A
+team where nobody but the pull request's author holds a role has no
+internal review aicrewd can count, and each open attempt's
+`internal_review` then says `no_holder_outside_authors`. aicrewd reads the
+records with the hub binding's sixth credential file,
+`aimem-review-read.token` (DEVELOPMENT.md, "Binding a hub").
+
 ### 3. The member's forge account and token (operator, on the forge)
 
 Each member has its own forge account and token

@@ -31,6 +31,7 @@ const (
 	registerTok = "aimem_peer_" + "1111111111111111111111111111111111111111111111111111111111111111"
 	readTok     = "aimem_peer_" + "2222222222222222222222222222222222222222222222222222222222222222"
 	boardTok    = "aimem_peer_" + "3333333333333333333333333333333333333333333333333333333333333333"
+	reviewTok   = "aimem_peer_" + "4444444444444444444444444444444444444444444444444444444444444444"
 )
 
 func newCert(t *testing.T) tls.Certificate {
@@ -79,7 +80,8 @@ func (s *hub) client(t *testing.T) *Client {
 	sum := sha256.Sum256(s.cert.Leaf.RawSubjectPublicKeyInfo)
 	dir := t.TempDir()
 	reg, read, board := filepath.Join(dir, "register.token"), filepath.Join(dir, "read.token"), filepath.Join(dir, "board.token")
-	for p, v := range map[string]string{reg: registerTok, read: readTok, board: boardTok} {
+	review := filepath.Join(dir, "review.token")
+	for p, v := range map[string]string{reg: registerTok, read: readTok, board: boardTok, review: reviewTok} {
 		f, err := privatefile.Create(p)
 		if err != nil {
 			t.Fatal(err)
@@ -89,7 +91,7 @@ func (s *hub) client(t *testing.T) *Client {
 	}
 	c, err := New(Config{BaseURL: s.srv.URL, ServiceID: service, TLSMode: "spki_sha256",
 		TLSValue: "sha256-" + base64.StdEncoding.EncodeToString(sum[:]), RegisterTokenFile: reg, ReadTokenFile: read,
-		BoardTokenFile: board})
+		BoardTokenFile: board, ReviewTokenFile: review})
 	if err != nil {
 		t.Fatal(err)
 	}

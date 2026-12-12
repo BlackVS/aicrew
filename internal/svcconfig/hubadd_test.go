@@ -315,3 +315,45 @@ func TestMigrateFromCredDir(t *testing.T) {
 		t.Fatalf("migrated file: %v", err)
 	}
 }
+
+// The sixth file, aimem-review-read.token (aimem 0.21.0), is bound when the
+// directory holds it, checked like the others; a directory provisioned
+// before 0.21.0 is bound without it.
+func TestAddHubReviewRead(t *testing.T) {
+	path := writeConfig(t, validConfig)
+	dir := credDir(t)
+	r, err := AddHub(path, hubRequest("main", dir), (&recordProbe{}).probe)
+	if err != nil || r.Hub.ReviewReadTokenFile != "" {
+		t.Fatalf("without the file: %+v %v", r.Hub, err)
+	}
+	writePrivate(t, filepath.Join(dir, ReviewReadTokenFile), credential(6)+"\n")
+	if r, err = AddHub(path, hubRequest("main", dir), (&recordProbe{}).probe); err != nil ||
+		r.Hub.ReviewReadTokenFile != filepath.Join(dir, ReviewReadTokenFile) {
+		t.Fatalf("with the file: %+v %v", r.Hub, err)
+	}
+	c, err := LoadConfig(path)
+	if err != nil || c.AimemHubs[0].ReviewReadTokenFile != filepath.Join(dir, ReviewReadTokenFile) {
+		t.Fatalf("config = %+v %v", c.AimemHubs, err)
+	}
+	if tc, ok := c.AimemHubs[0].TeamsConfig("aicrew-example"); !ok || tc.ReviewTokenFile != filepath.Join(dir, ReviewReadTokenFile) {
+		t.Fatalf("teams config = %+v", tc)
+	}
+	writePrivate(t, filepath.Join(dir, ReviewReadTokenFile), credential(5)+"\n")
+	if _, err := AddHub(path, hubRequest("main", dir), (&recordProbe{}).probe); err == nil || !strings.Contains(err.Error(), "hold the same credential") {
+		t.Fatalf("the board credential twice: %v", err)
+	}
+	writePrivate(t, filepath.Join(dir, ReviewReadTokenFile), "secret\n")
+	if _, err := AddHub(path, hubRequest("main", dir), (&recordProbe{}).probe); err == nil || !strings.Contains(err.Error(), ReviewReadTokenFile) {
+		t.Fatalf("not a credential: %v", err)
+	}
+
+	legacy := writeConfig(t, legacyConfig)
+	md := credDir(t)
+	writePrivate(t, filepath.Join(md, ReviewReadTokenFile), credential(6)+"\n")
+	if _, err := MigrateConfig(legacy, MigrateOptions{Now: migrateNow, CredDir: md}); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := LoadConfig(legacy); err != nil || c.AimemHubs[0].ReviewReadTokenFile != filepath.Join(md, ReviewReadTokenFile) {
+		t.Fatalf("migrated = %+v %v", c.AimemHubs, err)
+	}
+}

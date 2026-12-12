@@ -65,6 +65,11 @@ type AimemHub struct {
 	// aicrewd reads the board feed and wakes the coordinators (A1). Without
 	// it the hub's board changes wake nobody.
 	BoardReadTokenFile string `json:"board_read_token_file,omitempty"`
+	// ReviewReadTokenFile holds the review.read peer credential (aimem
+	// 0.21.0), with which aicrewd reads a task's review records and the
+	// writers' roles in the team. Without it no internal review can be
+	// read, and the team's status says so.
+	ReviewReadTokenFile string `json:"review_read_token_file,omitempty"`
 }
 
 // LegacyHubName is the name the single block before 0.3.0 is read under.
@@ -82,15 +87,16 @@ func (c Config) Hubs() []AimemHub {
 	return nil
 }
 
-// TeamsConfig is the hub's team.register, team.read and board.read client
-// configuration, or false when it has none of the credentials.
+// TeamsConfig is the hub's team.register, team.read, board.read and
+// review.read client configuration, or false when it has none of the
+// credentials.
 func (h AimemHub) TeamsConfig(serviceID string) (hubteams.Config, bool) {
-	if h.TeamRegisterTokenFile == "" && h.TeamReadTokenFile == "" && h.BoardReadTokenFile == "" {
+	if h.TeamRegisterTokenFile == "" && h.TeamReadTokenFile == "" && h.BoardReadTokenFile == "" && h.ReviewReadTokenFile == "" {
 		return hubteams.Config{}, false
 	}
 	return hubteams.Config{BaseURL: h.BaseURL, ServiceID: serviceID, TLSMode: h.TLSTrustMode, TLSValue: h.TLSTrustValue,
 		RegisterTokenFile: h.TeamRegisterTokenFile, ReadTokenFile: h.TeamReadTokenFile,
-		BoardTokenFile: h.BoardReadTokenFile}, true
+		BoardTokenFile: h.BoardReadTokenFile, ReviewTokenFile: h.ReviewReadTokenFile}, true
 }
 
 // AimemConfig is how aicrew reaches aimem to redeem proof receipts

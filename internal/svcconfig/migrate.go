@@ -29,9 +29,10 @@ type MigrateOptions struct {
 	// credential come from it, checked as aicrew hub add checks them, in
 	// place of HubID and the two team files.
 	CredDir string
-	// boardReadTokenFile is the board.read credential's file, from CredDir
-	// only.
-	boardReadTokenFile string
+	// boardReadTokenFile and reviewReadTokenFile are the board.read and
+	// review.read credentials' files, from CredDir only; the second is
+	// empty for a directory provisioned before aimem 0.21.0.
+	boardReadTokenFile, reviewReadTokenFile string
 	// Now stamps the copy of the previous file.
 	Now time.Time
 }
@@ -109,7 +110,7 @@ func MigrateConfig(path string, opt MigrateOptions) (MigrateReport, error) {
 			return MigrateReport{}, err
 		}
 		opt.HubID, opt.TeamRegisterTokenFile, opt.TeamReadTokenFile = h.HubID, h.TeamRegisterTokenFile, h.TeamReadTokenFile
-		opt.boardReadTokenFile = h.BoardReadTokenFile
+		opt.boardReadTokenFile, opt.reviewReadTokenFile = h.BoardReadTokenFile, h.ReviewReadTokenFile
 	}
 	for _, f := range []*string{&opt.TeamRegisterTokenFile, &opt.TeamReadTokenFile} {
 		if *f != "" {
@@ -132,7 +133,7 @@ func MigrateConfig(path string, opt MigrateOptions) (MigrateReport, error) {
 	want.Aimem = nil
 	want.AimemHubs = []AimemHub{{Name: opt.Name, HubID: opt.HubID, AimemConfig: *c.Aimem,
 		TeamRegisterTokenFile: opt.TeamRegisterTokenFile, TeamReadTokenFile: opt.TeamReadTokenFile,
-		BoardReadTokenFile: opt.boardReadTokenFile}}
+		BoardReadTokenFile: opt.boardReadTokenFile, ReviewReadTokenFile: opt.reviewReadTokenFile}}
 	if opt.ServiceID != "" {
 		want.ServiceID = opt.ServiceID
 	}
@@ -241,6 +242,7 @@ func migrated(raw []byte, opt MigrateOptions) ([]byte, error) {
 		{"team_register_token_file", opt.TeamRegisterTokenFile},
 		{"team_read_token_file", opt.TeamReadTokenFile},
 		{"board_read_token_file", opt.boardReadTokenFile},
+		{"review_read_token_file", opt.reviewReadTokenFile},
 	} {
 		if f.path != "" {
 			entry.add(f.key, f.path)

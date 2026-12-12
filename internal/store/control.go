@@ -6,7 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
+
+	"github.com/BlackVS/aicrew/internal/forge"
 )
 
 // The operator's control of a team (docs/DESIGN-CONTROL-PLANE.md, section
@@ -237,14 +242,117 @@ type MemberAttempt struct {
 	// the attempt's pull request's head, for the team state; nil for none.
 	// The session status leaves it out.
 	ReviewWait *PullWait `json:"-"`
+	// Review is what the team state compares the attempt's internal
+	// reviews against; nil when it has no pull request. The session status
+	// leaves it out.
+	Review *ReviewSubject `json:"-"`
+}
+
+// ReviewSubject is an open attempt's pull request as aicrewd last recorded
+// it, and the authors no internal review of it may come from: the aimem
+// user of the worker of every attempt, in any team and any state, on the
+// same task or on the same pull request. Unmapped lists the workers among
+// them whose agent has no verified aimem identity on the task's hub; while
+// any is listed, no review can be counted.
+type ReviewSubject struct {
+	PullURL string
+	// Head and HeadSource: the head is the one the attempt's worker's
+	// launcher last reported (PullObservation), the only head aicrewd
+	// records; HeadSource says so wherever it is shown.
+	Head       string
+	HeadSource string
+	ObservedAt string
+	Authors    []string
+	Unmapped   []string
+}
+
+// HeadFromPullObservation names where ReviewSubject.Head comes from.
+const HeadFromPullObservation = "pull_observation"
+
+// reviewSubject reads the attempt's pull request and its authors.
+func reviewSubject(ctx context.Context, q querier, a *MemberAttempt) (*ReviewSubject, error) {
+	p, err := pullSeen(ctx, q, a.ID)
+	if err != nil || p == nil {
+		return nil, err
+	}
+	// The same pull request is the same repository and number, never the
+	// URL's text, which is the member's own report: a worker that reported
+	// its pull request's URL in another spelling stays its author.
+	var repoURL string
+	if err := q.QueryRowContext(ctx, `SELECT repository_url FROM attempts WHERE id = ?`, a.ID).Scan(&repoURL); err != nil {
+		return nil, fmt.Errorf("read the attempt's repository: %w", err)
+	}
+	pull := pullKey(repoURL, p.Number)
+	rows, err := q.QueryContext(ctx,
+		`SELECT a.worker_agent_id, a.task_hub_id = ? AND a.task_project_id = ? AND a.task_id = ?,
+		        a.repository_url, COALESCE(p.number, 0)
+		 FROM attempts a LEFT JOIN attempt_pulls p ON p.attempt_id = a.id
+		 WHERE (a.task_hub_id = ? AND a.task_project_id = ? AND a.task_id = ?) OR p.number = ?`,
+		a.Task.HubID, a.Task.ProjectID, a.Task.TaskID, a.Task.HubID, a.Task.ProjectID, a.Task.TaskID, p.Number)
+	if err != nil {
+		return nil, fmt.Errorf("read the attempt's authors: %w", err)
+	}
+	seen := map[string]bool{}
+	var workers []string
+	for rows.Next() {
+		var (
+			id, repo string
+			sameTask bool
+			number   int64
+		)
+		if err := rows.Scan(&id, &sameTask, &repo, &number); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if (sameTask || (pull != "" && pullKey(repo, number) == pull)) && !seen[id] {
+			seen[id] = true
+			workers = append(workers, id)
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, err
+	}
+	slices.Sort(workers)
+	out := &ReviewSubject{PullURL: p.URL, Head: p.HeadCommit, HeadSource: HeadFromPullObservation, ObservedAt: p.ObservedAt,
+		Authors: []string{}, Unmapped: []string{}}
+	if pull == "" {
+		// No pull request to compare: the attempt's repository is no clone URL.
+		out.Unmapped = append(out.Unmapped, a.ID)
+	}
+	for _, id := range workers {
+		ag, err := getAgent(ctx, q, id)
+		if err != nil {
+			return nil, err
+		}
+		if l := ag.Linked; l != nil && l.HubID == a.Task.HubID && l.UserID != "" {
+			out.Authors = append(out.Authors, l.UserID)
+		} else {
+			out.Unmapped = append(out.Unmapped, id)
+		}
+	}
+	return out, nil
+}
+
+// pullKey names a pull request by its repository's forge host and path, in
+// lower case, and its number; "" when the repository is no clone URL.
+func pullKey(repoURL string, number int64) string {
+	host, path, err := forge.Repository(repoURL)
+	if err != nil || number < 1 {
+		return ""
+	}
+	path = strings.TrimSuffix(strings.Trim(strings.ToLower(path), "/"), ".git")
+	return strings.ToLower(host) + "/" + path + "#" + strconv.FormatInt(number, 10)
 }
 
 // TeamState is a team's pause and its current members' state.
 type TeamState struct {
-	TeamID   string        `json:"team_id"`
-	TeamName string        `json:"team_name"`
-	Paused   *Pause        `json:"paused,omitempty"`
-	Members  []MemberState `json:"members"`
+	TeamID   string `json:"team_id"`
+	TeamName string `json:"team_name"`
+	// Hub is the alias of the team's aimem hub, which the team state reads
+	// the role holders and review records from.
+	Hub     string        `json:"hub"`
+	Paused  *Pause        `json:"paused,omitempty"`
+	Members []MemberState `json:"members"`
 }
 
 // GetTeamState reads a team's state in one snapshot. The operator only.
@@ -314,7 +422,7 @@ func teamStateIn(ctx context.Context, q querier, teamID string) (TeamState, erro
 	if err != nil {
 		return TeamState{}, err
 	}
-	out := TeamState{TeamID: t.ID, TeamName: t.Name, Members: []MemberState{}}
+	out := TeamState{TeamID: t.ID, TeamName: t.Name, Hub: t.Hub, Members: []MemberState{}}
 	if out.Paused, err = getPause(ctx, q, teamID, ""); err != nil {
 		return TeamState{}, err
 	}
@@ -341,6 +449,9 @@ func teamStateIn(ctx context.Context, q querier, teamID string) (TeamState, erro
 		}
 		if a := ms.OpenAttempt; a != nil {
 			if a.HandoffUpdatedAt, err = handoffTime(ctx, q, a.ID); err != nil {
+				return TeamState{}, err
+			}
+			if a.Review, err = reviewSubject(ctx, q, a); err != nil {
 				return TeamState{}, err
 			}
 			if a.State == AttemptRunning {

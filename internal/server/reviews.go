@@ -37,9 +37,10 @@ const reviewReadBudget = 7 * time.Second
 // internalReviewBudget is reviewReadBudget; a test shortens it.
 var internalReviewBudget = reviewReadBudget
 
-// reviewReads is the context for one request's hub reads.
-func reviewReads(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(ctx, internalReviewBudget)
+// reviewReads is the context for one request's hub reads, from start, the
+// handler's entry (requestNow).
+func reviewReads(ctx context.Context, start time.Time) (context.Context, context.CancelFunc) {
+	return context.WithDeadline(ctx, start.Add(internalReviewBudget))
 }
 
 // Reasons the internal review is unknown before any read.

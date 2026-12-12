@@ -74,6 +74,7 @@ func (l *liveness) of(sessionID string) sessionSeen {
 }
 
 func (s *Server) teamState(w http.ResponseWriter, r *http.Request, op store.Caller) (string, string) {
+	start := requestNow()
 	id := r.URL.Query().Get("id")
 	if id == "" {
 		adminRefuse(w, http.StatusBadRequest, opapi.CodeInvalid, "the query names the team: ?id=TEAM")
@@ -85,7 +86,7 @@ func (s *Server) teamState(w http.ResponseWriter, r *http.Request, op store.Call
 	}
 	now := time.Now()
 	out := s.teamStateOf(st, now)
-	ctx, cancel := reviewReads(r.Context())
+	ctx, cancel := reviewReads(r.Context(), start)
 	defer cancel()
 	s.withInternalReviews(ctx, st, &out)
 	writeJSON(w, http.StatusOK, out)
@@ -95,6 +96,7 @@ func (s *Server) teamState(w http.ResponseWriter, r *http.Request, op store.Call
 // teamStates is GET /v1/admin/team-states[?team=ID], for the operator and
 // an architect credential.
 func (s *Server) teamStates(w http.ResponseWriter, r *http.Request, op store.Caller) (string, string) {
+	start := requestNow()
 	q := r.URL.Query()
 	for name := range q {
 		if name != "team" {
@@ -109,7 +111,7 @@ func (s *Server) teamStates(w http.ResponseWriter, r *http.Request, op store.Cal
 	now := time.Now()
 	out := make([]opapi.TeamState, 0, len(list))
 	// One read budget for every team of the list.
-	ctx, cancel := reviewReads(r.Context())
+	ctx, cancel := reviewReads(r.Context(), start)
 	defer cancel()
 	for _, st := range list {
 		v := s.teamStateOf(st, now)

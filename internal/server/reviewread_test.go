@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/BlackVS/aicrew/internal/hubteams"
@@ -23,12 +24,18 @@ func TestTeamStateNullAttemptID(t *testing.T) {
 	for name, c := range map[string]struct {
 		attempt       any
 		omit          bool
+		repeat        bool
 		state, reason string
 	}{
 		"attempt_id omitted":          {omit: true, state: "ready"},
 		"attempt_id an explicit null": {attempt: nil, state: opapi.ReviewUnknown, reason: "hub_unavailable:shape"},
+		// A null hidden by a later attempt_id naming this attempt: the
+		// repeated key refuses the read.
+		"attempt_id null, then this attempt": {omit: true, repeat: true, state: opapi.ReviewUnknown, reason: "hub_unavailable:shape"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			var attempt atomic.Value
+			attempt.Store("")
 			hub := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				// .../review-reads/{team}/tasks/{project}/{task}
 				parts := strings.Split(r.URL.Path, "/")
@@ -38,7 +45,7 @@ func TestTeamStateNullAttemptID(t *testing.T) {
 				if !c.omit {
 					record["attempt_id"] = c.attempt
 				}
-				json.NewEncoder(w).Encode(map[string]any{"service_id": coordService, "team_id": parts[n-4],
+				raw, _ := json.Marshal(map[string]any{"service_id": coordService, "team_id": parts[n-4],
 					"project": parts[n-2], "task_id": parts[n-1], "reviews": []any{map[string]any{
 						"id": "01a2694d-0000-7000-8000-000000000001", "task_id": parts[n-1], "task_sequence": 1, "sequence": 1,
 						"writer":  map[string]any{"kind": "user", "user_id": "user-indep", "token_id": "token-indep", "name": "indep"},
@@ -46,6 +53,11 @@ func TestTeamStateNullAttemptID(t *testing.T) {
 						"context": map[string]any{"mode": "team", "role": "independent"},
 						"at":      "2026-12-12T08:00:00Z", "changed": nil, "record": record,
 						"project": parts[n-2], "writer_roles": []string{"reviewer"}}}})
+				if c.repeat {
+					raw = []byte(strings.Replace(string(raw), `"body":`,
+						`"attempt_id":null,"attempt_id":"`+attempt.Load().(string)+`","body":`, 1))
+				}
+				w.Write(raw)
 			}))
 			t.Cleanup(hub.Close)
 			sum := sha256.Sum256(hub.Certificate().RawSubjectPublicKeyInfo)
@@ -58,6 +70,7 @@ func TestTeamStateNullAttemptID(t *testing.T) {
 			}
 			e := setupCoordination(t)
 			id := e.runningOffer(t)
+			attempt.Store(id)
 			obs := map[string]any{"host": "git.example.test", "repository": "crew/project-example", "number": 7,
 				"url": pull, "state": "open", "head": "work/task-1", "head_commit": head, "labels": []string{},
 				"checks": "pending", "comments": 0}

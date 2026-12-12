@@ -2,9 +2,11 @@ package server
 
 import (
 	"net/http"
+	"net/url"
 	"testing"
 	"time"
 
+	"github.com/BlackVS/aicrew/internal/opapi"
 	"github.com/BlackVS/aicrew/internal/store"
 )
 
@@ -48,5 +50,67 @@ func TestSettleLookupsShareOneDeadline(t *testing.T) {
 func TestStepReadBudgetInsideWriteDeadline(t *testing.T) {
 	if stepReadBudget > writeTimeout/2 {
 		t.Fatalf("the settle read budget %v leaves too little of the write deadline %v", stepReadBudget, writeTimeout)
+	}
+}
+
+// The hub reads' budget starts at the handler's entry, which the server
+// clock fixes here: every lookup of a settle and every review read of a
+// team state carries the deadline entry + budget. No real clock reading is
+// compared.
+func TestReadBudgetsStartAtEntry(t *testing.T) {
+	base := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
+	saved := requestNow
+	requestNow = func() time.Time { return base }
+	t.Cleanup(func() { requestNow = saved })
+	e := setupCoordination(t)
+	got := e.call(t, e.indep.token, ClaimPath, "claim-2", e.claimBody("task-2"))
+	claim, id := stepOf(t, got), attemptOf(t, got)
+	e.aimem.mu.Lock()
+	e.aimem.lookups, e.aimem.deadlines = 0, nil
+	e.aimem.mu.Unlock()
+	e.settleAs(t, e.indep, id, claim, "unknown", "")
+	e.aimem.mu.Lock()
+	deadlines := e.aimem.deadlines
+	e.aimem.mu.Unlock()
+	if len(deadlines) == 0 {
+		t.Fatal("the settle made no lookup")
+	}
+	for _, d := range deadlines {
+		if !d.Equal(base.Add(settleReadBudget)) {
+			t.Fatalf("a settle lookup's deadline %v, want %v", d, base.Add(settleReadBudget))
+		}
+	}
+
+	// The worker's open attempt with a pull request, read by the team state.
+	offer := e.runningOffer(t)
+	obs := map[string]any{"host": "git.example.test", "repository": "crew/project-example", "number": 7,
+		"url": "https://git.example.test/crew/project-example/pulls/7", "state": "open", "head": "work/task-1",
+		"head_commit": "0123456789abcdef0123456789abcdef01234567", "labels": []string{}, "checks": "pending", "comments": 0}
+	if got := e.call(t, e.worker.token, PullsPath, "", obs); got.status != http.StatusOK {
+		t.Fatalf("the pull request of %s: %d %s", offer, got.status, got.raw)
+	}
+	e.hub.mu.Lock()
+	e.hub.reviewRead, e.hub.reviewDeadlines = true, nil
+	e.hub.mu.Unlock()
+	for _, path := range []string{opapi.TeamStatesPath, opapi.TeamStatePath} {
+		q := url.Values{}
+		if path == opapi.TeamStatePath {
+			q.Set("id", e.team.ID)
+		}
+		if got := e.adminCall(t, http.MethodGet, path, e.opToken, q, nil, nil); got.status != http.StatusOK {
+			t.Fatalf("%s: %d %s", path, got.status, got.raw)
+		}
+		e.hub.mu.Lock()
+		reads := e.hub.reviewDeadlines
+		e.hub.reviewDeadlines = nil
+		e.hub.mu.Unlock()
+		if len(reads) < 2 {
+			t.Fatalf("%s: %d review reads, want the holders and the task", path, len(reads))
+		}
+		for _, d := range reads {
+			if !d.Equal(base.Add(internalReviewBudget)) {
+				t.Fatalf("%s: a review read's deadline %v, want %v", path, d, base.Add(internalReviewBudget))
+			}
+		}
 	}
 }

@@ -136,14 +136,32 @@ func TestLaterRecordThatDoesNotCountSupersedes(t *testing.T) {
 			t.Errorf("%s: %+v", name, res)
 		}
 	}
-	// A later record at another head or of another pull request supersedes
-	// nothing at this head.
-	res := Count(input(), read(rec(1, rev, reviewer, nil), rec(2, rev, reviewer, func(r *hubteams.Review) {
-		r.Record.PullRequest = pull + "0"
+	// The pull request spelled otherwise: a later RETURN at the head still
+	// supersedes the READY, and a later READY spelled otherwise supersedes
+	// the RETURN but does not count itself.
+	other := func(v string) func(*hubteams.Review) {
+		return func(r *hubteams.Review) { r.Record.PullRequest = pull + "/"; r.Record.Verdict = v }
+	}
+	res := Count(input(), read(rec(1, rev, reviewer, nil), rec(2, rev, reviewer, other("RETURN_TO_IMPLEMENTATION"))))
+	if res.Summary.State != stateNone || res.Records[0].Reason != Superseded || res.Records[1].Reason != OtherPull {
+		t.Fatalf("READY, then a RETURN spelled otherwise: %+v", res)
+	}
+	res = Count(input(), read(rec(1, rev, reviewer, other("RETURN_TO_IMPLEMENTATION")), rec(2, rev, reviewer, other("READY_FOR_HUMAN_MERGE"))))
+	if res.Summary.State != stateNone {
+		t.Fatalf("a RETURN, then a READY, both spelled otherwise: %+v", res)
+	}
+	res = Count(input(), read(rec(1, rev, reviewer, func(r *hubteams.Review) { r.Record.Verdict = "RETURN_TO_IMPLEMENTATION" }),
+		rec(2, rev, reviewer, other("READY_FOR_HUMAN_MERGE"))))
+	if res.Summary.State != stateNone || res.Records[0].Reason != Superseded {
+		t.Fatalf("a RETURN, then a READY spelled otherwise: %+v", res)
+	}
+	// A later record at another head supersedes nothing at this head.
+	res = Count(input(), read(rec(1, rev, reviewer, nil), rec(2, rev, reviewer, func(r *hubteams.Review) {
+		r.Record.Subject.Value = older
 		r.Record.Verdict = "RETURN_TO_IMPLEMENTATION"
 	})))
 	if res.Summary.State != stateReady {
-		t.Fatalf("a later record of another pull request: %+v", res)
+		t.Fatalf("a later record at another head: %+v", res)
 	}
 }
 

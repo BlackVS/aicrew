@@ -11,10 +11,10 @@
 // administrator has not changed it; it names this pull request and this
 // head by its full SHA; it names this attempt or none; its writer holds the
 // architect or reviewer role in this team as of the read; and it is the
-// writer's latest record for this team, pull request and head. Of a
-// writer's records there only the latest can count, whatever that latest
-// record's own outcome, so a later RETURN_TO_IMPLEMENTATION is never hidden
-// by an earlier READY, not even when the return itself stops counting.
+// writer's latest record for this team and head, whatever pull request
+// text or attempt that latest record names and whatever its own outcome.
+// So a later RETURN_TO_IMPLEMENTATION is never hidden by an earlier READY,
+// not even when the return itself stops counting.
 package reviewcount
 
 import (
@@ -126,14 +126,15 @@ func Count(in Input, read hubteams.TaskReviews) Result {
 		authors[a] = true
 	}
 	out := Result{Records: make([]Record, 0, len(read.Reviews))}
-	// last is each writer's last record of this team, pull request and
-	// head, whatever that record's own reason: an earlier record is
-	// superseded by it even when it does not count itself (changed by the
-	// hub's administrator, another attempt), so a later return that stops
-	// counting never brings an earlier READY back.
+	// last is each writer's last record of this team at this head, whatever
+	// pull request text or attempt it names and whatever its own reason: a
+	// head names the content, so the writer's later word on it replaces the
+	// earlier one. A later return that does not count itself (changed by
+	// the hub's admin, naming another attempt, the pull request spelled
+	// otherwise) never brings an earlier READY back.
 	last := map[string]int{}
 	for i, r := range read.Reviews {
-		if scope(in, r) == "" {
+		if sameHead(in, r) {
 			last[r.Writer.UserID] = i
 		}
 	}
@@ -182,6 +183,13 @@ func Count(in Input, read hubteams.TaskReviews) Result {
 	}
 	out.Summary = s
 	return out
+}
+
+// sameHead reports whether r is a hub user's record of this team at this
+// head: the records among which a writer's latest supersedes the rest.
+func sameHead(in Input, r hubteams.Review) bool {
+	return r.Team.ServiceID == in.ServiceID && r.Team.TeamID == in.TeamID && r.Writer.Kind == "user" &&
+		r.Writer.UserID != "" && r.Record.Subject.Kind == "head" && r.Record.Subject.Value == in.Head
 }
 
 // scope is "" for a record of this team, by a hub user, for this pull

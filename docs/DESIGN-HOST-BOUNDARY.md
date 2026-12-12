@@ -699,8 +699,9 @@ Three things, none of which a member's credential can satisfy on its own:
    - the hub administrator has not changed it;
    - it names the pull request and its head by the full SHA, and no
      attempt or the current one;
-   - it is its writer's latest record for this pull request and head,
-     whatever that latest record's own outcome, so a later
+   - it is its writer's latest record of this team at that head, whatever
+     pull request text or attempt that latest record names and whatever
+     its own outcome, so a later
      `RETURN_TO_IMPLEMENTATION` is never hidden by an earlier READY, not
      even when the return itself stops counting (changed by the
      administrator, or naming another attempt).

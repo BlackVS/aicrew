@@ -531,3 +531,16 @@ func TestRoleGuidanceUnreadableTextIsACorrection(t *testing.T) {
 		}
 	}
 }
+
+// ROLES.md teaches every member the internal review: recorded on the task
+// with add_task_review, never on the forge by a role holder who is not the
+// author (task 01a2607b-34e1).
+func TestRoleGuidanceInternalReviews(t *testing.T) {
+	md := rolesMD()
+	for _, want := range []string{"- **Internal reviews.** ", "aimem's `add_task_review`", "`attempt_id`", "`idempotency_key`",
+		"full head SHA", "never post it on the forge", "`list_task_reviews`"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("ROLES.md lacks %q", want)
+		}
+	}
+}

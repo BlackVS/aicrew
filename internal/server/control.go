@@ -85,7 +85,9 @@ func (s *Server) teamState(w http.ResponseWriter, r *http.Request, op store.Call
 	}
 	now := time.Now()
 	out := s.teamStateOf(st, now)
-	s.withInternalReviews(r.Context(), st, &out)
+	ctx, cancel := reviewReads(r.Context())
+	defer cancel()
+	s.withInternalReviews(ctx, st, &out)
 	writeJSON(w, http.StatusOK, out)
 	return "ok", st.TeamID
 }
@@ -106,9 +108,12 @@ func (s *Server) teamStates(w http.ResponseWriter, r *http.Request, op store.Cal
 	}
 	now := time.Now()
 	out := make([]opapi.TeamState, 0, len(list))
+	// One read budget for every team of the list.
+	ctx, cancel := reviewReads(r.Context())
+	defer cancel()
 	for _, st := range list {
 		v := s.teamStateOf(st, now)
-		s.withInternalReviews(r.Context(), st, &v)
+		s.withInternalReviews(ctx, st, &v)
 		out = append(out, v)
 	}
 	writeJSON(w, http.StatusOK, out)

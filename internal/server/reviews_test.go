@@ -74,6 +74,11 @@ func TestInternalReviewState(t *testing.T) {
 		"an unmapped author": {&fakeReviews{read: true, reviews: true, holders: reviewer, records: ready}, &store.ReviewSubject{PullURL: pull, Head: head, Authors: []string{"u-author"}, Unmapped: []string{"agent-x"}}, opapi.ReviewHolders, "unknown", reviewUnmapped},
 		"only the author holds a role": {&fakeReviews{read: true, reviews: true, records: hubteams.TaskReviews{ServiceID: svc, TeamID: team, Project: "p", TaskID: "task", Reviews: []hubteams.Review{}},
 			holders: hubteams.RoleHolders{TeamID: team, Enabled: true, Holders: []hubteams.RoleHolder{{UserID: "u-author", Role: "reviewer", Source: "taken"}}}}, a.Review, opapi.ReviewHolders, "none", reviewNoOutsider},
+		// The role was granted between the holder read and the task read:
+		// the READY counts, and no reason says that no one outside the
+		// authors holds a role.
+		"a role granted between the reads": {&fakeReviews{read: true, reviews: true, records: ready,
+			holders: hubteams.RoleHolders{TeamID: team, Enabled: true, Holders: []hubteams.RoleHolder{{UserID: "u-author", Role: "reviewer", Source: "taken"}}}}, a.Review, opapi.ReviewHolders, "ready", ""},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {

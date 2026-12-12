@@ -138,13 +138,40 @@ func (c *Client) ReadTaskReviews(ctx context.Context, teamID, project, taskID st
 		return TaskReviews{}, err
 	}
 	var t TaskReviews
-	if err := strictDecode(raw, &t); err != nil {
+	if err := strictDecode(raw, &t); err != nil || !alwaysSent(raw) {
 		return TaskReviews{}, unavailable("shape")
 	}
 	if t.ServiceID != c.cfg.ServiceID || t.TeamID != teamID || t.Project != project || t.TaskID != taskID || !t.valid() {
 		return TaskReviews{}, unavailable("answer")
 	}
 	return t, nil
+}
+
+// alwaysSent reports whether every entry of raw carries the fields aimem
+// v0.21.0 always sends whose absence would otherwise read as a valid value:
+// changed and record.owner_risk, each null or an object. A missing one is a
+// malformed entry, not an unchanged record or one without an owner risk.
+// The other always-sent fields the count reads are refused when absent by
+// valid, since their zero value is not allowed (docs/DESIGN-HOST-BOUNDARY.md,
+// 12.2).
+func alwaysSent(raw []byte) bool {
+	var p struct {
+		Reviews []struct {
+			Changed json.RawMessage `json:"changed"`
+			Record  struct {
+				OwnerRisk json.RawMessage `json:"owner_risk"`
+			} `json:"record"`
+		} `json:"reviews"`
+	}
+	if json.Unmarshal(raw, &p) != nil {
+		return false
+	}
+	for _, r := range p.Reviews {
+		if len(r.Changed) == 0 || len(r.Record.OwnerRisk) == 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // valid is a read the contract allows: at most MaxTaskReviews entries of

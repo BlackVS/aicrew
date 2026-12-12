@@ -304,8 +304,16 @@ aimem identity team role-set --peer SERVICE --team-name crew --user-id USER_ID -
 aimem access grant add --project PROJECT --user-id USER_ID --read
 ```
 
-`--roles architect,reviewer` gives both, and `role-clear` with the same
-flags removes them. Without the grant, the holder's record is refused
+`--roles architect,reviewer` gives both. `role-clear` removes every role
+of the user in the team; it takes the same flags without `--roles`, which
+it refuses:
+
+<!-- run: role-clear -->
+```sh
+aimem identity team role-clear --peer SERVICE --team-name crew --user-id USER_ID --hub HUB_URL --admin-token-file ADMIN_TOKEN_FILE
+```
+
+Without the grant, the holder's record is refused
 with 404; without the role, with `not_a_team_member`. Check: <!-- check: role-holders -->
 `aicrew status` lists the holders under the team's `internal_review`. A
 team where nobody but the pull request's author holds a role has no

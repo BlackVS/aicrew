@@ -120,6 +120,11 @@ type grantingHub struct {
 	repoURL string
 	// bare are projects the hub grants with no repository bound.
 	bare []string
+	// reviewRead gives the hub's review read; stallReviews holds each
+	// per-task read until its caller's context ends, as a hub that does not
+	// answer does.
+	reviewRead, stallReviews bool
+	stalled                  int
 }
 
 func (h *grantingHub) set(down bool, grants ...string) {
@@ -170,6 +175,31 @@ func (h *grantingHub) ReadTeams(_ context.Context) ([]hubteams.Team, error) {
 		out = append(out, h.team(id))
 	}
 	return out, nil
+}
+
+func (h *grantingHub) CanReadReviews() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.reviewRead
+}
+func (h *grantingHub) ReadRoleHolders(_ context.Context, teamID string) (hubteams.RoleHolders, error) {
+	return hubteams.RoleHolders{TeamID: teamID, Enabled: true,
+		Holders: []hubteams.RoleHolder{{UserID: "user-indep", Role: "reviewer", Source: "assigned"}}}, nil
+}
+func (h *grantingHub) ReadTaskReviews(ctx context.Context, teamID, project, taskID string) (hubteams.TaskReviews, error) {
+	h.mu.Lock()
+	stall := h.stallReviews
+	if stall {
+		h.stalled++
+	}
+	h.mu.Unlock()
+	if stall {
+		// The caller's budget ends the read, as the real client's
+		// transport failure does.
+		<-ctx.Done()
+		return hubteams.TaskReviews{}, &hubteams.Error{Code: hubteams.CodeUnavailable, Retryable: true, Reason: "cancelled"}
+	}
+	return hubteams.TaskReviews{ServiceID: coordService, TeamID: teamID, Project: project, TaskID: taskID, Reviews: []hubteams.Review{}}, nil
 }
 
 func (h *grantingHub) readCount() int {

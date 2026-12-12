@@ -27,8 +27,20 @@ type hubReviews interface {
 	ReadTaskReviews(ctx context.Context, teamID, project, taskID string) (hubteams.TaskReviews, error)
 }
 
-// internalReviewBudget bounds the hub reads of one team's internal review.
-const internalReviewBudget = 20 * time.Second
+// reviewReadBudget bounds every hub read of one team-state request, all of
+// its teams together, so that the reply is written well inside the
+// server's write deadline (writeTimeout) and the CLI's request timeout: a
+// read the budget ends answers unknown, and the rest of the state is still
+// delivered.
+const reviewReadBudget = 7 * time.Second
+
+// internalReviewBudget is reviewReadBudget; a test shortens it.
+var internalReviewBudget = reviewReadBudget
+
+// reviewReads is the context for one request's hub reads.
+func reviewReads(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, internalReviewBudget)
+}
 
 // Reasons the internal review is unknown before any read.
 const (
@@ -40,13 +52,9 @@ const (
 )
 
 // withInternalReviews fills the team's and each open attempt's internal
-// review in out, from st as the store read it.
+// review in out, from st as the store read it. ctx carries the request's
+// read budget (reviewReads).
 func (s *Server) withInternalReviews(ctx context.Context, st store.TeamState, out *opapi.TeamState) {
-	// One bound for the team's reads, so that a hub that does not answer
-	// delays the team state once, not once per attempt: a read past it
-	// answers unknown.
-	ctx, cancel := context.WithTimeout(ctx, internalReviewBudget)
-	defer cancel()
 	var rc hubReviews
 	if b, ok := s.hubs[st.Hub]; ok && b.teams != nil {
 		rc, _ = b.teams.(hubReviews)
@@ -118,7 +126,10 @@ func (s *Server) attemptReviewOf(ctx context.Context, rc hubReviews, teamID stri
 			out.Records[r.Reason]++
 		}
 	}
-	if out.Reason == "" && out.State != opapi.ReviewUnknown && !holderOutside(team, subj.Authors) {
+	// The reason explains an attempt with nothing counted only: a role
+	// granted between the two reads leaves a counted READY with no holder
+	// in the earlier team read.
+	if out.Reason == "" && len(out.ReadyReviewer)+len(out.ReadyArchitect) == 0 && !holderOutside(team, subj.Authors) {
 		out.Reason = reviewNoOutsider
 	}
 	return out

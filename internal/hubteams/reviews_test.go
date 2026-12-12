@@ -66,6 +66,11 @@ func TestReadTaskReviews(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// changed and owner_risk sent as null, and attempt_id absent (aimem
+	// omits it when the record names no attempt), read as valid.
+	if got.Reviews[0].Record.OwnerRisk != nil || got.Reviews[0].Record.AttemptID != "" {
+		t.Fatalf("null owner_risk or absent attempt_id: %+v", got.Reviews[0].Record)
+	}
 	if len(got.Reviews) != 2 || got.Reviews[0].IsChanged() || !got.Reviews[1].IsChanged() ||
 		len(got.Reviews[0].WriterRoles) != 1 || got.Reviews[1].WriterRoles == nil || got.Reviews[0].Writer.UserID != "u-1" ||
 		got.Reviews[0].Record.Subject.Value != strings.Repeat("ab", 20) {
@@ -94,6 +99,20 @@ func TestReadTaskReviewsUnknownForm(t *testing.T) {
 		"an unknown mode":                  func(e map[string]any) { e["context"] = map[string]any{"mode": "robot"} },
 		"another task":                     func(e map[string]any) { e["task_id"] = "other" },
 		"a changed mark that is no object": func(e map[string]any) { e["changed"] = "yes" },
+		// Every field aimem v0.21.0 always sends, absent (the architect's
+		// list for row B): absence is refused, never read as a zero value.
+		"no changed":        func(e map[string]any) { delete(e, "changed") },
+		"no owner_risk":     func(e map[string]any) { delete(e["record"].(map[string]any), "owner_risk") },
+		"no writer":         func(e map[string]any) { delete(e, "writer") },
+		"no writer kind":    func(e map[string]any) { delete(e["writer"].(map[string]any), "kind") },
+		"no user_id":        func(e map[string]any) { delete(e["writer"].(map[string]any), "user_id") },
+		"no team":           func(e map[string]any) { delete(e, "team") },
+		"no team_id":        func(e map[string]any) { delete(e["team"].(map[string]any), "team_id") },
+		"no subject":        func(e map[string]any) { delete(e["record"].(map[string]any), "subject") },
+		"no verdict":        func(e map[string]any) { delete(e["record"].(map[string]any), "verdict") },
+		"no record":         func(e map[string]any) { delete(e, "record") },
+		"no task_sequence":  func(e map[string]any) { delete(e, "task_sequence") },
+		"null writer_roles": func(e map[string]any) { e["writer_roles"] = nil },
 	}
 	for name, edit := range cases {
 		t.Run(name, func(t *testing.T) {

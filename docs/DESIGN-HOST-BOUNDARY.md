@@ -692,14 +692,18 @@ Three things, none of which a member's credential can satisfy on its own:
    - its writer holds the reviewer or architect role in the team as of the
      read;
    - its writer is no author: not the worker of any attempt aicrewd holds,
-     in any team and any state, on the same task or the same pull request,
-     mapped through that worker's verified hub identity. One worker that
+     in any team and any state, on the same task or the same pull request
+     (its repository and number, never the URL's spelling), mapped through
+     that worker's verified hub identity. One worker that
      cannot be mapped makes the whole answer unknown;
    - the hub administrator has not changed it;
    - it names the pull request and its head by the full SHA, and no
      attempt or the current one;
-   - it is its writer's latest record at that head, so a later
-     `RETURN_TO_IMPLEMENTATION` is never hidden by an earlier READY.
+   - it is its writer's latest record for this pull request and head,
+     whatever that latest record's own outcome, so a later
+     `RETURN_TO_IMPLEMENTATION` is never hidden by an earlier READY, not
+     even when the return itself stops counting (changed by the
+     administrator, or naming another attempt).
 
    A failed read, or an answer outside the contract, counts nothing: the
    answer is unknown, never a partial count. A task that holds the 200

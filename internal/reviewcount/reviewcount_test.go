@@ -118,6 +118,46 @@ func TestLatestPerWriter(t *testing.T) {
 	}
 }
 
+// Row 15 and row A: a later record of the same writer at the head that does
+// not count itself (changed by the hub's administrator, naming another
+// attempt) still supersedes the writer's earlier READY: the return it was
+// never brings the READY back.
+func TestLaterRecordThatDoesNotCountSupersedes(t *testing.T) {
+	ret := func(edit func(*hubteams.Review)) func(*hubteams.Review) {
+		return func(r *hubteams.Review) { r.Record.Verdict = "RETURN_TO_IMPLEMENTATION"; edit(r) }
+	}
+	for name, later := range map[string]func(*hubteams.Review){
+		"a changed return":                ret(func(r *hubteams.Review) { r.Changed = json.RawMessage(`{"form":"redacted"}`) }),
+		"a return naming another attempt": ret(func(r *hubteams.Review) { r.Record.AttemptID = "attempt-1" }),
+		"a changed READY":                 func(r *hubteams.Review) { r.Changed = json.RawMessage(`{"form":"edited"}`) },
+	} {
+		res := Count(input(), read(rec(1, rev, reviewer, nil), rec(2, rev, reviewer, later)))
+		if res.Summary.State != stateNone || res.Records[0].Reason != Superseded {
+			t.Errorf("%s: %+v", name, res)
+		}
+	}
+	// A later record at another head or of another pull request supersedes
+	// nothing at this head.
+	res := Count(input(), read(rec(1, rev, reviewer, nil), rec(2, rev, reviewer, func(r *hubteams.Review) {
+		r.Record.PullRequest = pull + "0"
+		r.Record.Verdict = "RETURN_TO_IMPLEMENTATION"
+	})))
+	if res.Summary.State != stateReady {
+		t.Fatalf("a later record of another pull request: %+v", res)
+	}
+}
+
+// Row 16: every writer kind but a hub user is no_user; aimem 0.21.0 stamps
+// user or admin, and refuses an admin's write.
+func TestWriterKinds(t *testing.T) {
+	for _, kind := range []string{"admin", "recovery", "credential", ""} {
+		res := Count(input(), read(rec(1, rev, reviewer, func(r *hubteams.Review) { r.Writer.Kind = kind })))
+		if res.Records[0].Reason != NoUser || res.Summary.State != stateNone {
+			t.Errorf("kind %q: %+v", kind, res)
+		}
+	}
+}
+
 // Row 19: a counted blocking verdict blocks even beside a READY of another
 // writer.
 func TestBlockingVerdicts(t *testing.T) {
@@ -181,6 +221,7 @@ func TestUnknown(t *testing.T) {
 		"no team":            func() Input { i := input(); i.TeamID = ""; return i }(),
 		"no attempt":         func() Input { i := input(); i.AttemptID = ""; return i }(),
 		"an unmapped author": func() Input { i := input(); i.Authors = append(i.Authors, ""); return i }(),
+		"no author":          func() Input { i := input(); i.Authors = nil; return i }(),
 	} {
 		if res := Count(in, good); res.Summary.State != stateUnknown || len(res.Records) != 0 {
 			t.Errorf("%s: %+v", name, res)

@@ -6,7 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
+
+	"github.com/BlackVS/aicrew/internal/forge"
 )
 
 // The operator's control of a team (docs/DESIGN-CONTROL-PLANE.md, section
@@ -270,28 +275,50 @@ func reviewSubject(ctx context.Context, q querier, a *MemberAttempt) (*ReviewSub
 	if err != nil || p == nil {
 		return nil, err
 	}
+	// The same pull request is the same repository and number, never the
+	// URL's text, which is the member's own report: a worker that reported
+	// its pull request's URL in another spelling stays its author.
+	var repoURL string
+	if err := q.QueryRowContext(ctx, `SELECT repository_url FROM attempts WHERE id = ?`, a.ID).Scan(&repoURL); err != nil {
+		return nil, fmt.Errorf("read the attempt's repository: %w", err)
+	}
+	pull := pullKey(repoURL, p.Number)
 	rows, err := q.QueryContext(ctx,
-		`SELECT DISTINCT a.worker_agent_id FROM attempts a LEFT JOIN attempt_pulls p ON p.attempt_id = a.id
-		 WHERE (a.task_hub_id = ? AND a.task_project_id = ? AND a.task_id = ?) OR p.url = ?
-		 ORDER BY a.worker_agent_id`,
-		a.Task.HubID, a.Task.ProjectID, a.Task.TaskID, p.URL)
+		`SELECT a.worker_agent_id, a.task_hub_id = ? AND a.task_project_id = ? AND a.task_id = ?,
+		        a.repository_url, COALESCE(p.number, 0)
+		 FROM attempts a LEFT JOIN attempt_pulls p ON p.attempt_id = a.id
+		 WHERE (a.task_hub_id = ? AND a.task_project_id = ? AND a.task_id = ?) OR p.number = ?`,
+		a.Task.HubID, a.Task.ProjectID, a.Task.TaskID, a.Task.HubID, a.Task.ProjectID, a.Task.TaskID, p.Number)
 	if err != nil {
 		return nil, fmt.Errorf("read the attempt's authors: %w", err)
 	}
+	seen := map[string]bool{}
 	var workers []string
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var (
+			id, repo string
+			sameTask bool
+			number   int64
+		)
+		if err := rows.Scan(&id, &sameTask, &repo, &number); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		workers = append(workers, id)
+		if (sameTask || (pull != "" && pullKey(repo, number) == pull)) && !seen[id] {
+			seen[id] = true
+			workers = append(workers, id)
+		}
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, err
 	}
+	slices.Sort(workers)
 	out := &ReviewSubject{PullURL: p.URL, Head: p.HeadCommit, HeadSource: HeadFromPullObservation, ObservedAt: p.ObservedAt,
 		Authors: []string{}, Unmapped: []string{}}
+	if pull == "" {
+		// No pull request to compare: the attempt's repository is no clone URL.
+		out.Unmapped = append(out.Unmapped, a.ID)
+	}
 	for _, id := range workers {
 		ag, err := getAgent(ctx, q, id)
 		if err != nil {
@@ -304,6 +331,17 @@ func reviewSubject(ctx context.Context, q querier, a *MemberAttempt) (*ReviewSub
 		}
 	}
 	return out, nil
+}
+
+// pullKey names a pull request by its repository's forge host and path, in
+// lower case, and its number; "" when the repository is no clone URL.
+func pullKey(repoURL string, number int64) string {
+	host, path, err := forge.Repository(repoURL)
+	if err != nil || number < 1 {
+		return ""
+	}
+	path = strings.TrimSuffix(strings.Trim(strings.ToLower(path), "/"), ".git")
+	return strings.ToLower(host) + "/" + path + "#" + strconv.FormatInt(number, 10)
 }
 
 // TeamState is a team's pause and its current members' state.

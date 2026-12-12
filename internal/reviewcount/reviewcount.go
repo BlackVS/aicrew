@@ -11,9 +11,10 @@
 // administrator has not changed it; it names this pull request and this
 // head by its full SHA; it names this attempt or none; its writer holds the
 // architect or reviewer role in this team as of the read; and it is the
-// writer's latest record for this head. Of a writer's records only the
-// latest counts, so a later RETURN_TO_IMPLEMENTATION is never hidden by an
-// earlier READY.
+// writer's latest record for this team, pull request and head. Of a
+// writer's records there only the latest can count, whatever that latest
+// record's own outcome, so a later RETURN_TO_IMPLEMENTATION is never hidden
+// by an earlier READY, not even when the return itself stops counting.
 package reviewcount
 
 import (
@@ -113,6 +114,10 @@ func Count(in Input, read hubteams.TaskReviews) Result {
 	case read.ServiceID != in.ServiceID || read.TeamID != in.TeamID:
 		return Unknown("read_of_another_team")
 	}
+	if len(in.Authors) == 0 {
+		// An open attempt always has its own worker among its authors.
+		return Unknown("no_authors")
+	}
 	authors := map[string]bool{}
 	for _, a := range in.Authors {
 		if a == "" {
@@ -121,15 +126,26 @@ func Count(in Input, read hubteams.TaskReviews) Result {
 		authors[a] = true
 	}
 	out := Result{Records: make([]Record, 0, len(read.Reviews))}
-	// latest is each eligible writer's latest record at the head, by index.
+	// last is each writer's last record of this team, pull request and
+	// head, whatever that record's own reason: an earlier record is
+	// superseded by it even when it does not count itself (changed by the
+	// hub's administrator, another attempt), so a later return that stops
+	// counting never brings an earlier READY back.
+	last := map[string]int{}
+	for i, r := range read.Reviews {
+		if scope(in, r) == "" {
+			last[r.Writer.UserID] = i
+		}
+	}
+	// latest is each writer's counted record, by index.
 	latest := map[string]int{}
 	for i, r := range read.Reviews {
 		rec := Record{ID: r.ID, Sequence: r.TaskSequence, Writer: r.Writer.UserID, Verdict: r.Record.Verdict}
 		rec.Reason = eligibility(in, authors, r)
+		if rec.Reason == Counted && last[r.Writer.UserID] != i {
+			rec.Reason = Superseded
+		}
 		if rec.Reason == Counted {
-			if j, ok := latest[r.Writer.UserID]; ok {
-				out.Records[j].Reason = Superseded
-			}
 			latest[r.Writer.UserID] = i
 		}
 		out.Records = append(out.Records, rec)
@@ -168,21 +184,32 @@ func Count(in Input, read hubteams.TaskReviews) Result {
 	return out
 }
 
-// eligibility is Counted, or the first reason r does not count.
-func eligibility(in Input, authors map[string]bool, r hubteams.Review) string {
+// scope is "" for a record of this team, by a hub user, for this pull
+// request and head, or the reason it is not one.
+func scope(in Input, r hubteams.Review) string {
 	switch {
 	case r.Team.ServiceID != in.ServiceID || r.Team.TeamID != in.TeamID:
 		return OtherTeam
 	case r.Writer.Kind != "user" || r.Writer.UserID == "":
 		return NoUser
-	case authors[r.Writer.UserID]:
-		return Author
-	case r.IsChanged():
-		return Changed
 	case r.Record.PullRequest != in.PullRequest:
 		return OtherPull
 	case r.Record.Subject.Kind != "head" || r.Record.Subject.Value != in.Head:
 		return OtherHead
+	}
+	return ""
+}
+
+// eligibility is Counted, or the first reason r does not count.
+func eligibility(in Input, authors map[string]bool, r hubteams.Review) string {
+	if reason := scope(in, r); reason != "" {
+		return reason
+	}
+	switch {
+	case authors[r.Writer.UserID]:
+		return Author
+	case r.IsChanged():
+		return Changed
 	case r.Record.AttemptID != "" && r.Record.AttemptID != in.AttemptID:
 		return OtherAttempt
 	case !slices.Contains(r.WriterRoles, roleReviewer) && !slices.Contains(r.WriterRoles, roleArchitect):

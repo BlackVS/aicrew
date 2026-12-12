@@ -75,8 +75,11 @@ func TestReviewSubjectAuthors(t *testing.T) {
 	}
 	copyAttempt("a-other-team", other.ID, w2.ID, "task-1")
 	copyAttempt("a-same-pull", e.teamID, w3.ID, "task-9")
+	// The other attempt reported the same pull request in another
+	// spelling: it is the same repository and number, so its worker is an
+	// author all the same.
 	if _, err := e.s.db.ExecContext(ctx, `INSERT INTO attempt_pulls (attempt_id, number, url, state, head_commit, labels, checks,
-		comments, observed_at) SELECT 'a-same-pull', number, url, state, head_commit, labels, checks, comments, observed_at
+		comments, observed_at) SELECT 'a-same-pull', number, upper(url) || '/', state, head_commit, labels, checks, comments, observed_at
 		FROM attempt_pulls WHERE attempt_id = ?`, a.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -86,6 +89,20 @@ func TestReviewSubjectAuthors(t *testing.T) {
 	if len(sub.Authors) != 3 || !slices.Contains(sub.Authors, indepUser) || !slices.Contains(sub.Authors, "u-w2") ||
 		!slices.Contains(sub.Authors, "u-w3") || len(sub.Unmapped) != 0 {
 		t.Fatalf("another team's worker on the task and a worker on the same pull request: %+v", sub)
+	}
+	// The same number in another repository is another pull request.
+	w4, _ := member(t, e.s, e.teamID, "w4", RoleWorker)
+	copyAttempt("a-other-repo", e.teamID, w4.ID, "task-8")
+	if _, err := e.s.db.ExecContext(ctx, `UPDATE attempts SET repository_url = 'https://git.example.test/crew/project-b.git' WHERE id = 'a-other-repo'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.s.db.ExecContext(ctx, `INSERT INTO attempt_pulls (attempt_id, number, url, state, head_commit, labels, checks,
+		comments, observed_at) SELECT 'a-other-repo', number, url, state, head_commit, labels, checks, comments, observed_at
+		FROM attempt_pulls WHERE attempt_id = ?`, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if sub = subject(); len(sub.Authors) != 3 || len(sub.Unmapped) != 0 {
+		t.Fatalf("the same number in another repository: %+v", sub)
 	}
 	link(w2.ID, nil, nil)
 	link(w3.ID, "hub-other", "u-w3")

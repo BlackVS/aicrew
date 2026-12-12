@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -151,6 +152,9 @@ func (c *Client) ReadTaskReviews(ctx context.Context, teamID, project, taskID st
 // v0.21.0 always sends whose absence would otherwise read as a valid value:
 // changed and record.owner_risk, each null or an object. A missing one is a
 // malformed entry, not an unchanged record or one without an owner risk.
+// record.attempt_id is omitted when the record names no attempt and is a
+// string otherwise: an explicit null, which would read as no attempt, is a
+// malformed entry too.
 // The other always-sent fields the count reads are refused when absent by
 // valid, since their zero value is not allowed (docs/DESIGN-HOST-BOUNDARY.md,
 // 12.2).
@@ -160,6 +164,7 @@ func alwaysSent(raw []byte) bool {
 			Changed json.RawMessage `json:"changed"`
 			Record  struct {
 				OwnerRisk json.RawMessage `json:"owner_risk"`
+				AttemptID json.RawMessage `json:"attempt_id"`
 			} `json:"record"`
 		} `json:"reviews"`
 	}
@@ -167,7 +172,7 @@ func alwaysSent(raw []byte) bool {
 		return false
 	}
 	for _, r := range p.Reviews {
-		if len(r.Changed) == 0 || len(r.Record.OwnerRisk) == 0 {
+		if len(r.Changed) == 0 || len(r.Record.OwnerRisk) == 0 || bytes.Equal(bytes.TrimSpace(r.Record.AttemptID), []byte("null")) {
 			return false
 		}
 	}
@@ -274,6 +279,9 @@ func (c *Client) ReadRoleHolders(ctx context.Context, teamID string) (RoleHolder
 // strictDecode decodes one JSON value, refusing a field the contract does
 // not name.
 func strictDecode(raw []byte, out any) error {
+	if err := plainKeys(raw); err != nil {
+		return err
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(out); err != nil {
@@ -281,6 +289,75 @@ func strictDecode(raw []byte, out any) error {
 	}
 	if dec.Decode(&struct{}{}) != io.EOF {
 		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+
+// errKeys refuses a reply whose objects repeat a key or name one in another
+// spelling than aimem's.
+var errKeys = errors.New("hub teams: a repeated or unexpected key")
+
+// keyShape is how aimem 0.21.0 spells every key of the review and
+// role-holder reads.
+var keyShape = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
+
+// maxKeyDepth bounds the nesting the walk follows; the reads nest a few
+// levels.
+const maxKeyDepth = 32
+
+// plainKeys walks raw once, before it is decoded, and refuses a key that
+// appears twice in one object or that is not spelled as aimem spells keys.
+// encoding/json keeps the last of repeated keys and matches keys without
+// regard to case, so without the walk a later key could hide an earlier
+// one: an explicit null attempt_id, a changed mark or an owner risk
+// (task 01a2694d-2df0).
+func plainKeys(raw []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := walkKeys(dec, 0); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return errKeys
+	}
+	return nil
+}
+
+func walkKeys(dec *json.Decoder, depth int) error {
+	if depth > maxKeyDepth {
+		return errKeys
+	}
+	t, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	switch t {
+	case json.Delim('{'):
+		seen := map[string]bool{}
+		for dec.More() {
+			k, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			key, ok := k.(string)
+			if !ok || seen[key] || !keyShape.MatchString(key) {
+				return errKeys
+			}
+			seen[key] = true
+			if err := walkKeys(dec, depth+1); err != nil {
+				return err
+			}
+		}
+		_, err = dec.Token()
+		return err
+	case json.Delim('['):
+		for dec.More() {
+			if err := walkKeys(dec, depth+1); err != nil {
+				return err
+			}
+		}
+		_, err = dec.Token()
+		return err
 	}
 	return nil
 }

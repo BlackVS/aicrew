@@ -50,6 +50,9 @@ func TestInternalReviewState(t *testing.T) {
 	}
 	reviewer := hubteams.RoleHolders{TeamID: team, Enabled: true, Holders: []hubteams.RoleHolder{{UserID: "u-rev", Role: "reviewer", Source: "assigned"}}}
 	ready := hubteams.TaskReviews{ServiceID: svc, TeamID: team, Project: "p", TaskID: "task", Reviews: []hubteams.Review{rec("u-rev", "reviewer")}}
+	ret := rec("u-rev", "reviewer")
+	ret.Record.Verdict = "RETURN_TO_IMPLEMENTATION"
+	returned := hubteams.TaskReviews{ServiceID: svc, TeamID: team, Project: "p", TaskID: "task", Reviews: []hubteams.Review{ret}}
 
 	f := &fakeReviews{read: true, reviews: true, holders: reviewer, records: ready}
 	tr := teamReviewOf(context.Background(), f, team)
@@ -79,6 +82,9 @@ func TestInternalReviewState(t *testing.T) {
 		// authors holds a role.
 		"a role granted between the reads": {&fakeReviews{read: true, reviews: true, records: ready,
 			holders: hubteams.RoleHolders{TeamID: team, Enabled: true, Holders: []hubteams.RoleHolder{{UserID: "u-author", Role: "reviewer", Source: "taken"}}}}, a.Review, opapi.ReviewHolders, "ready", ""},
+		// The same with the new holder's RETURN: blocked, and no reason.
+		"a role granted between the reads, then a RETURN": {&fakeReviews{read: true, reviews: true, records: returned,
+			holders: hubteams.RoleHolders{TeamID: team, Enabled: true, Holders: []hubteams.RoleHolder{{UserID: "u-author", Role: "reviewer", Source: "taken"}}}}, a.Review, opapi.ReviewHolders, "blocked", ""},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {

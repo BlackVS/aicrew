@@ -47,6 +47,9 @@ const (
 	maxCountedNames = 16
 )
 
+// StateNone is the state of an attempt with nothing counted.
+const StateNone = stateNone
+
 // Input is what aicrewd knows of the attempt: its team (the service and
 // team IDs records are written for), its ID, its pull request and the head
 // to count at, and the aimem user IDs of its authors: the worker of every

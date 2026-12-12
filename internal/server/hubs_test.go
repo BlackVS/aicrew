@@ -125,6 +125,11 @@ type grantingHub struct {
 	// answer does.
 	reviewRead, stallReviews bool
 	stalled                  int
+	// reviewClient, when set, answers the review reads: a real hub
+	// client, so that a test reads a hub's raw reply through the decoder.
+	reviewClient hubReviews
+	// reviewDeadlines are the review reads' context deadlines.
+	reviewDeadlines []time.Time
 }
 
 func (h *grantingHub) set(down bool, grants ...string) {
@@ -180,14 +185,24 @@ func (h *grantingHub) ReadTeams(_ context.Context) ([]hubteams.Team, error) {
 func (h *grantingHub) CanReadReviews() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.reviewRead
+	return h.reviewRead || h.reviewClient != nil
 }
-func (h *grantingHub) ReadRoleHolders(_ context.Context, teamID string) (hubteams.RoleHolders, error) {
+func (h *grantingHub) ReadRoleHolders(ctx context.Context, teamID string) (hubteams.RoleHolders, error) {
+	h.mu.Lock()
+	d, _ := ctx.Deadline()
+	h.reviewDeadlines = append(h.reviewDeadlines, d)
+	h.mu.Unlock()
 	return hubteams.RoleHolders{TeamID: teamID, Enabled: true,
 		Holders: []hubteams.RoleHolder{{UserID: "user-indep", Role: "reviewer", Source: "assigned"}}}, nil
 }
 func (h *grantingHub) ReadTaskReviews(ctx context.Context, teamID, project, taskID string) (hubteams.TaskReviews, error) {
 	h.mu.Lock()
+	d, _ := ctx.Deadline()
+	h.reviewDeadlines = append(h.reviewDeadlines, d)
+	if c := h.reviewClient; c != nil {
+		h.mu.Unlock()
+		return c.ReadTaskReviews(ctx, teamID, project, taskID)
+	}
 	stall := h.stallReviews
 	if stall {
 		h.stalled++

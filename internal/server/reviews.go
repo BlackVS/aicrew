@@ -37,9 +37,10 @@ const reviewReadBudget = 7 * time.Second
 // internalReviewBudget is reviewReadBudget; a test shortens it.
 var internalReviewBudget = reviewReadBudget
 
-// reviewReads is the context for one request's hub reads.
-func reviewReads(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(ctx, internalReviewBudget)
+// reviewReads is the context for one request's hub reads, from start, the
+// handler's entry (requestNow).
+func reviewReads(ctx context.Context, start time.Time) (context.Context, context.CancelFunc) {
+	return context.WithDeadline(ctx, start.Add(internalReviewBudget))
 }
 
 // Reasons the internal review is unknown before any read.
@@ -127,9 +128,9 @@ func (s *Server) attemptReviewOf(ctx context.Context, rc hubReviews, teamID stri
 		}
 	}
 	// The reason explains an attempt with nothing counted only: a role
-	// granted between the two reads leaves a counted READY with no holder
-	// in the earlier team read.
-	if out.Reason == "" && len(out.ReadyReviewer)+len(out.ReadyArchitect) == 0 && !holderOutside(team, subj.Authors) {
+	// granted between the two reads leaves a counted READY or RETURN with
+	// no holder in the earlier team read.
+	if out.Reason == "" && out.State == reviewcount.StateNone && !holderOutside(team, subj.Authors) {
 		out.Reason = reviewNoOutsider
 	}
 	return out

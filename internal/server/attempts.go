@@ -471,9 +471,24 @@ type settleReply struct {
 	Attempt attemptView `json:"attempt"`
 }
 
+// stepReadBudget bounds every read-scope lookup of one settle request
+// (store.ReaderUntil), inside the server's write deadline: a step may read
+// several proofs or keys, each with its own client budget.
+const stepReadBudget = 7 * time.Second
+
+// settleReadBudget is stepReadBudget; a test shortens it.
+var settleReadBudget = stepReadBudget
+
+// requestNow is the clock a handler reads at its entry, to start the
+// budget of its hub reads from the request's start: the server's write
+// deadline runs from the end of the request's headers, before the body is
+// read. A test fixes it.
+var requestNow = time.Now
+
 // settle settles a step the member began. It is idempotent: a pending step
 // answers 202 with Retry-After, and the client settles again.
 func (s *Server) settle(w http.ResponseWriter, r *http.Request) {
+	start := requestNow()
 	id, _, _ := attemptPath(requestPath(r))
 	var in settleBody
 	token, _, ok := s.stepRequest(w, r, false, &in)
@@ -484,7 +499,10 @@ func (s *Server) settle(w http.ResponseWriter, r *http.Request) {
 		s.refuseSession(w, r, "invalid_request", false, 0)
 		return
 	}
-	a, set, err := s.store.SettleWithToken(r.Context(), token, s.reader, id, in.RequestKey,
+	// The lookups share one deadline; the store's own work keeps the
+	// request's context.
+	reader := store.ReaderUntil(s.reader, start.Add(settleReadBudget))
+	a, set, err := s.store.SettleWithToken(r.Context(), token, reader, id, in.RequestKey,
 		store.StepReport{Outcome: in.Outcome, Code: in.Code})
 	switch {
 	case err != nil:

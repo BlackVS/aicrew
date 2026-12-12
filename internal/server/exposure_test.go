@@ -126,6 +126,9 @@ var (
 		// The configured verifier, which redeems aimem proof receipts.
 		"store.Verifier.Redeem":  true,
 		"store.ReconcilerCaller": true,
+		// The settle route's read scope under one deadline (a wrapper of
+		// the configured reader; it trusts no caller).
+		"store.ReaderUntil": true,
 	}
 )
 

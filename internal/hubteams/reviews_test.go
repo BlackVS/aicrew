@@ -71,6 +71,13 @@ func TestReadTaskReviews(t *testing.T) {
 	if got.Reviews[0].Record.OwnerRisk != nil || got.Reviews[0].Record.AttemptID != "" {
 		t.Fatalf("null owner_risk or absent attempt_id: %+v", got.Reviews[0].Record)
 	}
+	// An attempt_id sent as a string is kept.
+	hs := reviewHub(t, func() any {
+		return readAnswer(reviewEntry(1, func(e map[string]any) { e["record"].(map[string]any)["attempt_id"] = "att-1" }))
+	})
+	if gs, err := hs.client(t).ReadTaskReviews(context.Background(), teamID, reviewProject, reviewTask); err != nil || gs.Reviews[0].Record.AttemptID != "att-1" {
+		t.Fatalf("a string attempt_id: %v %+v", err, gs)
+	}
 	if len(got.Reviews) != 2 || got.Reviews[0].IsChanged() || !got.Reviews[1].IsChanged() ||
 		len(got.Reviews[0].WriterRoles) != 1 || got.Reviews[1].WriterRoles == nil || got.Reviews[0].Writer.UserID != "u-1" ||
 		got.Reviews[0].Record.Subject.Value != strings.Repeat("ab", 20) {
@@ -113,6 +120,9 @@ func TestReadTaskReviewsUnknownForm(t *testing.T) {
 		"no record":         func(e map[string]any) { delete(e, "record") },
 		"no task_sequence":  func(e map[string]any) { delete(e, "task_sequence") },
 		"null writer_roles": func(e map[string]any) { e["writer_roles"] = nil },
+		// attempt_id: aimem omits it or sends a string; an explicit null
+		// would read as no attempt.
+		"a null attempt_id": func(e map[string]any) { e["record"].(map[string]any)["attempt_id"] = nil },
 	}
 	for name, edit := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -189,5 +199,53 @@ func TestReadRoleHolders(t *testing.T) {
 	answer["enabled"] = false
 	if got, err := h.client(t).ReadRoleHolders(context.Background(), teamID); err != nil || len(got.Holders) != 0 || got.Enabled {
 		t.Fatalf("a disabled profile: %+v %v", got, err)
+	}
+}
+
+// A key repeated in one object, or spelled otherwise than aimem spells it,
+// refuses the whole read: encoding/json keeps the last of repeated keys and
+// matches keys regardless of case, so a later key would hide an earlier one
+// (task 01a2694d-2df0). The replies are raw JSON, which a map cannot hold.
+func TestReadTaskReviewsRepeatedKey(t *testing.T) {
+	base, err := json.Marshal(readAnswer(reviewEntry(1, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit := func(old, new string) string {
+		t.Helper()
+		if !strings.Contains(string(base), old) {
+			t.Fatalf("no %s in %s", old, base)
+		}
+		return strings.Replace(string(base), old, new, 1)
+	}
+	cases := map[string]string{
+		"attempt_id null, then a string": edit(`"pull_request":`, `"attempt_id":null,"attempt_id":"att-1","pull_request":`),
+		"attempt_id a string, then null": edit(`"pull_request":`, `"attempt_id":"att-1","attempt_id":null,"pull_request":`),
+		"changed, then null":             edit(`"changed":null`, `"changed":{"form":"edited","at":"2026-12-12T05:04:15Z","by":"admin"},"changed":null`),
+		"owner_risk, then null":          edit(`"owner_risk":null`, `"owner_risk":{"line":"risk"},"owner_risk":null`),
+		"a key in capitals":              edit(`"pull_request":`, `"Attempt_ID":"att-1","pull_request":`),
+		"a repeated top-level key":       edit(`"reviews":`, `"reviews":[],"reviews":`),
+	}
+	for name, raw := range cases {
+		t.Run(name, func(t *testing.T) {
+			h := reviewHub(t, func() any { return json.RawMessage(raw) })
+			if _, err := h.client(t).ReadTaskReviews(context.Background(), teamID, reviewProject, reviewTask); Code(err) != CodeUnavailable {
+				t.Fatalf("got %v", err)
+			}
+		})
+	}
+	h := reviewHub(t, func() any { return json.RawMessage(base) })
+	if _, err := h.client(t).ReadTaskReviews(context.Background(), teamID, reviewProject, reviewTask); err != nil {
+		t.Fatalf("the reply without a repeated key: %v", err)
+	}
+}
+
+// The role-holder read shares the decoder: a repeated key refuses it too.
+func TestReadRoleHoldersRepeatedKey(t *testing.T) {
+	raw := `{"team_id":"` + teamID + `","enabled":true,"holders":[{"user_id":"u-1","user_name":"w","role":"reviewer",` +
+		`"source":"assigned","since":"2026-12-12T05:04:15Z","role":"architect"}]}`
+	h := newHub(t, func(w http.ResponseWriter, r *http.Request, _ []byte) { w.Write([]byte(raw)) })
+	if _, err := h.client(t).ReadRoleHolders(context.Background(), teamID); Code(err) != CodeUnavailable {
+		t.Fatalf("a repeated role: %v", err)
 	}
 }

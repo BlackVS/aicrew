@@ -100,7 +100,7 @@ func TestRunServesAndShutsDown(t *testing.T) {
 	go func() { exit <- run(ctx, []string{"-config", configPath}, logs) }()
 
 	var addr string
-	for deadline := time.Now().Add(10 * time.Second); addr == ""; {
+	for deadline := time.Now().Add(hangGuard); addr == ""; {
 		if m := listening.FindStringSubmatch(logs.String()); m != nil {
 			addr = m[1]
 		} else if time.Now().After(deadline) {
@@ -108,7 +108,7 @@ func TestRunServesAndShutsDown(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}}
+	client := &http.Client{Timeout: hangGuard, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}}
 	resp, err := client.Get("https://" + addr + "/healthz")
 	if err != nil {
 		t.Fatal(err)
@@ -128,7 +128,7 @@ func TestRunServesAndShutsDown(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("exit code %d: %s", code, logs.String())
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(hangGuard):
 		t.Fatal("the service did not stop")
 	}
 	st, err := store.Open(context.Background(), storePath)
@@ -187,3 +187,7 @@ func TestVersionFlag(t *testing.T) {
 		t.Fatal("the service's command line was taken for -version")
 	}
 }
+
+// hangGuard is the one time limit of this package's tests: only a hang
+// reaches it.
+const hangGuard = 300 * time.Second

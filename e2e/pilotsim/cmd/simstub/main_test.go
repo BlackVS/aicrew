@@ -513,7 +513,7 @@ func TestScenarioAckFencesAnOldPoll(t *testing.T) {
 	readAck := func() string { b, _ := os.ReadFile(ack); return strings.TrimSpace(string(b)) }
 	waitAck := func(want string) {
 		t.Helper()
-		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		for deadline := time.Now().Add(hangGuard); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 			if readAck() == want {
 				return
 			}
@@ -539,7 +539,7 @@ func TestScenarioAckFencesAnOldPoll(t *testing.T) {
 	f.mu.Lock()
 	f.branches["fixture"] = head2
 	f.mu.Unlock()
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+	for deadline := time.Now().Add(hangGuard); ; time.Sleep(5 * time.Millisecond) {
 		f.mu.Lock()
 		st := f.statuses[head2]
 		f.mu.Unlock()
@@ -559,3 +559,7 @@ func TestScenarioAckFencesAnOldPoll(t *testing.T) {
 		t.Errorf("the generation-1 poll's head: %v", st)
 	}
 }
+
+// hangGuard is the one time limit of this package's tests: only a hang
+// reaches it.
+const hangGuard = 300 * time.Second

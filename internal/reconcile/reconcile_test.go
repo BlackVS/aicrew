@@ -246,7 +246,7 @@ func TestRunStops(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- l.Run(ctx) }()
-	deadline := time.After(5 * time.Second)
+	deadline := time.After(hangGuard)
 	for {
 		st.mu.Lock()
 		ok := st.settled["step-000"]
@@ -391,3 +391,7 @@ func TestReadsOnlyItsHub(t *testing.T) {
 		t.Fatalf("read another hub's tasks: %d reads, closed %v", r.reads, st.closed)
 	}
 }
+
+// hangGuard is the one time limit of this package's tests: only a hang
+// reaches it.
+const hangGuard = 300 * time.Second

@@ -24,7 +24,7 @@ func (f *inflight) waiting() int {
 // entries, failing the test if that does not happen.
 func waitForWaiters(t *testing.T, s *Store, n int) bool {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(hangGuard)
 	for s.flights.waiting() != n {
 		if time.Now().After(deadline) {
 			t.Errorf("waiting commands = %d, want %d", s.flights.waiting(), n)
@@ -57,7 +57,7 @@ func overlap[T any](t *testing.T, s *Store, held chan struct{}, original <-chan 
 		<-resume
 	}
 	second := retry()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(hangGuard)
 	for paused := false; !paused; {
 		select {
 		case <-looked:

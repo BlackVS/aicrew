@@ -540,12 +540,22 @@ func TestInFlightDuplicateEntryRefused(t *testing.T) {
 	}()
 	<-inside
 	p.v.onRedeem = nil
-	start := time.Now()
-	if _, _, err := s.EnterSession(ctx, p.v, "enter", ch.ID, receipt, tm.ID, testService); !errors.Is(err, ErrInProgress) {
-		t.Fatalf("duplicate in flight: got %v, want ErrInProgress", err)
-	}
-	if d := time.Since(start); d > 5*time.Second {
-		t.Fatalf("the duplicate waited %v", d)
+	// The first entry stays inside redeem until release is closed, which
+	// happens only after the duplicate answered: a duplicate that waited on
+	// the first would never answer, and the hang guard ends the test.
+	duplicate := make(chan error, 1)
+	go func() {
+		_, _, err := s.EnterSession(ctx, p.v, "enter", ch.ID, receipt, tm.ID, testService)
+		duplicate <- err
+	}()
+	select {
+	case err := <-duplicate:
+		if !errors.Is(err, ErrInProgress) {
+			t.Fatalf("duplicate in flight: got %v, want ErrInProgress", err)
+		}
+	case <-time.After(hangGuard):
+		close(release)
+		t.Fatal("the duplicate waited on the first entry")
 	}
 	close(release)
 	orig := <-first

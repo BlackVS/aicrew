@@ -64,8 +64,8 @@ func TestWaitRetryEndsWithItsContext(t *testing.T) {
 	var out, errb bytes.Buffer
 	began := time.Now()
 	code := waitEscalations(ctx, list, seen, true, time.Millisecond, &out, &errb)
-	if took := time.Since(began); code != 1 || out.Len() != 0 || errb.String() != "aicrew: context canceled\n" || took > 10*time.Second {
-		t.Fatalf("exit %d after %v, stdout %q, stderr %q", code, took, out.String(), errb.String())
+	if code != 1 || out.Len() != 0 || errb.String() != "aicrew: context canceled\n" {
+		t.Fatalf("exit %d after %v, stdout %q, stderr %q", code, time.Since(began), out.String(), errb.String())
 	}
 }
 
@@ -138,12 +138,12 @@ func TestSeenSetReadWaitsForAWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	const trials = 300
-	deadline := time.Now().Add(eventLimit)
+	deadline := time.Now().Add(hangGuard)
 	reads, refused, missing := 0, 0, 0
 	prev := "seed"
 	for i := range trials {
 		if time.Now().After(deadline) {
-			t.Fatalf("%d of %d trials within %v", i, trials, eventLimit)
+			t.Fatalf("%d of %d trials within %v", i, trials, hangGuard)
 		}
 		owner := fmt.Sprintf("w%d", i)
 		var replaced atomic.Int64

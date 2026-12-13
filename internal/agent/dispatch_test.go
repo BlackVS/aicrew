@@ -1076,7 +1076,7 @@ func TestPointCutByShutdown(t *testing.T) {
 	}
 	// The runs aicrewd recorded for the attempt, read from its store.
 	reported := func() int {
-		db, err := sql.Open("sqlite", s.storePath+"?_pragma=query_only(1)&_pragma=busy_timeout(10000)")
+		db, err := sql.Open("sqlite", storeDSN(s.storePath, "query_only(1)"))
 		if err != nil {
 			t.Fatal(err)
 		}

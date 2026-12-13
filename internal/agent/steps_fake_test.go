@@ -228,7 +228,7 @@ func contentOf(body map[string]json.RawMessage) map[string]json.RawMessage {
 // checkPayload compares a mutation's body with the attempt's pending step in
 // aicrewd's store, and with the task and hold it acts on.
 func checkPayload(root string, f *fakeReservations, op, task, key string, body map[string]json.RawMessage) string {
-	db, err := sql.Open("sqlite", os.Getenv("AICREW_FAKE_AICREW_DB"))
+	db, err := sql.Open("sqlite", storeDSN(os.Getenv("AICREW_FAKE_AICREW_DB")))
 	if err != nil {
 		return "no aicrew store: " + err.Error()
 	}

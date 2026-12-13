@@ -21,6 +21,17 @@ const testCmdDeadline = hangGuard
 // reaches it.
 const hangGuard = 300 * time.Second
 
+// storeDSN opens aicrewd's store from a test, a fixture or a fake. A lock
+// another connection holds is waited for up to the hang guard: the driver's
+// default fails at once, and a fixed wait fails on a slow runner.
+func storeDSN(path string, pragmas ...string) string {
+	dsn := fmt.Sprintf("%s?_pragma=busy_timeout(%d)", path, hangGuard.Milliseconds())
+	for _, p := range pragmas {
+		dsn += "&_pragma=" + p
+	}
+	return dsn
+}
+
 // boundedCmd is exec.Command with a deadline. Run the command, then call
 // done: a command the deadline stopped fails t, naming the command and the
 // deadline. WaitDelay closes the pipes a killed command's own children

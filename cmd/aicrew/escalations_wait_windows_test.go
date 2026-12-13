@@ -53,19 +53,39 @@ func TestWaitOnASeenSetThatStaysDenied(t *testing.T) {
 }
 
 // A wait whose context ends while it retries ends as a wait whose context
-// ended does, at once, not after the bound with the file's error.
+// ended does, at once, not after the bound with the file's error. The
+// context ends at the first refusal the retry sees; a retry that went on
+// would try the replace again, and the test counts those tries.
 func TestWaitRetryEndsWithItsContext(t *testing.T) {
 	seen := readOnlySeen(t)
 	seenInUseBound = time.Minute
-	t.Cleanup(func() { seenInUseBound = 2 * time.Second })
-	list, _ := lister(openList())
+	inUse, rename := seenInUse, renameSeen
+	t.Cleanup(func() { seenInUse, renameSeen, seenInUseBound = inUse, rename, 2*time.Second })
 	ctx, cancel := context.WithCancel(context.Background())
-	time.AfterFunc(100*time.Millisecond, cancel)
+	defer cancel()
+	var cancelled atomic.Bool
+	var after atomic.Int64
+	seenInUse = func(err error) bool {
+		refused := inUse(err)
+		if refused && cancelled.CompareAndSwap(false, true) {
+			cancel()
+		}
+		return refused
+	}
+	renameSeen = func(from, to string) error {
+		if cancelled.Load() {
+			after.Add(1)
+		}
+		return rename(from, to)
+	}
+	list, _ := lister(openList())
 	var out, errb bytes.Buffer
-	began := time.Now()
 	code := waitEscalations(ctx, list, seen, true, time.Millisecond, &out, &errb)
 	if code != 1 || out.Len() != 0 || errb.String() != "aicrew: context canceled\n" {
-		t.Fatalf("exit %d after %v, stdout %q, stderr %q", code, time.Since(began), out.String(), errb.String())
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, out.String(), errb.String())
+	}
+	if !cancelled.Load() || after.Load() != 0 {
+		t.Fatalf("cancelled at a refusal: %v; replaces tried after the cancel: %d", cancelled.Load(), after.Load())
 	}
 }
 

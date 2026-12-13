@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 )
@@ -279,6 +280,12 @@ const hangGuard = 300 * time.Second
 // The wall-clock cases wait on the limit's own report, never on how long
 // the run took: a loop of 10^8 steps that ran to its end returns no error,
 // and a command the limit did not cancel holds until the hang guard.
+//
+// The run() case runs in a synctest bubble: its clock moves only while
+// every goroutine of the bubble is blocked, so the 100 ms limit cannot pass
+// while the interpreter is still on its way to the command, however slow
+// the runner. A command the limit did not cancel would see the bubble's
+// clock reach the hang guard at once, and return without being cancelled.
 func TestLimits(t *testing.T) {
 	loop := "def main(event):\n    for i in range(100000000):\n        pass\n"
 	_, err := run(t, loop, nil, Limits{Steps: 10_000})
@@ -290,11 +297,13 @@ func TestLimits(t *testing.T) {
 		t.Fatalf("the wall clock, in the interpreter: %v", err)
 	}
 	// A slow command counts against the same clock: the limit cancels it.
-	h := &fakeHost{blocks: true}
-	_, err = run(t, "def main(event):\n    run(\"git\", [\"fetch\"])\n", h, Limits{Wall: 100 * time.Millisecond})
-	if !errors.Is(err, ErrScript) || !h.cancelled {
-		t.Fatalf("the wall clock, in run(): %v, the command's context ended: %v", err, h.cancelled)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		h := &fakeHost{blocks: true}
+		_, err := run(t, "def main(event):\n    run(\"git\", [\"fetch\"])\n", h, Limits{Wall: 100 * time.Millisecond})
+		if !errors.Is(err, ErrScript) || !h.cancelled {
+			t.Fatalf("the wall clock, in run(): %v, the command's context ended: %v", err, h.cancelled)
+		}
+	})
 	if MaxSteps != 1_000_000 || MaxWall != 2*time.Minute {
 		t.Errorf("the default limits are %d steps and %v", MaxSteps, MaxWall)
 	}

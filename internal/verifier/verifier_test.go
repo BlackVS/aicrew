@@ -412,10 +412,10 @@ func TestBudgetAndCancellation(t *testing.T) {
 	}
 	fx := loadFixture(t)
 	release := make(chan struct{})
-	held := func(entered chan<- struct{}) http.HandlerFunc {
+	held := func(onEntry func()) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			if entered != nil {
-				entered <- struct{}{}
+			if onEntry != nil {
+				onEntry()
 			}
 			select {
 			case <-release:
@@ -424,8 +424,9 @@ func TestBudgetAndCancellation(t *testing.T) {
 		}
 	}
 	slow := newFake(t, held(nil))
-	entered := make(chan struct{}, 1)
-	cancelling := newFake(t, held(entered))
+	cancelCtx, cancelCaller := context.WithCancel(context.Background())
+	defer cancelCaller()
+	cancelling := newFake(t, held(cancelCaller))
 	// Registered after the servers' Close, so it runs first and frees the
 	// handlers Close waits for.
 	t.Cleanup(func() { close(release) })
@@ -448,12 +449,7 @@ func TestBudgetAndCancellation(t *testing.T) {
 	// ends a call the budget would let run, and stays visible.
 	c = cancelling.client(t, fx)
 	c.budget = hangGuard
-	ctx, cancel = context.WithCancel(context.Background())
-	go func() {
-		<-entered
-		cancel()
-	}()
-	_, err = c.Redeem(ctx, redeemReq(fx))
+	_, err = c.Redeem(cancelCtx, redeemReq(fx))
 	if e := refusedAs(t, fx, err, CodeUnavailable, true); e.Reason != "cancelled" || !errors.Is(err, context.Canceled) {
 		t.Fatalf("reason %s, err %v", e.Reason, err)
 	}

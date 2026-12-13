@@ -551,10 +551,15 @@ func TestInFlightDuplicateEntryRefused(t *testing.T) {
 	select {
 	case err := <-duplicate:
 		if !errors.Is(err, ErrInProgress) {
+			close(release)
+			<-first
 			t.Fatalf("duplicate in flight: got %v, want ErrInProgress", err)
 		}
 	case <-time.After(hangGuard):
+		// Both entries end before the store's cleanup closes it.
 		close(release)
+		<-first
+		<-duplicate
 		t.Fatal("the duplicate waited on the first entry")
 	}
 	close(release)

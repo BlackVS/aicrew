@@ -133,7 +133,7 @@ func startWith(t *testing.T, serviceID string, register func(*Server)) *running 
 	t.Cleanup(func() { st.Close() })
 	opFile, opToken := operatorToken(t)
 	cfg := Config{StorePath: storePath, ListenAddr: "127.0.0.1:0", TLSCertFile: certFile, TLSKeyFile: keyFile,
-		ServiceID: serviceID, ShutdownTimeout: Duration(5 * time.Second), OperatorTokenFile: opFile}
+		ServiceID: serviceID, ShutdownTimeout: Duration(hangGuard), OperatorTokenFile: opFile}
 	logs := &syncBuffer{}
 	srv, err := New(cfg, st, slog.New(slog.NewJSONHandler(logs, nil)))
 	if err != nil {
@@ -160,6 +160,14 @@ func startWith(t *testing.T, serviceID string, register func(*Server)) *running 
 }
 
 func (r *running) url(path string) string { return "https://" + r.addr + path }
+
+// guardTimeouts gives a test server the hang guard for the header, read and
+// write timeouts (and so for the TLS handshake, which takes the shortest of
+// them), so a slow runner cannot reach the product's values of 5 to 15 s.
+// TestBounds still checks those values.
+func guardTimeouts(s *Server) {
+	s.http.ReadHeaderTimeout, s.http.ReadTimeout, s.http.WriteTimeout = hangGuard, hangGuard, hangGuard
+}
 
 // declare sends only a request's headers, declaring a body of n bytes, and
 // returns the response's status and refusal code.
@@ -287,7 +295,7 @@ func TestRoutes(t *testing.T) {
 // Every connection is TLS 1.2 or later: a plain-HTTP request and a TLS 1.1
 // client are refused and never reach a handler.
 func TestTLSOnly(t *testing.T) {
-	r := start(t, nil)
+	r := start(t, guardTimeouts)
 	conn, err := net.DialTimeout("tcp", r.addr, hangGuard)
 	if err != nil {
 		t.Fatal(err)
@@ -304,9 +312,16 @@ func TestTLSOnly(t *testing.T) {
 
 	old := &http.Client{Timeout: hangGuard, Transport: &http.Transport{TLSClientConfig: &tls.Config{
 		RootCAs: r.pool, MinVersion: tls.VersionTLS10, MaxVersion: tls.VersionTLS11}}}
-	if resp, err := old.Get(r.url("/healthz")); err == nil {
+	// The refusal is the server's protocol_version alert (70), which the
+	// client reports as a remote error, not any error such as a timeout.
+	resp, err := old.Get(r.url("/healthz"))
+	if err == nil {
 		resp.Body.Close()
 		t.Fatal("a TLS 1.1 client was served")
+	}
+	var refused *net.OpError
+	if !errors.As(err, &refused) || refused.Op != "remote error" || refused.Err.Error() != "tls: protocol version not supported" {
+		t.Fatalf("a TLS 1.1 client got %v, want the server's protocol_version alert", err)
 	}
 	if strings.Contains(r.logs.String(), `"msg":"request"`) {
 		t.Fatalf("a refused connection reached a handler: %s", r.logs.String())
@@ -398,6 +413,7 @@ func TestGracefulShutdown(t *testing.T) {
 	var releaseOnce sync.Once
 	unblock := func() { releaseOnce.Do(func() { close(release) }) }
 	r := start(t, func(s *Server) {
+		guardTimeouts(s)
 		s.handle(http.MethodGet, "/slow", func(w http.ResponseWriter, _ *http.Request) {
 			close(entered)
 			<-release
@@ -419,14 +435,21 @@ func TestGracefulShutdown(t *testing.T) {
 	}()
 	<-entered
 	r.cancel()
-	// New connections are refused once shutdown has begun.
+	// New connections are refused once shutdown has begun: only a refused
+	// dial shows that, never a timeout or another error. A dial queued on the
+	// listener when it closes is reset, and is dialled again.
 	deadline := time.Now().Add(hangGuard)
 	for {
-		c, err := net.DialTimeout("tcp", r.addr, time.Second)
-		if err != nil {
+		c, err := net.DialTimeout("tcp", r.addr, hangGuard)
+		if dialRefused(err) {
 			break
 		}
-		c.Close()
+		if err != nil && !dialReset(err) {
+			t.Fatalf("a dial after shutdown began failed, not refused: %v", err)
+		}
+		if err == nil {
+			c.Close()
+		}
 		if time.Now().After(deadline) {
 			t.Fatal("the listener still accepts after shutdown began")
 		}

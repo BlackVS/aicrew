@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -144,19 +145,25 @@ func playReplace(seen string, f seenFile) error {
 // A read that waits for a replace when the context ends fails with the
 // seen set's text around the context's error; the wait ends as a wait whose
 // context ended does, not with that text.
+//
+// It runs in a synctest bubble: the clock moves only while every goroutine
+// of the test waits, so the time measured is the context's 50 ms exactly,
+// whatever the runner's speed.
 func TestWaitReadEndsWithItsContext(t *testing.T) {
 	withLook(t, replacing)
 	seen := leftTemp(t)
-	list, _ := lister(openList())
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	var out, errb bytes.Buffer
-	began := time.Now()
-	code := waitEscalations(ctx, list, seen, true, time.Millisecond, &out, &errb)
-	if took := time.Since(began); code != 1 || out.Len() != 0 || errb.String() != "aicrew: context deadline exceeded\n" ||
-		took >= seenInUseBound/2 {
-		t.Fatalf("exit %d after %v, stdout %q, stderr %q", code, took, out.String(), errb.String())
-	}
+	synctest.Test(t, func(t *testing.T) {
+		list, _ := lister(openList())
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		var out, errb bytes.Buffer
+		began := time.Now()
+		code := waitEscalations(ctx, list, seen, true, time.Millisecond, &out, &errb)
+		if took := time.Since(began); code != 1 || out.Len() != 0 || errb.String() != "aicrew: context deadline exceeded\n" ||
+			took != 50*time.Millisecond {
+			t.Fatalf("exit %d after %v, stdout %q, stderr %q", code, took, out.String(), errb.String())
+		}
+	})
 }
 
 // A seen set that is missing while another wait's replace is in flight (its
@@ -332,21 +339,25 @@ func TestSeenSetReadAtTheBoundReadsOnceMore(t *testing.T) {
 
 // A temporary file a killed wait left, beside no seen set: on Windows it
 // holds a read for one bound; elsewhere the set is absent at once, as
-// before. The wait then claims the set and tells the open escalation.
+// before. The wait then claims the set and tells the open escalation. In a
+// synctest bubble the time measured is exact: the bound and at most one
+// pause on Windows, none elsewhere.
 func TestWaitAfterALeftTemporaryFile(t *testing.T) {
 	seen := leftTemp(t)
 	seenInUseBound = 300 * time.Millisecond
 	t.Cleanup(func() { seenInUseBound = 2 * time.Second })
-	list, _ := lister(openList(esc("ffffffff-0103", "who is told?")))
-	began := time.Now()
-	code, out, errText := runWait(t, list, seen)
-	took := time.Since(began)
-	if code != 0 || errText != "" || strings.Count(out, "escalation ffffffff-0103") != 1 {
-		t.Fatalf("exit %d after %v, stdout %q, stderr %q", code, took, out, errText)
-	}
-	if looked := runtime.GOOS == "windows"; looked && took < seenInUseBound || !looked && took >= seenInUseBound/2 {
-		t.Fatalf("claimed after %v (the bound is %v; Windows: %v)", took, seenInUseBound, looked)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		list, _ := lister(openList(esc("ffffffff-0103", "who is told?")))
+		began := time.Now()
+		code, out, errText := runWait(t, list, seen)
+		took := time.Since(began)
+		if code != 0 || errText != "" || strings.Count(out, "escalation ffffffff-0103") != 1 {
+			t.Fatalf("exit %d after %v, stdout %q, stderr %q", code, took, out, errText)
+		}
+		if looked := runtime.GOOS == "windows"; looked && !withinOneBound(took) || !looked && took != 0 {
+			t.Fatalf("claimed after %v (the bound is %v; Windows: %v)", took, seenInUseBound, looked)
+		}
+	})
 	if got := seenOwner(t, seen); !slices.Equal(got.Seen, []string{"ffffffff-0103"}) {
 		t.Fatalf("the seen set: %+v", got)
 	}
@@ -392,15 +403,25 @@ func TestWaitOnAReadThatStaysRefused(t *testing.T) {
 	}
 	seenInUseBound = time.Second
 	t.Cleanup(func() { seenInUse, seenInUseBound = inUse, 2*time.Second })
-	list, _ := lister(openList())
-	var out, errb bytes.Buffer
-	began := time.Now()
-	code := waitEscalations(context.Background(), list, seen, true, time.Millisecond, &out, &errb)
-	took := time.Since(began)
-	if code != 1 || out.Len() != 0 || !strings.HasPrefix(errb.String(), "aicrew: the seen set "+seen+": read ") {
-		t.Fatalf("exit %d, stdout %q, stderr %q", code, out.String(), errb.String())
-	}
-	if took < seenInUseBound || took >= seenInUseBound*3/2 {
-		t.Fatalf("ended after %v; one bound is %v", took, seenInUseBound)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		list, _ := lister(openList())
+		var out, errb bytes.Buffer
+		began := time.Now()
+		ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+		defer cancel()
+		code := waitEscalations(ctx, list, seen, true, time.Millisecond, &out, &errb)
+		took := time.Since(began)
+		if code != 1 || out.Len() != 0 || !strings.HasPrefix(errb.String(), "aicrew: the seen set "+seen+": read ") {
+			t.Fatalf("exit %d, stdout %q, stderr %q", code, out.String(), errb.String())
+		}
+		if !withinOneBound(took) {
+			t.Fatalf("ended after %v; one bound is %v", took, seenInUseBound)
+		}
+	})
+}
+
+// withinOneBound reports whether a retry measured in a synctest bubble took
+// one bound: the bound itself, and at most the one pause in which it passed.
+func withinOneBound(took time.Duration) bool {
+	return took >= seenInUseBound && took <= seenInUseBound+seenInUsePause
 }

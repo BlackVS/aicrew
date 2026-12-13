@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -38,31 +39,36 @@ func TestWaitOnASeenSetThatStaysDenied(t *testing.T) {
 	seen := readOnlySeen(t)
 	seenInUseBound = 300 * time.Millisecond
 	t.Cleanup(func() { seenInUseBound = 2 * time.Second })
-	list, _ := lister(openList())
-	var out, errb bytes.Buffer
-	began := time.Now()
-	code := waitEscalations(context.Background(), list, seen, true, time.Millisecond, &out, &errb)
-	took := time.Since(began)
-	if code != 1 || out.Len() != 0 || !strings.HasPrefix(errb.String(), "aicrew: the seen set "+seen+": rename ") ||
-		!strings.HasSuffix(errb.String(), "Access is denied.\n") {
-		t.Fatalf("exit %d, stdout %q, stderr %q", code, out.String(), errb.String())
-	}
-	if took < seenInUseBound || took > seenInUseBound+5*time.Second {
-		t.Fatalf("ended after %v, the bound is %v", took, seenInUseBound)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		list, _ := lister(openList())
+		var out, errb bytes.Buffer
+		began := time.Now()
+		ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+		defer cancel()
+		code := waitEscalations(ctx, list, seen, true, time.Millisecond, &out, &errb)
+		took := time.Since(began)
+		if code != 1 || out.Len() != 0 || !strings.HasPrefix(errb.String(), "aicrew: the seen set "+seen+": rename ") ||
+			!strings.HasSuffix(errb.String(), "Access is denied.\n") {
+			t.Fatalf("exit %d, stdout %q, stderr %q", code, out.String(), errb.String())
+		}
+		if !withinOneBound(took) {
+			t.Fatalf("ended after %v, the bound is %v", took, seenInUseBound)
+		}
+	})
 }
 
 // A wait whose context ends while it retries ends as a wait whose context
 // ended does, at once, not after the bound with the file's error. The
 // context ends at the first refusal the retry sees; a retry that went on
-// would try the replace again, and the test counts those tries.
+// would try the replace again, and the test counts those tries. In a
+// synctest bubble the retry's pause cannot pass while the cancelled context
+// is ready, so a correct retry tries none.
 func TestWaitRetryEndsWithItsContext(t *testing.T) {
 	seen := readOnlySeen(t)
 	seenInUseBound = time.Minute
 	inUse, rename := seenInUse, renameSeen
 	t.Cleanup(func() { seenInUse, renameSeen, seenInUseBound = inUse, rename, 2*time.Second })
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	var cancel context.CancelFunc // the bubble's context, set below
 	var cancelled atomic.Bool
 	var after atomic.Int64
 	seenInUse = func(err error) bool {
@@ -78,22 +84,21 @@ func TestWaitRetryEndsWithItsContext(t *testing.T) {
 		}
 		return rename(from, to)
 	}
-	list, _ := lister(openList())
-	var out, errb bytes.Buffer
-	code := waitEscalations(ctx, list, seen, true, time.Millisecond, &out, &errb)
-	if code != 1 || out.Len() != 0 || errb.String() != "aicrew: context canceled\n" {
-		t.Fatalf("exit %d, stdout %q, stderr %q", code, out.String(), errb.String())
-	}
-	if !cancelled.Load() || after.Load() > retriesAfterCancel {
-		t.Fatalf("cancelled at a refusal: %v; replaces tried after the cancel: %d, at most %d", cancelled.Load(), after.Load(), retriesAfterCancel)
+	synctest.Test(t, func(t *testing.T) {
+		var ctx context.Context
+		ctx, cancel = context.WithCancel(context.Background())
+		defer cancel()
+		list, _ := lister(openList())
+		var out, errb bytes.Buffer
+		code := waitEscalations(ctx, list, seen, true, time.Millisecond, &out, &errb)
+		if code != 1 || out.Len() != 0 || errb.String() != "aicrew: context canceled\n" {
+			t.Fatalf("exit %d, stdout %q, stderr %q", code, out.String(), errb.String())
+		}
+	})
+	if !cancelled.Load() || after.Load() != 0 {
+		t.Fatalf("cancelled at a refusal: %v; replaces tried after the cancel: %d", cancelled.Load(), after.Load())
 	}
 }
-
-// retriesAfterCancel bounds the replaces a correct wait may still try after
-// its context ended: for every pause of the goroutine longer than the retry's
-// pause, the retry's select may pick its timer once more; a retry that
-// ignores the cancel tries thousands (5196 measured over its one-minute bound).
-const retriesAfterCancel = 100
 
 // hold is how long the tests below keep the seen set open.
 const hold = 100 * time.Millisecond

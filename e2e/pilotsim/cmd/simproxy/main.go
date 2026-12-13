@@ -119,8 +119,9 @@ const maxLog = 20000
 type proxy struct {
 	target string
 	client *http.Client
-	out    io.Writer // the log's lines, as the container's output
-	proofs string    // "" for none
+	out    io.Writer           // the log's lines, as the container's output
+	proofs string              // "" for none
+	hold   func(time.Duration) // keeps a delayed answer back: time.Sleep
 
 	mu     sync.Mutex
 	rules  []*rule // every rule, armed or not, in arming order
@@ -130,7 +131,7 @@ type proxy struct {
 }
 
 func newProxy(target string, roots *x509.CertPool, out io.Writer, proofs string) *proxy {
-	return &proxy{target: strings.TrimSuffix(target, "/"), out: out, proofs: proofs,
+	return &proxy{target: strings.TrimSuffix(target, "/"), out: out, proofs: proofs, hold: time.Sleep,
 		client: &http.Client{Timeout: 5 * time.Minute,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 			Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
@@ -286,7 +287,7 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// runner waits for (case F3-aicrewd).
 			e.Outcome = "delayed_reply"
 			p.record(e)
-			time.Sleep(time.Duration(ru.DelayMS) * time.Millisecond)
+			p.hold(time.Duration(ru.DelayMS) * time.Millisecond)
 		}
 	}
 	if e.Outcome == "forwarded" {

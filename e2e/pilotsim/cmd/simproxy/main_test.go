@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -51,7 +52,9 @@ func (s *syncBuffer) String() string {
 	return s.b.String()
 }
 
-func newFixture(t *testing.T) *fixture {
+// newFixture starts a proxy in front of a test target; set, if given,
+// changes the proxy before it serves.
+func newFixture(t *testing.T, set ...func(*proxy)) *fixture {
 	t.Helper()
 	ca, err := testca.New("simproxy test CA", time.Hour)
 	if err != nil {
@@ -95,6 +98,9 @@ func newFixture(t *testing.T) *fixture {
 	t.Cleanup(target.Close)
 
 	f.p = newProxy(target.URL, pool, f.out, f.proofs)
+	for _, s := range set {
+		s(f.p)
+	}
 	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{cert}, NextProtos: []string{"http/1.1"}})
 	if err != nil {
 		t.Fatal(err)
@@ -219,29 +225,41 @@ func TestDropReplyPersists(t *testing.T) {
 	}
 }
 
+// The delayed answer is logged before it is held, and held for the rule's
+// delay: the test records what the proxy's hold saw, not a clock reading.
 func TestDelayReply(t *testing.T) {
-	f := newFixture(t)
-	f.arm(t, rule{Case: "c", Action: delayReply, Method: "POST", Path: `^/op$`, DelayMS: 300})
-	start := time.Now()
-	logged := make(chan time.Duration, 1)
-	go func() {
-		for len(f.p.entries()) == 0 {
-			time.Sleep(5 * time.Millisecond)
+	var mu sync.Mutex
+	var holds []time.Duration
+	loggedFirst := false
+	f := newFixture(t, func(p *proxy) {
+		p.hold = func(d time.Duration) {
+			mu.Lock()
+			defer mu.Unlock()
+			holds = append(holds, d)
+			loggedFirst = len(p.entries()) == 1
 		}
-		logged <- time.Since(start)
-	}()
+	})
+	f.arm(t, rule{Case: "c", Action: delayReply, Method: "POST", Path: `^/op$`, DelayMS: 300})
 	got, err := f.post("/op", "z")
-	if d := <-logged; d >= 300*time.Millisecond {
-		t.Errorf("the held answer was logged after %v, not before it was held", d)
-	}
 	if err != nil || got != "answer to POST z" {
 		t.Fatalf("%q %v", got, err)
 	}
-	if d := time.Since(start); d < 300*time.Millisecond {
-		t.Errorf("answered after %v", d)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(holds) != 1 || holds[0] != 300*time.Millisecond || !loggedFirst {
+		t.Errorf("holds %v, the answer logged before its hold: %v", holds, loggedFirst)
 	}
 	if o := f.outcomes(); o[0] != "POST /op delayed_reply" {
 		t.Errorf("log %q", o)
+	}
+}
+
+// A proxy holds a delayed answer with the real sleep: TestDelayReply sets
+// its own hold, so this is what keeps the run-time behaviour.
+func TestNewProxyHoldsWithTheRealSleep(t *testing.T) {
+	p := newProxy("https://target.example", nil, io.Discard, "")
+	if p.hold == nil || reflect.ValueOf(p.hold).Pointer() != reflect.ValueOf(time.Sleep).Pointer() {
+		t.Fatal("newProxy does not hold with time.Sleep")
 	}
 }
 

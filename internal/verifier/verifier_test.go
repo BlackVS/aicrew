@@ -446,10 +446,22 @@ func TestBudgetAndCancellation(t *testing.T) {
 	}
 
 	// The caller's cancellation, once the request is with the verifier,
-	// ends a call the budget would let run, and stays visible.
+	// ends a call the budget would let run, and stays visible. The budget is
+	// above the hang guard: a call the cancellation did not end would be
+	// ended by the budget with the same answer (the caller's context is
+	// checked first), so the guard, reached first, is what fails it.
 	c = cancelling.client(t, fx)
-	c.budget = hangGuard
-	_, err = c.Redeem(cancelCtx, redeemReq(fx))
+	c.budget = 2 * hangGuard
+	redeemed := make(chan error, 1)
+	go func() {
+		_, err := c.Redeem(cancelCtx, redeemReq(fx))
+		redeemed <- err
+	}()
+	select {
+	case err = <-redeemed:
+	case <-time.After(hangGuard):
+		t.Fatal("the caller's cancellation did not end the call")
+	}
 	if e := refusedAs(t, fx, err, CodeUnavailable, true); e.Reason != "cancelled" || !errors.Is(err, context.Canceled) {
 		t.Fatalf("reason %s, err %v", e.Reason, err)
 	}

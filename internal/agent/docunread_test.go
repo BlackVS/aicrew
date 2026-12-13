@@ -94,22 +94,57 @@ func TestTurnLimitsReadDuringReplaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var stop atomic.Bool
+	// The writer starts its next replace only once a read has started
+	// after the last one ended: a read's retries meet at most one replace,
+	// as with check and join, which replace rarely. Released when a read
+	// starts, not when it ends, the replace can still meet the read.
+	started := make(chan struct{}, 1)
+	done := make(chan struct{})
 	var writes atomic.Int64
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		for !stop.Load() {
+		for {
 			if doc.write(home) == nil {
 				writes.Add(1)
 			}
+			select {
+			case <-started: // a read that started before the replace ended
+			default:
+			}
+			select {
+			case <-started:
+			case <-done:
+				return
+			}
 		}
 	}()
-	const reads = 8000
-	defaults, refused, missing := 0, 0, 0
-	for range reads {
+	stopWriter := func() {
+		close(done)
+		wg.Wait()
+	}
+	// The reads go on until a replace ended around overlapped of them,
+	// counted by the test itself, so a runner that schedules the writer
+	// slowly only makes the test longer.
+	const overlapped = 100
+	reads, during, defaults, refused, missing := 0, 0, 0, 0, 0
+	deadline := time.Now().Add(hangGuard)
+	for during < overlapped {
+		if time.Now().After(deadline) {
+			stopWriter()
+			t.Fatalf("a replace ended around only %d of %d reads", during, reads)
+		}
+		before := writes.Load()
+		select {
+		case started <- struct{}{}:
+		default:
+		}
 		l, err := ReadTurnLimits(home)
+		reads++
+		if writes.Load() != before {
+			during++
+		}
 		switch {
 		case errors.Is(err, errAgentDocMissing):
 			missing++
@@ -120,12 +155,11 @@ func TestTurnLimitsReadDuringReplaces(t *testing.T) {
 			defaults++
 		}
 	}
-	stop.Store(true)
-	wg.Wait()
+	stopWriter()
 	// A moment of the replace that shows no file is an error the service
 	// skips a tick on (row 1), never the defaults.
-	t.Logf("%d reads during %d replaces: %d absent for a moment", reads, writes.Load(), missing)
-	if defaults != 0 || refused != 0 || writes.Load() < 100 {
+	t.Logf("%d reads, a replace ended around %d of them, of %d replaces: %d absent for a moment", reads, during, writes.Load(), missing)
+	if defaults != 0 || refused != 0 {
 		t.Fatalf("%d reads during %d replaces: %d returned the defaults, %d were refused", reads, writes.Load(), defaults, refused)
 	}
 }

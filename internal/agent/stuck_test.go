@@ -372,7 +372,7 @@ func TestStuckBoundaryRows(t *testing.T) {
 		// The launcher's start: Loop records the running turn as
 		// interrupted, then ticks; the replacement turn ends the loop.
 		// The deadline ends the loop when no replacement turn comes.
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 		defer cancel()
 		e.clock = e.clock.Add(turnGap + time.Second)
 		e.next = func(TurnSpec, *fakeHost) TurnResult {

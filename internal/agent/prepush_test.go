@@ -113,7 +113,7 @@ func TestFailedCheckWakesTheWorker(t *testing.T) {
 		!strings.Contains(stepOf(recs, check.Run, stepCommand), "check-ok") {
 		t.Fatalf("the failed check's run: %+v\n%s", push, s.logs.String())
 	}
-	wakes := prePushWakes(t, s, &answers, 1, 15*time.Second)
+	wakes := prePushWakes(t, s, &answers, 1, hangGuard)
 	if len(wakes) != 1 {
 		t.Fatalf("the worker's wakes: %+v\n%s", wakes, s.logs.String())
 	}
@@ -157,7 +157,7 @@ func TestFailedCheckWakesTheWorker(t *testing.T) {
 	fake.set(func(st *forge.PullStatus) { st.HeadCommit = head2 })
 	srv.pollPulls(ctx)
 	srv.waitPoints()
-	wakes = prePushWakes(t, s, &answers, 2, 15*time.Second)
+	wakes = prePushWakes(t, s, &answers, 2, hangGuard)
 	if len(wakes) != 2 || wakes[1].Action.Subjects[0].PrePush == nil || wakes[1].Action.Subjects[0].PrePush.Command != "git cat-file -e HEAD:second-ok" ||
 		len(wakes[1].Action.Subjects[0].PrePush.Others) != 0 || wakes[1].Action.Subjects[0].Pull.HeadCommit != head2 {
 		t.Fatalf("the wake at the second head: %+v", wakes)
@@ -277,7 +277,7 @@ func TestFailedCheckPayloadFitsTheContract(t *testing.T) {
 	if first := runsAt(recs, automation.PointAfterPush)["nul-and-long"]; first.Outcome != "handled" || first.Exit == nil || *first.Exit != 3 {
 		t.Fatalf("the first check's run: %+v", first)
 	}
-	wakes := prePushWakes(t, s, &answers, 1, 15*time.Second)
+	wakes := prePushWakes(t, s, &answers, 1, hangGuard)
 	if len(wakes) != 1 {
 		t.Fatalf("the worker's wakes: %+v\n%s", wakes, s.logs.String())
 	}

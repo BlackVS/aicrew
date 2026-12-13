@@ -170,7 +170,7 @@ func stepOf(recs []automationRecord, run, kind string) string {
 // subject in the coordinator's inbox, waited for.
 func automationWakes(t *testing.T, s *stepEnv, want int) []store.ActionSubject {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(hangGuard)
 	for {
 		items, err := s.store.ReadInbox(context.Background(), s.coord, s.coordSess.ID, s.coordSess.Generation, 100)
 		if err != nil {
@@ -409,7 +409,7 @@ func TestPointsDispatch(t *testing.T) {
 	}
 	srv.reportRun(ctx, big)
 	var bigWake *store.AutomationRunReport
-	for deadline := time.Now().Add(15 * time.Second); bigWake == nil && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+	for deadline := time.Now().Add(hangGuard); bigWake == nil && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		// A wake may carry several runs of the queue (a run of the point
 		// reported just before this one, delivered together).
 		for _, w := range automationWakes(t, s, 0) {
@@ -439,7 +439,7 @@ func TestPointsDispatch(t *testing.T) {
 	}
 	srv.reportRun(ctx, wide)
 	var wideWake *store.AutomationRunReport
-	for deadline := time.Now().Add(15 * time.Second); wideWake == nil && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+	for deadline := time.Now().Add(hangGuard); wideWake == nil && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		for _, w := range automationWakes(t, s, 0) {
 			for i := range w.Runs {
 				if w.Runs[i].Name == "wide" {
@@ -472,7 +472,7 @@ func TestPointsDispatch(t *testing.T) {
 		t.Fatalf("after-merge: %+v", merged)
 	}
 	var worker []store.ActionSubject
-	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline) && len(worker) == 0; time.Sleep(100 * time.Millisecond) {
+	for deadline := time.Now().Add(hangGuard); time.Now().Before(deadline) && len(worker) == 0; time.Sleep(100 * time.Millisecond) {
 		page := s.call(t, &answers, StepCall{Op: "inbox"})
 		var inbox struct {
 			Messages []store.InboxItem `json:"messages"`
@@ -1093,7 +1093,7 @@ func TestPointCutByShutdown(t *testing.T) {
 	if ans := s.call(t, &answers, StepCall{Op: "watch-pull", Body: obs}); !ans.OK {
 		t.Fatalf("the baseline: %+v", ans)
 	}
-	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(hangGuard); ; time.Sleep(20 * time.Millisecond) {
 		if _, err := os.Stat(marker); err == nil {
 			break
 		}

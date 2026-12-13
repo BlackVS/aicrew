@@ -15,7 +15,11 @@ import (
 // testCmdDeadline bounds one subprocess a test helper starts. A git that
 // does not return then fails its own test, by name, instead of holding the
 // package until go test's 10-minute limit panics.
-const testCmdDeadline = 2 * time.Minute
+const testCmdDeadline = hangGuard
+
+// hangGuard is the one time limit of this package's tests: only a hang
+// reaches it.
+const hangGuard = 300 * time.Second
 
 // boundedCmd is exec.Command with a deadline. Run the command, then call
 // done: a command the deadline stopped fails t, naming the command and the
@@ -83,8 +87,8 @@ func TestBoundedCmdFailsTheTestByName(t *testing.T) {
 	}()
 	select {
 	case <-finished:
-	case <-time.After(30 * time.Second):
-		t.Fatal("the bounded command did not end within 30 s")
+	case <-time.After(hangGuard):
+		t.Fatal("the bounded command did not end")
 	}
 	want := "never-returns did not return within 500ms"
 	if !strings.Contains(r.msg, want) || !strings.Contains(r.msg, self) {
@@ -95,7 +99,7 @@ func TestBoundedCmdFailsTheTestByName(t *testing.T) {
 	}
 	// A command that returns in time does not fail.
 	ok := &fatalRecorder{TB: t}
-	cmd, done := boundedCmd(ok, time.Minute, self, "-test.run=^$")
+	cmd, done := boundedCmd(ok, hangGuard, self, "-test.run=^$")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("the test binary with no test: %v %s", err, out)
 	}

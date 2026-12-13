@@ -92,7 +92,9 @@ func probeClient(dir string) int {
 	}
 	term := make(chan os.Signal, 1)
 	signal.Notify(term, syscall.SIGTERM)
-	deadline := time.After(60 * time.Second)
+	// Only a hang reaches the probe's own end, and it leaves the expired
+	// mark, so a client that ended by itself never counts as stopped.
+	deadline := time.After(hangGuard)
 	for beat := 0; ; beat++ {
 		os.WriteFile(filepath.Join(dir, "heartbeat"), []byte(strconv.Itoa(beat)), 0o600)
 		if _, err := os.Stat(filepath.Join(dir, "stop")); err == nil {
@@ -102,6 +104,7 @@ func probeClient(dir string) int {
 		case <-term:
 			return 0
 		case <-deadline:
+			os.WriteFile(filepath.Join(dir, "expired"), nil, 0o600)
 			return 8
 		case <-time.After(50 * time.Millisecond):
 		}

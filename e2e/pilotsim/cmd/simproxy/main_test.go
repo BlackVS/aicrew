@@ -219,26 +219,30 @@ func TestDropReplyPersists(t *testing.T) {
 	}
 }
 
+// The delayed answer is logged before it is held, and held for the rule's
+// delay: the test records what the proxy's hold saw, not a clock reading.
 func TestDelayReply(t *testing.T) {
 	f := newFixture(t)
 	f.arm(t, rule{Case: "c", Action: delayReply, Method: "POST", Path: `^/op$`, DelayMS: 300})
-	start := time.Now()
-	logged := make(chan time.Duration, 1)
-	go func() {
-		for len(f.p.entries()) == 0 {
-			time.Sleep(5 * time.Millisecond)
-		}
-		logged <- time.Since(start)
-	}()
-	got, err := f.post("/op", "z")
-	if d := <-logged; d >= 300*time.Millisecond {
-		t.Errorf("the held answer was logged after %v, not before it was held", d)
+	var mu sync.Mutex
+	var holds []time.Duration
+	loggedFirst := false
+	was := hold
+	t.Cleanup(func() { hold = was })
+	hold = func(d time.Duration) {
+		mu.Lock()
+		defer mu.Unlock()
+		holds = append(holds, d)
+		loggedFirst = len(f.p.entries()) == 1
 	}
+	got, err := f.post("/op", "z")
 	if err != nil || got != "answer to POST z" {
 		t.Fatalf("%q %v", got, err)
 	}
-	if d := time.Since(start); d < 300*time.Millisecond {
-		t.Errorf("answered after %v", d)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(holds) != 1 || holds[0] != 300*time.Millisecond || !loggedFirst {
+		t.Errorf("holds %v, the answer logged before its hold: %v", holds, loggedFirst)
 	}
 	if o := f.outcomes(); o[0] != "POST /op delayed_reply" {
 		t.Errorf("log %q", o)

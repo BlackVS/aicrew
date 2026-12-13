@@ -59,6 +59,10 @@ const usage = `usage: simproxy serve -listen ADDR -cert F -key F -ca F -target U
 
 const defaultControl = "127.0.0.1:7070"
 
+// hold keeps a delayed answer back; tests replace it to see the order of
+// the log and the hold.
+var hold = time.Sleep
+
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, usage)
@@ -286,7 +290,7 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// runner waits for (case F3-aicrewd).
 			e.Outcome = "delayed_reply"
 			p.record(e)
-			time.Sleep(time.Duration(ru.DelayMS) * time.Millisecond)
+			hold(time.Duration(ru.DelayMS) * time.Millisecond)
 		}
 	}
 	if e.Outcome == "forwarded" {

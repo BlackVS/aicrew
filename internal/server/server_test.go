@@ -304,9 +304,16 @@ func TestTLSOnly(t *testing.T) {
 
 	old := &http.Client{Timeout: hangGuard, Transport: &http.Transport{TLSClientConfig: &tls.Config{
 		RootCAs: r.pool, MinVersion: tls.VersionTLS10, MaxVersion: tls.VersionTLS11}}}
-	if resp, err := old.Get(r.url("/healthz")); err == nil {
+	// The refusal is the server's protocol_version alert (70), which the
+	// client reports as a remote error, not any error such as a timeout.
+	resp, err := old.Get(r.url("/healthz"))
+	if err == nil {
 		resp.Body.Close()
 		t.Fatal("a TLS 1.1 client was served")
+	}
+	var refused *net.OpError
+	if !errors.As(err, &refused) || refused.Op != "remote error" || refused.Err.Error() != "tls: protocol version not supported" {
+		t.Fatalf("a TLS 1.1 client got %v, want the server's protocol_version alert", err)
 	}
 	if strings.Contains(r.logs.String(), `"msg":"request"`) {
 		t.Fatalf("a refused connection reached a handler: %s", r.logs.String())
@@ -419,10 +426,14 @@ func TestGracefulShutdown(t *testing.T) {
 	}()
 	<-entered
 	r.cancel()
-	// New connections are refused once shutdown has begun.
+	// New connections are refused once shutdown has begun: a dial that times
+	// out is no proof of that.
 	deadline := time.Now().Add(hangGuard)
 	for {
-		c, err := net.DialTimeout("tcp", r.addr, time.Second)
+		c, err := net.DialTimeout("tcp", r.addr, hangGuard)
+		if ne, ok := err.(net.Error); ok && ne.Timeout() {
+			t.Fatalf("a dial after shutdown began timed out, not refused: %v", err)
+		}
 		if err != nil {
 			break
 		}

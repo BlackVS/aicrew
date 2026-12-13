@@ -161,6 +161,14 @@ func startWith(t *testing.T, serviceID string, register func(*Server)) *running 
 
 func (r *running) url(path string) string { return "https://" + r.addr + path }
 
+// guardTimeouts gives a test server the hang guard for the header, read and
+// write timeouts (and so for the TLS handshake, which takes the shortest of
+// them), so a slow runner cannot reach the product's values of 5 to 15 s.
+// TestBounds still checks those values.
+func guardTimeouts(s *Server) {
+	s.http.ReadHeaderTimeout, s.http.ReadTimeout, s.http.WriteTimeout = hangGuard, hangGuard, hangGuard
+}
+
 // declare sends only a request's headers, declaring a body of n bytes, and
 // returns the response's status and refusal code.
 func (r *running) declare(t *testing.T, method, path string, n int) (int, string) {
@@ -287,7 +295,7 @@ func TestRoutes(t *testing.T) {
 // Every connection is TLS 1.2 or later: a plain-HTTP request and a TLS 1.1
 // client are refused and never reach a handler.
 func TestTLSOnly(t *testing.T) {
-	r := start(t, nil)
+	r := start(t, guardTimeouts)
 	conn, err := net.DialTimeout("tcp", r.addr, hangGuard)
 	if err != nil {
 		t.Fatal(err)
@@ -405,6 +413,7 @@ func TestGracefulShutdown(t *testing.T) {
 	var releaseOnce sync.Once
 	unblock := func() { releaseOnce.Do(func() { close(release) }) }
 	r := start(t, func(s *Server) {
+		guardTimeouts(s)
 		s.handle(http.MethodGet, "/slow", func(w http.ResponseWriter, _ *http.Request) {
 			close(entered)
 			<-release

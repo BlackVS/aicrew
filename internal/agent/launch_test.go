@@ -187,6 +187,7 @@ func TestRunClientSignals(t *testing.T) {
 	case <-time.After(hangGuard):
 		t.Fatal("the client did not stop")
 	}
+	notExpired(t, dir)
 	if sess, _ := c.store.GetSession(context.Background(), e.SessionID()); sess.State != store.SessionLeft {
 		t.Fatalf("session after the client stopped: %s", sess.State)
 	}
@@ -195,6 +196,15 @@ func TestRunClientSignals(t *testing.T) {
 func heartbeat(dir string) string {
 	b, _ := os.ReadFile(filepath.Join(dir, "heartbeat"))
 	return string(b)
+}
+
+// notExpired fails t when the probe client ended at its own deadline,
+// which is not a stop by the launcher.
+func notExpired(t *testing.T, dir string) {
+	t.Helper()
+	if _, err := os.Stat(filepath.Join(dir, "expired")); err == nil {
+		t.Fatal("the probe client ended at its own deadline, not by the launcher")
+	}
 }
 
 // A launcher killed outright: on Linux and Windows the client is stopped
@@ -236,6 +246,7 @@ func TestKilledLauncher(t *testing.T) {
 			return heartbeat(dir) == a
 		}
 		waitFor(t, "the client to stop with its launcher", stopped)
+		notExpired(t, dir)
 	} else {
 		a := heartbeat(dir)
 		time.Sleep(300 * time.Millisecond)
@@ -286,8 +297,9 @@ func TestScopedEnv(t *testing.T) {
 
 // unreachableEngine is an engine whose aicrewd never answers, so every
 // challenge fails in transport and is retried. waits receives at each retry
-// wait.
-func (c *crewEnv) unreachableEngine(t *testing.T) (e *Engine, waits <-chan struct{}) {
+// wait. Each pause lasts twice the hang guard, so only the stop's cancel
+// ends it before a test's wait does; ended receives how the last one ended.
+func (c *crewEnv) unreachableEngine(t *testing.T) (e *Engine, waits <-chan struct{}, ended <-chan error) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -302,14 +314,21 @@ func (c *crewEnv) unreachableEngine(t *testing.T) (e *Engine, waits <-chan struc
 	}
 	e = NewEngine(cfg, crew, ExecAimem{Command: cfg.AimemCommand, Home: cfg.Home}, slog.New(slog.NewTextHandler(c.logs, nil)))
 	w := make(chan struct{}, 1)
-	e.Sleep = func(ctx context.Context, d time.Duration) error {
+	how := make(chan error, 1)
+	e.Sleep = func(ctx context.Context, _ time.Duration) error {
 		select {
 		case w <- struct{}{}:
 		default:
 		}
-		return sleepCtx(ctx, d)
+		err := sleepCtx(ctx, 2*hangGuard)
+		select {
+		case <-how:
+		default:
+		}
+		how <- err
+		return err
 	}
-	return e, w
+	return e, w, how
 }
 
 func runInBackground(e *Engine, dir string, sigs <-chan os.Signal) <-chan error {
@@ -338,7 +357,7 @@ func TestRunClientStopDuringStartupRetries(t *testing.T) {
 			c := setupCrew(t)
 			probeEnv(t, "0")
 			dir := t.TempDir()
-			e, waits := c.unreachableEngine(t)
+			e, waits, ended := c.unreachableEngine(t)
 			sigs := make(chan os.Signal, 1)
 			done := runInBackground(e, dir, sigs)
 			select {
@@ -354,6 +373,15 @@ func TestRunClientStopDuringStartupRetries(t *testing.T) {
 				}
 			case <-time.After(hangGuard):
 				t.Fatal("the stop did not end the startup")
+			}
+			// The stop's cancel ended the retry's pause, not its timer.
+			select {
+			case err := <-ended:
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("the retry's pause ended with %v, not by the stop", err)
+				}
+			default:
+				t.Fatal("no retry pause ended")
 			}
 			noClientStarted(t, dir)
 			if n := c.sessionsOf(t); n != 0 {
@@ -471,6 +499,7 @@ func TestRunClientStopAsClientStarts(t *testing.T) {
 			if heartbeat(dir) != a {
 				t.Fatal("the client is still running")
 			}
+			notExpired(t, dir)
 			if sess, err := c.store.GetSession(context.Background(), e.SessionID()); err != nil || sess.State != store.SessionLeft {
 				t.Fatalf("the session after the stop: %+v, %v", sess, err)
 			}

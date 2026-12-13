@@ -124,16 +124,16 @@ func TestTurnLimitsReadDuringReplaces(t *testing.T) {
 		close(done)
 		wg.Wait()
 	}
-	// The reads go on until overlapped of them saw a replace end while they
-	// ran, counted by the test itself, so a runner that schedules the
-	// writer slowly only makes the test longer.
+	// The reads go on until a replace ended around overlapped of them,
+	// counted by the test itself, so a runner that schedules the writer
+	// slowly only makes the test longer.
 	const overlapped = 100
 	reads, during, defaults, refused, missing := 0, 0, 0, 0, 0
 	deadline := time.Now().Add(hangGuard)
 	for during < overlapped {
 		if time.Now().After(deadline) {
 			stopWriter()
-			t.Fatalf("%d reads saw only %d replaces end while they ran", reads, during)
+			t.Fatalf("a replace ended around only %d of %d reads", during, reads)
 		}
 		before := writes.Load()
 		select {
@@ -158,7 +158,7 @@ func TestTurnLimitsReadDuringReplaces(t *testing.T) {
 	stopWriter()
 	// A moment of the replace that shows no file is an error the service
 	// skips a tick on (row 1), never the defaults.
-	t.Logf("%d reads, %d of them during a replace, of %d replaces: %d absent for a moment", reads, during, writes.Load(), missing)
+	t.Logf("%d reads, a replace ended around %d of them, of %d replaces: %d absent for a moment", reads, during, writes.Load(), missing)
 	if defaults != 0 || refused != 0 {
 		t.Fatalf("%d reads during %d replaces: %d returned the defaults, %d were refused", reads, writes.Load(), defaults, refused)
 	}

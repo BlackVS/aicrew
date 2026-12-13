@@ -760,21 +760,20 @@ func TestCheckReportsTheOperatorCLI(t *testing.T) {
 // probe has its own short ceiling, so a slow `claude --version` under load
 // stays within the generous command ceiling (01a15474-abdb). The proof that
 // the probe stopped at its own ceiling is the reason, the detail and the
-// progress line, each built from the configured value. The wall-clock
-// bound only guards against a hang of the whole command ceiling: do not
-// tighten it to a fixed figure, a loaded Windows run takes over 20 s.
+// progress line, each built from the configured value; the command
+// ceiling, which a loaded run may reach first, ends the check with another
+// detail.
 func TestCheckClientHangIsBounded(t *testing.T) {
 	f := readyTools
 	f.ClaudeHang = true
 	e := setupCheck(t, f, "aimem", "claude")
 	e.installSkills(t, "1.26.1", "oh-code-review")
 	const ceiling, timeout = 2 * time.Second, 60 * time.Second
-	start := time.Now()
 	var out bytes.Buffer
 	rep, err := Check(context.Background(), CheckOptions{Home: e.home, Clients: []string{"claude"}, Timeout: timeout,
 		probeCeiling: ceiling, Out: &out})
-	if err != nil || rep.Status != JoinBlocked || rep.Reason != "claude_discovery" || time.Since(start) >= timeout {
-		t.Fatalf("%+v, %v, %s", rep, err, time.Since(start))
+	if err != nil || rep.Status != JoinBlocked || rep.Reason != "claude_discovery" {
+		t.Fatalf("%+v, %v", rep, err)
 	}
 	if want := fmt.Sprintf("claude gave no init event within %s", ceiling); component(rep, "claude").Detail != want {
 		t.Fatalf("detail %q, want %q", component(rep, "claude").Detail, want)

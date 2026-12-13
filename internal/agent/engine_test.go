@@ -154,7 +154,7 @@ func setupCrewWith(t *testing.T, o crewOptions) *crewEnv {
 			t.Fatal(err)
 		}
 	}
-	db, err := sql.Open("sqlite", storePath)
+	db, err := sql.Open("sqlite", storeDSN(storePath))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -129,7 +129,7 @@ func TestRunClaudeTurn(t *testing.T) {
 	env := append(os.Environ(), fakeTurnEnv+"="+logf, fakeTurnStreamEnv+"="+streamf)
 	prompt := TurnPrompt("Attempt att-1: running/working.\n\n## Who and where\n\n- Role: worker.\n")
 	spec := TurnSpec{Client: self, Home: home, Env: env, Prompt: prompt,
-		Conversation: "11111111-2222-4333-8444-555555555555", Model: "haiku", BudgetUSD: 2, Timeout: time.Minute}
+		Conversation: "11111111-2222-4333-8444-555555555555", Model: "haiku", BudgetUSD: 2, Timeout: hangGuard}
 	var transcript strings.Builder
 	spec.Transcript = &transcript
 	res := RunClaudeTurn(context.Background(), spec)
@@ -160,25 +160,37 @@ func TestRunClaudeTurn(t *testing.T) {
 			t.Errorf("a dangerous argument: %s", a)
 		}
 	}
-	// The fake sleeps 3 minutes: a turn not stopped at its limit takes that
-	// long, and a slow runner never does (01a20d9b-a3a8).
-	spec.Env = append(env, fakeTurnSleepEnv+"=3m")
+	// The fake sleeps twice the hang guard, so only the turn's stop at its
+	// limit ends it before the guard.
+	spec.Env = append(env, fakeTurnSleepEnv+"="+(2*hangGuard).String())
 	spec.Timeout = 300 * time.Millisecond
-	start := time.Now()
-	if res := RunClaudeTurn(context.Background(), spec); res.Outcome != TurnStopped || res.LoopStopping ||
-		time.Since(start) > time.Minute {
-		t.Errorf("a turn past its limit: %+v after %s", res, time.Since(start))
+	if res := runTurnBounded(t, context.Background(), spec); res.Outcome != TurnStopped || res.LoopStopping {
+		t.Errorf("a turn past its limit: %+v", res)
 	}
 	// The parent's cancellation is the loop stopping, not the turn's limit.
-	spec.Timeout = time.Minute
+	// It comes once the fake has started, which it marks by writing a log
+	// of its own that no earlier turn wrote.
+	startedLog := filepath.Join(dir, "started.json")
+	spec.Env = append(env, fakeTurnSleepEnv+"="+(2*hangGuard).String(), fakeTurnEnv+"="+startedLog)
+	spec.Timeout = 2 * hangGuard
 	cctx, cancel := context.WithCancel(context.Background())
-	time.AfterFunc(300*time.Millisecond, cancel)
-	res = RunClaudeTurn(cctx, spec)
+	go func() {
+		defer cancel()
+		for deadline := time.Now().Add(hangGuard); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if _, err := os.Stat(startedLog); err == nil {
+				return
+			}
+		}
+	}()
+	res = runTurnBounded(t, cctx, spec)
+	if _, err := os.Stat(startedLog); err != nil {
+		t.Fatal("the fake turn never started")
+	}
 	if res.Outcome != TurnStopped || !res.LoopStopping {
 		t.Errorf("a turn whose loop is stopping: %+v", res)
 	}
 	os.WriteFile(streamf, []byte(stream(streamInit, streamNoModel, streamNoModelResult)), 0o600)
-	spec.Env, spec.Timeout = append(env, fakeTurnExitEnv+"=1"), time.Minute
+	spec.Env, spec.Timeout = append(env, fakeTurnExitEnv+"=1"), hangGuard
 	if res := RunClaudeTurn(context.Background(), spec); res.Outcome != TurnModelUnavailable ||
 		!strings.Contains(res.Error, `"haiku"`) || !strings.Contains(res.Error, "turns.model") {
 		t.Errorf("a turn whose model is not served: %+v", res)
@@ -203,6 +215,21 @@ func mustEval(t *testing.T, p string) string {
 // the last worker turn of the #154 cycle: its usage is its own, while
 // total_cost_usd and modelUsage are the conversation's running totals, and
 // the price list reproduces the totals' difference, $7.6582612 - $7.5250528.
+// runTurnBounded runs the turn and fails t when it has not returned within
+// the hang guard.
+func runTurnBounded(t *testing.T, ctx context.Context, spec TurnSpec) TurnResult {
+	t.Helper()
+	ran := make(chan TurnResult, 1)
+	go func() { ran <- RunClaudeTurn(ctx, spec) }()
+	select {
+	case res := <-ran:
+		return res
+	case <-time.After(hangGuard):
+		t.Fatal("the turn was not stopped")
+		return TurnResult{}
+	}
+}
+
 func TestReadTurnStreamPricesTheTurn(t *testing.T) {
 	result := `{"type":"result","subtype":"success","is_error":false,"result":"Nothing changed.","total_cost_usd":7.6582612,` +
 		`"usage":{"input_tokens":6,"output_tokens":554,"cache_read_input_tokens":511322,"cache_creation_input_tokens":2480,` +

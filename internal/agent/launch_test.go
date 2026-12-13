@@ -31,7 +31,7 @@ func selfPath(t *testing.T) string {
 
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(hangGuard)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
@@ -184,7 +184,7 @@ func TestRunClientSignals(t *testing.T) {
 		if r.code != 0 || r.err != nil {
 			t.Fatalf("run: %+v", r)
 		}
-	case <-time.After(20 * time.Second):
+	case <-time.After(hangGuard):
 		t.Fatal("the client did not stop")
 	}
 	if sess, _ := c.store.GetSession(context.Background(), e.SessionID()); sess.State != store.SessionLeft {
@@ -343,7 +343,7 @@ func TestRunClientStopDuringStartupRetries(t *testing.T) {
 			done := runInBackground(e, dir, sigs)
 			select {
 			case <-waits:
-			case <-time.After(20 * time.Second):
+			case <-time.After(hangGuard):
 				t.Fatal("the startup did not retry")
 			}
 			sigs <- sig
@@ -352,7 +352,7 @@ func TestRunClientStopDuringStartupRetries(t *testing.T) {
 				if !errors.Is(err, ErrStopped) {
 					t.Fatalf("run after a stop: %v", err)
 				}
-			case <-time.After(5 * time.Second):
+			case <-time.After(hangGuard):
 				t.Fatal("the stop did not end the startup")
 			}
 			noClientStarted(t, dir)
@@ -389,7 +389,7 @@ func TestRunClientStopAfterEntry(t *testing.T) {
 	done := runInBackground(e, dir, sigs)
 	select {
 	case <-reached:
-	case <-time.After(20 * time.Second):
+	case <-time.After(hangGuard):
 		t.Fatal("the startup did not reach the binding")
 	}
 	sigs <- os.Interrupt
@@ -398,7 +398,7 @@ func TestRunClientStopAfterEntry(t *testing.T) {
 		if !errors.Is(err, ErrStopped) {
 			t.Fatalf("run after a stop: %v", err)
 		}
-	case <-time.After(20 * time.Second):
+	case <-time.After(hangGuard):
 		t.Fatal("the stop did not end the startup")
 	}
 	noClientStarted(t, dir)
@@ -463,7 +463,7 @@ func TestRunClientStopAsClientStarts(t *testing.T) {
 				if !errors.Is(err, ErrStopped) {
 					t.Fatalf("run after a stop as the client started: %v", err)
 				}
-			case <-time.After(20 * time.Second):
+			case <-time.After(hangGuard):
 				t.Fatal("the client kept running after a stop that raced its start")
 			}
 			a := heartbeat(dir)

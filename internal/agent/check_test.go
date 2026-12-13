@@ -452,7 +452,7 @@ func (e *checkEnv) installSkills(t *testing.T, version string, skills ...string)
 
 func (e *checkEnv) check(t *testing.T, clients ...string) CheckReport {
 	t.Helper()
-	rep, err := Check(context.Background(), CheckOptions{Home: e.home, Clients: clients, Timeout: 20 * time.Second})
+	rep, err := Check(context.Background(), CheckOptions{Home: e.home, Clients: clients, Timeout: hangGuard})
 	if err != nil {
 		t.Fatalf("check: %v", err)
 	}
@@ -583,7 +583,7 @@ func TestCheckClaudeApprovalPending(t *testing.T) {
 	e := setupCheck(t, f, "aimem", "claude")
 	e.installSkills(t, "1.26.1", "oh-code-review")
 	var out bytes.Buffer
-	rep, err := Check(context.Background(), CheckOptions{Home: e.home, Clients: []string{"claude"}, Timeout: 60 * time.Second, Out: &out})
+	rep, err := Check(context.Background(), CheckOptions{Home: e.home, Clients: []string{"claude"}, Timeout: hangGuard, Out: &out})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -712,7 +712,7 @@ func TestCheckOpenCodeServeCeilingIsReported(t *testing.T) {
 			e := setupCheck(t, f, "aimem", "opencode")
 			e.installSkills(t, "1.26.1", "oh-code-review")
 			var out bytes.Buffer
-			rep, err := Check(context.Background(), CheckOptions{Home: e.home, Clients: []string{"opencode"}, Timeout: 60 * time.Second, serveCeiling: ceiling, Out: &out})
+			rep, err := Check(context.Background(), CheckOptions{Home: e.home, Clients: []string{"opencode"}, Timeout: hangGuard, serveCeiling: ceiling, Out: &out})
 			if err != nil || rep.Status != JoinBlocked {
 				t.Fatalf("%+v, %v", rep, err)
 			}

@@ -7,19 +7,21 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 )
 
 // fakeHost records what a script asked of the host.
 type fakeHost struct {
-	pr       PR
-	attempt  Attempt
-	runs     []string
-	results  map[string]RunResult
-	steps    []string
-	comments []string
-	block    time.Duration // how long Run takes
+	pr        PR
+	attempt   Attempt
+	runs      []string
+	results   map[string]RunResult
+	steps     []string
+	comments  []string
+	blocks    bool // Run holds until its context ends
+	cancelled bool // Run's context ended while it held
 	// The transitions: the labels added (+name) and removed (-name) in
 	// order, the ready calls, the result references submitted, and the
 	// re-runs, the first with reruns as its jobs and the rest refused.
@@ -68,10 +70,11 @@ func (h *fakeHost) Attempt(context.Context) (Attempt, error) { return h.attempt,
 func (h *fakeHost) Run(ctx context.Context, cmd string, args []string) (RunResult, error) {
 	line := CommandLine(cmd, args)
 	h.runs = append(h.runs, line)
-	if h.block > 0 {
+	if h.blocks {
 		select {
-		case <-time.After(h.block):
+		case <-time.After(hangGuard):
 		case <-ctx.Done():
+			h.cancelled = true
 			return RunResult{}, ctx.Err()
 		}
 	}
@@ -269,25 +272,38 @@ func TestHermetic(t *testing.T) {
 	}
 }
 
+// hangGuard is the one time limit of this package's tests: only a hang
+// reaches it.
+const hangGuard = 300 * time.Second
+
 // A run that passes its step limit or its wall clock is stopped and fails.
+// The wall-clock cases wait on the limit's own report, never on how long
+// the run took: a loop of 10^8 steps that ran to its end returns no error,
+// and a command the limit did not cancel holds until the hang guard.
+//
+// The run() case runs in a synctest bubble: its clock moves only while
+// every goroutine of the bubble is blocked, so the 100 ms limit cannot pass
+// while the interpreter is still on its way to the command, however slow
+// the runner. A command the limit did not cancel would see the bubble's
+// clock reach the hang guard at once, and return without being cancelled.
 func TestLimits(t *testing.T) {
 	loop := "def main(event):\n    for i in range(100000000):\n        pass\n"
 	_, err := run(t, loop, nil, Limits{Steps: 10_000})
 	if !errors.Is(err, ErrScript) || !strings.Contains(err.Error(), "too many steps") {
 		t.Fatalf("the step limit: %v", err)
 	}
-	start := time.Now()
 	_, err = run(t, loop, nil, Limits{Steps: 1 << 62, Wall: 100 * time.Millisecond})
-	if !errors.Is(err, ErrScript) || time.Since(start) > 5*time.Second || !strings.Contains(err.Error(), "wall-clock") {
-		t.Fatalf("the wall clock, in the interpreter: %v after %v", err, time.Since(start))
+	if !errors.Is(err, ErrScript) || !strings.Contains(err.Error(), "wall-clock") {
+		t.Fatalf("the wall clock, in the interpreter: %v", err)
 	}
-	// A slow command counts against the same clock.
-	h := &fakeHost{block: time.Minute}
-	start = time.Now()
-	_, err = run(t, "def main(event):\n    run(\"git\", [\"fetch\"])\n", h, Limits{Wall: 100 * time.Millisecond})
-	if !errors.Is(err, ErrScript) || time.Since(start) > 5*time.Second {
-		t.Fatalf("the wall clock, in run(): %v after %v", err, time.Since(start))
-	}
+	// A slow command counts against the same clock: the limit cancels it.
+	synctest.Test(t, func(t *testing.T) {
+		h := &fakeHost{blocks: true}
+		_, err := run(t, "def main(event):\n    run(\"git\", [\"fetch\"])\n", h, Limits{Wall: 100 * time.Millisecond})
+		if !errors.Is(err, ErrScript) || !h.cancelled {
+			t.Fatalf("the wall clock, in run(): %v, the command's context ended: %v", err, h.cancelled)
+		}
+	})
 	if MaxSteps != 1_000_000 || MaxWall != 2*time.Minute {
 		t.Errorf("the default limits are %d steps and %v", MaxSteps, MaxWall)
 	}

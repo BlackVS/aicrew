@@ -180,7 +180,7 @@ func TestNewChecksReadCredential(t *testing.T) {
 	sctx, stop := context.WithCancel(context.Background())
 	served := make(chan error, 1)
 	go func() { served <- s.Serve(sctx, ln) }()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(hangGuard)
 	for !strings.Contains(logs.String(), "reconcile: started") {
 		if time.Now().After(deadline) {
 			t.Fatalf("the loop did not start: %s", logs.String())

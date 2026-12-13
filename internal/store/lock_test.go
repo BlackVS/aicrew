@@ -268,7 +268,7 @@ func TestLockEndsWithHoldingProcess(t *testing.T) {
 			cmd.Wait() //nolint:errcheck // a killed child reports its signal
 			// The operating system releases the lock as the process ends;
 			// allow it a moment rather than assume the release is instant.
-			deadline := time.Now().Add(5 * time.Second)
+			deadline := time.Now().Add(hangGuard)
 			for {
 				s, err := Open(context.Background(), path)
 				if err == nil {

@@ -23,6 +23,10 @@ func openTemp(t *testing.T) (*Store, string) {
 	return s, path
 }
 
+// hangGuard is the one time limit of this package's tests: only a hang
+// reaches it.
+const hangGuard = 300 * time.Second
+
 // monotonicClock is the wall clock at its call, advanced by the monotonic
 // clock since: a backward step of the wall clock does not move it back.
 func monotonicClock() func() time.Time {

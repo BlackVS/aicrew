@@ -38,7 +38,7 @@ func TestLockExcludes(t *testing.T) {
 	select {
 	case u := <-got:
 		u()
-	case <-time.After(5 * time.Second):
+	case <-time.After(hangGuard):
 		t.Fatal("the waiting lock was never granted")
 	}
 	// Another file is independent.
@@ -75,3 +75,7 @@ func TestTryLock(t *testing.T) {
 	}
 	u()
 }
+
+// hangGuard is the one time limit of this package's tests: only a hang
+// reaches it.
+const hangGuard = 300 * time.Second

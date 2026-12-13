@@ -128,7 +128,7 @@ func serveListRoute(t *testing.T) *listRoute {
 // told, in order; it fails the test unless the wait returned with exit 0.
 func waitCmd(t *testing.T, args ...string) []string {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
 	var out, errb bytes.Buffer
 	if code := run(ctx, append([]string{"escalations", "wait", "--interval", "15"}, args...), &out, &errb); code != 0 {

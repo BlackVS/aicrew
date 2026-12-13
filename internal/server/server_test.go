@@ -150,7 +150,7 @@ func startWith(t *testing.T, serviceID string, register func(*Server)) *running 
 	r := &running{srv: srv, addr: ln.Addr().String(), logs: logs, pool: pool, cancel: cancel, done: make(chan error, 1),
 		store: st, storePath: storePath, opFile: opFile, opToken: opToken}
 	go func() { r.done <- srv.Serve(ctx, ln) }()
-	r.client = &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
+	r.client = &http.Client{Timeout: hangGuard, Transport: &http.Transport{
 		TLSClientConfig: &tls.Config{RootCAs: pool}, DisableKeepAlives: true}}
 	t.Cleanup(func() {
 		cancel()
@@ -190,7 +190,7 @@ func (r *running) head(t *testing.T, head string) (int, []byte) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(hangGuard))
 	if _, err := io.WriteString(conn, head); err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +243,7 @@ func (r *running) raw(t *testing.T, method, target string) (int, string) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(hangGuard))
 	if _, err := fmt.Fprintf(conn, "%s %s HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n", method, target); err != nil {
 		t.Fatal(err)
 	}
@@ -288,11 +288,11 @@ func TestRoutes(t *testing.T) {
 // client are refused and never reach a handler.
 func TestTLSOnly(t *testing.T) {
 	r := start(t, nil)
-	conn, err := net.DialTimeout("tcp", r.addr, 5*time.Second)
+	conn, err := net.DialTimeout("tcp", r.addr, hangGuard)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(hangGuard))
 	if _, err := io.WriteString(conn, "GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n"); err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +302,7 @@ func TestTLSOnly(t *testing.T) {
 		t.Fatalf("plain HTTP answered %q, want the server's 400 refusal", status)
 	}
 
-	old := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{
+	old := &http.Client{Timeout: hangGuard, Transport: &http.Transport{TLSClientConfig: &tls.Config{
 		RootCAs: r.pool, MinVersion: tls.VersionTLS10, MaxVersion: tls.VersionTLS11}}}
 	if resp, err := old.Get(r.url("/healthz")); err == nil {
 		resp.Body.Close()
@@ -420,7 +420,7 @@ func TestGracefulShutdown(t *testing.T) {
 	<-entered
 	r.cancel()
 	// New connections are refused once shutdown has begun.
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(hangGuard)
 	for {
 		c, err := net.DialTimeout("tcp", r.addr, time.Second)
 		if err != nil {
@@ -462,3 +462,7 @@ func TestNewRefusesBadKeyPair(t *testing.T) {
 		t.Fatalf("New with a certificate as its key = %v", err)
 	}
 }
+
+// hangGuard is the one time limit of this package's tests: only a hang
+// reaches it.
+const hangGuard = 300 * time.Second

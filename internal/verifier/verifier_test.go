@@ -399,41 +399,69 @@ func TestReplySizeCap(t *testing.T) {
 	}
 }
 
+// hangGuard is the one time limit of this package's tests: only a hang
+// reaches it.
+const hangGuard = 300 * time.Second
+
+// The budget ends a call the caller would let run, and the caller's
+// cancellation ends a call inside the budget. Each case asserts which of the
+// two ended the call, never how long it took.
 func TestBudgetAndCancellation(t *testing.T) {
 	if Budget != 10*time.Second {
 		t.Fatalf("Budget = %v, the contract's bound is 10 s", Budget)
 	}
 	fx := loadFixture(t)
 	release := make(chan struct{})
-	f := newFake(t, func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case <-release:
-		case <-r.Context().Done():
+	held := func(onEntry func()) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if onEntry != nil {
+				onEntry()
+			}
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
 		}
-	})
-	// Registered after the server's Close, so it runs first and frees the
+	}
+	slow := newFake(t, held(nil))
+	cancelCtx, cancelCaller := context.WithCancel(context.Background())
+	defer cancelCaller()
+	cancelling := newFake(t, held(cancelCaller))
+	// Registered after the servers' Close, so it runs first and frees the
 	// handlers Close waits for.
 	t.Cleanup(func() { close(release) })
-	c := f.client(t, fx)
-	c.budget = 200 * time.Millisecond
 
-	// A longer caller deadline does not extend the budget.
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	// A longer caller deadline does not extend the budget: the budget ends
+	// the call while the caller's context is still live.
+	c := slow.client(t, fx)
+	c.budget = 200 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
-	start := time.Now()
 	_, err := c.Redeem(ctx, redeemReq(fx))
 	if e := refusedAs(t, fx, err, CodeUnavailable, true); e.Reason != "timeout" {
 		t.Fatalf("reason %s", e.Reason)
 	}
-	if d := time.Since(start); d > 5*time.Second {
-		t.Fatalf("took %v", d)
+	if ctx.Err() != nil {
+		t.Fatalf("the caller's deadline ended the call: %v", ctx.Err())
 	}
 
-	// The caller's cancellation ends the call and stays visible.
-	c.budget = Budget
-	ctx, cancel = context.WithCancel(context.Background())
-	time.AfterFunc(100*time.Millisecond, cancel)
-	_, err = c.Redeem(ctx, redeemReq(fx))
+	// The caller's cancellation, once the request is with the verifier,
+	// ends a call the budget would let run, and stays visible. The budget is
+	// above the hang guard: a call the cancellation did not end would be
+	// ended by the budget with the same answer (the caller's context is
+	// checked first), so the guard, reached first, is what fails it.
+	c = cancelling.client(t, fx)
+	c.budget = 2 * hangGuard
+	redeemed := make(chan error, 1)
+	go func() {
+		_, err := c.Redeem(cancelCtx, redeemReq(fx))
+		redeemed <- err
+	}()
+	select {
+	case err = <-redeemed:
+	case <-time.After(hangGuard):
+		t.Fatal("the caller's cancellation did not end the call")
+	}
 	if e := refusedAs(t, fx, err, CodeUnavailable, true); e.Reason != "cancelled" || !errors.Is(err, context.Canceled) {
 		t.Fatalf("reason %s, err %v", e.Reason, err)
 	}

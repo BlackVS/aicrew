@@ -60,7 +60,7 @@ func TestRealService(t *testing.T) {
 	if os.Getenv(RealServiceEnv) != "1" {
 		t.Skip("set " + RealServiceEnv + "=1 to register a real service of this account")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
 	exe, err := os.Executable()
 	if err != nil {
@@ -91,7 +91,7 @@ func TestRealService(t *testing.T) {
 
 	running := func(want bool) Status {
 		t.Helper()
-		deadline := time.Now().Add(60 * time.Second)
+		deadline := time.Now().Add(hangGuard)
 		for {
 			st, err := m.Status(ctx, home, "realtest")
 			if err != nil {
@@ -196,3 +196,7 @@ func startsAtLogin(t *testing.T, b Backend, name string) bool {
 	t.Fatalf("no enablement probe for %s", b.Kind())
 	return false
 }
+
+// hangGuard is the one time limit of this package's tests: only a hang
+// reaches it.
+const hangGuard = 300 * time.Second

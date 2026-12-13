@@ -103,7 +103,7 @@ func newFixture(t *testing.T) *fixture {
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
 	f.url = "https://" + ln.Addr().String()
-	f.client = &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DisableKeepAlives: true,
+	f.client = &http.Client{Timeout: hangGuard, Transport: &http.Transport{DisableKeepAlives: true,
 		TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: "localhost"}}}
 	return f
 }
@@ -352,3 +352,7 @@ func TestUsage(t *testing.T) {
 		}
 	}
 }
+
+// hangGuard is the one time limit of this package's tests: only a hang
+// reaches it.
+const hangGuard = 300 * time.Second

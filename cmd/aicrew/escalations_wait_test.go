@@ -17,8 +17,9 @@ import (
 	"github.com/BlackVS/aicrew/internal/optoken"
 )
 
-// eventLimit bounds each event the wait tests wait on.
-const eventLimit = time.Minute
+// hangGuard is the one time limit of this package's tests: only a hang
+// reaches it.
+const hangGuard = 300 * time.Second
 
 func esc(id, question string) opapi.Escalation {
 	return opapi.Escalation{ID: id, TeamID: "team-1", Category: "scope", Urgency: "now", Question: question,
@@ -41,7 +42,7 @@ func openList(es ...opapi.Escalation) func() ([]opapi.Escalation, error) {
 
 func runWait(t *testing.T, list func(context.Context) ([]opapi.Escalation, error), seen string) (int, string, string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
 	var out, errb bytes.Buffer
 	code := waitEscalations(ctx, list, seen, true, time.Millisecond, &out, &errb)
@@ -206,9 +207,8 @@ func TestEscalationsWaitCommand(t *testing.T) {
 // the new session's wait. Only the newest records anything. The older one
 // ends on its next read (exit 3) without taking the next escalation, and
 // the newest is told of it. The test waits on these events, each for at
-// most eventLimit: far above what a loaded runner takes (the waits poll every
-// 5ms), far below go test's -timeout, and a missed one fails with what each
-// started wait returned.
+// most hangGuard, which only a hang reaches; a missed one fails with what
+// each started wait returned.
 func TestWaitLeftBehindEndsAndTakesNothing(t *testing.T) {
 	seen := filepath.Join(t.TempDir(), "state", "seen.json")
 	var mu sync.Mutex
@@ -264,10 +264,10 @@ func TestWaitLeftBehindEndsAndTakesNothing(t *testing.T) {
 		return w
 	}
 	settle := func(event string, ok func() bool) {
-		deadline := time.Now().Add(eventLimit)
+		deadline := time.Now().Add(hangGuard)
 		for !ok() {
 			if time.Now().After(deadline) {
-				t.Fatalf("%s did not happen within %v; the seen set's owner is %q%s", event, eventLimit, owner(), returned())
+				t.Fatalf("%s did not happen within %v; the seen set's owner is %q%s", event, hangGuard, owner(), returned())
 			}
 			time.Sleep(time.Millisecond)
 		}
@@ -277,8 +277,8 @@ func TestWaitLeftBehindEndsAndTakesNothing(t *testing.T) {
 			select {
 			case r := <-w.done:
 				w.got = &r
-			case <-time.After(eventLimit):
-				t.Fatalf("%s did not end within %v%s", w.name, eventLimit, returned())
+			case <-time.After(hangGuard):
+				t.Fatalf("%s did not end within %v%s", w.name, hangGuard, returned())
 			}
 		}
 		return *w.got

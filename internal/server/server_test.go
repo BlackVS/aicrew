@@ -133,7 +133,7 @@ func startWith(t *testing.T, serviceID string, register func(*Server)) *running 
 	t.Cleanup(func() { st.Close() })
 	opFile, opToken := operatorToken(t)
 	cfg := Config{StorePath: storePath, ListenAddr: "127.0.0.1:0", TLSCertFile: certFile, TLSKeyFile: keyFile,
-		ServiceID: serviceID, ShutdownTimeout: Duration(5 * time.Second), OperatorTokenFile: opFile}
+		ServiceID: serviceID, ShutdownTimeout: Duration(hangGuard), OperatorTokenFile: opFile}
 	logs := &syncBuffer{}
 	srv, err := New(cfg, st, slog.New(slog.NewJSONHandler(logs, nil)))
 	if err != nil {
@@ -426,18 +426,21 @@ func TestGracefulShutdown(t *testing.T) {
 	}()
 	<-entered
 	r.cancel()
-	// New connections are refused once shutdown has begun: a dial that times
-	// out is no proof of that.
+	// New connections are refused once shutdown has begun: only a refused
+	// dial shows that, never a timeout or another error. A dial queued on the
+	// listener when it closes is reset, and is dialled again.
 	deadline := time.Now().Add(hangGuard)
 	for {
 		c, err := net.DialTimeout("tcp", r.addr, hangGuard)
-		if ne, ok := err.(net.Error); ok && ne.Timeout() {
-			t.Fatalf("a dial after shutdown began timed out, not refused: %v", err)
-		}
-		if err != nil {
+		if dialRefused(err) {
 			break
 		}
-		c.Close()
+		if err != nil && !dialReset(err) {
+			t.Fatalf("a dial after shutdown began failed, not refused: %v", err)
+		}
+		if err == nil {
+			c.Close()
+		}
 		if time.Now().After(deadline) {
 			t.Fatal("the listener still accepts after shutdown began")
 		}

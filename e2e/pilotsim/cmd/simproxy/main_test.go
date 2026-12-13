@@ -222,13 +222,15 @@ func TestDropReplyPersists(t *testing.T) {
 // The delayed answer is logged before it is held, and held for the rule's
 // delay: the test records what the proxy's hold saw, not a clock reading.
 func TestDelayReply(t *testing.T) {
+	// Registered before the fixture's cleanup, so it runs after the proxy
+	// has shut down and no handler can still read hold.
+	was := hold
+	t.Cleanup(func() { hold = was })
 	f := newFixture(t)
 	f.arm(t, rule{Case: "c", Action: delayReply, Method: "POST", Path: `^/op$`, DelayMS: 300})
 	var mu sync.Mutex
 	var holds []time.Duration
 	loggedFirst := false
-	was := hold
-	t.Cleanup(func() { hold = was })
 	hold = func(d time.Duration) {
 		mu.Lock()
 		defer mu.Unlock()

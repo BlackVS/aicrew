@@ -234,10 +234,15 @@ func TestWaitPendingEnds(t *testing.T) {
 			t.Fatalf("a read that never answers: %+v after %s of virtual time, want %s", r, time.Since(start), short)
 		}
 	})
+	// The launcher stops during the wait: its first read cancels, and only
+	// the stop ends the wait before its hang guard.
 	stopping, cancel := context.WithCancel(ctx)
-	go func() { time.Sleep(100 * time.Millisecond); cancel() }()
-	empty := func(context.Context) (json.RawMessage, error) { return json.RawMessage(`{"pending":[]}`), nil }
-	if r := waitPending(stopping, empty, nil, time.Minute); r.Ended != "stopping" {
+	defer cancel()
+	empty := func(context.Context) (json.RawMessage, error) {
+		cancel()
+		return json.RawMessage(`{"pending":[]}`), nil
+	}
+	if r := waitPending(stopping, empty, nil, hangGuard); r.Ended != "stopping" {
 		t.Fatalf("the launcher stopping: %+v", r)
 	}
 }

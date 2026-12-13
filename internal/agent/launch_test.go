@@ -248,11 +248,11 @@ func TestKilledLauncher(t *testing.T) {
 		waitFor(t, "the client to stop with its launcher", stopped)
 		notExpired(t, dir)
 	} else {
+		// The client goes on beating: on this platform the handle's expiry
+		// is the documented guarantee, and a stopped client never beats again.
 		a := heartbeat(dir)
-		time.Sleep(300 * time.Millisecond)
-		if heartbeat(dir) == a {
-			t.Fatal("the client stopped; on this platform the handle's expiry is the documented guarantee")
-		}
+		waitFor(t, "the client to keep running", func() bool { return heartbeat(dir) != a })
+		notExpired(t, dir)
 		t.Cleanup(func() { os.WriteFile(filepath.Join(dir, "stop"), nil, 0o600) })
 	}
 	ctx := context.Background()

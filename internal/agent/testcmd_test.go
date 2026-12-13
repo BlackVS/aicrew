@@ -77,7 +77,6 @@ func TestBoundedCmdFailsTheTestByName(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &fatalRecorder{TB: t}
-	start := time.Now()
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
@@ -93,9 +92,6 @@ func TestBoundedCmdFailsTheTestByName(t *testing.T) {
 	want := "never-returns did not return within 500ms"
 	if !strings.Contains(r.msg, want) || !strings.Contains(r.msg, self) {
 		t.Fatalf("the failure says %q, want the command and %q", r.msg, want)
-	}
-	if took := time.Since(start); took > 15*time.Second {
-		t.Fatalf("the failure came after %s", took)
 	}
 	// A command that returns in time does not fail.
 	ok := &fatalRecorder{TB: t}

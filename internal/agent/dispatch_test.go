@@ -1012,7 +1012,9 @@ func sleepHelperMain(marker string) int {
 	if err := os.WriteFile(marker, []byte("started\n"), 0o600); err != nil {
 		return 3
 	}
-	time.Sleep(20 * time.Second)
+	// Twice the hang guard: only the launcher's cut, or the run's own wall
+	// limit, ends it before the test's wait does.
+	time.Sleep(2 * hangGuard)
 	return 0
 }
 

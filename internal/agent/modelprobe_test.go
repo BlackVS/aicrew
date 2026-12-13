@@ -38,7 +38,7 @@ func TestProbeTurnModel(t *testing.T) {
 
 	env, logf := modelProbeEnv(t, streamInit, `{"type":"assistant","message":{"model":"claude-haiku-5-5","usage":{"input_tokens":2}}}`,
 		`{"type":"result","subtype":"success","is_error":false,"result":"OK","total_cost_usd":0.0015}`)
-	rep := ProbeTurnModel(ctx, self, home, env, "haiku", time.Minute)
+	rep := ProbeTurnModel(ctx, self, home, env, "haiku", hangGuard)
 	if rep != (TurnModelReport{Configured: "haiku", Resolved: "claude-haiku-5-5", State: ModelAvailable}) {
 		t.Fatalf("a served model: %+v", rep)
 	}
@@ -63,35 +63,43 @@ func TestProbeTurnModel(t *testing.T) {
 	// A spent probe budget still shows the model answered.
 	env, _ = modelProbeEnv(t, `{"type":"assistant","message":{"model":"claude-opus-5-5"}}`,
 		`{"type":"result","subtype":"error_max_budget_usd","is_error":true}`)
-	if rep := ProbeTurnModel(ctx, self, home, env, "", time.Minute); rep.State != ModelAvailable || rep.Resolved != "claude-opus-5-5" {
+	if rep := ProbeTurnModel(ctx, self, home, env, "", hangGuard); rep.State != ModelAvailable || rep.Resolved != "claude-opus-5-5" {
 		t.Errorf("a spent probe budget: %+v", rep)
 	}
 
 	env, _ = modelProbeEnv(t, streamInit, streamNoModel, streamNoModelResult)
-	rep = ProbeTurnModel(ctx, self, home, append(env, fakeTurnExitEnv+"=1"), "claude-3-haiku", time.Minute)
+	rep = ProbeTurnModel(ctx, self, home, append(env, fakeTurnExitEnv+"=1"), "claude-3-haiku", hangGuard)
 	if rep.State != ModelUnavailable || rep.Resolved != "" || !strings.Contains(rep.Detail, `"claude-3-haiku"`) ||
 		!strings.Contains(rep.Detail, "turns.model") {
 		t.Errorf("a model the provider does not serve: %+v", rep)
 	}
 	env, _ = modelProbeEnv(t, streamInit, streamNoModel, streamNoModelResult)
-	if rep := ProbeTurnModel(ctx, self, home, env, "", time.Minute); !strings.Contains(rep.Detail, "the client's default model") {
+	if rep := ProbeTurnModel(ctx, self, home, env, "", hangGuard); !strings.Contains(rep.Detail, "the client's default model") {
 		t.Errorf("the default model not served: %+v", rep)
 	}
 
 	env, _ = modelProbeEnv(t, `{"type":"result","subtype":"success","is_error":true,"api_error_status":401}`)
-	if rep := ProbeTurnModel(ctx, self, home, env, "haiku", time.Minute); rep.State != ModelUnknown ||
+	if rep := ProbeTurnModel(ctx, self, home, env, "haiku", hangGuard); rep.State != ModelUnknown ||
 		!strings.Contains(rep.Detail, TurnNeedsLogin) {
 		t.Errorf("a refused login: %+v", rep)
 	}
 	env, _ = modelProbeEnv(t, streamInit)
-	start := time.Now()
-	// The fake sleeps 3 minutes: a probe not stopped at its ceiling takes
-	// that long, and a slow runner never does (01a20d9b-a3a8).
-	rep = ProbeTurnModel(ctx, self, home, append(env, fakeTurnSleepEnv+"=3m"), "haiku", 300*time.Millisecond)
-	if rep.State != ModelUnknown || !strings.Contains(rep.Detail, "did not finish within 300ms") || time.Since(start) > time.Minute {
-		t.Errorf("a probe past its ceiling: %+v after %s", rep, time.Since(start))
+	// The fake sleeps twice the hang guard, so only the probe's stop at its
+	// ceiling ends the call before the guard, and the detail names that
+	// ceiling.
+	probed := make(chan TurnModelReport, 1)
+	go func() {
+		probed <- ProbeTurnModel(ctx, self, home, append(env, fakeTurnSleepEnv+"="+(2*hangGuard).String()), "haiku", 300*time.Millisecond)
+	}()
+	select {
+	case rep = <-probed:
+	case <-time.After(hangGuard):
+		t.Fatal("a probe past its ceiling was not stopped")
 	}
-	if rep := ProbeTurnModel(ctx, filepath.Join(home, "no-such-client"), home, env, "haiku", time.Minute); rep.State != ModelUnknown {
+	if rep.State != ModelUnknown || !strings.Contains(rep.Detail, "did not finish within 300ms") {
+		t.Errorf("a probe past its ceiling: %+v", rep)
+	}
+	if rep := ProbeTurnModel(ctx, filepath.Join(home, "no-such-client"), home, env, "haiku", hangGuard); rep.State != ModelUnknown {
 		t.Errorf("a client that cannot run: %+v", rep)
 	}
 }

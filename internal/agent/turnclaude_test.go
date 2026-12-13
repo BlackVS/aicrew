@@ -168,20 +168,22 @@ func TestRunClaudeTurn(t *testing.T) {
 		t.Errorf("a turn past its limit: %+v", res)
 	}
 	// The parent's cancellation is the loop stopping, not the turn's limit.
-	// It comes once the fake has started, which it marks by writing its log.
+	// It comes once the fake has started, which it marks by writing a log
+	// of its own that no earlier turn wrote.
+	startedLog := filepath.Join(dir, "started.json")
+	spec.Env = append(env, fakeTurnSleepEnv+"="+(2*hangGuard).String(), fakeTurnEnv+"="+startedLog)
 	spec.Timeout = 2 * hangGuard
-	os.Remove(logf)
 	cctx, cancel := context.WithCancel(context.Background())
 	go func() {
 		defer cancel()
 		for deadline := time.Now().Add(hangGuard); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-			if _, err := os.Stat(logf); err == nil {
+			if _, err := os.Stat(startedLog); err == nil {
 				return
 			}
 		}
 	}()
 	res = runTurnBounded(t, cctx, spec)
-	if _, err := os.Stat(logf); err != nil {
+	if _, err := os.Stat(startedLog); err != nil {
 		t.Fatal("the fake turn never started")
 	}
 	if res.Outcome != TurnStopped || !res.LoopStopping {

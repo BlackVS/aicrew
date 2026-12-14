@@ -1,7 +1,9 @@
 package forge
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -47,6 +49,12 @@ type Pull struct {
 	// one that merged it ("" when the forge names none or it is not merged).
 	Author   string `json:"author,omitempty"`
 	MergedBy string `json:"merged_by,omitempty"`
+	// HeadRepository is the repository the head branch is in, as GetPull
+	// reads it from the exact keys: GitHub's and Gitea's head.repo.full_name,
+	// and on GitLab the repository's own path when source_project_id equals
+	// target_project_id, else "project ID". "" when the forge names none (a
+	// fork that was deleted, or a key absent or of another type).
+	HeadRepository string `json:"head_repository,omitempty"`
 	// Mergeable says the forge reports that the pull request merges into
 	// its base without a conflict. False also covers a forge that has not
 	// computed it yet (GitHub's null) and a pull request that is not open.
@@ -154,11 +162,49 @@ func (c *Client) OpenPull(ctx context.Context, host string, k Kind, token, path 
 
 // GetPull reads pull request n of the repository at path.
 func (c *Client) GetPull(ctx context.Context, host string, k Kind, token, path string, n int64) (Pull, error) {
-	var raw wirePull
-	if err := c.get(ctx, host, k, token, pullPath(k, path, n), &raw); err != nil {
+	var body json.RawMessage
+	if err := c.get(ctx, host, k, token, pullPath(k, path, n), &body); err != nil {
 		return Pull{}, err
 	}
-	return raw.pull(k)
+	var raw wirePull
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return Pull{}, fmt.Errorf("the forge's answer is not JSON: %w", err)
+	}
+	p, err := raw.pull(k)
+	if err != nil {
+		return Pull{}, err
+	}
+	p.HeadRepository = headRepository(body, k, path)
+	return p, nil
+}
+
+// headRepository reads the repository a pull request's head is in from the
+// exact keys of the forge's answer.
+func headRepository(body []byte, k Kind, path string) string {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	var v any
+	if dec.Decode(&v) != nil {
+		return ""
+	}
+	if k == GitLab {
+		src, err1 := at(v, "integer", "source_project_id")
+		dst, err2 := at(v, "integer", "target_project_id")
+		s, ok1 := intOf(src)
+		d, ok2 := intOf(dst)
+		switch {
+		case err1 != nil || err2 != nil || !ok1 || !ok2:
+			return ""
+		case s == d:
+			return path
+		}
+		return "project " + strconv.FormatInt(s, 10)
+	}
+	name, err := stringAt(v, "head", "repo", "full_name")
+	if err != nil {
+		return ""
+	}
+	return name
 }
 
 // ReadyPull marks pull request n ready for review and merge: it drops

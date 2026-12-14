@@ -1,0 +1,511 @@
+// Package gatecheck reads the forge-side gates of a pull request with the
+// hub's own forge identity (docs/DESIGN-HOST-BOUNDARY.md, sections 11 and
+// 12; aicrew task 01a27382-0d6b, the first part of the gate check task
+// 01a2607b-34f3). For a project, its bound repository, a pull request and a
+// head H it answers each gate of this part with pass, fail, unknown or
+// person and one fixed sentence. Nothing a member's host reports is an
+// input, nothing is written to the forge or the store, and no route reaches
+// it yet: the second part adds the store and board gates, the whole answer
+// and its route.
+//
+// The fault model: one report or step of a member's host, or one forge
+// action of a member's identity, never makes the hub decide for a head whose
+// gates it did not read itself. An outage or a refusal of the forge is
+// unknown and never passes.
+package gatecheck
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/BlackVS/aicrew/internal/forge"
+	"github.com/BlackVS/aicrew/internal/forgeident"
+	"github.com/BlackVS/aicrew/internal/mergerule"
+	"github.com/BlackVS/aicrew/internal/store"
+)
+
+// The values of a gate.
+const (
+	Pass    = "pass"
+	Fail    = "fail"
+	Unknown = "unknown"
+	Person  = "person"
+)
+
+// The gates of this part, in the order they are read and answered.
+const (
+	GateIdentity  = "G1 identity"
+	GatePull      = "G3 pull request"
+	GateState     = "G4 state and head"
+	GateBase      = "G5 base branch"
+	GateRule      = "G6 base rule"
+	GateCI        = "G11 CI"
+	GateMergeRule = "G12 merge rule A"
+	GateOneHead   = "G14 one head"
+)
+
+// Order is the gates of this part in the order of an answer.
+var Order = []string{GateIdentity, GatePull, GateState, GateBase, GateRule, GateCI, GateMergeRule, GateOneHead}
+
+// HubCheck is the check the base branch's rule requires from the hub's
+// application, and the one the merge posts at H. G11 never counts it when
+// it is bound to the hub's own application.
+const HubCheck = "hub-gate"
+
+// Identities gives one use of a project's forge identity
+// (forgeident.Keeper).
+type Identities interface {
+	Use(ctx context.Context, projectID, host string) (forgeident.Use, error)
+}
+
+// Request names what is checked: the project, the repository the hub binds
+// it to, a pull request in it and the head H an accepted result names.
+type Request struct {
+	ProjectID string
+	Forge     forge.Kind
+	Host      string
+	Path      string
+	Number    int64
+	Head      string
+}
+
+// Result is one gate's answer.
+type Result struct {
+	Gate  string `json:"gate"`
+	Value string `json:"value"`
+	Text  string `json:"text"`
+}
+
+// Answer is every gate of this part, in Order, for one head.
+type Answer struct {
+	Head    string   `json:"head"`
+	Results []Result `json:"results"`
+}
+
+// Checker reads the gates with the hub's identity.
+type Checker struct {
+	IDs    Identities
+	Client *forge.Client
+	// Decide is merge rule A's decision; nil is mergerule.Decide. Tests
+	// replace it to answer without a forge's tree.
+	Decide func(ctx context.Context, r mergerule.Reader, n int64) mergerule.Decision
+}
+
+// headShape is a full commit SHA: 40 hexadecimal digits, or 64 on a
+// SHA-256 repository.
+var headShape = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
+
+// ErrRequest is a request the check cannot be made for: an error to the
+// caller, never a gate's answer.
+var ErrRequest = errors.New("not a gate check request")
+
+// The texts of a gate that was not read.
+const (
+	notReadIdentity = "not read: the hub's forge identity is not usable"
+	notReadPull     = "not read: the pull request is not open at the requested head"
+)
+
+// Check reads every gate of this part for r and answers them in Order.
+func (c *Checker) Check(ctx context.Context, r Request) (Answer, error) {
+	switch {
+	case !headShape.MatchString(r.Head):
+		return Answer{}, fmt.Errorf("%w: the head %q is not a full commit SHA", ErrRequest, r.Head)
+	case r.ProjectID == "", r.Host == "", r.Path == "":
+		return Answer{}, fmt.Errorf("%w: a project, a host and a repository path are required", ErrRequest)
+	case r.Number <= 0:
+		return Answer{}, fmt.Errorf("%w: the pull request number %d is not positive", ErrRequest, r.Number)
+	case r.Forge != forge.GitHub && r.Forge != forge.Gitea && r.Forge != forge.GitLab:
+		return Answer{}, fmt.Errorf("%w: the forge %q is not one aicrew reads", ErrRequest, r.Forge)
+	}
+	a := &answer{head: r.Head, res: map[string]Result{}}
+	k := &check{Checker: c, r: r, a: a}
+	k.run(ctx)
+	return a.done(), nil
+}
+
+// answer collects the results.
+type answer struct {
+	head string
+	res  map[string]Result
+}
+
+func (a *answer) set(gate, value, format string, args ...any) {
+	a.res[gate] = Result{Gate: gate, Value: value, Text: fmt.Sprintf(format, args...)}
+}
+
+// rest answers every gate from the given one on that has no answer yet as
+// not read.
+func (a *answer) rest(from, text string) {
+	on := false
+	for _, g := range Order {
+		on = on || g == from
+		if _, done := a.res[g]; on && !done {
+			a.res[g] = Result{Gate: g, Value: Unknown, Text: text}
+		}
+	}
+}
+
+func (a *answer) done() Answer {
+	out := Answer{Head: a.head}
+	for _, g := range Order {
+		out.Results = append(out.Results, a.res[g])
+	}
+	return out
+}
+
+// check is one run of the gates.
+type check struct {
+	*Checker
+	r    Request
+	a    *answer
+	use  forgeident.Use
+	pull forge.Pull
+	def  string
+	rule *forge.HubRule
+}
+
+func (k *check) run(ctx context.Context) {
+	if !k.identity(ctx) {
+		k.a.rest(GatePull, notReadIdentity)
+		return
+	}
+	if !k.pullRequest(ctx) {
+		k.a.rest(GateBase, notReadPull)
+		return
+	}
+	k.base(ctx)
+	k.baseRule(ctx)
+	k.ci(ctx)
+	k.mergeRule(ctx)
+	k.oneHead(ctx)
+}
+
+// identity is G1, but for the author row, which G3's read answers.
+func (k *check) identity(ctx context.Context) bool {
+	r := k.r
+	u, err := k.IDs.Use(ctx, r.ProjectID, r.Host)
+	switch {
+	case errors.Is(err, forgeident.ErrNoIdentity):
+		k.a.set(GateIdentity, Person, "no forge identity is set for project %s: the product merges nothing there", r.ProjectID)
+		return false
+	case err != nil:
+		k.a.set(GateIdentity, Unknown, "%s", strings.TrimPrefix(err.Error(), forgeident.ErrUnknown.Error()+": "))
+		return false
+	case u.Kind != r.Forge:
+		k.a.set(GateIdentity, Unknown, "the forge identity of project %s is for %s %s, not the repository's %s %s",
+			r.ProjectID, u.Identity.Forge, u.Identity.Host, r.Forge, r.Host)
+		return false
+	}
+	k.use = u
+	id := u.Identity
+	if id.Kind == store.IdentityApp {
+		k.a.set(GateIdentity, Pass, "the hub's forge identity for project %s is usable (app %d, installation %d)",
+			r.ProjectID, id.AppID, id.InstallationID)
+		return true
+	}
+	login, err := k.Client.CurrentUser(ctx, r.Host, r.Forge, u.Token)
+	switch {
+	case refused(err):
+		k.a.set(GateIdentity, Unknown, "the forge refused the hub's token for account %s", id.Account)
+		return false
+	case errors.Is(err, forge.ErrUnreachable):
+		k.a.set(GateIdentity, Unknown, "the forge did not answer the hub's current-user read")
+		return false
+	case err != nil:
+		k.a.set(GateIdentity, Unknown, "the forge's current-user answer names no account")
+		return false
+	case !strings.EqualFold(login, id.Account):
+		k.a.set(GateIdentity, Unknown, "the hub's token belongs to account %s, not to the identity's account %s", login, id.Account)
+		return false
+	}
+	k.a.set(GateIdentity, Pass, "the hub's forge identity for project %s is usable (account %s)", r.ProjectID, id.Account)
+	return true
+}
+
+// refused is a read the forge refused: 401, 403 or 404.
+func refused(err error) bool {
+	return errors.Is(err, forge.ErrRejected) || errors.Is(err, forge.ErrForbidden) || errors.Is(err, forge.ErrNotFound)
+}
+
+// pullRequest is G3, G4 and G1's author row, from one read of the pull
+// request. It reports whether the pull request is open at H.
+func (k *check) pullRequest(ctx context.Context) bool {
+	r := k.r
+	p, err := k.Client.GetPull(ctx, r.Host, r.Forge, k.use.Token, r.Path, r.Number)
+	switch {
+	case errors.Is(err, forge.ErrNotFound):
+		k.a.set(GatePull, Unknown, "the forge shows no pull request %d in %s to the hub's identity", r.Number, r.Path)
+	case refused(err):
+		k.a.set(GatePull, Unknown, "the forge refused the hub's read of pull request %d in %s", r.Number, r.Path)
+	case errors.Is(err, forge.ErrUnreachable):
+		k.a.set(GatePull, Unknown, "the forge did not answer the read of pull request %d in %s", r.Number, r.Path)
+	case err != nil:
+		k.a.set(GatePull, Unknown, "the forge's answer for pull request %d in %s could not be read", r.Number, r.Path)
+	}
+	if err != nil {
+		k.a.set(GateState, Unknown, notReadPull)
+		return false
+	}
+	k.pull = p
+	if id := k.use.Identity; id.Kind == store.IdentityToken && strings.EqualFold(p.Author, id.Account) {
+		k.a.set(GateIdentity, Person, "pull request %d was opened by the hub's own account %s", r.Number, id.Account)
+	}
+	switch {
+	case p.HeadRepository == "":
+		k.a.set(GatePull, Unknown, "the forge names no repository for pull request %d's head", r.Number)
+	case !sameRepository(r.Forge, p.HeadRepository, r.Path):
+		k.a.set(GatePull, Person, "pull request %d's head is in %s, not in %s", r.Number, p.HeadRepository, r.Path)
+	default:
+		k.a.set(GatePull, Pass, "pull request %d is in %s", r.Number, r.Path)
+	}
+	switch {
+	case p.State == forge.PullMerged:
+		k.a.set(GateState, Fail, "pull request %d is already merged", r.Number)
+	case p.State != forge.PullOpen:
+		k.a.set(GateState, Fail, "pull request %d is closed", r.Number)
+	case p.Draft:
+		k.a.set(GateState, Fail, "pull request %d is a draft", r.Number)
+	case !headShape.MatchString(p.HeadCommit):
+		k.a.set(GateState, Unknown, "the forge gave pull request %d no full head commit", r.Number)
+	case p.HeadCommit != r.Head:
+		k.a.set(GateState, Fail, "pull request %d is at %s, not at %s: the result is for another head", r.Number, p.HeadCommit, r.Head)
+	default:
+		k.a.set(GateState, Pass, "pull request %d is open at %s", r.Number, r.Head)
+		return true
+	}
+	return false
+}
+
+// sameRepository compares repository paths: GitHub and Gitea name them
+// without regard to case, and on GitLab GetPull gives the path itself for
+// the same project.
+func sameRepository(k forge.Kind, a, b string) bool {
+	if k == forge.GitLab {
+		return a == b
+	}
+	return strings.EqualFold(a, b)
+}
+
+// base is G5.
+func (k *check) base(ctx context.Context) {
+	r := k.r
+	def, err := k.Client.DefaultBranch(ctx, r.Host, r.Forge, k.use.Token, r.Path)
+	switch {
+	case errors.Is(err, forge.ErrNoDefaultBranch):
+		k.a.set(GateBase, Unknown, "the forge's answer names no default branch of %s", r.Path)
+		return
+	case err != nil:
+		k.a.set(GateBase, Unknown, "the forge did not give the default branch of %s", r.Path)
+		return
+	}
+	k.def = def
+	if k.pull.Base != def {
+		k.a.set(GateBase, Person, "pull request %d targets %s, not the default branch %s", r.Number, k.pull.Base, def)
+		return
+	}
+	k.a.set(GateBase, Pass, "pull request %d targets the default branch %s", r.Number, def)
+}
+
+// baseRule is G6.
+func (k *check) baseRule(ctx context.Context) {
+	r := k.r
+	if k.def == "" {
+		k.a.set(GateRule, Unknown, "not read: the default branch of %s is not known", r.Path)
+		return
+	}
+	if r.Forge != forge.GitHub {
+		k.a.set(GateRule, Unknown, "the base rule read with the hub's identity is not observed on %s", r.Forge)
+		return
+	}
+	id := k.use.Identity
+	if id.Kind == store.IdentityToken {
+		typ, err := k.Client.RepositoryOwnerType(ctx, r.Host, k.use.Token, r.Path)
+		switch {
+		case err != nil:
+			k.a.set(GateRule, Unknown, "the owner of %s could not be read", r.Path)
+		case typ == "User":
+			k.a.set(GateRule, Person, "a token identity cannot hold %s: GitHub offers a personal account's repository no rule that restricts who can merge", r.Path)
+		default:
+			k.a.set(GateRule, Unknown, "a token identity on an organization's repository is not observed")
+		}
+		return
+	}
+	hr := k.Client.ReadHubRule(ctx, r.Host, k.use.Token, r.Path, k.def, HubCheck, id.AppID)
+	k.rule = &hr
+	switch hr.Value {
+	case forge.Present:
+		k.a.set(GateRule, Pass, "the check %s is required on %s, bound to the hub's application %d, for everyone", HubCheck, k.def, id.AppID)
+	case forge.Finding:
+		k.a.set(GateRule, Person, "%s", hr.Text)
+	default:
+		k.a.set(GateRule, Unknown, "%s", hr.Text)
+	}
+}
+
+// ci is G11.
+func (k *check) ci(ctx context.Context) {
+	r := k.r
+	if r.Forge != forge.GitHub {
+		k.a.set(GateCI, Unknown, "CI's own identity on %s is not observed", r.Forge)
+		return
+	}
+	if k.def == "" {
+		k.a.set(GateCI, Unknown, "not read: the default branch of %s is not known", r.Path)
+		return
+	}
+	appID := int64(0)
+	if k.use.Identity.Kind == store.IdentityApp {
+		appID = k.use.Identity.AppID
+	}
+	if k.rule == nil {
+		hr := k.Client.ReadHubRule(ctx, r.Host, k.use.Token, r.Path, k.def, HubCheck, appID)
+		k.rule = &hr
+	}
+	if !k.rule.Complete {
+		k.a.set(GateCI, Unknown, "the checks the rule of %s requires could not all be read", k.def)
+		return
+	}
+	runs, err := k.Client.CheckRunsAt(ctx, r.Host, k.use.Token, r.Path, r.Head)
+	var statuses []forge.CommitStatus
+	if err == nil {
+		statuses, err = k.Client.StatusesAt(ctx, r.Host, k.use.Token, r.Path, r.Head)
+	}
+	switch {
+	case errors.Is(err, forge.ErrOtherHead):
+		k.a.set(GateCI, Unknown, "the CI results read for %s name another commit", r.Head)
+		return
+	case err != nil:
+		k.a.set(GateCI, Unknown, "the CI results at %s could not be read", r.Head)
+		return
+	}
+	value, text := judgeCI(k.rule.Required, runs, statuses, appID, r.Head)
+	k.a.set(GateCI, value, "%s", text)
+}
+
+// judgeCI is G11's cell for the required checks, the check runs and the
+// commit statuses at head. hubApp is the hub's application, 0 for a token
+// identity. The first of unknown and fail, in the order the checks are
+// read, is the answer; pass needs none.
+func judgeCI(required []forge.RequiredCheck, runs []forge.CheckRun, statuses []forge.CommitStatus, hubApp int64, head string) (string, string) {
+	type key struct {
+		name string
+		app  int64
+	}
+	var unknown, fail string
+	note := func(v *string, format string, a ...any) {
+		if *v == "" {
+			*v = fmt.Sprintf(format, a...)
+		}
+	}
+	isRequired := map[key]bool{}
+	for _, rc := range required {
+		if rc.Name == HubCheck && rc.Bound && hubApp > 0 && rc.AppID == hubApp {
+			// The merge posts it after the answer.
+			isRequired[key{rc.Name, rc.AppID}] = true
+			continue
+		}
+		if !rc.Bound {
+			note(&unknown, "the required check %s names no bound application, so its source is not known", rc.Name)
+			continue
+		}
+		if isRequired[key{rc.Name, rc.AppID}] {
+			continue
+		}
+		isRequired[key{rc.Name, rc.AppID}] = true
+		found := false
+		for _, run := range runs {
+			if run.Name != rc.Name || run.AppID != rc.AppID {
+				continue
+			}
+			found = true
+			switch {
+			case run.Status != "completed":
+				note(&unknown, "the required check %s is still running at %s", rc.Name, head)
+			case run.Conclusion != "success":
+				note(&fail, "the required check %s completed %s at %s", rc.Name, orNone(run.Conclusion), head)
+			}
+		}
+		if !found {
+			note(&fail, "the required check %s has no run at %s from application %d yet", rc.Name, head, rc.AppID)
+		}
+	}
+	for _, run := range runs {
+		if isRequired[key{run.Name, run.AppID}] {
+			continue
+		}
+		switch {
+		case run.Status != "completed":
+			note(&unknown, "the check run %s (application %d) is still running at %s", run.Name, run.AppID, head)
+		case run.Conclusion == "success", run.Conclusion == "skipped", run.Conclusion == "neutral":
+		default:
+			note(&fail, "the check run %s (application %d) completed %s at %s", run.Name, run.AppID, orNone(run.Conclusion), head)
+		}
+	}
+	// A commit status is never an input to pass: CI's own identity on
+	// GitHub is the check runs. So a pending one is ignored, and the hub
+	// promises nothing about one that fails later; a failing one fails.
+	for _, s := range statuses {
+		if s.State == "failure" || s.State == "error" {
+			note(&fail, "the commit status %s is %s at %s", s.Context, s.State, head)
+		}
+	}
+	switch {
+	case unknown != "":
+		return Unknown, unknown
+	case fail != "":
+		return Fail, fail
+	case len(required) == 0 && len(runs) == 0:
+		return Fail, "no CI result at " + head + " yet"
+	}
+	return Pass, "every required check passed at " + head + " from its own application, and no other check run failed"
+}
+
+// orNone is s, or "with no conclusion".
+func orNone(s string) string {
+	if s == "" {
+		return "with no conclusion"
+	}
+	return s
+}
+
+// mergeRule is G12.
+func (k *check) mergeRule(ctx context.Context) {
+	r := k.r
+	decide := k.Decide
+	if decide == nil {
+		decide = mergerule.Decide
+	}
+	d := decide(ctx, mergerule.ForgeReader{Client: k.Client, Host: r.Host, Kind: r.Forge, Token: k.use.Token, Path: r.Path}, r.Number)
+	switch {
+	case d.Head != "" && d.Head != r.Head:
+		k.a.set(GateMergeRule, Unknown, "merge rule A read the files at %s, not at %s", d.Head, r.Head)
+	case d.Surface == mergerule.Ordinary && d.Head == r.Head:
+		k.a.set(GateMergeRule, Pass, "merge rule A: ordinary at %s", r.Head)
+	case d.Surface == mergerule.Ordinary:
+		k.a.set(GateMergeRule, Unknown, "merge rule A named no head for its decision")
+	default:
+		k.a.set(GateMergeRule, Person, "merge rule A: %s at %s (%s)", d.Surface, r.Head, d.Reason)
+	}
+}
+
+// oneHead is G14: the pull request read once more at the end, which must
+// still be open, not a draft, at H and on the base the check read.
+func (k *check) oneHead(ctx context.Context) {
+	r := k.r
+	p, err := k.Client.GetPull(ctx, r.Host, r.Forge, k.use.Token, r.Path, r.Number)
+	switch {
+	case err != nil:
+		k.a.set(GateOneHead, Unknown, "the pull request could not be read again at the end of the check")
+	case p.HeadCommit != r.Head:
+		k.a.set(GateOneHead, Unknown, "the head moved during the check, from %s to %s", r.Head, p.HeadCommit)
+	case p.Base != k.pull.Base:
+		k.a.set(GateOneHead, Unknown, "the pull request was retargeted during the check, from %s to %s", k.pull.Base, p.Base)
+	case p.State != forge.PullOpen || p.Draft:
+		k.a.set(GateOneHead, Unknown, "pull request %d is no longer open and ready at the end of the check", r.Number)
+	default:
+		k.a.set(GateOneHead, Pass, "every gate was read at %s", r.Head)
+	}
+}

@@ -299,6 +299,8 @@ func TestMergeLeftForAPerson(t *testing.T) {
 			m.gates(0, gatesDoc("ready", h, "release"))
 		}, "base"},
 		{"16 gates and the forge name other bases", func(m *mergeEnv) { m.gates(0, gatesDoc("ready", h, "develop")) }, "base"},
+		{"16 the default branch's key in another spelling", func(m *mergeEnv) { m.f.RepoAnswer = `{"Default_Branch":"main"}` },
+			"base"},
 		{"16 the pull request targets another branch than gates names", func(m *mergeEnv) {
 			m.f.SetPull(1, func(p *fakeforge.Pull) { p.Base = "release" })
 			m.f.SetFile("release", ".aicrew/sensitive-paths", testList)

@@ -1,0 +1,141 @@
+package forge
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+)
+
+// The head repository comes from the exact keys of each dialect's answer.
+func TestHeadRepository(t *testing.T) {
+	gh := `{"number":7,"html_url":"u","state":"open","head":{"ref":"f","sha":"s","repo":%s},"base":{"ref":"main"}}`
+	gl := `{"iid":7,"web_url":"u","state":"opened","source_project_id":%s,"target_project_id":11}`
+	for _, c := range []struct {
+		kind Kind
+		root string
+		body string
+		want string
+	}{
+		{GitHub, ghRoot + "/pulls/7", fmt.Sprintf(gh, `{"full_name":"team/app"}`), "team/app"},
+		{GitHub, ghRoot + "/pulls/7", fmt.Sprintf(gh, `{"Full_Name":"team/app"}`), ""},
+		{GitHub, ghRoot + "/pulls/7", fmt.Sprintf(gh, `null`), ""},
+		{Gitea, gtRoot + "/pulls/7", fmt.Sprintf(gh, `{"full_name":"mallory/app"}`), "mallory/app"},
+		{GitLab, "/api/v4/projects/team%2Fapp/merge_requests/7", fmt.Sprintf(gl, "11"), "team/app"},
+		{GitLab, "/api/v4/projects/team%2Fapp/merge_requests/7", fmt.Sprintf(gl, "12"), "project 12"},
+		{GitLab, "/api/v4/projects/team%2Fapp/merge_requests/7", fmt.Sprintf(gl, `"11"`), ""},
+	} {
+		c2, host := ruleForge(t, c.kind, routes{c.root: ok(c.body)})
+		p, err := c2.GetPull(context.Background(), host, c.kind, "tok", "team/app", 7)
+		if err != nil || p.HeadRepository != c.want {
+			t.Fatalf("%s %s: %q %v", c.kind, c.body, p.HeadRepository, err)
+		}
+	}
+}
+
+// The current user is GitHub's and Gitea's login, GitLab's username, from
+// the exact key; anything else is an error.
+func TestCurrentUser(t *testing.T) {
+	for _, c := range []struct {
+		kind Kind
+		root string
+		body string
+		want string
+	}{
+		{GitHub, "/api/v3/user", `{"login":"crew-hub"}`, "crew-hub"},
+		{Gitea, "/api/v1/user", `{"login":"crew-hub"}`, "crew-hub"},
+		{GitLab, "/api/v4/user", `{"username":"crew-hub","login":"other"}`, "crew-hub"},
+		{GitHub, "/api/v3/user", `{"Login":"crew-hub"}`, ""},
+		{GitLab, "/api/v4/user", `{"login":"crew-hub"}`, ""},
+		{GitHub, "/api/v3/user", `{"login":""}`, ""},
+	} {
+		cl, host := ruleForge(t, c.kind, routes{c.root: ok(c.body)})
+		got, err := cl.CurrentUser(context.Background(), host, c.kind, "tok")
+		if got != c.want || (c.want == "") != (err != nil) {
+			t.Fatalf("%s %s: %q %v", c.kind, c.body, got, err)
+		}
+	}
+}
+
+// Check runs are read on every page, each with its application, and a list
+// that does not end, that is shorter than its count or that names another
+// commit is an error, never a shorter list.
+func TestCheckRunsAt(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	page := func(total, n int, head string) string {
+		var runs []string
+		for i := 0; i < n; i++ {
+			runs = append(runs, fmt.Sprintf(`{"name":"r%d","status":"completed","conclusion":"success","head_sha":%q,"app":{"id":5}}`, i, head))
+		}
+		return fmt.Sprintf(`{"total_count":%d,"check_runs":[%s]}`, total, strings.Join(runs, ","))
+	}
+	list := ghRoot + "/commits/" + sha + "/check-runs"
+	q := func(p int) string { return fmt.Sprintf("%s?per_page=100&page=%d", list, p) }
+
+	c, host := ruleForge(t, GitHub, routes{q(1): ok(page(150, 100, sha)), q(2): ok(page(150, 50, sha))})
+	runs, err := c.CheckRunsAt(context.Background(), host, "tok", "team/app", sha)
+	if err != nil || len(runs) != 150 || runs[0].AppID != 5 || runs[0].Conclusion != "success" {
+		t.Fatalf("two pages: %d %v", len(runs), err)
+	}
+	c, host = ruleForge(t, GitHub, routes{q(1): ok(page(3, 2, sha))})
+	if _, err := c.CheckRunsAt(context.Background(), host, "tok", "team/app", sha); err == nil {
+		t.Fatal("a list shorter than its count was taken")
+	}
+	c, host = ruleForge(t, GitHub, routes{q(1): ok(page(1, 1, strings.Repeat("b", 40)))})
+	if _, err := c.CheckRunsAt(context.Background(), host, "tok", "team/app", sha); !errors.Is(err, ErrOtherHead) {
+		t.Fatalf("another head: %v", err)
+	}
+	pages := routes{}
+	for p := 1; p <= 10; p++ {
+		pages[q(p)] = ok(page(5000, 100, sha))
+	}
+	c, host = ruleForge(t, GitHub, pages)
+	if _, err := c.CheckRunsAt(context.Background(), host, "tok", "team/app", sha); err == nil {
+		t.Fatal("a list past the pages read was taken")
+	}
+	c, host = ruleForge(t, GitHub, routes{q(1): ok(`{"total_count":1,"check_runs":[{"name":"r","status":"completed","head_sha":"` +
+		sha + `","app":{"id":"5"}}]}`)})
+	if _, err := c.CheckRunsAt(context.Background(), host, "tok", "team/app", sha); err == nil {
+		t.Fatal("an application ID that is not a number was taken")
+	}
+}
+
+// Commit statuses come from the combined status, which must name the commit.
+func TestStatusesAt(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	root := ghRoot + "/commits/" + sha + "/status?per_page=100&page=1"
+	c, host := ruleForge(t, GitHub, routes{root: ok(`{"sha":"` + sha + `","total_count":1,"statuses":[{"context":"ci","state":"failure"}]}`)})
+	got, err := c.StatusesAt(context.Background(), host, "tok", "team/app", sha)
+	if err != nil || len(got) != 1 || got[0] != (CommitStatus{Context: "ci", State: "failure"}) {
+		t.Fatalf("%+v %v", got, err)
+	}
+	c, host = ruleForge(t, GitHub, routes{root: ok(`{"sha":"` + strings.Repeat("b", 40) + `","total_count":0,"statuses":[]}`)})
+	if _, err := c.StatusesAt(context.Background(), host, "tok", "team/app", sha); !errors.Is(err, ErrOtherHead) {
+		t.Fatalf("another head: %v", err)
+	}
+}
+
+// The hub's rule reader collects every required check with its binding, and
+// a source it could not read leaves the list incomplete.
+func TestReadHubRuleRequired(t *testing.T) {
+	branch := ghRoot + "/branches/main"
+	rules := ghRoot + "/rules/branches/main?per_page=100&page=1"
+	cl := `{"protected":true,"protection":{"enabled":true,"required_status_checks":{"enforcement_level":"everyone",` +
+		`"checks":[{"context":"hub-gate","app_id":77},{"context":"build","app_id":-1},{"context":"lint","app_id":null}]}}}`
+	c, host := ruleForge(t, GitHub, routes{branch: ok(cl), rules: ok(`[{"type":"required_status_checks","ruleset_id":3,` +
+		`"parameters":{"required_status_checks":[{"context":"test","integration_id":15368}]}}]`),
+		ghRoot + "/rulesets/3": ok(`{"enforcement":"active","bypass_actors":[]}`)})
+	r := c.ReadHubRule(context.Background(), host, "tok", "team/app", "main", "hub-gate", 77)
+	want := []RequiredCheck{{Name: "hub-gate", AppID: 77, Bound: true, Source: "the branch protection of main"},
+		{Name: "build", AppID: -1, Source: "the branch protection of main"},
+		{Name: "lint", Source: "the branch protection of main"},
+		{Name: "test", AppID: 15368, Bound: true, Source: "ruleset 3 on main"}}
+	if r.Value != Present || !r.Complete || fmt.Sprint(r.Required) != fmt.Sprint(want) {
+		t.Fatalf("%+v", r)
+	}
+	c, host = ruleForge(t, GitHub, routes{branch: ok(cl), rules: canned{500, `{}`}})
+	if r := c.ReadHubRule(context.Background(), host, "tok", "team/app", "main", "hub-gate", 77); r.Complete || r.Value != Present {
+		t.Fatalf("unreadable rulesets: %+v", r)
+	}
+}

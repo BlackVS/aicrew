@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/BlackVS/aicrew/internal/forge"
+	"github.com/BlackVS/aicrew/internal/forge/fakeforge"
 	"github.com/BlackVS/aicrew/internal/privatefile"
 )
 
@@ -481,5 +482,35 @@ func TestProvisionRepairsAnOpenFile(t *testing.T) {
 	}
 	if c := checkForge(context.Background(), home, &doc, f); c[0].State != ForgeVerified {
 		t.Fatalf("check after the repair: %+v", c)
+	}
+}
+
+// ResolveBase reads the default branch through the forge client from its
+// exact key only: a repository answer that spells it otherwise is an error,
+// not a branch (aicrew task 01a27382-0d6b, DefaultBranch's callers).
+func TestResolveBaseDefaultBranchKey(t *testing.T) {
+	ff := fakeforge.New(t, "github")
+	home, dir := t.TempDir(), t.TempDir()
+	f := newFakeForge()
+	f.kinds[ff.Host] = forge.GitHub
+	f.ids[fakeforge.Token] = forge.Identity{Account: "bot", Name: "bot", CommitEmail: "x"}
+	doc := agentDoc{top: map[string]json.RawMessage{}, aicrew: map[string]json.RawMessage{}}
+	toks, _ := readForgeTokens([]ForgeCred{{ff.Host, tokenFile(t, dir, "ff", fakeforge.Token)}}, nil)
+	if _, err := provisionForge(context.Background(), home, &doc, toks, f, new(strings.Builder)); err != nil {
+		t.Fatal(err)
+	}
+	if err := doc.write(home); err != nil {
+		t.Fatal(err)
+	}
+	api := &forge.Client{HTTP: ff.Client}
+	url := "https://" + ff.Host + "/" + fakeforge.Repo + ".git"
+	// The fake has no branch heads: the read after the default branch fails,
+	// and the branch itself is what this test reads.
+	if _, res, _ := ResolveBase(context.Background(), home, api, url, nil); res.DefaultBranch != "main" {
+		t.Fatalf("the documented key: %+v", res)
+	}
+	ff.RepoAnswer = `{"Default_Branch":"main"}`
+	if _, _, err := ResolveBase(context.Background(), home, api, url, nil); !errors.Is(err, forge.ErrNoDefaultBranch) {
+		t.Fatalf("another spelling: %v", err)
 	}
 }

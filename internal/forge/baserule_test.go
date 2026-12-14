@@ -2,6 +2,7 @@ package forge
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -429,5 +430,17 @@ func TestBaseRuleGitLab(t *testing.T) {
 	r := read(t, GitLab, cases["maintainer"].rs, BaseRuleOptions{Branch: "main"})
 	if !strings.Contains(r.Answers[0].Text, "can change the base branch's rule") {
 		t.Errorf("maintainer: %+v", r.Answers[0])
+	}
+}
+
+// Without --branch the rule is read on the default branch, which is taken
+// from its exact key only (aicrew task 01a27382-0d6b).
+func TestReadBaseRuleDefaultBranchKey(t *testing.T) {
+	for _, body := range []string{`{"Default_Branch":"main"}`, `{"default_branch":""}`, `{"default_branch":5}`, `{}`} {
+		c, host := ruleForge(t, GitHub, routes{ghRoot: ok(body)})
+		_, err := c.ReadBaseRule(context.Background(), host, GitHub, "tok", "team/app", BaseRuleOptions{})
+		if !errors.Is(err, ErrNoDefaultBranch) {
+			t.Fatalf("%s: %v", body, err)
+		}
 	}
 }

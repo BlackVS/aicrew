@@ -108,6 +108,14 @@ func Open(ctx context.Context, storePath string, st *store.Store, client *forge.
 // SetClock replaces the clock an app's JWT is signed at, for tests.
 func (k *Keeper) SetClock(now func() time.Time) { k.now = now }
 
+// SetOwn replaces aicrewd's own credential files, for tests of one that
+// cannot be read.
+func (k *Keeper) SetOwn(own []string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.own = own
+}
+
 // SetRemove replaces the function that removes a secret file, for tests of
 // a removal that fails.
 func (k *Keeper) SetRemove(remove func(string) error) { k.remove = remove }
@@ -221,62 +229,104 @@ func (k *Keeper) Show(ctx context.Context, op store.Caller, projectID string) ([
 // Any other answer is ErrUnknown with the reason. Nothing is cached, and
 // no route reaches this.
 func (k *Keeper) ForgeToken(ctx context.Context, projectID, host string) (forge.Kind, string, error) {
+	u, err := k.Use(ctx, projectID, host)
+	return u.Kind, u.Token, err
+}
+
+// Use is one use of a project's identity: the row read and the token it
+// gave, so a caller judges the identity it used and not a later one.
+type Use struct {
+	Identity store.ForgeIdentity
+	Kind     forge.Kind
+	Token    string
+}
+
+// ErrNoIdentity is a project with no forge identity: the product merges
+// nothing there. It is also ErrUnknown.
+var ErrNoIdentity = errors.New("no forge identity is set")
+
+// Use reads the project's identity and gives its token for host, as
+// ForgeToken does, with the identity it read. Every failure is ErrUnknown,
+// and a project with none is ErrNoIdentity too.
+func (k *Keeper) Use(ctx context.Context, projectID, host string) (Use, error) {
 	id, err := k.st.ForgeIdentityOf(ctx, projectID)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		return "", "", fmt.Errorf("%w: no forge identity is set for project %s", ErrUnknown, projectID)
+		return Use{}, fmt.Errorf("%w: %w for project %s", ErrUnknown, ErrNoIdentity, projectID)
 	case err != nil:
-		return "", "", fmt.Errorf("%w: the forge identity of project %s cannot be read: %v", ErrUnknown, projectID, err)
+		return Use{}, fmt.Errorf("%w: the forge identity of project %s cannot be read: %v", ErrUnknown, projectID, err)
 	}
 	if h, err := forge.NormalizeHost(host); err != nil || h != id.Host {
-		return "", "", fmt.Errorf("%w: the forge identity of project %s is for %s %s, not for %q", ErrUnknown,
+		return Use{}, fmt.Errorf("%w: the forge identity of project %s is for %s %s, not for %q", ErrUnknown,
 			projectID, id.Forge, id.Host, host)
 	}
-	kind := forge.Kind(id.Forge)
+	u := Use{Identity: id, Kind: forge.Kind(id.Forge)}
 	switch id.Kind {
 	case store.IdentityToken:
 		b, err := k.readFile(id, MaxToken+2)
 		if err != nil {
-			return "", "", err
+			return Use{}, err
 		}
 		line, _, _ := bytes.Cut(b, []byte("\n"))
 		line = bytes.TrimSuffix(line, []byte("\r"))
 		if len(line) > MaxToken {
-			return "", "", fmt.Errorf("%w: the forge identity of project %s: its secret file is too large", ErrUnknown, projectID)
+			return Use{}, fmt.Errorf("%w: the forge identity of project %s: its secret file is too large", ErrUnknown, projectID)
 		}
 		if !printable(line) {
-			return "", "", fmt.Errorf("%w: the forge identity of project %s: its secret is malformed", ErrUnknown, projectID)
+			return Use{}, fmt.Errorf("%w: the forge identity of project %s: its secret is malformed", ErrUnknown, projectID)
 		}
-		return kind, string(line), nil
+		u.Token = string(line)
+		return u, nil
 	case store.IdentityApp:
 		b, err := k.readFile(id, MaxKey)
 		if err != nil {
-			return "", "", err
+			return Use{}, err
 		}
 		key, err := forge.ParseAppKey(b)
 		if err != nil {
-			return "", "", fmt.Errorf("%w: the forge identity of project %s: its key is not an RSA private key of %d bits or more",
+			return Use{}, fmt.Errorf("%w: the forge identity of project %s: its key is not an RSA private key of %d bits or more",
 				ErrUnknown, projectID, forge.MinAppKeyBits)
 		}
 		jwt, err := forge.AppJWT(id.AppID, key, k.now())
 		if err != nil {
-			return "", "", fmt.Errorf("%w: the forge identity of project %s: %v", ErrUnknown, projectID, err)
+			return Use{}, fmt.Errorf("%w: the forge identity of project %s: %v", ErrUnknown, projectID, err)
 		}
 		tok, err := k.client.InstallationToken(ctx, id.Host, jwt, id.InstallationID)
-		switch {
-		case errors.Is(err, forge.ErrNoToken):
-			return "", "", fmt.Errorf("%w: the forge identity of project %s: %v", ErrUnknown, projectID, err)
-		case errors.Is(err, forge.ErrUnreachable):
-			return "", "", fmt.Errorf("%w: the forge could not be reached for the identity of project %s: %s", ErrUnknown,
-				projectID, refusalText(err, jwt))
-		case err != nil:
-			return "", "", fmt.Errorf("%w: the forge refused the identity of project %s: %s", ErrUnknown, projectID,
-				refusalText(err, jwt))
+		if err != nil {
+			return Use{}, fmt.Errorf("%w: %s", ErrUnknown, exchangeRefusal(err, id, jwt))
 		}
-		return kind, tok, nil
+		u.Token = tok
+		return u, nil
 	}
-	return "", "", fmt.Errorf("%w: the forge identity of project %s: its kind %q is not known to this aicrewd", ErrUnknown,
+	return Use{}, fmt.Errorf("%w: the forge identity of project %s: its kind %q is not known to this aicrewd", ErrUnknown,
 		projectID, id.Kind)
+}
+
+// exchangeRefusal words a failed exchange by the case the forge's answer
+// is, as observed on GitHub on 2026-12-14 (aicrew task 01a2607b-34f3,
+// observations O1 to O9). The forge's own message is never quoted: the
+// status says the case. An error the client made itself, with no answer of
+// the forge in it, is passed through the redaction.
+func exchangeRefusal(err error, id store.ForgeIdentity, jwt string) string {
+	var st *forge.StatusError
+	switch {
+	case errors.Is(err, forge.ErrNoToken):
+		return "the forge's answer to the hub's token request carried no usable token"
+	case errors.Is(err, forge.ErrUnreachable):
+		return "the forge did not answer the hub's token request"
+	case errors.Is(err, forge.ErrNotFound):
+		return fmt.Sprintf("the forge knows no installation %d of the hub's app %d (404): it was uninstalled, or the ID is wrong",
+			id.InstallationID, id.AppID)
+	case errors.Is(err, forge.ErrForbidden):
+		return "the forge refused the hub's installation token (403)"
+	case errors.Is(err, forge.ErrRejected):
+		return fmt.Sprintf("the forge refused the hub's app %d (401): its key or the app is no longer valid", id.AppID)
+	case errors.As(err, &st) && st.Code >= 200 && st.Code < 300:
+		return "the forge's answer to the hub's token request carried no usable token"
+	case errors.As(err, &st):
+		return fmt.Sprintf("the forge refused the hub's installation token (%d)", st.Code)
+	}
+	return "the hub's token request failed: " + refusalText(err, jwt)
 }
 
 // opaqueRun is a run of base64url characters long enough to be key or

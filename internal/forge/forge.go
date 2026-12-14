@@ -274,18 +274,26 @@ func (c *Client) WhoAmI(ctx context.Context, host string, k Kind, token string) 
 }
 
 // DefaultBranch is the repository's default branch.
+//
+// The branch is taken only from the exact key default_branch holding a
+// non-empty string: a struct decoder would match the key in any spelling of
+// its case, so the answer is read as generic JSON instead.
 func (c *Client) DefaultBranch(ctx context.Context, host string, k Kind, token, path string) (string, error) {
-	var r struct {
-		DefaultBranch string `json:"default_branch"`
-	}
-	if err := c.get(ctx, host, k, token, repoPath(k, path), &r); err != nil {
+	v, err := c.readJSON(ctx, host, k, token, repoPath(k, path))
+	if err != nil {
 		return "", err
 	}
-	if r.DefaultBranch == "" {
-		return "", errors.New("the forge's answer names no default branch")
+	m, _ := v.(map[string]any)
+	b, ok := m["default_branch"].(string)
+	if !ok || b == "" {
+		return "", ErrNoDefaultBranch
 	}
-	return r.DefaultBranch, nil
+	return b, nil
 }
+
+// ErrNoDefaultBranch is a repository answer without the exact key
+// default_branch holding a non-empty string.
+var ErrNoDefaultBranch = errors.New("the forge's answer names no default branch")
 
 var commitShape = regexp.MustCompile(`^[0-9a-f]{40}$`)
 

@@ -17,8 +17,9 @@ import (
 // aicrew forge-identity: a project's forge identity on this hub, the
 // account or GitHub App aicrewd's own forge reads use (task 01a27321-3c50).
 // The secret is read from an owner-only file or from standard input when
-// that is a pipe, never from an argument or a terminal, and no answer
-// carries it back.
+// that is a pipe, never from an argument, a terminal or a file redirected
+// to standard input (which no check would see), and no answer carries it
+// back.
 
 const forgeIdentityUsage = `usage:
   aicrew forge-identity set    --project PROJECT --forge github|gitea|gitlab --host HOST
@@ -29,15 +30,21 @@ const forgeIdentityUsage = `usage:
   aicrew forge-identity remove --project PROJECT
 
 --secret-file names an owner-only file holding the token, or the app's
-private key in PEM; - reads it from standard input, which must be a pipe or
-a file, not a terminal.
+private key in PEM; - reads it from standard input, which must be a pipe.
+A set or remove that leaves a replaced secret file behind prints so on
+standard error and exits 1; the change itself stands.
 ` + connUsage
 
 // maxSecretRead bounds the secret read; aicrewd applies the exact limits.
 const maxSecretRead = 16 << 10
 
-// errTerminal refuses a secret typed at a terminal.
-var errTerminal = errors.New("the secret is read from a file or a pipe, not from a terminal")
+// errTerminal refuses a secret typed at a terminal; errStdinNotPipe, any
+// other standard input that is not a pipe, such as a redirected file,
+// whose privacy no check would see.
+var (
+	errTerminal     = errors.New("the secret is read from a file or a pipe, not from a terminal")
+	errStdinNotPipe = errors.New("standard input is not a pipe: give a file with --secret-file PATH, where it is checked as owner-only")
+)
 
 // runForgeIdentity is aicrew forge-identity: 0 on success, 1 on a failure,
 // 2 on a usage error.
@@ -112,6 +119,10 @@ func runForgeIdentity(ctx context.Context, args []string, stdin io.Reader, stdou
 			return failed(stderr, err)
 		}
 		_ = out.Encode(id)
+		if id.Note != "" {
+			fmt.Fprintln(stderr, "aicrew:", id.Note)
+			return 1
+		}
 	case "show":
 		var ids []opapi.ForgeIdentity
 		q := url.Values{}
@@ -128,22 +139,35 @@ func runForgeIdentity(ctx context.Context, args []string, stdin io.Reader, stdou
 			return failed(stderr, err)
 		}
 		_ = out.Encode(id)
+		if id.Note != "" {
+			fmt.Fprintln(stderr, "aicrew:", id.Note)
+			return 1
+		}
 	}
 	return 0
 }
 
 // readSecret reads the secret from an owner-only file, or from stdin when
-// path is "-" and stdin is not a terminal. Its errors never quote the
-// content.
+// path is "-" and stdin is a pipe (or a socket, as a remote shell gives
+// one). Standard input that cannot be told apart is refused. Its errors
+// never quote the content.
 func readSecret(path string, stdin io.Reader) ([]byte, error) {
 	var r io.Reader
 	if path == "-" {
-		if f, ok := stdin.(*os.File); ok {
-			if info, err := f.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 {
-				return nil, errTerminal
-			}
+		f, ok := stdin.(*os.File)
+		if !ok || f == nil {
+			return nil, errStdinNotPipe
 		}
-		r = stdin
+		info, err := f.Stat()
+		switch {
+		case err != nil:
+			return nil, errStdinNotPipe
+		case info.Mode()&os.ModeCharDevice != 0:
+			return nil, errTerminal
+		case info.Mode()&(os.ModeNamedPipe|os.ModeSocket) == 0:
+			return nil, errStdinNotPipe
+		}
+		r = f
 	} else {
 		if err := privatefile.Check(path); err != nil {
 			return nil, fmt.Errorf("the secret file: %w", err)

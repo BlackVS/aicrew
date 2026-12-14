@@ -228,6 +228,114 @@ func TestTokenFileStates(t *testing.T) {
 	}
 }
 
+// A token line at the limit is the token; one byte over answers unknown,
+// whatever the read's own allowance for a line's end.
+func TestTokenLineLimit(t *testing.T) {
+	e := newEnv(t)
+	id, err := e.set(tokenInput(token))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(Dir(e.path), id.File)
+	for _, c := range []struct {
+		content string
+		ok      bool
+	}{
+		{strings.Repeat("a", MaxToken), true},
+		{strings.Repeat("a", MaxToken) + "\n", true},
+		{strings.Repeat("a", MaxToken) + "\r\n", true},
+		{strings.Repeat("a", MaxToken+1), false},
+		{strings.Repeat("a", MaxToken+1) + "\n", false},
+	} {
+		os.Remove(path)
+		f, err := privatefile.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.WriteString(c.content)
+		f.Close()
+		tok, err := e.token()
+		if c.ok && (err != nil || len(tok) != MaxToken) {
+			t.Fatalf("%d bytes: %d, %v", len(c.content), len(tok), err)
+		}
+		if !c.ok {
+			wantUnknown(t, err, "its secret file is too large")
+		}
+	}
+}
+
+// A set whose secret cannot be compared with one of aicrewd's own
+// credential files (that file unreadable) is refused before anything is
+// written.
+func TestSetRefusedWhenOwnCredentialUnreadable(t *testing.T) {
+	e := newEnv(t)
+	if err := os.Remove(e.own); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(e.own, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.set(tokenInput(token)); !errors.Is(err, ErrNotCompared) {
+		t.Fatalf("set: %v, want ErrNotCompared", err)
+	}
+	os.Remove(e.own)
+	if _, err := e.set(tokenInput(token)); !errors.Is(err, ErrNotCompared) {
+		t.Fatalf("set with the file gone: %v, want ErrNotCompared", err)
+	}
+	if got := e.files(); len(got) != 0 {
+		t.Fatalf("files written: %v", got)
+	}
+	if ids, _ := e.st.ForgeIdentities(context.Background(), e.op, ""); len(ids) != 0 {
+		t.Fatalf("identities: %+v", ids)
+	}
+}
+
+// A replace or remove whose file deletion fails after the commit returns
+// the committed identity with ErrSecretLeft; the file stays, and the next
+// start removes it.
+func TestSecretLeftAfterCommit(t *testing.T) {
+	e := newEnv(t)
+	first, err := e.set(tokenInput(token))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.k.SetRemove(func(string) error { return errors.New("disk refused") })
+	second, err := e.set(tokenInput("glpat-the-replacement-token-0000000"))
+	if !errors.Is(err, ErrSecretLeft) || second.Generation != 2 {
+		t.Fatalf("replace: %+v, %v", second, err)
+	}
+	if tok, err := e.token(); err != nil || tok != "glpat-the-replacement-token-0000000" {
+		t.Fatalf("the replacement stands: %q %v", tok, err)
+	}
+	removed, err := e.k.Remove(context.Background(), e.op, e.key(), project)
+	if !errors.Is(err, ErrSecretLeft) || removed.File != second.File {
+		t.Fatalf("remove: %+v, %v", removed, err)
+	}
+	_, err = e.token()
+	wantUnknown(t, err, "no forge identity is set")
+	if got := strings.Join(e.files(), ","); !strings.Contains(got, first.File) || !strings.Contains(got, second.File) {
+		t.Fatalf("the files left: %s", got)
+	}
+	if _, err := e.k.Remove(context.Background(), e.op, e.key(), project); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("remove again: %v", err)
+	}
+	e.close()
+	e.open()
+	if got := e.files(); len(got) != 0 {
+		t.Fatalf("after the start: %v", got)
+	}
+}
+
+// The refusal text removes the exact JWT and its signature alone, apart
+// from the shape rules: these inputs match no shape and no opaque run.
+func TestRefusalTextExact(t *testing.T) {
+	jwt := "hdr.claims.Sig-123"
+	got := refusalText(errors.New("bad hdr.claims.Sig-123 and Sig-123 and hdr.claims"), jwt)
+	if strings.Contains(got, "Sig-123") || !strings.Contains(got, "hdr.claims") {
+		t.Fatalf("refusal text: %s", got)
+	}
+}
+
 // A set refuses a secret it cannot use, and writes nothing.
 func TestSetRefusals(t *testing.T) {
 	e := newEnv(t)

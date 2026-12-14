@@ -1732,9 +1732,10 @@ bin/aicrew forge-identity remove --project PROJECT
 
 - **The secret** is a token, or a GitHub App's private key in PEM (RSA of
   2048 bits or more). It is read from an owner-only file, or from standard
-  input with `--secret-file -` when that is a pipe; a terminal is refused,
-  and there is no argument form. A token is at most 8 KiB, a key at most
-  12 KiB.
+  input with `--secret-file -` when that is a pipe; a terminal, or a file
+  redirected to standard input, is refused (give the file with
+  `--secret-file PATH`, where it is checked), and there is no argument form.
+  A token is at most 8 KiB, a key at most 12 KiB.
 - **Where it is kept.** aicrewd keeps the public parts (forge, host, kind,
   account or app and installation IDs, generation, when and by whom it was
   set) in its store, and the secret in a file of
@@ -1743,7 +1744,11 @@ bin/aicrew forge-identity remove --project PROJECT
   the store, its audit, the upgrade's store copies, a log or an answer.
   `show` reports whether the file is `present`, `missing` or
   `not private`, never its content or path. `remove` deletes the project's
-  file; removing the hub's directory removes them all.
+  file; removing the hub's directory removes them all. When a set or a
+  remove is made but the replaced or removed file could not be deleted,
+  the command prints so on standard error and exits 1: the change stands,
+  the file is removed at aicrewd's next start, and running the command
+  again does no harm.
   Keep one aicrewd store per directory: each start removes the secret files
   its own store does not name, so two stores in one directory would remove
   each other's.

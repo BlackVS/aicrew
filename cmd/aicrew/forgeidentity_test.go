@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/BlackVS/aicrew/internal/opapi"
 	"github.com/BlackVS/aicrew/internal/privatefile"
 	"github.com/BlackVS/aicrew/internal/privatefile/privatefiletest"
+	"github.com/BlackVS/aicrew/internal/server"
 )
 
 const fiSecret = "glpat-cli-test-secret-0123456789ab"
@@ -79,8 +81,19 @@ func TestForgeIdentityRefusals(t *testing.T) {
 	base := []string{"set", "--project", "aicrew", "--forge", "gitlab", "--host", "git.example", "--kind", "token",
 		"--account", "crew-bot"}
 	if code, _, errs := forgeIdentity(t, nil, append(base, "--secret-file", exposed)...); code != 1 ||
-		strings.Contains(errs, fiSecret) {
+		!strings.Contains(errs, "aicrew: the secret file: ") || strings.Contains(errs, fiSecret) {
 		t.Fatalf("an exposed file: %d %s", code, errs)
+	}
+	// The same file redirected to standard input is refused too: no check
+	// would see its privacy there.
+	redirected, err := os.Open(exposed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer redirected.Close()
+	if code, _, errs := forgeIdentity(t, redirected, append(base, "--secret-file", "-")...); code != 1 ||
+		!strings.Contains(errs, errStdinNotPipe.Error()) {
+		t.Fatalf("a redirected file: %d %s", code, errs)
 	}
 	big := filepath.Join(t.TempDir(), "big.token")
 	f, _ := privatefile.Create(big)
@@ -103,6 +116,39 @@ func TestForgeIdentityRefusals(t *testing.T) {
 		if code, _, _ := forgeIdentity(t, nil, args...); code != 2 {
 			t.Fatalf("%s: exit %d, want 2", name, code)
 		}
+	}
+}
+
+// A set or remove whose replaced or removed file could not be deleted
+// prints so on standard error and exits 1; the change stands, and a
+// repeat is harmless.
+func TestForgeIdentitySecretLeft(t *testing.T) {
+	serve(t, func(s *server.Server) {
+		s.ForgeIdentities().SetRemove(func(string) error { return errors.New("disk refused") })
+	})
+	secretFile := filepath.Join(t.TempDir(), "forge.token")
+	f, err := privatefile.Create(secretFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(fiSecret + "\n")
+	f.Close()
+	set := []string{"set", "--project", "aicrew", "--forge", "gitlab", "--host", "git.example", "--kind", "token",
+		"--account", "crew-bot", "--secret-file", secretFile}
+	if code, _, errs := forgeIdentity(t, nil, set...); code != 0 {
+		t.Fatalf("first set: %d %s", code, errs)
+	}
+	const left = "aicrew: a secret file was left behind and is removed at the next start of aicrewd"
+	code, out, errs := forgeIdentity(t, nil, set...)
+	if code != 1 || !strings.Contains(errs, left) || !strings.Contains(out, `"generation": 2`) {
+		t.Fatalf("replace: %d %s %s", code, out, errs)
+	}
+	code, out, errs = forgeIdentity(t, nil, "remove", "--project", "aicrew")
+	if code != 1 || !strings.Contains(errs, left) || !strings.Contains(out, `"project_id": "aicrew"`) {
+		t.Fatalf("remove: %d %s %s", code, out, errs)
+	}
+	if code, _, errs := forgeIdentity(t, nil, "remove", "--project", "aicrew"); code != 1 || !strings.Contains(errs, "no forge identity") {
+		t.Fatalf("remove again: %d %s", code, errs)
 	}
 }
 

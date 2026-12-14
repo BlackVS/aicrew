@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -68,5 +69,27 @@ func TestForgeIdentityRoutes(t *testing.T) {
 	}
 	if !strings.Contains(e.logs.String(), "forge_identity.set") {
 		t.Fatal("the set is not logged")
+	}
+}
+
+// A remove whose file deletion fails after the commit answers 200 with the
+// public parts and the note, and logs its own outcome; no path is shown.
+func TestForgeIdentityRouteSecretLeft(t *testing.T) {
+	e := setupAPI(t)
+	set := opapi.ForgeIdentitySetRequest{ProjectID: "aicrew", Forge: "gitlab", Host: "git.example", Kind: "token",
+		Account: "crew-bot", Secret: "glpat-route-left-secret-0123456789"}
+	if got := e.admin(t, http.MethodPost, opapi.ForgeIdentitySetPath, e.opToken, set, nil); got.status != http.StatusOK {
+		t.Fatalf("set: %d %s", got.status, got.raw)
+	}
+	e.srv.ForgeIdentities().SetRemove(func(string) error { return errors.New("disk refused") })
+	var id opapi.ForgeIdentity
+	got := e.admin(t, http.MethodPost, opapi.ForgeIdentityRemovePath, e.opToken,
+		opapi.ForgeIdentityRemoveRequest{ProjectID: "aicrew"}, &id)
+	if got.status != http.StatusOK || id.ProjectID != "aicrew" || !strings.Contains(id.Note, "removed at the next start") ||
+		strings.Contains(got.raw, "forge-identities") {
+		t.Fatalf("remove: %d %s", got.status, got.raw)
+	}
+	if !strings.Contains(e.logs.String(), "removed_secret_left") {
+		t.Fatal("the outcome is not logged")
 	}
 }

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -58,7 +59,16 @@ func (s *Server) setForgeIdentity(w http.ResponseWriter, r *http.Request, op sto
 	id, err := s.forgeIDs.Set(r.Context(), op, commandKey(), forgeident.SetInput{ProjectID: req.ProjectID,
 		Forge: req.Forge, Host: req.Host, Kind: req.Kind, Account: req.Account, AppID: req.AppID,
 		InstallationID: req.InstallationID, Secret: []byte(req.Secret)})
-	if err != nil {
+	switch {
+	case errors.Is(err, forgeident.ErrNotCompared):
+		adminRefuse(w, http.StatusInternalServerError, opapi.CodeInternal, forgeident.ErrNotCompared.Error())
+		return opapi.CodeInternal, req.ProjectID
+	case errors.Is(err, forgeident.ErrSecretLeft):
+		out := forgeIdentityOf(id, "present")
+		out.Note = forgeident.ErrSecretLeft.Error()
+		writeJSON(w, http.StatusOK, out)
+		return "set_secret_left", id.ProjectID
+	case err != nil:
 		return adminFail(w, err), ""
 	}
 	writeJSON(w, http.StatusOK, forgeIdentityOf(id, "present"))
@@ -71,7 +81,13 @@ func (s *Server) removeForgeIdentity(w http.ResponseWriter, r *http.Request, op 
 		return opapi.CodeInvalid, ""
 	}
 	id, err := s.forgeIDs.Remove(r.Context(), op, commandKey(), req.ProjectID)
-	if err != nil {
+	switch {
+	case errors.Is(err, forgeident.ErrSecretLeft):
+		out := forgeIdentityOf(id, "")
+		out.Note = forgeident.ErrSecretLeft.Error()
+		writeJSON(w, http.StatusOK, out)
+		return "removed_secret_left", id.ProjectID
+	case err != nil:
 		return adminFail(w, err), ""
 	}
 	writeJSON(w, http.StatusOK, forgeIdentityOf(id, ""))

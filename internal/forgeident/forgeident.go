@@ -40,8 +40,11 @@ import (
 // DirName is the secrets' directory, beside the store's database.
 const DirName = "forge-identities"
 
-// The secrets' size limits. Both fit the operator API's 16 KiB body after
-// JSON escaping; 12 KiB holds an RSA key of 4096 bits in PEM.
+// The secrets' size limits. 12 KiB holds an RSA key of 4096 bits in PEM.
+// Both fit the operator API's 16 KiB body when the secret needs no JSON
+// escape, as a token's printable characters and a PEM key's do but for a
+// quote and a backslash (two bytes each) and a PEM's line breaks; a secret
+// whose escapes take it past the body's limit is refused by that limit.
 const (
 	MaxToken = 8 << 10
 	MaxKey   = 12 << 10
@@ -50,6 +53,16 @@ const (
 // ErrUnknown is every token request that gives no token: the message says
 // why, and names no secret.
 var ErrUnknown = errors.New("forge identity unknown")
+
+// ErrNotCompared is a set refused because one of aicrewd's own credential
+// files could not be read to compare the secret with it. Nothing is
+// written.
+var ErrNotCompared = errors.New("the secret could not be compared with aicrewd's own credentials; nothing was set")
+
+// ErrSecretLeft is a set or remove that committed but could not remove a
+// secret file it replaced or removed: the committed change stands, and the
+// file is removed at the next start.
+var ErrSecretLeft = errors.New("a secret file was left behind and is removed at the next start of aicrewd")
 
 // Dir is the secrets' directory for the store at storePath.
 func Dir(storePath string) string { return filepath.Join(filepath.Dir(storePath), DirName) }
@@ -60,6 +73,7 @@ type Keeper struct {
 	st     *store.Store
 	client *forge.Client
 	now    func() time.Time
+	remove func(string) error
 	// own are aicrewd's own credential files: a secret equal to one of them
 	// is refused.
 	own []string
@@ -84,7 +98,7 @@ func Open(ctx context.Context, storePath string, st *store.Store, client *forge.
 	if client == nil {
 		client = forge.NewClient()
 	}
-	k := &Keeper{dir: dir, st: st, client: client, now: time.Now, own: own}
+	k := &Keeper{dir: dir, st: st, client: client, now: time.Now, remove: os.Remove, own: own}
 	if err := k.sweep(ctx); err != nil {
 		return nil, err
 	}
@@ -93,6 +107,10 @@ func Open(ctx context.Context, storePath string, st *store.Store, client *forge.
 
 // SetClock replaces the clock an app's JWT is signed at, for tests.
 func (k *Keeper) SetClock(now func() time.Time) { k.now = now }
+
+// SetRemove replaces the function that removes a secret file, for tests of
+// a removal that fails.
+func (k *Keeper) SetRemove(remove func(string) error) { k.remove = remove }
 
 // SetInput is a set: the public parts and the secret (a token, or an app's
 // private key in PEM).
@@ -109,7 +127,9 @@ type SetInput struct {
 
 // Set checks the secret, writes it to a new file, records the identity and
 // removes the file it replaces. A refusal is store.ErrInvalid and names
-// what failed, never the secret, its length or a part of it.
+// what failed, never the secret, its length or a part of it; ErrNotCompared
+// when an own credential file cannot be read. A set that committed but left
+// the replaced file returns the identity with ErrSecretLeft.
 func (k *Keeper) Set(ctx context.Context, op store.Caller, key string, in SetInput) (store.ForgeIdentity, error) {
 	host, err := forge.NormalizeHost(in.Host)
 	if err != nil {
@@ -119,7 +139,10 @@ func (k *Keeper) Set(ctx context.Context, op store.Caller, key string, in SetInp
 	if err != nil {
 		return store.ForgeIdentity{}, err
 	}
-	if k.ownCredential(secret) {
+	switch own, err := k.ownCredential(secret); {
+	case err != nil:
+		return store.ForgeIdentity{}, ErrNotCompared
+	case own:
 		return store.ForgeIdentity{}, fmt.Errorf("%w: the secret is one of aicrewd's own credentials", store.ErrInvalid)
 	}
 	k.mu.Lock()
@@ -144,12 +167,14 @@ func (k *Keeper) Set(ctx context.Context, op store.Caller, key string, in SetInp
 		_ = os.Remove(path)
 		return store.ForgeIdentity{}, err
 	}
-	// The identity is set; a file this sweep leaves is removed by the next.
-	_ = k.sweepLocked(ctx)
+	if err := k.sweepLocked(ctx); err != nil {
+		return id, ErrSecretLeft
+	}
 	return id, nil
 }
 
-// Remove deletes the project's identity, then its file.
+// Remove deletes the project's identity, then its file. A removal that
+// committed but left the file returns the identity with ErrSecretLeft.
 func (k *Keeper) Remove(ctx context.Context, op store.Caller, key, projectID string) (store.ForgeIdentity, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -157,7 +182,9 @@ func (k *Keeper) Remove(ctx context.Context, op store.Caller, key, projectID str
 	if err != nil {
 		return id, err
 	}
-	_ = k.sweepLocked(ctx)
+	if err := k.sweepLocked(ctx); err != nil {
+		return id, ErrSecretLeft
+	}
 	return id, nil
 }
 
@@ -214,6 +241,9 @@ func (k *Keeper) ForgeToken(ctx context.Context, projectID, host string) (forge.
 		}
 		line, _, _ := bytes.Cut(b, []byte("\n"))
 		line = bytes.TrimSuffix(line, []byte("\r"))
+		if len(line) > MaxToken {
+			return "", "", fmt.Errorf("%w: the forge identity of project %s: its secret file is too large", ErrUnknown, projectID)
+		}
 		if !printable(line) {
 			return "", "", fmt.Errorf("%w: the forge identity of project %s: its secret is malformed", ErrUnknown, projectID)
 		}
@@ -314,19 +344,23 @@ func printable(b []byte) bool {
 }
 
 // ownCredential reports whether secret equals one of aicrewd's own
-// credential files.
-func (k *Keeper) ownCredential(secret []byte) bool {
+// credential files; an error when one that is configured cannot be read,
+// so the comparison never passes for want of a read.
+func (k *Keeper) ownCredential(secret []byte) (bool, error) {
 	s := bytes.TrimSpace(secret)
 	for _, p := range k.own {
 		if p == "" {
 			continue
 		}
 		b, err := os.ReadFile(p)
-		if err == nil && bytes.Equal(bytes.TrimSpace(b), s) {
-			return true
+		if err != nil {
+			return false, err
+		}
+		if bytes.Equal(bytes.TrimSpace(b), s) {
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 // fileName is a new secret file's name for the project's generation.
@@ -430,7 +464,7 @@ func (k *Keeper) sweepLocked(ctx context.Context) error {
 		if !store.IdentityFilePattern.MatchString(e.Name()) || named[e.Name()] || !e.Type().IsRegular() {
 			continue
 		}
-		if err := os.Remove(filepath.Join(k.dir, e.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := k.remove(filepath.Join(k.dir, e.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("remove a replaced forge identity's secret: %w", err)
 		}
 	}

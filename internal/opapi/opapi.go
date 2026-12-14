@@ -670,4 +670,7 @@ type ForgeIdentity struct {
 	SetAt          time.Time `json:"set_at"`
 	SetBy          string    `json:"set_by"`
 	Secret         string    `json:"secret_file,omitempty"`
+	// Note says that the change was made but a secret file was left
+	// behind, which aicrewd removes at its next start; empty otherwise.
+	Note string `json:"note,omitempty"`
 }

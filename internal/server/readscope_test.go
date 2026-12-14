@@ -139,7 +139,7 @@ func TestNewChecksReadCredential(t *testing.T) {
 	redeem, read := filepath.Join(dir, "redemption.token"), filepath.Join(dir, "read.token")
 	writePrivate(t, redeem, "sample-redemption-credential")
 	opFile, _ := operatorToken(t)
-	cfg := Config{ListenAddr: "127.0.0.1:0", TLSCertFile: certFile, TLSKeyFile: keyFile, ServiceID: "aicrew-test", OperatorTokenFile: opFile,
+	cfg := Config{StorePath: filepath.Join(t.TempDir(), "aicrew.db"), ListenAddr: "127.0.0.1:0", TLSCertFile: certFile, TLSKeyFile: keyFile, ServiceID: "aicrew-test", OperatorTokenFile: opFile,
 		ShutdownTimeout: Duration(time.Second), Aimem: &AimemConfig{BaseURL: "https://hub.example",
 			TLSTrustMode: "ca_dns", TLSTrustValue: "hub.example", RedemptionTokenFile: redeem, ReadTokenFile: read}}
 	log := slogDiscard()

@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/BlackVS/aicrew/internal/redact"
 )
 
 // The turn loop's settings, state and records (docs/DESIGN-CONTROL-PLANE.md,
@@ -361,10 +363,8 @@ func appendTurnRecord(home string, r TurnRecord) error {
 }
 
 // tokenShapes are the known token shapes a turn's text is redacted of
-// (4.3): aicrew's operator, architect, session, proof, handle and
-// introspection credentials, aimem's tokens and receipts, forge tokens and
-// provider keys. Redaction is best-effort.
-var tokenShapes = regexp.MustCompile(`(aop_|aar_|ast1_|acp1_|acs1_|amr1_|aicrew_introspect_|aimem_[a-z]+_|ghp_|gho_|ghs_|ghu_|github_pat_|glpat-|sk-ant-|sk-)[A-Za-z0-9_.\-]{8,}`)
+// (package redact). Redaction is best-effort.
+var tokenShapes = redact.TokenShapes
 
 // maxTurnSummary bounds the redacted summary a record keeps.
 const maxTurnSummary = 2 << 10

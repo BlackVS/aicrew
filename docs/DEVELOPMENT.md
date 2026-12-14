@@ -548,6 +548,9 @@ The script then:
 4. If the new release does not come up, the rollback puts back the previous
    binaries, the configuration copy and the store copy. The store the
    failed run left is kept as `<store>.failed-<UTC time>`.
+   The projects' forge identities' secrets are not in these copies ("The
+   hub's forge identities", below): after a rollback, set each project's
+   forge identity again.
 
 Other knobs:
 - `AICREW_BASE`: install from an aiforge export ("Installing in a closed
@@ -1710,6 +1713,53 @@ state's `handoff_updated_at` says whether there is one.
   characters other than newline and tab. `--json` prints aicrewd's answer
   as it is.
 - **None.** An attempt without a handoff prints that it has none.
+
+## The hub's forge identities: `aicrew forge-identity`
+
+A project's forge identity is the account or GitHub App that aicrewd's own
+forge reads use for that project: one per aimem project ID. The operator
+sets, replaces, removes and shows it; no member, coordinator, architect or
+peer credential reaches these routes.
+
+```sh
+bin/aicrew forge-identity set --project PROJECT --forge gitea --host git.example.org \
+  --kind token --account crew-bot --secret-file FILE
+bin/aicrew forge-identity set --project PROJECT --forge github --host github.com \
+  --kind github-app --app-id N --installation-id N --secret-file KEY.pem
+bin/aicrew forge-identity show [--project PROJECT]
+bin/aicrew forge-identity remove --project PROJECT
+```
+
+- **The secret** is a token, or a GitHub App's private key in PEM (RSA of
+  2048 bits or more). It is read from an owner-only file, or from standard
+  input with `--secret-file -` when that is a pipe; a terminal, or a file
+  redirected to standard input, is refused (give the file with
+  `--secret-file PATH`, where it is checked), and there is no argument form.
+  A token is at most 8 KiB, a key at most 12 KiB.
+- **Where it is kept.** aicrewd keeps the public parts (forge, host, kind,
+  account or app and installation IDs, generation, when and by whom it was
+  set) in its store, and the secret in a file of
+  `forge-identities/` beside the store (`~/aicrew/lib/forge-identities/`
+  under the installer), private to the service user. The secret is never in
+  the store, its audit, the upgrade's store copies, a log or an answer.
+  `show` reports whether the file is `present`, `missing` or
+  `not private`, never its content or path. `remove` deletes the project's
+  file; removing the hub's directory removes them all. When a set or a
+  remove is made but the replaced or removed file could not be deleted,
+  the command prints so on standard error and exits 1: the change stands,
+  the file is removed at aicrewd's next start, and running the command
+  again does no harm.
+  Keep one aicrewd store per directory: each start removes the secret files
+  its own store does not name, so two stores in one directory would remove
+  each other's.
+- **Use.** For a GitHub App, each use signs a JSON Web Token with the key
+  and exchanges it for an installation token used for that one check;
+  nothing is cached. Any identity that gives no token (none set, another
+  host, its file missing or not private, a key the forge refuses, the forge
+  unreachable) is "unknown" to its caller, never another credential.
+- **After restoring a store backup or a rollback,** set each project's
+  forge identity again: a restored store names secret files that a later
+  set or remove deleted, and those identities answer "unknown" until set.
 
 ## Invitations
 

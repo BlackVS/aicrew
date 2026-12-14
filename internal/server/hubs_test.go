@@ -289,7 +289,7 @@ func TestOneNamedHubRoutesByHubID(t *testing.T) {
 	redeem := filepath.Join(t.TempDir(), "redemption.token")
 	writePrivate(t, redeem, "sample-redemption-credential")
 	opFile, _ := operatorToken(t)
-	cfg := Config{ListenAddr: "127.0.0.1:0", TLSCertFile: certFile, TLSKeyFile: keyFile, ServiceID: "aicrew-test",
+	cfg := Config{StorePath: filepath.Join(t.TempDir(), "aicrew.db"), ListenAddr: "127.0.0.1:0", TLSCertFile: certFile, TLSKeyFile: keyFile, ServiceID: "aicrew-test",
 		OperatorTokenFile: opFile, ShutdownTimeout: Duration(time.Second),
 		AimemHubs: []AimemHub{{Name: "main", HubID: "hub-a", AimemConfig: AimemConfig{BaseURL: hub.URL,
 			TLSTrustMode: "spki_sha256", TLSTrustValue: "sha256-" + base64.StdEncoding.EncodeToString(sum[:]),

@@ -75,9 +75,10 @@ func TestAdminRefusesEveryOtherCredential(t *testing.T) {
 	// 13, the four credential routes under their names before 0.3.0, the
 	// three escalation routes, the three architect-credential routes and
 	// the six control routes, the merges read, the team states read, the
-	// toolchain selection and an attempt's handoff.
-	if len(routes) != 33 {
-		t.Fatalf("%d operator routes, want 33", len(routes))
+	// toolchain selection, an attempt's handoff and the three forge
+	// identity routes.
+	if len(routes) != 36 {
+		t.Fatalf("%d operator routes, want 36", len(routes))
 	}
 	before, _ := e.store.ListTeams(context.Background())
 	for _, cred := range []struct{ name, token string }{{"none", ""}, {"wrong", wrong},
@@ -312,7 +313,7 @@ func TestNewChecksOperatorToken(t *testing.T) {
 		cases["malformed"] = weak
 	}
 	for name, path := range cases {
-		cfg := Config{ListenAddr: "127.0.0.1:0", TLSCertFile: certFile, TLSKeyFile: keyFile, ServiceID: "aicrew-test",
+		cfg := Config{StorePath: filepath.Join(t.TempDir(), "aicrew.db"), ListenAddr: "127.0.0.1:0", TLSCertFile: certFile, TLSKeyFile: keyFile, ServiceID: "aicrew-test",
 			OperatorTokenFile: path}
 		_, err := New(cfg, st, slog.New(slog.NewJSONHandler(io.Discard, nil)))
 		if err == nil || !strings.Contains(err.Error(), "operator_token_file") || strings.Contains(err.Error(), tok) {

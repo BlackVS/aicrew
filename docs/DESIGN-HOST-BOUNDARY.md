@@ -505,8 +505,9 @@ None finer than S; the ones marked **required** come before the first run
 of a team in which the product merges.
 
 Variant C (chosen):
-1. **Required.** aicrewd's forge identity per project, kept only in the
-   hub's store, and its gate check, which reads each gate itself from where
+1. **Required.** aicrewd's forge identity per project, kept on the hub:
+   the public parts in its store, the secret in a file beside it, never in
+   the store or its backups; and its gate check, which reads each gate itself from where
    it is recorded (section 12.2): the internal reviews it counts (section
    8, decision 3) from its own authenticated board records, and the
    external review, the head, CI and merge rule A's inputs from the forge,
@@ -863,8 +864,9 @@ person (merge rule A).
 reviews and accepts its team's attempts; the hub merges an accepted
 attempt's pull request once the gates it reads itself hold.
 
-**aicrewd** gains a forge identity per project, kept only in the hub's
-store; a gate check that reads each gate itself from where it is recorded
+**aicrewd** gains a forge identity per project, kept on the hub: the
+public parts in its store, the secret in a file beside it, never in the
+store or its backups; a gate check that reads each gate itself from where it is recorded
 (its own board records, the forge at the head); and a merge job. It
 is a sensitive surface (aicrewd's routes and authentication, a new
 credential), and its implementation task's fault model is: *one report or

@@ -401,12 +401,13 @@ func judgeCI(required []forge.RequiredCheck, runs []forge.CheckRun, statuses []f
 		}
 	}
 	hubs := func(name string, app int64) bool { return name == HubCheck && hubApp > 0 && app == hubApp }
-	// others counts the required checks and the runs that are not the hub's
-	// own hub-gate: with none, nothing at H is CI's.
-	others := 0
+	// succeeded counts the runs, other than the hub's own hub-gate, that
+	// completed with success: with none, nothing at H was tested, even when
+	// every run was skipped or neutral.
+	succeeded := 0
 	for _, run := range runs {
-		if !hubs(run.Name, run.AppID) {
-			others++
+		if !hubs(run.Name, run.AppID) && run.Status == "completed" && run.Conclusion == "success" {
+			succeeded++
 		}
 	}
 	isRequired := map[key]bool{}
@@ -416,7 +417,6 @@ func judgeCI(required []forge.RequiredCheck, runs []forge.CheckRun, statuses []f
 			isRequired[key{rc.Name, rc.AppID}] = true
 			continue
 		}
-		others++
 		if !rc.Bound {
 			note(&unknown, "the required check %s names no bound application, so its source is not known", shown(rc.Name))
 			continue
@@ -467,7 +467,7 @@ func judgeCI(required []forge.RequiredCheck, runs []forge.CheckRun, statuses []f
 		return Unknown, unknown
 	case fail != "":
 		return Fail, fail
-	case others == 0:
+	case succeeded == 0:
 		return Fail, "no CI result at " + head + " yet"
 	}
 	return Pass, "every required check passed at " + head + " from its own application, and no other check run failed"

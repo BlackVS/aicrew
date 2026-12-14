@@ -78,6 +78,14 @@ func (c *Client) HubPull(ctx context.Context, host string, k Kind, token, path s
 			return Pull{}, errField{name, "non-empty string"}
 		}
 	}
+	// GitHub's and Gitea's state is exactly "open" or "closed": the decoder
+	// reads every other value as open. GitLab's other values already read
+	// as closed.
+	if k != GitLab {
+		if st, _ := stringAt(v, "state"); st != "open" && st != "closed" {
+			return Pull{}, errField{"state", `"open" or "closed"`}
+		}
+	}
 	return p, nil
 }
 

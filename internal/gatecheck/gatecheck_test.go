@@ -694,9 +694,12 @@ func TestPullFieldsPresent(t *testing.T) {
 		"head.sha": func(p map[string]any) {
 			p["head"] = map[string]any{"ref": "feat", "repo": map[string]any{"full_name": path}}
 		},
-		"base.ref":   func(p map[string]any) { p["base"] = map[string]any{} },
-		"user.login": func(p map[string]any) { p["user"] = map[string]any{} },
-		"user empty": func(p map[string]any) { p["user"] = map[string]any{"login": ""} },
+		"base.ref":      func(p map[string]any) { p["base"] = map[string]any{} },
+		"state CLOSED":  func(p map[string]any) { p["state"] = "CLOSED" },
+		"state merged":  func(p map[string]any) { p["state"] = "merged" },
+		"state  closed": func(p map[string]any) { p["state"] = " closed" },
+		"user.login":    func(p map[string]any) { p["user"] = map[string]any{} },
+		"user empty":    func(p map[string]any) { p["user"] = map[string]any{"login": ""} },
 	}
 	for name, set := range omit {
 		t.Run("first read, "+name, func(t *testing.T) {

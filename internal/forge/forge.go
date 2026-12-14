@@ -472,6 +472,11 @@ func (c *Client) doURLHeader(ctx context.Context, method, u string, k Kind, toke
 		return h, ErrNotFound
 	case resp.StatusCode >= 500:
 		return h, fmt.Errorf("%w: status %d", ErrUnreachable, resp.StatusCode)
+	case c.Strict && out != nil && resp.StatusCode != http.StatusOK &&
+		(resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusCreated):
+		// A strict read that expects a value takes it only from a 200: "no
+		// content" holds no value, and "created" does not answer a read.
+		return h, fmt.Errorf("%w: status %d holds no value to read", ErrNotJSON, resp.StatusCode)
 	case resp.StatusCode == http.StatusNoContent:
 		return h, nil
 	case resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated:
@@ -550,7 +555,8 @@ func strictAnswer(raw []byte) error {
 				name, _ := t.(string)
 				folded := foldKey(name)
 				if top.keys[folded] {
-					return fmt.Errorf("an object has the key %q twice, without regard to case", name)
+					// The key is the forge's text and unbounded: it is not named.
+					return errors.New("an object has a key twice, without regard to case")
 				}
 				top.keys[folded] = true
 				top.key = false

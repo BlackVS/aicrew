@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -231,6 +232,11 @@ func TestStrictAnswer(t *testing.T) {
 			t.Errorf("%s: %v", body, err)
 		}
 	}
+	long := strings.Repeat("k", 500)
+	if err := strictAnswer([]byte(`{"` + long + `":1,"` + strings.ToUpper(long) + `":2}`)); err == nil ||
+		strings.Contains(strings.ToLower(err.Error()), "kkk") {
+		t.Fatalf("the error names the key: %v", err)
+	}
 	cl, host := ruleForge(t, GitHub, routes{"/api/v3/user?": ok(`{"login":"x","Login":"y"}`)})
 	cl.Strict = true
 	if _, err := cl.CurrentUser(context.Background(), host, GitHub, "tok"); !errors.Is(err, ErrNotJSON) {
@@ -258,5 +264,53 @@ func TestStrictPullFiles(t *testing.T) {
 	cl.Strict = true
 	if _, err := cl.PullFiles(context.Background(), host, GitHub, "tok", "team/app", 7); !errors.Is(err, ErrNotJSON) {
 		t.Fatalf("strict: %v", err)
+	}
+}
+
+// A strict read that expects a value succeeds only on a 200 (the return of
+// 2026-12-14 at 74713f27): "no content" and "created" are unreadable, and
+// a member's client keeps taking them. The changed-files list is merge
+// rule A's read.
+func TestStrictOnlyOK(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	pull := `{"number":7,"html_url":"u","state":"open","draft":false,"changed_files":100,` +
+		`"head":{"ref":"f","sha":"` + sha + `"},"base":{"ref":"main"},"user":{"login":"dev"}}`
+	var files []string
+	for i := 0; i < 100; i++ {
+		files = append(files, fmt.Sprintf(`{"filename":"docs/f%d.md","status":"modified"}`, i))
+	}
+	page1 := "[" + strings.Join(files, ",") + "]"
+	for _, c := range []struct {
+		name   string
+		page2  canned
+		strict bool
+		ok     bool
+	}{
+		{"an empty second page", ok(`[]`), true, true},
+		{"a second page with no content, strict", canned{http.StatusNoContent, ""}, true, false},
+		{"a second page with no content, a member's client", canned{http.StatusNoContent, ""}, false, true},
+	} {
+		rs := routes{ghRoot + "/pulls/7?": ok(pull), ghRoot + "/pulls/7/files?per_page=100&page=1": ok(page1),
+			ghRoot + "/pulls/7/files?per_page=100&page=2": c.page2}
+		cl, host := ruleForge(t, GitHub, rs)
+		cl.Strict = c.strict
+		got, err := cl.PullFiles(context.Background(), host, GitHub, "tok", "team/app", 7)
+		if c.ok != (err == nil && got.Complete) || (!c.ok && c.strict && !errors.Is(err, ErrNotJSON)) {
+			t.Fatalf("%s: %+v %v", c.name, got.Complete, err)
+		}
+	}
+	cl, host := ruleForge(t, GitHub, routes{"/api/v3/user?": canned{http.StatusCreated, `{"login":"x"}`},
+		"/api/v3/none?": canned{http.StatusNoContent, ""}})
+	cl.Strict = true
+	// A request that expects no value keeps "no content" as success.
+	if err := cl.do(context.Background(), http.MethodGet, host, GitHub, "tok", "/none", nil, nil); err != nil {
+		t.Fatalf("no value expected, 204: %v", err)
+	}
+	if _, err := cl.CurrentUser(context.Background(), host, GitHub, "tok"); !errors.Is(err, ErrNotJSON) {
+		t.Fatalf("a read answered 201: %v", err)
+	}
+	cl.Strict = false
+	if _, err := cl.CurrentUser(context.Background(), host, GitHub, "tok"); err != nil {
+		t.Fatalf("a member's client, 201: %v", err)
 	}
 }

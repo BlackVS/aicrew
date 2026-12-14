@@ -43,6 +43,7 @@ type fakeForge struct {
 	// rewrite changes the bytes of a path's answer; read is how many times
 	// the pull request was read before (0 at the first read).
 	rewrite    map[string]func(body []byte, read int) []byte
+	codes      map[string]int // a path answered with this status and no body
 	repo       map[string]any
 	user       string
 	branch     any
@@ -107,6 +108,10 @@ func (f *fakeForge) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		w.WriteHeader(code)
 		w.Write(body)
+	}
+	if code, ok := f.codes[r.URL.Path]; ok {
+		w.WriteHeader(code)
+		return
 	}
 	if to, ok := f.redirect[r.URL.Path]; ok {
 		http.Redirect(w, r, to, http.StatusFound)
@@ -879,4 +884,11 @@ func TestStrictAnswers(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The check-runs list answered "no content" holds no value: G11 is unknown.
+func TestCIListNoContent(t *testing.T) {
+	e := newEnv(t)
+	e.f.codes = map[string]int{"/api/v3/repos/" + path + "/commits/" + head + "/check-runs": http.StatusNoContent}
+	want(t, e.check(t), GateCI, Unknown, "the CI results at "+head+" could not be read")
 }

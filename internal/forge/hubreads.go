@@ -13,6 +13,23 @@ import (
 // field is taken from its exact key: a forge answer that names a value in
 // another spelling, or of another type, is an error, never a guess.
 
+// MaxShown bounds a forge-given string repeated back in a sentence, in
+// characters.
+const MaxShown = 100
+
+// Shown is a forge-given string as a sentence repeats it back: cut to
+// MaxShown characters, then quoted, with every control character and line
+// break escaped, so a name a member chose (a check run's name, a status's
+// context, a branch) can neither run past its bound nor break the line it
+// is in. A cut string says so after the quotes.
+func Shown(s string) string {
+	r := []rune(s)
+	if len(r) <= MaxShown {
+		return strconv.Quote(s)
+	}
+	return strconv.Quote(string(r[:MaxShown])) + " (cut)"
+}
+
 // CurrentUser is the account the token belongs to, as the forge names it:
 // GitHub's and Gitea's login, GitLab's username.
 func (c *Client) CurrentUser(ctx context.Context, host string, k Kind, token string) (string, error) {
@@ -115,7 +132,7 @@ func (c *Client) ReadHubRule(ctx context.Context, host, token, path, branch, che
 		r.Value, r.Text = Finding, finding.line
 	default:
 		r.Value = Finding
-		r.Text = fmt.Sprintf("no rule that applies to %s requires the check %s bound to the hub's application %d", branch, check, appID)
+		r.Text = fmt.Sprintf("no rule that applies to %s requires the check %s bound to the hub's application %d", Shown(branch), check, appID)
 	}
 	return r
 }
@@ -134,7 +151,7 @@ func hubJudge(source, check string, appID, bound int64, isBound bool) hubSource 
 // hubClassic reads the classic branch protection: its verdict on the hub's
 // check, the checks it requires, and whether that list is whole.
 func (c *Client) hubClassic(ctx context.Context, host, token, path, branch, check string, appID int64) (hubSource, []RequiredCheck, bool) {
-	source := "the branch protection of " + branch
+	source := "the branch protection of " + Shown(branch)
 	v, err := c.readJSON(ctx, host, GitHub, token, repoPath(GitHub, path)+"/branches/"+escapePath(branch))
 	if err != nil {
 		return hubSource{Unknown, readErr(source, err), false}, nil, false
@@ -195,7 +212,7 @@ func (c *Client) hubClassic(ctx context.Context, host, token, path, branch, chec
 	case "off":
 		return hubSource{Finding, source + ": its required checks are off", true}, nil, true
 	default:
-		return hubSource{Unknown, fmt.Sprintf("%s: its required checks' enforcement %q is not one the hub reads", source, level), false}, req, false
+		return hubSource{Unknown, fmt.Sprintf("%s: its required checks' enforcement %s is not one the hub reads", source, Shown(level)), false}, req, false
 	}
 	return verdict, req, true
 }
@@ -204,7 +221,7 @@ func (c *Client) hubClassic(ctx context.Context, host, token, path, branch, chec
 // one that requires checks, the checks they require, and whether that list
 // is whole.
 func (c *Client) hubRulesets(ctx context.Context, host, token, path, branch, check string, appID int64) ([]hubSource, []RequiredCheck, bool) {
-	source := "the rulesets that apply to " + branch
+	source := "the rulesets that apply to " + Shown(branch)
 	rules, err := c.githubRulePages(ctx, host, token, repoPath(GitHub, path)+"/rules/branches/"+escapePath(branch))
 	if err != nil {
 		return []hubSource{{Unknown, readErr(source, err), false}}, nil, false
@@ -228,7 +245,7 @@ func (c *Client) hubRulesets(ctx context.Context, host, token, path, branch, che
 			whole = false
 			continue
 		}
-		rs := fmt.Sprintf("ruleset %d on %s", id, branch)
+		rs := fmt.Sprintf("ruleset %d on %s", id, Shown(branch))
 		checks, err := listAt(rule, "parameters", "required_status_checks")
 		if err != nil {
 			out = append(out, hubSource{Unknown, readErr(rs, err), false})
@@ -289,7 +306,7 @@ func (c *Client) hubBypass(ctx context.Context, host, token, path string, id int
 		return hubSource{Unknown, readErr(rs, err), false}
 	}
 	if enf != "active" {
-		return hubSource{Finding, fmt.Sprintf("%s: the ruleset's enforcement is %q, not active", rs, enf), true}
+		return hubSource{Finding, fmt.Sprintf("%s: the ruleset's enforcement is %s, not active", rs, Shown(enf)), true}
 	}
 	actors, err := listAt(v, "bypass_actors")
 	if err != nil {
@@ -298,7 +315,11 @@ func (c *Client) hubBypass(ctx context.Context, host, token, path string, id int
 	if len(actors) > 0 {
 		typ, _ := stringAt(actors[0], "actor_type")
 		aid, _ := intOf(mapValue(actors[0], "actor_id"))
-		return hubSource{Finding, fmt.Sprintf("%s: the ruleset lets %s %d bypass it", rs, orWord(typ, "an actor"), aid), true}
+		who := "an actor"
+		if typ != "" {
+			who = Shown(typ)
+		}
+		return hubSource{Finding, fmt.Sprintf("%s: the ruleset lets %s %d bypass it", rs, who, aid), true}
 	}
 	return s
 }
@@ -316,14 +337,6 @@ type hubSource struct {
 func mapValue(v any, key string) any {
 	m, _ := v.(map[string]any)
 	return m[key]
-}
-
-// orWord is s, or def when s is empty.
-func orWord(s, def string) string {
-	if s == "" {
-		return def
-	}
-	return s
 }
 
 // CheckRun is a GitHub check run at a commit.

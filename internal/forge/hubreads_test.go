@@ -127,15 +127,30 @@ func TestReadHubRuleRequired(t *testing.T) {
 		`"parameters":{"required_status_checks":[{"context":"test","integration_id":15368}]}}]`),
 		ghRoot + "/rulesets/3": ok(`{"enforcement":"active","bypass_actors":[]}`)})
 	r := c.ReadHubRule(context.Background(), host, "tok", "team/app", "main", "hub-gate", 77)
-	want := []RequiredCheck{{Name: "hub-gate", AppID: 77, Bound: true, Source: "the branch protection of main"},
-		{Name: "build", AppID: -1, Source: "the branch protection of main"},
-		{Name: "lint", Source: "the branch protection of main"},
-		{Name: "test", AppID: 15368, Bound: true, Source: "ruleset 3 on main"}}
+	want := []RequiredCheck{{Name: "hub-gate", AppID: 77, Bound: true, Source: `the branch protection of "main"`},
+		{Name: "build", AppID: -1, Source: `the branch protection of "main"`},
+		{Name: "lint", Source: `the branch protection of "main"`},
+		{Name: "test", AppID: 15368, Bound: true, Source: `ruleset 3 on "main"`}}
 	if r.Value != Present || !r.Complete || fmt.Sprint(r.Required) != fmt.Sprint(want) {
 		t.Fatalf("%+v", r)
 	}
 	c, host = ruleForge(t, GitHub, routes{branch: ok(cl), rules: canned{500, `{}`}})
 	if r := c.ReadHubRule(context.Background(), host, "tok", "team/app", "main", "hub-gate", 77); r.Complete || r.Value != Present {
 		t.Fatalf("unreadable rulesets: %+v", r)
+	}
+}
+
+// A forge-given string is repeated back quoted, escaped and cut.
+func TestShown(t *testing.T) {
+	for in, want := range map[string]string{
+		"main":                          `"main"`,
+		"a\nb\r\x1b[31m":                `"a\nb\r\x1b[31m"`,
+		strings.Repeat("é", MaxShown):   `"` + strings.Repeat("é", MaxShown) + `"`,
+		strings.Repeat("é", MaxShown+1): `"` + strings.Repeat("é", MaxShown) + `" (cut)`,
+		"":                              `""`,
+	} {
+		if got := Shown(in); got != want {
+			t.Errorf("Shown(%q) = %s, want %s", in, got, want)
+		}
 	}
 }

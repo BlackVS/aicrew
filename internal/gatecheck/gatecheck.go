@@ -218,7 +218,7 @@ func (k *check) identity(ctx context.Context) bool {
 		k.a.set(GateIdentity, Unknown, "the forge's current-user answer names no account")
 		return false
 	case !strings.EqualFold(login, id.Account):
-		k.a.set(GateIdentity, Unknown, "the hub's token belongs to account %s, not to the identity's account %s", login, id.Account)
+		k.a.set(GateIdentity, Unknown, "the hub's token belongs to account %s, not to the identity's account %s", shown(login), id.Account)
 		return false
 	}
 	k.a.set(GateIdentity, Pass, "the hub's forge identity for project %s is usable (account %s)", r.ProjectID, id.Account)
@@ -257,7 +257,7 @@ func (k *check) pullRequest(ctx context.Context) bool {
 	case p.HeadRepository == "":
 		k.a.set(GatePull, Unknown, "the forge names no repository for pull request %d's head", r.Number)
 	case !sameRepository(r.Forge, p.HeadRepository, r.Path):
-		k.a.set(GatePull, Person, "pull request %d's head is in %s, not in %s", r.Number, p.HeadRepository, r.Path)
+		k.a.set(GatePull, Person, "pull request %d's head is in %s, not in %s", r.Number, shown(p.HeadRepository), r.Path)
 	default:
 		k.a.set(GatePull, Pass, "pull request %d is in %s", r.Number, r.Path)
 	}
@@ -303,10 +303,10 @@ func (k *check) base(ctx context.Context) {
 	}
 	k.def = def
 	if k.pull.Base != def {
-		k.a.set(GateBase, Person, "pull request %d targets %s, not the default branch %s", r.Number, k.pull.Base, def)
+		k.a.set(GateBase, Person, "pull request %d targets %s, not the default branch %s", r.Number, shown(k.pull.Base), shown(def))
 		return
 	}
-	k.a.set(GateBase, Pass, "pull request %d targets the default branch %s", r.Number, def)
+	k.a.set(GateBase, Pass, "pull request %d targets the default branch %s", r.Number, shown(def))
 }
 
 // baseRule is G6.
@@ -337,7 +337,7 @@ func (k *check) baseRule(ctx context.Context) {
 	k.rule = &hr
 	switch hr.Value {
 	case forge.Present:
-		k.a.set(GateRule, Pass, "the check %s is required on %s, bound to the hub's application %d, for everyone", HubCheck, k.def, id.AppID)
+		k.a.set(GateRule, Pass, "the check %s is required on %s, bound to the hub's application %d, for everyone", HubCheck, shown(k.def), id.AppID)
 	case forge.Finding:
 		k.a.set(GateRule, Person, "%s", hr.Text)
 	default:
@@ -365,7 +365,7 @@ func (k *check) ci(ctx context.Context) {
 		k.rule = &hr
 	}
 	if !k.rule.Complete {
-		k.a.set(GateCI, Unknown, "the checks the rule of %s requires could not all be read", k.def)
+		k.a.set(GateCI, Unknown, "the checks the rule of %s requires could not all be read", shown(k.def))
 		return
 	}
 	runs, err := k.Client.CheckRunsAt(ctx, r.Host, k.use.Token, r.Path, r.Head)
@@ -400,15 +400,25 @@ func judgeCI(required []forge.RequiredCheck, runs []forge.CheckRun, statuses []f
 			*v = fmt.Sprintf(format, a...)
 		}
 	}
+	hubs := func(name string, app int64) bool { return name == HubCheck && hubApp > 0 && app == hubApp }
+	// others counts the required checks and the runs that are not the hub's
+	// own hub-gate: with none, nothing at H is CI's.
+	others := 0
+	for _, run := range runs {
+		if !hubs(run.Name, run.AppID) {
+			others++
+		}
+	}
 	isRequired := map[key]bool{}
 	for _, rc := range required {
-		if rc.Name == HubCheck && rc.Bound && hubApp > 0 && rc.AppID == hubApp {
+		if rc.Bound && hubs(rc.Name, rc.AppID) {
 			// The merge posts it after the answer.
 			isRequired[key{rc.Name, rc.AppID}] = true
 			continue
 		}
+		others++
 		if !rc.Bound {
-			note(&unknown, "the required check %s names no bound application, so its source is not known", rc.Name)
+			note(&unknown, "the required check %s names no bound application, so its source is not known", shown(rc.Name))
 			continue
 		}
 		if isRequired[key{rc.Name, rc.AppID}] {
@@ -423,13 +433,13 @@ func judgeCI(required []forge.RequiredCheck, runs []forge.CheckRun, statuses []f
 			found = true
 			switch {
 			case run.Status != "completed":
-				note(&unknown, "the required check %s is still running at %s", rc.Name, head)
+				note(&unknown, "the required check %s is still running at %s", shown(rc.Name), head)
 			case run.Conclusion != "success":
-				note(&fail, "the required check %s completed %s at %s", rc.Name, orNone(run.Conclusion), head)
+				note(&fail, "the required check %s completed %s at %s", shown(rc.Name), orNone(run.Conclusion), head)
 			}
 		}
 		if !found {
-			note(&fail, "the required check %s has no run at %s from application %d yet", rc.Name, head, rc.AppID)
+			note(&fail, "the required check %s has no run at %s from application %d yet", shown(rc.Name), head, rc.AppID)
 		}
 	}
 	for _, run := range runs {
@@ -438,10 +448,10 @@ func judgeCI(required []forge.RequiredCheck, runs []forge.CheckRun, statuses []f
 		}
 		switch {
 		case run.Status != "completed":
-			note(&unknown, "the check run %s (application %d) is still running at %s", run.Name, run.AppID, head)
+			note(&unknown, "the check run %s (application %d) is still running at %s", shown(run.Name), run.AppID, head)
 		case run.Conclusion == "success", run.Conclusion == "skipped", run.Conclusion == "neutral":
 		default:
-			note(&fail, "the check run %s (application %d) completed %s at %s", run.Name, run.AppID, orNone(run.Conclusion), head)
+			note(&fail, "the check run %s (application %d) completed %s at %s", shown(run.Name), run.AppID, orNone(run.Conclusion), head)
 		}
 	}
 	// A commit status is never an input to pass: CI's own identity on
@@ -449,7 +459,7 @@ func judgeCI(required []forge.RequiredCheck, runs []forge.CheckRun, statuses []f
 	// promises nothing about one that fails later; a failing one fails.
 	for _, s := range statuses {
 		if s.State == "failure" || s.State == "error" {
-			note(&fail, "the commit status %s is %s at %s", s.Context, s.State, head)
+			note(&fail, "the commit status %s is %s at %s", shown(s.Context), s.State, head)
 		}
 	}
 	switch {
@@ -457,19 +467,25 @@ func judgeCI(required []forge.RequiredCheck, runs []forge.CheckRun, statuses []f
 		return Unknown, unknown
 	case fail != "":
 		return Fail, fail
-	case len(required) == 0 && len(runs) == 0:
+	case others == 0:
 		return Fail, "no CI result at " + head + " yet"
 	}
 	return Pass, "every required check passed at " + head + " from its own application, and no other check run failed"
 }
 
-// orNone is s, or "with no conclusion".
+// orNone is a run's conclusion as shown, or "with no conclusion".
 func orNone(s string) string {
 	if s == "" {
 		return "with no conclusion"
 	}
-	return s
+	return shown(s)
 }
+
+// shown is a forge-given string as a sentence repeats it back
+// (forge.Shown): quoted, escaped and cut to forge.MaxShown characters. The
+// hub's own values (the project, an application ID, the request's path,
+// number and head) are not forge-given and need none.
+func shown(s string) string { return forge.Shown(s) }
 
 // mergeRule is G12.
 func (k *check) mergeRule(ctx context.Context) {
@@ -487,7 +503,7 @@ func (k *check) mergeRule(ctx context.Context) {
 	case d.Surface == mergerule.Ordinary:
 		k.a.set(GateMergeRule, Unknown, "merge rule A named no head for its decision")
 	default:
-		k.a.set(GateMergeRule, Person, "merge rule A: %s at %s (%s)", d.Surface, r.Head, d.Reason)
+		k.a.set(GateMergeRule, Person, "merge rule A: %s at %s (%s)", d.Surface, r.Head, shown(d.Reason))
 	}
 }
 
@@ -500,9 +516,9 @@ func (k *check) oneHead(ctx context.Context) {
 	case err != nil:
 		k.a.set(GateOneHead, Unknown, "the pull request could not be read again at the end of the check")
 	case p.HeadCommit != r.Head:
-		k.a.set(GateOneHead, Unknown, "the head moved during the check, from %s to %s", r.Head, p.HeadCommit)
+		k.a.set(GateOneHead, Unknown, "the head moved during the check, from %s to %s", r.Head, shown(p.HeadCommit))
 	case p.Base != k.pull.Base:
-		k.a.set(GateOneHead, Unknown, "the pull request was retargeted during the check, from %s to %s", k.pull.Base, p.Base)
+		k.a.set(GateOneHead, Unknown, "the pull request was retargeted during the check, from %s to %s", shown(k.pull.Base), shown(p.Base))
 	case p.State != forge.PullOpen || p.Draft:
 		k.a.set(GateOneHead, Unknown, "pull request %d is no longer open and ready at the end of the check", r.Number)
 	default:

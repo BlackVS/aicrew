@@ -74,6 +74,13 @@ func rev(seq int64, user, verdict, at string, roles ...string) hubteams.Review {
 }
 
 // comment is a conversation comment of author.
+// commentAt is a comment posted, and never edited, at the time given.
+func commentAt(author, body, at string) map[string]any {
+	c := comment(author, body)
+	c["created_at"], c["updated_at"] = at, at
+	return c
+}
+
 func comment(author, body string) map[string]any {
 	return map[string]any{"id": 1, "body": body, "user": map[string]any{"login": author},
 		"created_at": "2026-12-14T10:00:00Z", "updated_at": "2026-12-14T10:00:00Z"}
@@ -278,11 +285,32 @@ func TestExternalReview(t *testing.T) {
 			text: `the external review from "hands-bot" at ` + head + ` is "RETURN_TO_IMPLEMENTATION"`},
 		{name: "could not run", comments: []map[string]any{comment(reviewer, externalReview(head, "REVIEW_COULD_NOT_RUN"))}, value: Fail,
 			text: `the external review from "hands-bot" at ` + head + ` is "REVIEW_COULD_NOT_RUN"`},
-		{name: "a later return", comments: []map[string]any{comment(reviewer, externalReview(head, verdictReady)),
-			comment(reviewer, externalReview(head, "RETURN_TO_IMPLEMENTATION"))}, value: Fail,
+		{name: "a later return, listed after", comments: []map[string]any{commentAt(reviewer, externalReview(head, verdictReady), "2026-12-14T10:00:00Z"),
+			commentAt(reviewer, externalReview(head, "RETURN_TO_IMPLEMENTATION"), "2026-12-14T11:00:00Z")}, value: Fail,
 			text: `the external review from "hands-bot" at ` + head + ` is "RETURN_TO_IMPLEMENTATION"`},
-		{name: "a later ready", comments: []map[string]any{comment(reviewer, externalReview(head, "RETURN_TO_IMPLEMENTATION")),
-			comment(reviewer, externalReview(head, verdictReady))}, value: Pass, text: `external review READY from "hands-bot" at ` + head},
+		{name: "a later return, listed first", comments: []map[string]any{commentAt(reviewer, externalReview(head, "RETURN_TO_IMPLEMENTATION"), "2026-12-14T11:00:00Z"),
+			commentAt(reviewer, externalReview(head, verdictReady), "2026-12-14T10:00:00Z")}, value: Fail,
+			text: `the external review from "hands-bot" at ` + head + ` is "RETURN_TO_IMPLEMENTATION"`},
+		{name: "a later ready, listed after", comments: []map[string]any{commentAt(reviewer, externalReview(head, "RETURN_TO_IMPLEMENTATION"), "2026-12-14T10:00:00Z"),
+			commentAt(reviewer, externalReview(head, verdictReady), "2026-12-14T11:00:00Z")}, value: Pass, text: `external review READY from "hands-bot" at ` + head},
+		{name: "a later ready, listed first", comments: []map[string]any{commentAt(reviewer, externalReview(head, verdictReady), "2026-12-14T11:00:00+01:00"),
+			commentAt(reviewer, externalReview(head, "RETURN_TO_IMPLEMENTATION"), "2026-12-14T09:59:59Z")}, value: Pass, text: `external review READY from "hands-bot" at ` + head},
+		{name: "one time, two verdicts", comments: []map[string]any{commentAt(reviewer, externalReview(head, verdictReady), "2026-12-14T11:00:00Z"),
+			commentAt(reviewer, externalReview(head, "RETURN_TO_IMPLEMENTATION"), "2026-12-14T12:00:00+01:00")}, value: Unknown,
+			text: `the latest review comments from "hands-bot" at ` + head + " carry one time and different verdicts"},
+		{name: "one time, then a later one", comments: []map[string]any{commentAt(reviewer, externalReview(head, verdictReady), "2026-12-14T11:00:00Z"),
+			commentAt(reviewer, externalReview(head, "RETURN_TO_IMPLEMENTATION"), "2026-12-14T11:00:00Z"),
+			commentAt(reviewer, externalReview(head, verdictReady), "2026-12-14T11:00:01.5Z")}, value: Pass, text: `external review READY from "hands-bot" at ` + head},
+		{name: "one time, one verdict, the owner-risk line listed first", comments: []map[string]any{
+			commentAt(reviewer, externalReview(head, verdictReady)+"OWNER-RISK: x\n", "2026-12-14T11:00:00Z"),
+			commentAt(reviewer, externalReview(head, verdictReady), "2026-12-14T11:00:00Z")}, value: Person,
+			text: `the external review from "hands-bot" at ` + head + " carries an owner-risk line: a person merges"},
+		{name: "one time, one verdict, the owner-risk line listed after", comments: []map[string]any{
+			commentAt(reviewer, externalReview(head, verdictReady), "2026-12-14T11:00:00Z"),
+			commentAt(reviewer, externalReview(head, verdictReady)+"OWNER-RISK: x\n", "2026-12-14T11:00:00Z")}, value: Person,
+			text: `the external review from "hands-bot" at ` + head + " carries an owner-risk line: a person merges"},
+		{name: "a time that does not parse", comments: []map[string]any{commentAt(reviewer, externalReview(head, verdictReady), "2026-12-14 10:00:00")},
+			value: Unknown, text: `the time of a review comment from "hands-bot" at ` + head + " could not be read"},
 		{name: "owner risk", comments: []map[string]any{comment(reviewer, externalReview(head, verdictReady)+"OWNER-RISK: the cache\n")}, value: Person,
 			text: `the external review from "hands-bot" at ` + head + " carries an owner-risk line: a person merges"},
 		{name: "the reviewer in another case", comments: []map[string]any{comment("Hands-Bot", externalReview(head, verdictReady))}, value: Pass,

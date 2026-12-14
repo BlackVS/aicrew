@@ -317,8 +317,9 @@ func TestStrictOnlyOK(t *testing.T) {
 }
 
 // The hub's comment reader takes each field from its exact key on every
-// forge, skips GitLab's system notes only, reads every page, and answers
-// an error, never a shorter list, past the pages it reads.
+// forge, skips GitLab's system notes only, reads every page until an empty
+// one (a short page is no end: a forge may cap a page below the size asked
+// for), and answers an error, never a shorter list, past the pages it reads.
 func TestHubComments(t *testing.T) {
 	note := func(author, body string, system bool) string {
 		return fmt.Sprintf(`{"author":{"username":%q},"body":%q,"system":%t,"created_at":"t1","updated_at":"t2"}`, author, body, system)
@@ -340,6 +341,10 @@ func TestHubComments(t *testing.T) {
 	for p := 1; p <= maxCommentPages; p++ {
 		full[fmt.Sprintf("%s%d", ghList, p)] = ok(page(commentPage, issue("a", "x")))
 	}
+	short := routes{}
+	for p := 1; p <= maxCommentPages; p++ {
+		short[fmt.Sprintf("%s%d", gtList, p)] = ok("[" + issue("a", "x") + "]")
+	}
 	for _, c := range []struct {
 		name  string
 		kind  Kind
@@ -347,14 +352,18 @@ func TestHubComments(t *testing.T) {
 		want  []HubComment
 		fails bool
 	}{
-		{"github two pages", GitHub, routes{ghList + "1": ok(page(commentPage, issue("a", "x"))), ghList + "2": ok("[" + issue("rev", "r") + "]")},
+		{"github two pages", GitHub, routes{ghList + "1": ok(page(commentPage, issue("a", "x"))), ghList + "2": ok("[" + issue("rev", "r") + "]"), ghList + "3": ok("[]")},
 			append(make([]HubComment, 0), HubComment{Author: "rev", Body: "r", CreatedAt: "t1", UpdatedAt: "t1"}), false},
-		{"gitea", Gitea, routes{gtList + "1": ok("[" + issue("rev", "r") + "]")},
+		{"gitea", Gitea, routes{gtList + "1": ok("[" + issue("rev", "r") + "]"), gtList + "2": ok("[]")},
 			[]HubComment{{Author: "rev", Body: "r", CreatedAt: "t1", UpdatedAt: "t1"}}, false},
-		{"gitlab system note skipped", GitLab, routes{glList + "1": ok("[" + note("bot", "changed the head", true) + "," + note("rev", "r", false) + "]")},
+		{"gitlab system note skipped", GitLab, routes{glList + "1": ok("[" + note("bot", "changed the head", true) + "," + note("rev", "r", false) + "]"), glList + "2": ok("[]")},
 			[]HubComment{{Author: "rev", Body: "r", CreatedAt: "t1", UpdatedAt: "t2"}}, false},
 		{"none", GitHub, routes{ghList + "1": ok("[]")}, []HubComment{}, false},
 		{"the pages read are full", GitHub, full, nil, true},
+		{"a short page is no end", Gitea, routes{gtList + "1": ok("[" + issue("a", "x") + "]"), gtList + "2": ok("[" + issue("rev", "later") + "]"), gtList + "3": ok("[]")},
+			[]HubComment{{Author: "a", Body: "x", CreatedAt: "t1", UpdatedAt: "t1"}, {Author: "rev", Body: "later", CreatedAt: "t1", UpdatedAt: "t1"}}, false},
+		{"short pages up to the bound", Gitea, short, nil, true},
+		{"a page after the last unreadable", GitHub, routes{ghList + "1": ok("[" + issue("rev", "r") + "]")}, nil, true},
 		{"gitlab note without system", GitLab, routes{glList + "1": ok(`[{"author":{"username":"rev"},"body":"r","created_at":"t1","updated_at":"t1"}]`)}, nil, true},
 		{"author in another case", GitHub, routes{ghList + "1": ok(`[{"user":{"Login":"rev"},"body":"r","created_at":"t1","updated_at":"t1"}]`)}, nil, true},
 		{"empty author", GitHub, routes{ghList + "1": ok("[" + issue("", "r") + "]")}, nil, true},

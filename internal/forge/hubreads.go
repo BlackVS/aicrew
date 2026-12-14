@@ -581,7 +581,9 @@ const (
 // and Gitea's issue comments, GitLab's notes other than system notes. Every
 // field is taken from its exact key; a comment without its author, body or
 // either time is an error, and so is a list longer than the pages read,
-// never a shorter list.
+// never a shorter list. The read ends only on an empty page: a forge may
+// answer full pages shorter than the size asked for (Gitea's response limit
+// set below it), so a short page is no end.
 func (c *Client) HubComments(ctx context.Context, host string, k Kind, token, path string, n int64) ([]HubComment, error) {
 	list := repoPath(k, path) + "/issues/" + strconv.FormatInt(n, 10) + "/comments"
 	size, author := commentPage, []string{"user", "login"}
@@ -634,7 +636,7 @@ func (c *Client) HubComments(ctx context.Context, host string, k Kind, token, pa
 			}
 			out = append(out, cm)
 		}
-		if len(batch) < size {
+		if len(batch) == 0 {
 			if out == nil {
 				out = []HubComment{}
 			}

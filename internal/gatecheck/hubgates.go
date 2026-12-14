@@ -12,6 +12,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/BlackVS/aicrew/internal/forge"
 	"github.com/BlackVS/aicrew/internal/hubteams"
@@ -202,12 +203,15 @@ func (k *check) external(ctx context.Context) gatesState {
 
 // judgeExternal is G7's cell for the reviewer's comments at head: the
 // reviewer's latest review comment that names head by its full SHA
-// decides; an edited review comment of the reviewer at head fails; a
-// review comment by any other account is never counted.
+// decides, latest by its created_at and never by the list's order; an
+// edited review comment of the reviewer at head fails; a time that does not
+// parse, or two latest comments with one time and different verdicts, is
+// unknown; a review comment by any other account is never counted.
 func judgeExternal(reviewer string, comments []forge.HubComment, head string) (string, string) {
 	var latest *forge.ReviewHeader
+	var latestAt time.Time
 	var latestBody, older, short string
-	edited, others := false, 0
+	edited, badTime, tie, others := false, false, false, 0
 	for _, c := range comments {
 		h, _, _ := forge.ReadReview(c.Body, head)
 		if h == nil {
@@ -222,7 +226,17 @@ func judgeExternal(reviewer string, comments []forge.HubComment, head string) (s
 			if c.UpdatedAt != c.CreatedAt {
 				edited = true
 			}
-			latest, latestBody = h, c.Body
+			at, err := time.Parse(time.RFC3339, c.CreatedAt)
+			switch {
+			case err != nil:
+				badTime = true
+			case latest == nil || at.After(latestAt):
+				latest, latestAt, latestBody, tie = h, at, c.Body, false
+			case at.Equal(latestAt) && h.Verdict != latest.Verdict:
+				tie = true
+			case at.Equal(latestAt) && ownerRisk(c.Body):
+				latestBody = c.Body
+			}
 		case strings.HasPrefix(head, h.Head):
 			short = h.Head
 		default:
@@ -237,6 +251,10 @@ func judgeExternal(reviewer string, comments []forge.HubComment, head string) (s
 	switch {
 	case edited:
 		return Fail, "a review comment from " + rv + " at " + head + " was edited after it was posted, so it is not counted"
+	case badTime:
+		return Unknown, "the time of a review comment from " + rv + " at " + head + " could not be read"
+	case tie:
+		return Unknown, "the latest review comments from " + rv + " at " + head + " carry one time and different verdicts"
 	case latest == nil && short != "":
 		return Fail, "the external review from " + rv + " names the head by the abbreviation " + shown(short) + "; it must name the full SHA " + head
 	case latest == nil && older != "":

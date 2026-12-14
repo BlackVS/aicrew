@@ -1,11 +1,14 @@
 package forge
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
 	"strconv"
+	"strings"
 )
 
 // The hub's own reads (aicrew task 01a27382-0d6b, the gate check's forge
@@ -28,6 +31,54 @@ func Shown(s string) string {
 		return strconv.Quote(s)
 	}
 	return strconv.Quote(string(r[:MaxShown])) + " (cut)"
+}
+
+// HubPull is the hub's read of pull request n: GetPull, with every field
+// the gate check judges taken from its exact key. A key that is absent or
+// of another type is an error, never the decoder's zero value: the state,
+// the draft flag (GitHub and GitLab; Gitea's is the title's prefix, so its
+// title), the head commit, the base and the author. The member's readers
+// keep GetPull as it is.
+func (c *Client) HubPull(ctx context.Context, host string, k Kind, token, path string, n int64) (Pull, error) {
+	p, body, err := c.getPull(ctx, host, k, token, path, n)
+	if err != nil {
+		return Pull{}, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return Pull{}, fmt.Errorf("the forge's answer is not JSON: %w", err)
+	}
+	type field struct {
+		keys []string
+		want string
+	}
+	var fields []field
+	switch k {
+	case GitLab:
+		fields = []field{{[]string{"state"}, "string"}, {[]string{"draft"}, "boolean"}, {[]string{"sha"}, "string"},
+			{[]string{"target_branch"}, "string"}, {[]string{"author", "username"}, "string"}}
+	case Gitea:
+		fields = []field{{[]string{"state"}, "string"}, {[]string{"title"}, "string"}, {[]string{"head", "sha"}, "string"},
+			{[]string{"base", "ref"}, "string"}, {[]string{"user", "login"}, "string"}}
+	default:
+		fields = []field{{[]string{"state"}, "string"}, {[]string{"draft"}, "boolean"}, {[]string{"head", "sha"}, "string"},
+			{[]string{"base", "ref"}, "string"}, {[]string{"user", "login"}, "string"}}
+	}
+	for _, f := range fields {
+		name := strings.Join(f.keys, ".")
+		if f.want == "boolean" {
+			if _, err := boolAt(v, f.keys...); err != nil {
+				return Pull{}, errField{name, f.want}
+			}
+			continue
+		}
+		if s, err := stringAt(v, f.keys...); err != nil || (s == "" && name != "title") {
+			return Pull{}, errField{name, "non-empty string"}
+		}
+	}
+	return p, nil
 }
 
 // CurrentUser is the account the token belongs to, as the forge names it:
@@ -369,15 +420,21 @@ var ErrOtherHead = errors.New("the forge's answer is for another commit")
 // never a shorter list.
 func (c *Client) CheckRunsAt(ctx context.Context, host, token, path, sha string) ([]CheckRun, error) {
 	var runs []CheckRun
+	var total int64
 	for page := 1; page <= maxCIPages; page++ {
 		v, err := c.readJSON(ctx, host, GitHub, token,
 			fmt.Sprintf("%s/commits/%s/check-runs?per_page=%d&page=%d", repoPath(GitHub, path), url.PathEscape(sha), ciPage, page))
 		if err != nil {
 			return nil, err
 		}
-		total, ok := intOf(mapValue(v, "total_count"))
+		count, ok := intOf(mapValue(v, "total_count"))
 		if !ok {
 			return nil, errField{"total_count", "integer"}
+		}
+		if page == 1 {
+			total = count
+		} else if count != total {
+			return nil, fmt.Errorf("the forge counted %d check runs on page 1 and %d on page %d", total, count, page)
 		}
 		batch, err := listAt(v, "check_runs")
 		if err != nil {
@@ -412,7 +469,10 @@ func (c *Client) CheckRunsAt(ctx context.Context, host, token, path, sha string)
 			r.AppID = id
 			runs = append(runs, r)
 		}
-		if int64(len(runs)) >= total {
+		switch {
+		case int64(len(runs)) > total:
+			return nil, fmt.Errorf("the forge counted %d check runs and listed more", total)
+		case int64(len(runs)) == total:
 			return runs, nil
 		}
 		if len(batch) < ciPage {
@@ -426,6 +486,7 @@ func (c *Client) CheckRunsAt(ctx context.Context, host, token, path, sha string)
 // GitHub repository at path, from the combined status.
 func (c *Client) StatusesAt(ctx context.Context, host, token, path, sha string) ([]CommitStatus, error) {
 	var out []CommitStatus
+	var total int64
 	for page := 1; page <= maxCIPages; page++ {
 		v, err := c.readJSON(ctx, host, GitHub, token,
 			fmt.Sprintf("%s/commits/%s/status?per_page=%d&page=%d", repoPath(GitHub, path), url.PathEscape(sha), ciPage, page))
@@ -439,9 +500,14 @@ func (c *Client) StatusesAt(ctx context.Context, host, token, path, sha string) 
 		if head != sha {
 			return nil, ErrOtherHead
 		}
-		total, ok := intOf(mapValue(v, "total_count"))
+		count, ok := intOf(mapValue(v, "total_count"))
 		if !ok {
 			return nil, errField{"total_count", "integer"}
+		}
+		if page == 1 {
+			total = count
+		} else if count != total {
+			return nil, fmt.Errorf("the forge counted %d commit statuses on page 1 and %d on page %d", total, count, page)
 		}
 		batch, err := listAt(v, "statuses")
 		if err != nil {
@@ -457,7 +523,10 @@ func (c *Client) StatusesAt(ctx context.Context, host, token, path, sha string) 
 			}
 			out = append(out, s)
 		}
-		if int64(len(out)) >= total {
+		switch {
+		case int64(len(out)) > total:
+			return nil, fmt.Errorf("the forge counted %d commit statuses and listed more", total)
+		case int64(len(out)) == total:
 			return out, nil
 		}
 		if len(batch) < ciPage {

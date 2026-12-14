@@ -120,8 +120,17 @@ func (c *Checker) Check(ctx context.Context, r Request) (Answer, error) {
 	case r.Forge != forge.GitHub && r.Forge != forge.Gitea && r.Forge != forge.GitLab:
 		return Answer{}, fmt.Errorf("%w: the forge %q is not one aicrew reads", ErrRequest, r.Forge)
 	}
+	// Every read of the check follows no redirect: a redirected answer is
+	// not the read that was asked for, so it is unreadable.
+	cl := forge.Client{}
+	if c.Client != nil {
+		cl = *c.Client
+	}
+	cl.NoRedirect = true
+	reads := *c
+	reads.Client = &cl
 	a := &answer{head: r.Head, res: map[string]Result{}}
-	k := &check{Checker: c, r: r, a: a}
+	k := &check{Checker: &reads, r: r, a: a}
 	k.run(ctx)
 	return a.done(), nil
 }
@@ -234,7 +243,10 @@ func refused(err error) bool {
 // request. It reports whether the pull request is open at H.
 func (k *check) pullRequest(ctx context.Context) bool {
 	r := k.r
-	p, err := k.Client.GetPull(ctx, r.Host, r.Forge, k.use.Token, r.Path, r.Number)
+	p, err := k.Client.HubPull(ctx, r.Host, r.Forge, k.use.Token, r.Path, r.Number)
+	if err != nil && k.use.Identity.Kind == store.IdentityToken {
+		k.a.set(GateIdentity, Unknown, "the author of pull request %d was not read, so it is not known to be another account than the hub's own", r.Number)
+	}
 	switch {
 	case errors.Is(err, forge.ErrNotFound):
 		k.a.set(GatePull, Unknown, "the forge shows no pull request %d in %s to the hub's identity", r.Number, r.Path)
@@ -497,7 +509,7 @@ func (k *check) mergeRule(ctx context.Context) {
 	d := decide(ctx, mergerule.ForgeReader{Client: k.Client, Host: r.Host, Kind: r.Forge, Token: k.use.Token, Path: r.Path}, r.Number)
 	switch {
 	case d.Head != "" && d.Head != r.Head:
-		k.a.set(GateMergeRule, Unknown, "merge rule A read the files at %s, not at %s", d.Head, r.Head)
+		k.a.set(GateMergeRule, Unknown, "merge rule A read the files at %s, not at %s", shown(d.Head), r.Head)
 	case d.Surface == mergerule.Ordinary && d.Head == r.Head:
 		k.a.set(GateMergeRule, Pass, "merge rule A: ordinary at %s", r.Head)
 	case d.Surface == mergerule.Ordinary:
@@ -511,7 +523,7 @@ func (k *check) mergeRule(ctx context.Context) {
 // still be open, not a draft, at H and on the base the check read.
 func (k *check) oneHead(ctx context.Context) {
 	r := k.r
-	p, err := k.Client.GetPull(ctx, r.Host, r.Forge, k.use.Token, r.Path, r.Number)
+	p, err := k.Client.HubPull(ctx, r.Host, r.Forge, k.use.Token, r.Path, r.Number)
 	switch {
 	case err != nil:
 		k.a.set(GateOneHead, Unknown, "the pull request could not be read again at the end of the check")

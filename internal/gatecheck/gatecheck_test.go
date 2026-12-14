@@ -36,6 +36,10 @@ type fakeForge struct {
 	heads      []string               // the head of each read of the pull request, in turn
 	after      func(p map[string]any) // changes every read of the pull request after the first
 	pullCode   int
+	lastCode   int               // the status of every read of the pull request after the first
+	userCode   int               // the status of the current-user read
+	redirect   map[string]string // a path answered with 302 to another path of the same host
+	extra      map[string]any    // bodies of further paths, such as a redirect's target
 	repo       map[string]any
 	user       string
 	branch     any
@@ -97,12 +101,28 @@ func (f *fakeForge) serve(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(code)
 		json.NewEncoder(w).Encode(v)
 	}
+	if to, ok := f.redirect[r.URL.Path]; ok {
+		http.Redirect(w, r, to, http.StatusFound)
+		return
+	}
+	if body, ok := f.extra[r.URL.Path]; ok {
+		answer(200, body)
+		return
+	}
 	switch p := r.URL.Path; p {
 	case "/api/v3/user":
+		if f.userCode != 0 {
+			answer(f.userCode, map[string]any{"message": "no"})
+			return
+		}
 		answer(200, map[string]any{"login": f.user})
 	case root + "/pulls/7":
 		if f.pullCode != 0 {
 			answer(f.pullCode, map[string]any{"message": "no"})
+			return
+		}
+		if f.reads > 0 && f.lastCode != 0 {
+			answer(f.lastCode, map[string]any{"message": "no"})
 			return
 		}
 		pull := map[string]any{}
@@ -600,7 +620,7 @@ func TestMergeRule(t *testing.T) {
 		{"unreadable", mergerule.Decision{Surface: mergerule.Sensitive, Reason: "the list could not be read"}, Person,
 			"merge rule A: sensitive at " + head + " (\"the list could not be read\")"},
 		{"another head", mergerule.Decision{Surface: mergerule.Ordinary, Head: other}, Unknown,
-			"merge rule A read the files at " + other + ", not at " + head},
+			"merge rule A read the files at \"" + other + "\", not at " + head},
 		{"ordinary with no head", mergerule.Decision{Surface: mergerule.Ordinary}, Unknown,
 			"merge rule A named no head for its decision"},
 	} {
@@ -659,4 +679,112 @@ func TestRequestRefused(t *testing.T) {
 			t.Fatalf("%+v: %v", r, err)
 		}
 	}
+}
+
+// The hub's read of a pull request takes every field it judges from its
+// exact key: a key that is absent or of another type makes the read
+// unreadable, at the first read and at the last (the return of
+// 2026-12-14, item 1).
+func TestPullFieldsPresent(t *testing.T) {
+	const unread = "the forge's answer for pull request 7 in team/app could not be read"
+	omit := map[string]func(p map[string]any){
+		"state":      func(p map[string]any) { delete(p, "state") },
+		"draft":      func(p map[string]any) { delete(p, "draft") },
+		"draft type": func(p map[string]any) { p["draft"] = "false" },
+		"head.sha": func(p map[string]any) {
+			p["head"] = map[string]any{"ref": "feat", "repo": map[string]any{"full_name": path}}
+		},
+		"base.ref":   func(p map[string]any) { p["base"] = map[string]any{} },
+		"user.login": func(p map[string]any) { p["user"] = map[string]any{} },
+		"user empty": func(p map[string]any) { p["user"] = map[string]any{"login": ""} },
+	}
+	for name, set := range omit {
+		t.Run("first read, "+name, func(t *testing.T) {
+			e := newEnv(t)
+			set(e.f.pull)
+			a := e.check(t)
+			want(t, a, GatePull, Unknown, unread)
+			want(t, a, GateState, Unknown, notReadPull)
+			want(t, a, GateOneHead, Unknown, notReadPull)
+			want(t, a, GateIdentity, Pass, "the hub's forge identity for project aicrew is usable (app 77, installation 9)")
+		})
+		t.Run("last read only, "+name, func(t *testing.T) {
+			e := newEnv(t)
+			e.f.after = set
+			a := e.check(t)
+			want(t, a, GateState, Pass, "pull request 7 is open at "+head)
+			want(t, a, GateOneHead, Unknown, "the pull request could not be read again at the end of the check")
+		})
+	}
+	t.Run("a token identity whose author was not read", func(t *testing.T) {
+		e := newEnv(t)
+		e.ids = fakeIDs{use: tokenUse()}
+		e.f.pull["user"] = map[string]any{}
+		a := e.check(t)
+		want(t, a, GateIdentity, Unknown,
+			"the author of pull request 7 was not read, so it is not known to be another account than the hub's own")
+		want(t, a, GatePull, Unknown, unread)
+	})
+}
+
+// Every read of the gate check follows no redirect, also to another path
+// of the same host (the return of 2026-12-14, item 2).
+func TestNoRedirect(t *testing.T) {
+	green := map[string]any{"total_count": 1, "check_runs": []map[string]any{run("build", ciApp, "completed", "success")}}
+	t.Run("the CI list", func(t *testing.T) {
+		e := newEnv(t)
+		e.f.runs = []map[string]any{run("build", ciApp, "completed", "failure")}
+		e.f.redirect = map[string]string{"/api/v3/repos/" + path + "/commits/" + head + "/check-runs": "/api/v3/green"}
+		e.f.extra = map[string]any{"/api/v3/green": green}
+		want(t, e.check(t), GateCI, Unknown, "the CI results at "+head+" could not be read")
+	})
+	t.Run("the pull request", func(t *testing.T) {
+		e := newEnv(t)
+		e.f.extra = map[string]any{"/api/v3/copy": e.f.pull}
+		e.f.redirect = map[string]string{"/api/v3/repos/" + path + "/pulls/7": "/api/v3/copy"}
+		a := e.check(t)
+		want(t, a, GatePull, Unknown, "the forge's answer for pull request 7 in team/app could not be read")
+		want(t, a, GateState, Unknown, notReadPull)
+	})
+	t.Run("the current user", func(t *testing.T) {
+		e := newEnv(t)
+		e.ids = fakeIDs{use: tokenUse()}
+		e.f.redirect = map[string]string{"/api/v3/user": "/api/v3/me"}
+		e.f.extra = map[string]any{"/api/v3/me": map[string]any{"login": "crew-hub"}}
+		if c := cell(e.check(t), GateIdentity); c.Value != Unknown {
+			t.Fatalf("%+v", c)
+		}
+	})
+	t.Run("the rule", func(t *testing.T) {
+		e := newEnv(t)
+		e.f.redirect = map[string]string{"/api/v3/repos/" + path + "/branches/main": "/api/v3/rule"}
+		e.f.extra = map[string]any{"/api/v3/rule": classic("everyone", reqCheck("hub-gate", hubApp))}
+		if c := cell(e.check(t), GateRule); c.Value != Unknown {
+			t.Fatalf("%+v", c)
+		}
+	})
+}
+
+// The cells the first break-it record listed as reached without a test
+// (the return of 2026-12-14, item 6).
+func TestUnreachedCells(t *testing.T) {
+	t.Run("the current-user read refused", func(t *testing.T) {
+		e := newEnv(t)
+		e.ids = fakeIDs{use: tokenUse()}
+		e.f.userCode = 403
+		want(t, e.check(t), GateIdentity, Unknown, "the forge refused the hub's token for account crew-hub")
+	})
+	t.Run("the current-user read unanswered", func(t *testing.T) {
+		e := newEnv(t)
+		e.ids = fakeIDs{use: tokenUse()}
+		e.f.userCode = 503
+		want(t, e.check(t), GateIdentity, Unknown, "the forge did not answer the hub's current-user read")
+	})
+	t.Run("a refusal at the last read only", func(t *testing.T) {
+		e := newEnv(t)
+		e.f.lastCode = 403
+		a := e.check(t)
+		want(t, a, GateState, Pass, "pull request 7 is open at "+head)
+		want(t, a, GateOneHead, Unknown, "the pull request could not be read again at the end of the check")
+	})
 }

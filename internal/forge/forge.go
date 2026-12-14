@@ -134,6 +134,11 @@ func EncodePart(s string) string {
 // Client reads forges over https with one http.Client.
 type Client struct {
 	HTTP *http.Client
+	// NoRedirect makes every request follow no redirect at all: the
+	// answer with the redirect status is the answer, and it is not one any
+	// reader takes (the hub's gate check reads with it, aicrew task
+	// 01a27382-0d6b).
+	NoRedirect bool
 }
 
 // NewClient is a client with the system roots, a bounded timeout and no
@@ -148,6 +153,10 @@ func (c *Client) http() *http.Client {
 		base = &http.Client{Timeout: 20 * time.Second}
 	}
 	cl := *base
+	if c.NoRedirect {
+		cl.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		return &cl
+	}
 	cl.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 5 {
 			return errors.New("too many redirects")

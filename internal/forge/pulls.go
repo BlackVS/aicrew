@@ -162,20 +162,26 @@ func (c *Client) OpenPull(ctx context.Context, host string, k Kind, token, path 
 
 // GetPull reads pull request n of the repository at path.
 func (c *Client) GetPull(ctx context.Context, host string, k Kind, token, path string, n int64) (Pull, error) {
+	p, _, err := c.getPull(ctx, host, k, token, path, n)
+	return p, err
+}
+
+// getPull is GetPull with the forge's answer as it came.
+func (c *Client) getPull(ctx context.Context, host string, k Kind, token, path string, n int64) (Pull, []byte, error) {
 	var body json.RawMessage
 	if err := c.get(ctx, host, k, token, pullPath(k, path, n), &body); err != nil {
-		return Pull{}, err
+		return Pull{}, nil, err
 	}
 	var raw wirePull
 	if err := json.Unmarshal(body, &raw); err != nil {
-		return Pull{}, fmt.Errorf("the forge's answer is not JSON: %w", err)
+		return Pull{}, nil, fmt.Errorf("the forge's answer is not JSON: %w", err)
 	}
 	p, err := raw.pull(k)
 	if err != nil {
-		return Pull{}, err
+		return Pull{}, nil, err
 	}
 	p.HeadRepository = headRepository(body, k, path)
-	return p, nil
+	return p, body, nil
 }
 
 // headRepository reads the repository a pull request's head is in from the

@@ -154,3 +154,58 @@ func TestShown(t *testing.T) {
 		}
 	}
 }
+
+// The count of a CI list is the first page's: a later page with another
+// count is an error, so a list never ends early or late (the return of
+// 2026-12-14, item 3).
+func TestCIListCountIsPageOnes(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	runs := func(total, n int) string {
+		var rs []string
+		for i := 0; i < n; i++ {
+			rs = append(rs, fmt.Sprintf(`{"name":"r%d","status":"completed","conclusion":"success","head_sha":%q,"app":{"id":5}}`, i, sha))
+		}
+		return fmt.Sprintf(`{"total_count":%d,"check_runs":[%s]}`, total, strings.Join(rs, ","))
+	}
+	statuses := func(total, n int) string {
+		var rs []string
+		for i := 0; i < n; i++ {
+			rs = append(rs, fmt.Sprintf(`{"context":"c%d","state":"success"}`, i))
+		}
+		return fmt.Sprintf(`{"sha":%q,"total_count":%d,"statuses":[%s]}`, sha, total, strings.Join(rs, ","))
+	}
+	// first is page 1's count: 101, or 200 when page 2 is full, so that
+	// only the changed count tells the list is not whole.
+	first := func(page2 int) int {
+		if page2 == 150 {
+			return 200
+		}
+		return 101
+	}
+	rq := func(p int) string {
+		return fmt.Sprintf("%s/commits/%s/check-runs?per_page=100&page=%d", ghRoot, sha, p)
+	}
+	sq := func(p int) string { return fmt.Sprintf("%s/commits/%s/status?per_page=100&page=%d", ghRoot, sha, p) }
+	for _, c := range []struct {
+		name   string
+		page2  int
+		listed int
+	}{{"a count that shrinks", 0, 0}, {"a count that grows", 102, 2}, {"a count that shrinks with a full page", 150, 100}} {
+		t.Run("check runs, "+c.name, func(t *testing.T) {
+			cl, host := ruleForge(t, GitHub, routes{rq(1): ok(runs(first(c.page2), 100)), rq(2): ok(runs(c.page2, c.listed))})
+			if got, err := cl.CheckRunsAt(context.Background(), host, "tok", "team/app", sha); err == nil {
+				t.Fatalf("taken: %d runs", len(got))
+			}
+		})
+		t.Run("statuses, "+c.name, func(t *testing.T) {
+			cl, host := ruleForge(t, GitHub, routes{sq(1): ok(statuses(first(c.page2), 100)), sq(2): ok(statuses(c.page2, c.listed))})
+			if got, err := cl.StatusesAt(context.Background(), host, "tok", "team/app", sha); err == nil {
+				t.Fatalf("taken: %d statuses", len(got))
+			}
+		})
+	}
+	cl, host := ruleForge(t, GitHub, routes{sq(1): ok(statuses(101, 100)), sq(2): ok(statuses(101, 1))})
+	if got, err := cl.StatusesAt(context.Background(), host, "tok", "team/app", sha); err != nil || len(got) != 101 {
+		t.Fatalf("two whole pages: %d %v", len(got), err)
+	}
+}

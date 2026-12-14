@@ -104,12 +104,18 @@ func (c *Client) InstallationToken(ctx context.Context, host, jwt string, instal
 	if installationID <= 0 {
 		return "", errors.New("an installation token needs a positive installation ID")
 	}
+	var raw json.RawMessage
+	path := "/app/installations/" + strconv.FormatInt(installationID, 10) + "/access_tokens"
+	if err := c.do(ctx, http.MethodPost, host, GitHub, jwt, path, nil, &raw); err != nil {
+		return "", err
+	}
+	// A token of another type than a string is no usable token, as an
+	// empty one is: the answer was a success, so the sentence is the same.
 	var out struct {
 		Token string `json:"token"`
 	}
-	path := "/app/installations/" + strconv.FormatInt(installationID, 10) + "/access_tokens"
-	if err := c.do(ctx, http.MethodPost, host, GitHub, jwt, path, nil, &out); err != nil {
-		return "", err
+	if json.Unmarshal(raw, &out) != nil {
+		return "", ErrNoToken
 	}
 	if !usableToken(out.Token) {
 		return "", ErrNoToken

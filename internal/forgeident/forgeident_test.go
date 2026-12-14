@@ -603,6 +603,9 @@ func TestAppIdentity(t *testing.T) {
 		case "202":
 			w.WriteHeader(http.StatusAccepted)
 			w.Write([]byte(`{}`))
+		case "token-type":
+			w.WriteHeader(http.StatusCreated)
+			w.Write([]byte(`{"token":12345}`))
 		case "no-token":
 			w.WriteHeader(http.StatusCreated)
 			w.Write([]byte(`{"expires_at":"2026-12-14T08:00:00Z"}`))
@@ -684,6 +687,7 @@ func TestAppIdentity(t *testing.T) {
 		{"404", "the forge knows no installation 42 of the hub's app 7 (404): it was uninstalled, or the ID is wrong"},
 		{"202", "the forge's answer to the hub's token request carried no usable token"},
 		{"no-token", "the forge's answer to the hub's token request carried no usable token"},
+		{"token-type", "the forge's answer to the hub's token request carried no usable token"},
 	} {
 		mode = c.mode
 		_, _, err = k.ForgeToken(context.Background(), project, forgeHost)

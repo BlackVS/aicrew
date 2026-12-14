@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/BlackVS/aicrew/internal/aimemread"
+	"github.com/BlackVS/aicrew/internal/forge"
 	"github.com/BlackVS/aicrew/internal/forgeident"
 	"github.com/BlackVS/aicrew/internal/hubteams"
 	"github.com/BlackVS/aicrew/internal/reconcile"
@@ -76,6 +77,9 @@ type Server struct {
 	admin                                    adminState      // admin.go
 	live                                     liveness        // control.go
 	forgeIDs                                 *forgeident.Keeper
+	// gateForge is the gate check's forge client (gate.go); nil is
+	// forge.NewClient().
+	gateForge *forge.Client
 }
 
 // Option adjusts a Server before it serves.
@@ -84,6 +88,10 @@ type Option func(*Server)
 // WithVerifier replaces the aimem verifier the configuration would build. It
 // exists for tests of the service's clients, which stand in for aimem.
 func WithVerifier(v store.Verifier) Option { return func(s *Server) { s.verifier = v } }
+
+// WithGateForge replaces the gate check's forge client. It exists for
+// tests, which stand in for a forge.
+func WithGateForge(c *forge.Client) Option { return func(s *Server) { s.gateForge = c } }
 
 // WithReader replaces the read scope the configuration would build. It
 // exists for tests, which stand in for aimem.
@@ -139,6 +147,7 @@ func New(cfg Config, st *store.Store, log *slog.Logger, opts ...Option) (*Server
 	s.registerControl()
 	s.registerForgeEvents()
 	s.registerMerges()
+	s.registerGate()
 	s.registerAttemptHandoff()
 	s.registerTurns()
 	s.http = &http.Server{

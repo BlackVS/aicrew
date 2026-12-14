@@ -1666,6 +1666,46 @@ write. A team is named by its ID, since an architect credential cannot
 resolve a name through the team routes; without `--team` the list covers
 every team.
 
+### The hub's gate check: `aicrew gate`
+
+```sh
+bin/aicrew gate [--json] ATTEMPT_ID
+```
+
+`aicrew gate` (`GET /v1/admin/gate?attempt=ID`) answers whether the hub's
+merge decision holds for an attempt's pull request, and why not when it
+does not (`docs/DESIGN-HOST-BOUNDARY.md`, sections 11 and 12; aicrew task
+01a2607b-34f3). aicrewd reads every gate itself, and nothing a member's host
+reports is an input:
+- **The store's gates.** G2, the attempt's accepted result, which must be its
+  latest, with the pull request on the attempt's branch in the repository the
+  hub binds to the project now; and G13, no stop of the attempt.
+- **The forge's gates**, read with the project's forge identity
+  (`aicrew forge-identity`): G1 the identity, G3 to G5 the pull request, its
+  state and head and its base, G6 the base branch's rule, G11 CI, G12 merge
+  rule A and G14 one head across the check. The head H is the one the hub
+  reads, never the one a launcher reported.
+- **The board's gates**, through the hub's peer reads: G7 the external review
+  by the account the project's review gates record names, G8 and G9 the
+  internal and architect reviews from the task's review records, and G10 the
+  task's typed size. Until the hub's peer reads carry the review gates record
+  and the size, G7 and G10 answer unknown.
+
+Each gate answers `pass`, `fail`, `unknown` or `person` with one fixed
+sentence. The answer is `merge` only when every gate passes at one head H;
+otherwise it is the first of `person`, `unknown` and `fail` that a gate
+holds, so a pull request a person merges under merge rule A never reads
+`merge`. The command prints the attempt, the pull request and H once, the
+answer, then every gate in the order G1 to G14 (`--json` for the document),
+and exits 0 on `merge`, 3 on `fail` or `person`, 4 on `unknown`, 1 on a
+refusal and 2 on a usage error.
+
+The operator credential reads it, and so does an architect credential. The
+credential is checked before the attempt is looked up, so an unknown attempt
+is `404 not_found` only to a caller that may read it. One check makes a
+bounded number of forge reads within 12 seconds; a read the bound ends is
+unknown. Nothing is written to the forge, the store or the board.
+
 ### The team's state from the architect seat: `aicrew status`
 
 ```sh

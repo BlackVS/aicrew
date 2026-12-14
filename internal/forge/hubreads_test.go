@@ -2,6 +2,7 @@ package forge
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -312,5 +313,131 @@ func TestStrictOnlyOK(t *testing.T) {
 	cl.Strict = false
 	if _, err := cl.CurrentUser(context.Background(), host, GitHub, "tok"); err != nil {
 		t.Fatalf("a member's client, 201: %v", err)
+	}
+}
+
+// The hub's comment reader takes each field from its exact key on every
+// forge, skips GitLab's system notes only, reads every page, and answers
+// an error, never a shorter list, past the pages it reads.
+func TestHubComments(t *testing.T) {
+	note := func(author, body string, system bool) string {
+		return fmt.Sprintf(`{"author":{"username":%q},"body":%q,"system":%t,"created_at":"t1","updated_at":"t2"}`, author, body, system)
+	}
+	issue := func(author, body string) string {
+		return fmt.Sprintf(`{"user":{"login":%q},"body":%q,"created_at":"t1","updated_at":"t1"}`, author, body)
+	}
+	page := func(n int, item string) string {
+		items := make([]string, n)
+		for i := range items {
+			items[i] = item
+		}
+		return "[" + strings.Join(items, ",") + "]"
+	}
+	ghList := ghRoot + "/issues/7/comments?per_page=100&page="
+	gtList := gtRoot + "/issues/7/comments?limit=50&page="
+	glList := "/api/v4/projects/team%2Fapp/merge_requests/7/notes?sort=asc&order_by=created_at&per_page=100&page="
+	full := routes{}
+	for p := 1; p <= maxCommentPages; p++ {
+		full[fmt.Sprintf("%s%d", ghList, p)] = ok(page(commentPage, issue("a", "x")))
+	}
+	for _, c := range []struct {
+		name  string
+		kind  Kind
+		rs    routes
+		want  []HubComment
+		fails bool
+	}{
+		{"github two pages", GitHub, routes{ghList + "1": ok(page(commentPage, issue("a", "x"))), ghList + "2": ok("[" + issue("rev", "r") + "]")},
+			append(make([]HubComment, 0), HubComment{Author: "rev", Body: "r", CreatedAt: "t1", UpdatedAt: "t1"}), false},
+		{"gitea", Gitea, routes{gtList + "1": ok("[" + issue("rev", "r") + "]")},
+			[]HubComment{{Author: "rev", Body: "r", CreatedAt: "t1", UpdatedAt: "t1"}}, false},
+		{"gitlab system note skipped", GitLab, routes{glList + "1": ok("[" + note("bot", "changed the head", true) + "," + note("rev", "r", false) + "]")},
+			[]HubComment{{Author: "rev", Body: "r", CreatedAt: "t1", UpdatedAt: "t2"}}, false},
+		{"none", GitHub, routes{ghList + "1": ok("[]")}, []HubComment{}, false},
+		{"the pages read are full", GitHub, full, nil, true},
+		{"gitlab note without system", GitLab, routes{glList + "1": ok(`[{"author":{"username":"rev"},"body":"r","created_at":"t1","updated_at":"t1"}]`)}, nil, true},
+		{"author in another case", GitHub, routes{ghList + "1": ok(`[{"user":{"Login":"rev"},"body":"r","created_at":"t1","updated_at":"t1"}]`)}, nil, true},
+		{"empty author", GitHub, routes{ghList + "1": ok("[" + issue("", "r") + "]")}, nil, true},
+		{"no updated_at", GitHub, routes{ghList + "1": ok(`[{"user":{"login":"rev"},"body":"r","created_at":"t1"}]`)}, nil, true},
+		{"empty created_at", GitHub, routes{ghList + "1": ok(`[{"user":{"login":"rev"},"body":"r","created_at":"","updated_at":"t1"}]`)}, nil, true},
+		{"body not a string", GitHub, routes{ghList + "1": ok(`[{"user":{"login":"rev"},"body":null,"created_at":"t1","updated_at":"t1"}]`)}, nil, true},
+		{"not a list", GitHub, routes{ghList + "1": ok(`{"message":"x"}`)}, nil, true},
+		{"refused", GitHub, routes{ghList + "1": canned{http.StatusForbidden, `{"message":"no"}`}}, nil, true},
+	} {
+		cl, host := ruleForge(t, c.kind, c.rs)
+		got, err := cl.HubComments(context.Background(), host, c.kind, "tok", "team/app", 7)
+		if c.fails {
+			if err == nil || got != nil {
+				t.Errorf("%s: %v %v, want an error", c.name, got, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		if c.name == "github two pages" {
+			if len(got) != commentPage+1 || got[commentPage] != c.want[0] {
+				t.Errorf("%s: %d comments, last %+v", c.name, len(got), got[len(got)-1])
+			}
+			continue
+		}
+		if fmt.Sprint(got) != fmt.Sprint(c.want) || got == nil {
+			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
+		}
+	}
+}
+
+// The hub's read of a pull request takes the head branch and the web address
+// from their exact keys in each dialect, as it does the other fields: a key
+// missing, empty or in another case is an error.
+func TestHubPullKeys(t *testing.T) {
+	gh := map[string]any{"number": 7, "html_url": "https://f/pulls/7", "title": "t", "state": "open", "draft": false,
+		"user": map[string]any{"login": "dev"}, "head": map[string]any{"ref": "work/x", "sha": "abc",
+			"repo": map[string]any{"full_name": "team/app"}}, "base": map[string]any{"ref": "main"}}
+	gl := map[string]any{"iid": 7, "web_url": "https://f/-/merge_requests/7", "title": "t", "state": "opened", "draft": false,
+		"author": map[string]any{"username": "dev"}, "sha": "abc", "source_branch": "work/x", "target_branch": "main",
+		"source_project_id": 11, "target_project_id": 11}
+	for _, c := range []struct {
+		kind Kind
+		root string
+		body map[string]any
+		keys [][]string
+	}{
+		{GitHub, ghRoot + "/pulls/7", gh, [][]string{{"html_url"}, {"head", "ref"}}},
+		{Gitea, gtRoot + "/pulls/7", gh, [][]string{{"html_url"}, {"head", "ref"}}},
+		{GitLab, "/api/v4/projects/team%2Fapp/merge_requests/7", gl, [][]string{{"web_url"}, {"source_branch"}}},
+	} {
+		read := func(body map[string]any) (Pull, error) {
+			b, _ := json.Marshal(body)
+			cl, host := ruleForge(t, c.kind, routes{c.root: ok(string(b))})
+			return cl.HubPull(context.Background(), host, c.kind, "tok", "team/app", 7)
+		}
+		p, err := read(c.body)
+		if err != nil || p.Head != "work/x" || p.URL == "" {
+			t.Fatalf("%s: %+v %v", c.kind, p, err)
+		}
+		for _, k := range c.keys {
+			for name, change := range map[string]func(m map[string]any){
+				"missing": func(m map[string]any) { delete(m, k[len(k)-1]) },
+				"empty":   func(m map[string]any) { m[k[len(k)-1]] = "" },
+				"case": func(m map[string]any) {
+					m[strings.ToUpper(k[len(k)-1][:1])+k[len(k)-1][1:]] = m[k[len(k)-1]]
+					delete(m, k[len(k)-1])
+				},
+			} {
+				b, _ := json.Marshal(c.body)
+				var body map[string]any
+				_ = json.Unmarshal(b, &body)
+				m := body
+				for _, key := range k[:len(k)-1] {
+					m = m[key].(map[string]any)
+				}
+				change(m)
+				if _, err := read(body); err == nil {
+					t.Errorf("%s %s %s: no error", c.kind, strings.Join(k, "."), name)
+				}
+			}
+		}
 	}
 }

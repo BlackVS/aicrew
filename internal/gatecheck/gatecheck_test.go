@@ -52,6 +52,7 @@ type fakeForge struct {
 	rulesets   map[string]any
 	runs       []map[string]any
 	statuses   []map[string]any
+	comments   []map[string]any // the pull request's conversation
 	reads      int
 }
 
@@ -172,6 +173,16 @@ func (f *fakeForge) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		answer(200, f.rules)
+	case root + "/issues/7/comments":
+		if r.URL.Query().Get("page") != "1" {
+			answer(200, []any{})
+			return
+		}
+		list := f.comments
+		if list == nil {
+			list = []map[string]any{}
+		}
+		answer(200, list)
 	case root + "/commits/" + head + "/check-runs":
 		answer(200, map[string]any{"total_count": len(f.runs), "check_runs": f.runs})
 	case root + "/commits/" + head + "/status":
@@ -215,28 +226,34 @@ type env struct {
 	kind    forge.Kind
 	decided mergerule.Decision
 	reader  mergerule.Reader
+	// attempt and board are the store's record and the hub's peer reads;
+	// reqHead is the head the request names ("" reads it from the forge).
+	attempt *Attempt
+	board   Board
+	reqHead string
+	number  int64
 }
 
 func newEnv(t *testing.T) *env {
 	return &env{f: newFake(t), ids: fakeIDs{use: appUse()}, kind: forge.GitHub,
-		decided: mergerule.Decision{Surface: mergerule.Ordinary, Head: head}}
+		decided: mergerule.Decision{Surface: mergerule.Ordinary, Head: head}, reqHead: head, number: 7}
 }
 
 func (e *env) check(t *testing.T) Answer {
 	t.Helper()
 	srv := httptest.NewTLSServer(http.HandlerFunc(e.f.serve))
 	defer srv.Close()
-	c := &Checker{IDs: e.ids, Client: &forge.Client{HTTP: srv.Client()},
+	c := &Checker{IDs: e.ids, Client: &forge.Client{HTTP: srv.Client()}, Board: e.board,
 		Decide: func(_ context.Context, r mergerule.Reader, n int64) mergerule.Decision {
 			e.reader = r
 			return e.decided
 		}}
 	a, err := c.Check(context.Background(), Request{ProjectID: project, Forge: e.kind,
-		Host: strings.TrimPrefix(srv.URL, "https://"), Path: path, Number: 7, Head: head})
+		Host: strings.TrimPrefix(srv.URL, "https://"), Path: path, Number: e.number, Head: e.reqHead, Attempt: e.attempt})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.Head != head || len(a.Results) != len(Order) {
+	if (a.Head != head && a.Head != "") || len(a.Results) != len(Order) || a.Repository != path || a.Number != e.number {
 		t.Fatalf("answer: %+v", a)
 	}
 	for i, g := range Order {
@@ -286,7 +303,7 @@ func TestEveryGatePasses(t *testing.T) {
 func TestIdentity(t *testing.T) {
 	notRead := func(t *testing.T, a Answer) {
 		t.Helper()
-		for _, g := range Order[1:] {
+		for _, g := range forgeOrder[1:] {
 			want(t, a, g, Unknown, notReadIdentity)
 		}
 	}
@@ -357,7 +374,7 @@ func TestIdentity(t *testing.T) {
 func TestPullRequest(t *testing.T) {
 	rest := func(t *testing.T, a Answer) {
 		t.Helper()
-		for _, g := range Order[3:] {
+		for _, g := range forgeOrder[3:] {
 			want(t, a, g, Unknown, notReadPull)
 		}
 	}
@@ -712,6 +729,11 @@ func TestPullFieldsPresent(t *testing.T) {
 		"state  closed": func(p map[string]any) { p["state"] = " closed" },
 		"user.login":    func(p map[string]any) { p["user"] = map[string]any{} },
 		"user empty":    func(p map[string]any) { p["user"] = map[string]any{"login": ""} },
+		"html_url":      func(p map[string]any) { delete(p, "html_url") },
+		"Html_Url":      func(p map[string]any) { p["Html_Url"] = p["html_url"]; delete(p, "html_url") },
+		"head.ref": func(p map[string]any) {
+			p["head"] = map[string]any{"sha": head, "repo": map[string]any{"full_name": path}}
+		},
 	}
 	for name, set := range omit {
 		t.Run("first read, "+name, func(t *testing.T) {
@@ -916,8 +938,10 @@ func TestStatusStateSpellings(t *testing.T) {
 }
 
 // A ruleset rule whose type is "required_status_checks" only without regard
-// to case makes the rulesets unreadable, so G6 and G11 are unknown; a really
-// different type is skipped.
+// to case makes the rulesets unreadable, so G11 is unknown, which the test
+// asserts; G6 is unknown only where no other source holds the hub's check
+// (here the classic rule does, so G6 passes). A really different type is
+// skipped.
 func TestRuleTypeSpellings(t *testing.T) {
 	rule := func(typ string) []any {
 		return []any{map[string]any{"type": typ, "ruleset_id": 9, "parameters": map[string]any{
@@ -941,3 +965,6 @@ func TestRuleTypeSpellings(t *testing.T) {
 		}
 	})
 }
+
+// forgeOrder is the forge's gates, part 1's, in the order of an answer.
+var forgeOrder = []string{GateIdentity, GatePull, GateState, GateBase, GateRule, GateCI, GateMergeRule, GateOneHead}

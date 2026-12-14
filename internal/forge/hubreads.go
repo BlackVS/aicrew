@@ -37,7 +37,8 @@ func Shown(s string) string {
 // the gate check judges taken from its exact key. A key that is absent or
 // of another type is an error, never the decoder's zero value: the state,
 // the draft flag (GitHub and GitLab; Gitea's is the title's prefix, so its
-// title), the head commit, the base and the author. The member's readers
+// title), the head commit, the head branch, the base, the author and the
+// pull request's web address, which review records name. The member's readers
 // keep GetPull as it is.
 func (c *Client) HubPull(ctx context.Context, host string, k Kind, token, path string, n int64) (Pull, error) {
 	p, body, err := c.getPull(ctx, host, k, token, path, n)
@@ -58,13 +59,16 @@ func (c *Client) HubPull(ctx context.Context, host string, k Kind, token, path s
 	switch k {
 	case GitLab:
 		fields = []field{{[]string{"state"}, "string"}, {[]string{"draft"}, "boolean"}, {[]string{"sha"}, "string"},
-			{[]string{"target_branch"}, "string"}, {[]string{"author", "username"}, "string"}}
+			{[]string{"target_branch"}, "string"}, {[]string{"author", "username"}, "string"},
+			{[]string{"source_branch"}, "string"}, {[]string{"web_url"}, "string"}}
 	case Gitea:
 		fields = []field{{[]string{"state"}, "string"}, {[]string{"title"}, "string"}, {[]string{"head", "sha"}, "string"},
-			{[]string{"base", "ref"}, "string"}, {[]string{"user", "login"}, "string"}}
+			{[]string{"base", "ref"}, "string"}, {[]string{"user", "login"}, "string"},
+			{[]string{"head", "ref"}, "string"}, {[]string{"html_url"}, "string"}}
 	default:
 		fields = []field{{[]string{"state"}, "string"}, {[]string{"draft"}, "boolean"}, {[]string{"head", "sha"}, "string"},
-			{[]string{"base", "ref"}, "string"}, {[]string{"user", "login"}, "string"}}
+			{[]string{"base", "ref"}, "string"}, {[]string{"user", "login"}, "string"},
+			{[]string{"head", "ref"}, "string"}, {[]string{"html_url"}, "string"}}
 	}
 	for _, f := range fields {
 		name := strings.Join(f.keys, ".")
@@ -553,4 +557,89 @@ func (c *Client) StatusesAt(ctx context.Context, host, token, path, sha string) 
 		}
 	}
 	return nil, fmt.Errorf("the limit of %d commit statuses read was reached, and whether more exist is not known", ciPage*maxCIPages)
+}
+
+// HubComment is a comment on a pull request's conversation as the hub reads
+// it: its author, body and the forge's two times, as the forge wrote them.
+type HubComment struct {
+	Author    string `json:"author"`
+	Body      string `json:"body"`
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
+}
+
+// The comment reads are made in pages, at most maxCommentPages of them:
+// GitHub's and GitLab's page holds commentPage comments, Gitea's
+// giteaCommentPage.
+const (
+	commentPage      = 100
+	giteaCommentPage = 50
+	maxCommentPages  = 10
+)
+
+// HubComments reads every comment of pull request n's conversation: GitHub's
+// and Gitea's issue comments, GitLab's notes other than system notes. Every
+// field is taken from its exact key; a comment without its author, body or
+// either time is an error, and so is a list longer than the pages read,
+// never a shorter list.
+func (c *Client) HubComments(ctx context.Context, host string, k Kind, token, path string, n int64) ([]HubComment, error) {
+	list := repoPath(k, path) + "/issues/" + strconv.FormatInt(n, 10) + "/comments"
+	size, author := commentPage, []string{"user", "login"}
+	switch k {
+	case GitLab:
+		list, author = pullPath(k, path, n)+"/notes?sort=asc&order_by=created_at", []string{"author", "username"}
+	case Gitea:
+		size = giteaCommentPage
+	}
+	sep := "?"
+	if strings.Contains(list, "?") {
+		sep = "&"
+	}
+	var out []HubComment
+	for page := 1; page <= maxCommentPages; page++ {
+		q := fmt.Sprintf("%s%sper_page=%d&page=%d", list, sep, size, page)
+		if k == Gitea {
+			q = fmt.Sprintf("%s%slimit=%d&page=%d", list, sep, size, page)
+		}
+		v, err := c.readJSON(ctx, host, k, token, q)
+		if err != nil {
+			return nil, err
+		}
+		batch, ok := v.([]any)
+		if !ok {
+			return nil, errField{"comments", "list"}
+		}
+		for _, raw := range batch {
+			if k == GitLab {
+				system, err := boolAt(raw, "system")
+				if err != nil {
+					return nil, err
+				}
+				if system {
+					continue
+				}
+			}
+			var cm HubComment
+			if cm.Author, err = stringAt(raw, author...); err != nil || cm.Author == "" {
+				return nil, errField{strings.Join(author, "."), "non-empty string"}
+			}
+			if cm.Body, err = stringAt(raw, "body"); err != nil {
+				return nil, err
+			}
+			if cm.CreatedAt, err = stringAt(raw, "created_at"); err != nil || cm.CreatedAt == "" {
+				return nil, errField{"created_at", "non-empty string"}
+			}
+			if cm.UpdatedAt, err = stringAt(raw, "updated_at"); err != nil || cm.UpdatedAt == "" {
+				return nil, errField{"updated_at", "non-empty string"}
+			}
+			out = append(out, cm)
+		}
+		if len(batch) < size {
+			if out == nil {
+				out = []HubComment{}
+			}
+			return out, nil
+		}
+	}
+	return nil, fmt.Errorf("the limit of %d comments read was reached, and whether more exist is not known", size*maxCommentPages)
 }

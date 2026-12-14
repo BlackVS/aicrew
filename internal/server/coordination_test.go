@@ -270,8 +270,9 @@ func setupCoordination(t *testing.T) *coordEnv {
 }
 
 // setupCoordinationWith is setupCoordination, with the fake aimem's read
-// scope given to the service or not.
-func setupCoordinationWith(t *testing.T, withReader bool) *coordEnv {
+// scope given to the service or not, and extra options applied before the
+// service starts.
+func setupCoordinationWith(t *testing.T, withReader bool, extra ...Option) *coordEnv {
 	t.Helper()
 	ctx := context.Background()
 	aimem := &fakeAimem{t: t, current: coordPin.Identity, holds: map[string]*fakeHold{}, revision: 3,
@@ -285,6 +286,9 @@ func setupCoordinationWith(t *testing.T, withReader bool) *coordEnv {
 			s.reader = httpsReadScope(t, aimem)
 		case withReader:
 			s.reader = aimem
+		}
+		for _, o := range extra {
+			o(s)
 		}
 	})
 	op, err := store.OperatorCaller("op-test")

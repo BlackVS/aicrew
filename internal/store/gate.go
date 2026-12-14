@@ -1,0 +1,50 @@
+package store
+
+import (
+	"context"
+	"fmt"
+)
+
+// GateSubject is what the hub's gate check (aicrew task 01a2607b-34f3)
+// reads of an attempt from aicrewd's own records: the attempt, its latest
+// result, the number of the pull request its worker's launcher reported
+// (only where the check looks; the forge's read of it is the check's own)
+// and the authors no internal review may come from. Review is nil when no
+// pull request is known for the attempt.
+type GateSubject struct {
+	Attempt      Attempt
+	LatestResult int64
+	PullNumber   int64
+	Review       *ReviewSubject
+}
+
+// GateSubject reads the gate check's subject for attempt id. The operator
+// and an architect credential may read it; an unknown attempt is
+// ErrNotFound.
+func (s *Store) GateSubject(ctx context.Context, c Caller, id string) (GateSubject, error) {
+	if err := requireEscalationReader(c); err != nil {
+		return GateSubject{}, err
+	}
+	if id == "" || len(id) > maxRefLen {
+		return GateSubject{}, fmt.Errorf("%w: an attempt's ID is required", ErrInvalid)
+	}
+	var out GateSubject
+	err := s.snapshot(ctx, func(q querier) error {
+		a, err := getAttempt(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		out.Attempt = a
+		if out.LatestResult, err = latestResult(ctx, q, id); err != nil {
+			return err
+		}
+		p, err := pullSeen(ctx, q, id)
+		if err != nil || p == nil {
+			return err
+		}
+		out.PullNumber = p.Number
+		out.Review, err = reviewSubject(ctx, q, &MemberAttempt{ID: a.ID, Task: a.Task})
+		return err
+	})
+	return out, err
+}

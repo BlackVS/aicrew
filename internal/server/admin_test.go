@@ -75,10 +75,10 @@ func TestAdminRefusesEveryOtherCredential(t *testing.T) {
 	// 13, the four credential routes under their names before 0.3.0, the
 	// three escalation routes, the three architect-credential routes and
 	// the six control routes, the merges read, the team states read, the
-	// toolchain selection, an attempt's handoff and the three forge
-	// identity routes.
-	if len(routes) != 36 {
-		t.Fatalf("%d operator routes, want 36", len(routes))
+	// toolchain selection, an attempt's handoff, the three forge
+	// identity routes and the gate check.
+	if len(routes) != 37 {
+		t.Fatalf("%d operator routes, want 37", len(routes))
 	}
 	before, _ := e.store.ListTeams(context.Background())
 	for _, cred := range []struct{ name, token string }{{"none", ""}, {"wrong", wrong},

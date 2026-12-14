@@ -195,6 +195,15 @@ func TestStoredGates(t *testing.T) {
 			}
 		})
 	}
+	t.Run("no pull request known, the binding changed", func(t *testing.T) {
+		e, _ := hubEnv(t)
+		e.number = 0
+		e.attempt.BoundURL = "https://github.com/team/other"
+		a := e.check(t)
+		want(t, a, GateAttempt, Person, "attempt att-1's repository is not the one the hub binds to project aicrew now")
+		want(t, a, GateExternal, Unknown, notReadNoPull)
+		wantAnswer(t, a, Person)
+	})
 	t.Run("no pull request known", func(t *testing.T) {
 		e, _ := hubEnv(t)
 		e.number = 0
@@ -235,6 +244,15 @@ func TestHeadFromTheForge(t *testing.T) {
 	want(t, a, GateState, Pass, "pull request 7 is open at "+head)
 	want(t, a, GateOneHead, Unknown, "the head moved during the check, from "+head+" to \""+other+"\"")
 	wantAnswer(t, a, Unknown)
+	t.Run("a draft names the head it is at", func(t *testing.T) {
+		e, _ := hubEnv(t)
+		e.f.pull["draft"] = true
+		a := e.check(t)
+		want(t, a, GateState, Fail, "pull request 7 is a draft")
+		if a.Head != head {
+			t.Fatalf("head %q, want %s", a.Head, head)
+		}
+	})
 	t.Run("not a full SHA", func(t *testing.T) {
 		e, _ := hubEnv(t)
 		e.f.heads = []string{"abc"}

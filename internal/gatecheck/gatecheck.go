@@ -230,7 +230,10 @@ type check struct {
 func (k *check) run(ctx context.Context) {
 	k.stored()
 	if k.r.Number == 0 {
-		k.a.set(GateAttempt, Fail, "no pull request is known for attempt %s yet", k.r.Attempt.ID)
+		// A G2 the store's read already decided keeps its value and reason.
+		if !k.a.has(GateAttempt) {
+			k.a.set(GateAttempt, Fail, "no pull request is known for attempt %s yet", k.r.Attempt.ID)
+		}
 		k.a.rest(notReadNoPull)
 		return
 	}
@@ -332,6 +335,11 @@ func (k *check) pullRequest(ctx context.Context) bool {
 	default:
 		k.a.set(GatePull, Pass, "pull request %d is in %s", r.Number, r.Path)
 	}
+	// With no head asked for, H is the forge's head whenever it is a full
+	// SHA, also when G4 fails, so the answer names the head the hub read.
+	if r.Head == "" && headShape.MatchString(p.HeadCommit) {
+		k.r.Head = p.HeadCommit
+	}
 	switch {
 	case p.State == forge.PullMerged:
 		k.a.set(GateState, Fail, "pull request %d is already merged", r.Number)
@@ -342,7 +350,6 @@ func (k *check) pullRequest(ctx context.Context) bool {
 	case !headShape.MatchString(p.HeadCommit):
 		k.a.set(GateState, Unknown, "the forge gave pull request %d no full head commit", r.Number)
 	case r.Head == "":
-		k.r.Head = p.HeadCommit
 		k.a.set(GateState, Pass, "pull request %d is open at %s", r.Number, p.HeadCommit)
 		return true
 	case p.HeadCommit != r.Head:

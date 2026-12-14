@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/BlackVS/aicrew/internal/forge"
@@ -34,7 +35,13 @@ func (s *Server) registerGate() {
 // credential before this runs, so an unknown attempt answers 404 only to a
 // caller that may read it.
 func (s *Server) gateCheck(w http.ResponseWriter, r *http.Request, op store.Caller) (string, string) {
-	q := r.URL.Query()
+	// A query that does not parse is refused before any read: URL.Query
+	// would drop the malformed pair and look up the rest.
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		adminRefuse(w, http.StatusBadRequest, opapi.CodeInvalid, "the query does not parse")
+		return opapi.CodeInvalid, ""
+	}
 	for name, v := range q {
 		if name != "attempt" || len(v) != 1 {
 			adminRefuse(w, http.StatusBadRequest, opapi.CodeInvalid, "the only parameter is attempt, once")
@@ -64,7 +71,7 @@ func (s *Server) gateCheck(w http.ResponseWriter, r *http.Request, op store.Call
 	if rv := subj.Review; rv != nil {
 		in.Authors, in.Unmapped = rv.Authors, rv.Unmapped
 	}
-	switch g, code := s.liveGrant(ctx, a.TeamID, a.Task); {
+	switch g, code := s.peekGrant(ctx, a.TeamID, a.Task); {
 	case code == "project_not_granted":
 	case code != "":
 		in.BindingUnread = true

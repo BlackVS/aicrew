@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/tls"
+	"database/sql"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -48,6 +49,12 @@ func TestGateRoute(t *testing.T) {
 	adminRefused(t, e.adminCall(t, http.MethodGet, opapi.GatePath, e.opToken, url.Values{"attempt": {id, id}}, nil, nil),
 		http.StatusBadRequest, opapi.CodeInvalid)
 	adminRefused(t, e.adminCall(t, http.MethodGet, opapi.GatePath, e.opToken, nil, nil, nil), http.StatusBadRequest, opapi.CodeInvalid)
+	// A query that does not parse is refused before any read: the valid
+	// pair is not looked up, and an unknown attempt is not 404.
+	for _, raw := range []string{"?attempt=" + id + "&attempt=%ZZ", "?attempt=no-such&x=%ZZ", "?attempt=%ZZ"} {
+		adminRefused(t, e.adminCall(t, http.MethodGet, opapi.GatePath+raw, e.opToken, nil, nil, nil),
+			http.StatusBadRequest, opapi.CodeInvalid)
+	}
 	var a opapi.GateAnswer
 	got := e.adminCall(t, http.MethodGet, opapi.GatePath, e.opToken, q, nil, &a)
 	if got.status != http.StatusOK || a.AttemptID != id || a.Answer != opapi.GateUnknown || len(a.Gates) != 14 || a.Head != "" {
@@ -136,6 +143,38 @@ func TestGateRouteReadsTheForge(t *testing.T) {
 		Secret: []byte("hub-token-0001")}); err != nil {
 		t.Fatal(err)
 	}
+	// What the gate check must leave as it is: the team's recorded grants,
+	// the attempt (its block state and revision) and the team's messages.
+	stored := func() string {
+		t.Helper()
+		team, err := e.store.GetTeam(ctx, e.team.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		att, err := e.store.GetAttempt(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		db, err := sql.Open("sqlite", e.storePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		var messages int
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM messages WHERE team_id = ?`, e.team.ID).Scan(&messages); err != nil {
+			t.Fatal(err)
+		}
+		g, _ := json.Marshal(struct {
+			Grants  []store.TeamGrant
+			State   string
+			ReadAt  any
+			Blocked any
+			Rev     int64
+			Msgs    int
+		}{team.Grants, team.GrantsState, team.GrantsReadAt, att.Blocked, att.Revision, messages})
+		return string(g)
+	}
+	before := stored()
 	var a opapi.GateAnswer
 	got := e.adminCall(t, http.MethodGet, opapi.GatePath, e.opToken, url.Values{"attempt": {id}}, nil, &a)
 	if got.status != http.StatusOK || a.Head != gateHead || a.Number != 7 || a.Repository != "crew/project-example" ||
@@ -182,6 +221,9 @@ func TestGateRouteReadsTheForge(t *testing.T) {
 	e.hub.set(true, "project-example")
 	g2("the hub is down", "unknown", "the hub's binding of project project-example could not be read")
 	e.hub.set(false, "project-example")
+	if after := stored(); after != before {
+		t.Errorf("the gate check changed the store:\n before %s\n after  %s", before, after)
+	}
 
 	f.mu.Lock()
 	defer f.mu.Unlock()

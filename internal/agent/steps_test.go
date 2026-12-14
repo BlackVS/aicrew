@@ -66,7 +66,7 @@ func setupStepsWith(t *testing.T, o crewOptions) *stepEnv {
 	if _, err := c.store.AddMember(ctx, c.operator, "member-lead", c.teamID, lead.ID, leadRole); err != nil {
 		t.Fatal(err)
 	}
-	db, err := sql.Open("sqlite", c.storePath)
+	db, err := sql.Open("sqlite", storeDSN(c.storePath))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -800,11 +800,34 @@ func TestDeliveryMergedBeforeAccept(t *testing.T) {
 // check reads again after the restart, and no turn is given a fault.
 func TestDeliveryStopDuringRun(t *testing.T) {
 	e := deliveryEnv(t)
-	setScript(t, e, fakeVerify{Exit: 0, Stdout: verdictConfirmed, Sleep: "3s"})
+	// The script records itself as it starts and then sleeps twice the hang
+	// guard, and its run's own limit is as long: the stop comes while it
+	// runs, and only the stop ends it.
+	old := deliveryTimeout
+	deliveryTimeout = 2 * hangGuard
+	defer func() { deliveryTimeout = old }()
+	started := filepath.Join(t.TempDir(), "started")
+	setScript(t, e, fakeVerify{Exit: 0, Stdout: verdictConfirmed, Sleep: (2 * hangGuard).String(), Record: started})
 	ctx, cancel := context.WithCancel(context.Background())
-	time.AfterFunc(500*time.Millisecond, cancel)
+	go func() {
+		defer cancel()
+		for deadline := time.Now().Add(hangGuard); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if _, err := os.Stat(started); err == nil {
+				return
+			}
+		}
+	}()
 	e.clock = e.clock.Add(turnGap + time.Second)
-	e.loop.Tick(ctx)
+	ticked := make(chan struct{})
+	go func() { e.loop.Tick(ctx); close(ticked) }()
+	select {
+	case <-ticked:
+	case <-time.After(hangGuard):
+		t.Fatal("the stop did not end the delivery script")
+	}
+	if _, err := os.Stat(started); err != nil {
+		t.Fatal("the delivery script never started")
+	}
 	c := readTurnState(e.home).Deliveries[testAttempt]
 	if c == nil || c.Reads != 0 || c.Handed || c.Verdict != "" || len(e.specs) != 0 {
 		t.Fatalf("after the stop: %+v, %d turns", c, len(e.specs))

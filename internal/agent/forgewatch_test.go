@@ -121,9 +121,13 @@ func TestWaitWakesOnAForgeEvent(t *testing.T) {
 
 	// hands posts a READY review at the head and CI passes: both gates are
 	// green, a decision for the worker. The launcher reads the content for
-	// it, since the status changed.
+	// it, since the status changed. The change comes once the wait has read
+	// the pull request, so it lands during the wait.
+	polled := fake.readCount()
 	go func() {
-		time.Sleep(300 * time.Millisecond)
+		for deadline := time.Now().Add(hangGuard); fake.readCount() == polled && time.Now().Before(deadline); {
+			time.Sleep(10 * time.Millisecond)
+		}
 		fake.mu.Lock()
 		fake.content = forge.PullContent{
 			Comments: []forge.PullComment{{Kind: forge.CommentIssue, Author: "hands-bot", URL: "https://git.example.test/c/1",
@@ -137,10 +141,10 @@ func TestWaitWakesOnAForgeEvent(t *testing.T) {
 		})
 	}()
 	// The wait returns as soon as the message is pending: the wake is the
-	// event. Its 30 seconds, which also bound each of its polls, fail only
-	// a hang, never a slow runner (01a20d9b-a3a8).
-	thirty, _ := json.Marshal(map[string]int{"seconds": 30})
-	ans = s.call(t, &answers, StepCall{Op: "wait-inbox", Body: thirty})
+	// event, and its hang guard, which also bounds each of its polls, fails
+	// only a hang.
+	guard, _ := json.Marshal(map[string]int{"seconds": int(hangGuard / time.Second)})
+	ans = s.call(t, &answers, StepCall{Op: "wait-inbox", Body: guard})
 	if json.Unmarshal(ans.Result, &wake) != nil || len(wake.Pending) != 1 || wake.Pending[0].Kind != "action.needed" ||
 		wake.Pending[0].AttemptID != id {
 		t.Fatalf("a review during the wait: %s", ans.Result)

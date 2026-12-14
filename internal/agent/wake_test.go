@@ -208,7 +208,7 @@ func TestWaitPendingEnds(t *testing.T) {
 	refused := func(context.Context) (json.RawMessage, error) {
 		return nil, &Refusal{Code: "invalid_token", Message: "the session has ended"}
 	}
-	if r := waitPending(ctx, refused, nil, time.Minute); r.Ended != "session" || len(r.Pending) != 0 {
+	if r := waitPending(ctx, refused, nil, hangGuard); r.Ended != "session" || len(r.Pending) != 0 {
 		t.Fatalf("a refused read: %+v", r)
 	}
 	tries := 0
@@ -219,7 +219,7 @@ func TestWaitPendingEnds(t *testing.T) {
 		}
 		return json.RawMessage(`{"pending":[{"id":"m1","seq":1,"kind":"lifecycle"}]}`), nil
 	}
-	if r := waitPending(ctx, flaky, nil, time.Minute); len(r.Pending) != 1 || tries != 3 {
+	if r := waitPending(ctx, flaky, nil, hangGuard); len(r.Pending) != 1 || tries != 3 {
 		t.Fatalf("a read that failed twice: %+v after %d tries", r, tries)
 	}
 	// A read that never answers ends the wait exactly at its own deadline.
@@ -234,10 +234,15 @@ func TestWaitPendingEnds(t *testing.T) {
 			t.Fatalf("a read that never answers: %+v after %s of virtual time, want %s", r, time.Since(start), short)
 		}
 	})
+	// The launcher stops during the wait: its first read cancels, and only
+	// the stop ends the wait before its hang guard.
 	stopping, cancel := context.WithCancel(ctx)
-	go func() { time.Sleep(100 * time.Millisecond); cancel() }()
-	empty := func(context.Context) (json.RawMessage, error) { return json.RawMessage(`{"pending":[]}`), nil }
-	if r := waitPending(stopping, empty, nil, time.Minute); r.Ended != "stopping" {
+	defer cancel()
+	empty := func(context.Context) (json.RawMessage, error) {
+		cancel()
+		return json.RawMessage(`{"pending":[]}`), nil
+	}
+	if r := waitPending(stopping, empty, nil, hangGuard); r.Ended != "stopping" {
 		t.Fatalf("the launcher stopping: %+v", r)
 	}
 }

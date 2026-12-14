@@ -1744,6 +1744,9 @@ bin/aicrew forge-identity remove --project PROJECT
   `show` reports whether the file is `present`, `missing` or
   `not private`, never its content or path. `remove` deletes the project's
   file; removing the hub's directory removes them all.
+  Keep one aicrewd store per directory: each start removes the secret files
+  its own store does not name, so two stores in one directory would remove
+  each other's.
 - **Use.** For a GitHub App, each use signs a JSON Web Token with the key
   and exchanges it for an installation token used for that one check;
   nothing is cached. Any identity that gives no token (none set, another

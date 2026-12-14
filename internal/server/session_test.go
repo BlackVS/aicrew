@@ -607,11 +607,11 @@ func TestRouteInventory(t *testing.T) {
 	}
 	sort.Strings(got)
 	want := []string{"GET /healthz", "GET /v1/admin/architect-credentials", "GET /v1/admin/attempt/handoff", "GET /v1/admin/escalation", "GET /v1/admin/escalations",
-		"GET /v1/admin/hub-credentials", "GET /v1/admin/introspection-credentials", "GET /v1/admin/invitations", "GET /v1/admin/merges",
+		"GET /v1/admin/forge-identities", "GET /v1/admin/hub-credentials", "GET /v1/admin/introspection-credentials", "GET /v1/admin/invitations", "GET /v1/admin/merges",
 		"GET /v1/admin/team", "GET /v1/admin/team-states", "GET /v1/admin/team/state", "GET /v1/admin/teams", "GET /v1/crew/attempts", "GET /v1/crew/attempts/{id}/handoff", "GET /v1/crew/capabilities", "GET /v1/crew/escalations", "GET /v1/crew/inbox", "GET /v1/crew/inbox/pending",
 		"GET /v1/crew/projects", "GET /v1/crew/requirements", "GET /v1/crew/session", "GET /v1/crew/turns/totals",
 		"POST /v1/admin/architect-credentials", "POST /v1/admin/architect-credentials/revoke", "POST /v1/admin/escalations/answer",
-		"POST /v1/admin/hub-credentials", "POST /v1/admin/hub-credentials/revoke", "POST /v1/admin/hub-credentials/rotate",
+		"POST /v1/admin/forge-identities/remove", "POST /v1/admin/forge-identities/set", "POST /v1/admin/hub-credentials", "POST /v1/admin/hub-credentials/revoke", "POST /v1/admin/hub-credentials/rotate",
 		"POST /v1/admin/introspection-credentials", "POST /v1/admin/introspection-credentials/revoke",
 		"POST /v1/admin/introspection-credentials/rotate", "POST /v1/admin/invitations", "POST /v1/admin/invitations/revoke",
 		"POST /v1/admin/member/nudge", "POST /v1/admin/member/pause", "POST /v1/admin/member/resume",
@@ -642,7 +642,8 @@ func TestNewChecksRedemptionCredential(t *testing.T) {
 	defer st.Close()
 	tokenFile := filepath.Join(t.TempDir(), "redemption.token")
 	opFile, _ := operatorToken(t)
-	cfg := Config{ListenAddr: "127.0.0.1:0", TLSCertFile: certFile, TLSKeyFile: keyFile, ServiceID: "aicrew-test", OperatorTokenFile: opFile,
+	cfg := Config{StorePath: filepath.Join(t.TempDir(), "aicrew.db"), ListenAddr: "127.0.0.1:0", TLSCertFile: certFile, TLSKeyFile: keyFile,
+		ServiceID: "aicrew-test", OperatorTokenFile: opFile,
 		ShutdownTimeout: Duration(time.Second), Aimem: &AimemConfig{BaseURL: "https://hub.example",
 			TLSTrustMode: "ca_dns", TLSTrustValue: "hub.example", RedemptionTokenFile: tokenFile}}
 	log := slogDiscard()

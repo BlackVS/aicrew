@@ -1,9 +1,10 @@
 // Package opapi is aicrewd's operator API: its routes and the JSON its
 // requests and answers carry. aicrewd serves it on its HTTPS listener to the
 // holder of the operator credential (package optoken); `aicrew` is its
-// console client. Secrets travel only in an issue's answer, once: a
-// credential's bearer and an invitation's code. Every other answer is
-// metadata.
+// console client. Secrets travel only in an issue's answer, once (a
+// credential's bearer and an invitation's code), and in one request: a
+// forge identity's secret, which no answer carries back. Every other
+// answer is metadata.
 //
 // The package depends on nothing of aicrew's, so a client links neither the
 // store nor its database driver: the service converts its records here.
@@ -28,6 +29,12 @@ const (
 	TeamToolchainPath    = "/v1/admin/team/toolchain"         // POST: select a project's toolchain
 	InvitationsPath      = "/v1/admin/invitations"            // GET list (?team=), POST issue
 	InvitationRevokePath = "/v1/admin/invitations/revoke"     // POST
+
+	// A project's forge identity on this hub: the account or GitHub App
+	// aicrewd's own forge reads use. The set's body carries the secret.
+	ForgeIdentitiesPath     = "/v1/admin/forge-identities"        // GET list (?project=)
+	ForgeIdentitySetPath    = "/v1/admin/forge-identities/set"    // POST
+	ForgeIdentityRemovePath = "/v1/admin/forge-identities/remove" // POST
 
 	// The credential routes' names before 0.3.0, served the same: they are
 	// kept until every member runs a release past them, then removed in a
@@ -626,4 +633,41 @@ type PullSeen struct {
 	Checks     string   `json:"checks"`
 	Comments   int64    `json:"comments"`
 	ObservedAt string   `json:"observed_at"`
+}
+
+// ForgeIdentitySetRequest sets or replaces a project's forge identity. Kind
+// is "token" (Account names the account, Secret is the token) or
+// "github-app" (AppID and InstallationID, Secret is the app's private key
+// in PEM).
+type ForgeIdentitySetRequest struct {
+	ProjectID      string `json:"project_id"`
+	Forge          string `json:"forge"`
+	Host           string `json:"host"`
+	Kind           string `json:"kind"`
+	Account        string `json:"account,omitempty"`
+	AppID          int64  `json:"app_id,omitempty"`
+	InstallationID int64  `json:"installation_id,omitempty"`
+	Secret         string `json:"secret"`
+}
+
+// ForgeIdentityRemoveRequest removes a project's forge identity.
+type ForgeIdentityRemoveRequest struct {
+	ProjectID string `json:"project_id"`
+}
+
+// ForgeIdentity is an identity's public parts and whether its secret's
+// file is there and private now ("present", "missing" or "not private").
+// It never carries the secret or the file's path.
+type ForgeIdentity struct {
+	ProjectID      string    `json:"project_id"`
+	Forge          string    `json:"forge"`
+	Host           string    `json:"host"`
+	Kind           string    `json:"kind"`
+	Account        string    `json:"account,omitempty"`
+	AppID          int64     `json:"app_id,omitempty"`
+	InstallationID int64     `json:"installation_id,omitempty"`
+	Generation     int64     `json:"generation"`
+	SetAt          time.Time `json:"set_at"`
+	SetBy          string    `json:"set_by"`
+	Secret         string    `json:"secret_file,omitempty"`
 }

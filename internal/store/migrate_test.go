@@ -126,7 +126,7 @@ func downgradeToV10(t *testing.T, path string) {
 		`ALTER TABLE teams DROP COLUMN hub`, `ALTER TABLE teams DROP COLUMN registration_state`,
 		`ALTER TABLE teams DROP COLUMN registration_detail`, `ALTER TABLE teams DROP COLUMN registered_name`,
 		`ALTER TABLE teams DROP COLUMN registered_at`,
-		`DROP TABLE agent_capabilities`,
+		`DROP TABLE agent_capabilities`, `DROP TABLE forge_identities`,
 		`DROP TABLE team_grants`, `ALTER TABLE teams DROP COLUMN grants_state`,
 		`ALTER TABLE teams DROP COLUMN grants_read_at`, teamProjectsV1,
 		`UPDATE schema_version SET version = 10`)
@@ -504,10 +504,19 @@ const teamProjectsV1 = `CREATE TABLE team_projects (
 // dropMemberHolds takes a store back to v38.
 func dropMemberHolds(t *testing.T, raw *sql.DB) {
 	t.Helper()
+	dropForgeIdentities(t, raw)
 	for _, table := range []string{"member_hold_announcements", "member_holds"} {
 		if _, err := raw.Exec(`DROP TABLE ` + table); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// dropForgeIdentities takes a store back to v40.
+func dropForgeIdentities(t *testing.T, raw *sql.DB) {
+	t.Helper()
+	if _, err := raw.Exec(`DROP TABLE forge_identities`); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -1386,5 +1395,34 @@ func TestMigrationV39AddsMemberHolds(t *testing.T) {
 	if err := s2.db.QueryRow(`SELECT (SELECT COUNT(*) FROM attempts), (SELECT COUNT(*) FROM member_holds)`).Scan(&after, &holds); err != nil ||
 		after != before || holds != 0 {
 		t.Fatalf("after v39: %d attempts (were %d), %d holds, %v", after, before, holds, err)
+	}
+}
+
+// Schema v41 adds the forge identities to a populated v40 store: every
+// attempt is kept, and no project has an identity.
+func TestMigrationV41AddsForgeIdentities(t *testing.T) {
+	ctx := context.Background()
+	s, path := populatedStore(t)
+	var before int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM attempts`).Scan(&before); err != nil || before == 0 {
+		t.Fatalf("the populated store's attempts: %d, %v", before, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw := rawDB(t, path)
+	dropForgeIdentities(t, raw)
+	if _, err := raw.Exec(`UPDATE schema_version SET version = 40`); err != nil {
+		t.Fatal(err)
+	}
+	s2, err := Open(ctx, path)
+	if err != nil {
+		t.Fatalf("open the v40 store: %v", err)
+	}
+	defer s2.Close()
+	var after, ids int
+	if err := s2.db.QueryRow(`SELECT (SELECT COUNT(*) FROM attempts), (SELECT COUNT(*) FROM forge_identities)`).Scan(&after, &ids); err != nil ||
+		after != before || ids != 0 {
+		t.Fatalf("after v41: %d attempts (were %d), %d identities, %v", after, before, ids, err)
 	}
 }

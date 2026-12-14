@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/BlackVS/aicrew/internal/aimemread"
+	"github.com/BlackVS/aicrew/internal/forgeident"
 	"github.com/BlackVS/aicrew/internal/hubteams"
 	"github.com/BlackVS/aicrew/internal/reconcile"
 	"github.com/BlackVS/aicrew/internal/store"
@@ -74,6 +75,7 @@ type Server struct {
 	redemption                               redemptionState // redemption.go
 	admin                                    adminState      // admin.go
 	live                                     liveness        // control.go
+	forgeIDs                                 *forgeident.Keeper
 }
 
 // Option adjusts a Server before it serves.
@@ -111,6 +113,9 @@ func New(cfg Config, st *store.Store, log *slog.Logger, opts ...Option) (*Server
 	if err := s.checkOperatorToken(); err != nil {
 		return nil, fmt.Errorf("operator_token_file: %w", err)
 	}
+	if err := s.openForgeIdentities(); err != nil {
+		return nil, err
+	}
 	for _, o := range opts {
 		o(s)
 	}
@@ -129,6 +134,7 @@ func New(cfg Config, st *store.Store, log *slog.Logger, opts ...Option) (*Server
 	s.registerCapabilities()
 	s.registerRedemption()
 	s.registerAdmin()
+	s.registerForgeIdentities()
 	s.registerEscalations()
 	s.registerControl()
 	s.registerForgeEvents()

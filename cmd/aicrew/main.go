@@ -61,6 +61,7 @@ const usage = `usage:
   aicrew team create|list|show|rename|register|setup|state|pause|resume|toolchain ...   (run "aicrew team" for its usage)
   aicrew member pause|resume|nudge ...   (run "aicrew member" for its usage)
   aicrew hub add NAME ...   (run "aicrew hub" for its usage)
+  aicrew forge-identity set|show|remove ...   (run "aicrew forge-identity" for its usage)
   aicrew operator-token new --output PATH|-
   aicrew architect init|credential ...   (run "aicrew architect" for its usage)
   aicrew escalations list|show|answer|wait ...   (run "aicrew escalations" for its usage)
@@ -81,6 +82,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	if len(args) >= 1 && args[0] == "member" {
 		return runMember(ctx, args[1:], os.Stdin, stdout, stderr)
+	}
+	if len(args) >= 1 && args[0] == "forge-identity" {
+		return runForgeIdentity(ctx, args[1:], os.Stdin, stdout, stderr)
 	}
 	if len(args) >= 1 && args[0] == "hub" {
 		return runHub(ctx, args[1:], stdout, stderr, time.Now())

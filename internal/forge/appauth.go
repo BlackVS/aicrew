@@ -107,6 +107,10 @@ func (c *Client) InstallationToken(ctx context.Context, host, jwt string, instal
 	var raw json.RawMessage
 	path := "/app/installations/" + strconv.FormatInt(installationID, 10) + "/access_tokens"
 	if err := c.do(ctx, http.MethodPost, host, GitHub, jwt, path, nil, &raw); err != nil {
+		if errors.Is(err, ErrNotJSON) {
+			// A success answer that is empty or not JSON carries no token.
+			return "", ErrNoToken
+		}
 		return "", err
 	}
 	// A token of another type than a string is no usable token, as an

@@ -120,13 +120,14 @@ func (c *Checker) Check(ctx context.Context, r Request) (Answer, error) {
 	case r.Forge != forge.GitHub && r.Forge != forge.Gitea && r.Forge != forge.GitLab:
 		return Answer{}, fmt.Errorf("%w: the forge %q is not one aicrew reads", ErrRequest, r.Forge)
 	}
-	// Every read of the check follows no redirect: a redirected answer is
-	// not the read that was asked for, so it is unreadable.
+	// Every read of the check is strict: it follows no redirect, and it
+	// takes a JSON answer only whole and unambiguous (forge.Client.Strict).
+	// A redirected, oversized or ambiguous answer is unreadable.
 	cl := forge.Client{}
 	if c.Client != nil {
 		cl = *c.Client
 	}
-	cl.NoRedirect = true
+	cl.Strict = true
 	reads := *c
 	reads.Client = &cl
 	a := &answer{head: r.Head, res: map[string]Result{}}

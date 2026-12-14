@@ -209,3 +209,54 @@ func TestCIListCountIsPageOnes(t *testing.T) {
 		t.Fatalf("two whole pages: %d %v", len(got), err)
 	}
 }
+
+// A strict client takes a JSON answer only as one whole value with no key
+// twice in any case, within the bound; a member's client is unchanged.
+func TestStrictAnswer(t *testing.T) {
+	for body, good := range map[string]bool{
+		`{"a":1,"b":[{"c":2},{"c":3}]}`: true,
+		`  {"a":1}  ` + "\n":            true,
+		`{"a":1,"A":2}`:                 false,
+		`{"a":1,"a":1}`:                 false,
+		`{"x":{"k":1,"K":2}}`:           false,
+		`[{"k":1,"\u212a":2}]`:          false, // the Kelvin sign folds to k
+		`{"s":1,"\u017f":2}`:            false, // the long s folds to s
+		`{"a":1} {"a":1}`:               false,
+		`{"a":1}x`:                      false,
+		``:                              false,
+		`{"a":`:                         false,
+		`{"a":{"b":1},"b":2,"A_":3}`:    true,
+	} {
+		if err := strictAnswer([]byte(body)); (err == nil) != good {
+			t.Errorf("%s: %v", body, err)
+		}
+	}
+	cl, host := ruleForge(t, GitHub, routes{"/api/v3/user?": ok(`{"login":"x","Login":"y"}`)})
+	cl.Strict = true
+	if _, err := cl.CurrentUser(context.Background(), host, GitHub, "tok"); !errors.Is(err, ErrNotJSON) {
+		t.Fatalf("strict: %v", err)
+	}
+	cl.Strict = false
+	if _, err := cl.CurrentUser(context.Background(), host, GitHub, "tok"); err != nil {
+		t.Fatalf("a member's client: %v", err)
+	}
+}
+
+// Merge rule A's read of the changed files goes through the same boundary:
+// a file whose name is given twice in two cases is unreadable to the hub,
+// where a loose decoder would take the second name.
+func TestStrictPullFiles(t *testing.T) {
+	pull := `{"number":7,"html_url":"u","state":"open","draft":false,"changed_files":1,` +
+		`"head":{"ref":"f","sha":"` + strings.Repeat("a", 40) + `"},"base":{"ref":"main"},"user":{"login":"dev"}}`
+	files := `[{"filename":"internal/server/x.go","Filename":"README.md","status":"modified"}]`
+	rs := routes{ghRoot + "/pulls/7?": ok(pull), ghRoot + "/pulls/7/files?per_page=100&page=1": ok(files)}
+	cl, host := ruleForge(t, GitHub, rs)
+	got, err := cl.PullFiles(context.Background(), host, GitHub, "tok", "team/app", 7)
+	if err != nil || len(got.Files) != 1 || got.Files[0].Path != "README.md" {
+		t.Fatalf("a member's client reads the second name: %+v %v", got, err)
+	}
+	cl.Strict = true
+	if _, err := cl.PullFiles(context.Background(), host, GitHub, "tok", "team/app", 7); !errors.Is(err, ErrNotJSON) {
+		t.Fatalf("strict: %v", err)
+	}
+}

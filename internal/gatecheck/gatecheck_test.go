@@ -30,16 +30,19 @@ const (
 // fakeForge is a GitHub as the hub's identity reads it. Each field is one
 // answer; a test changes the one its cell is about.
 type fakeForge struct {
-	mu         sync.Mutex
-	t          *testing.T
-	pull       map[string]any
-	heads      []string               // the head of each read of the pull request, in turn
-	after      func(p map[string]any) // changes every read of the pull request after the first
-	pullCode   int
-	lastCode   int               // the status of every read of the pull request after the first
-	userCode   int               // the status of the current-user read
-	redirect   map[string]string // a path answered with 302 to another path of the same host
-	extra      map[string]any    // bodies of further paths, such as a redirect's target
+	mu       sync.Mutex
+	t        *testing.T
+	pull     map[string]any
+	heads    []string               // the head of each read of the pull request, in turn
+	after    func(p map[string]any) // changes every read of the pull request after the first
+	pullCode int
+	lastCode int               // the status of every read of the pull request after the first
+	userCode int               // the status of the current-user read
+	redirect map[string]string // a path answered with 302 to another path of the same host
+	extra    map[string]any    // bodies of further paths, such as a redirect's target
+	// rewrite changes the bytes of a path's answer; read is how many times
+	// the pull request was read before (0 at the first read).
+	rewrite    map[string]func(body []byte, read int) []byte
 	repo       map[string]any
 	user       string
 	branch     any
@@ -98,8 +101,12 @@ func (f *fakeForge) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	root := "/api/v3/repos/" + path
 	answer := func(code int, v any) {
+		body, _ := json.Marshal(v)
+		if fn := f.rewrite[r.URL.Path]; fn != nil {
+			body = fn(body, f.reads)
+		}
 		w.WriteHeader(code)
-		json.NewEncoder(w).Encode(v)
+		w.Write(body)
 	}
 	if to, ok := f.redirect[r.URL.Path]; ok {
 		http.Redirect(w, r, to, http.StatusFound)
@@ -144,8 +151,8 @@ func (f *fakeForge) serve(w http.ResponseWriter, r *http.Request) {
 		if f.reads > 0 && f.after != nil {
 			f.after(pull)
 		}
-		f.reads++
 		answer(200, pull)
+		f.reads++
 	case root:
 		answer(200, f.repo)
 	case root + "/branches/main":
@@ -790,4 +797,86 @@ func TestUnreachedCells(t *testing.T) {
 		want(t, a, GateState, Pass, "pull request 7 is open at "+head)
 		want(t, a, GateOneHead, Unknown, "the pull request could not be read again at the end of the check")
 	})
+}
+
+// Every read of the gate check takes an answer only whole and unambiguous
+// (the return of 2026-12-14 at fe327485): a key given twice, in two cases
+// or in one, an answer over the bound, or a second value after the first is
+// unreadable, at the first read and at the last.
+func TestStrictAnswers(t *testing.T) {
+	pullPath := "/api/v3/repos/" + path + "/pulls/7"
+	// twice replaces the one occurrence of from in the answer with to.
+	twice := func(from, to string) func([]byte, int) []byte {
+		return func(b []byte, _ int) []byte {
+			if !strings.Contains(string(b), from) {
+				t.Fatalf("the answer lacks %s: %s", from, b)
+			}
+			return []byte(strings.Replace(string(b), from, to, 1))
+		}
+	}
+	other := `"sha":"` + other + `"`
+	cases := map[string]func([]byte, int) []byte{
+		"draft, two cases":           twice(`"draft":false`, `"draft":true,"Draft":false`),
+		"draft, two cases, reversed": twice(`"draft":false`, `"Draft":false,"draft":true`),
+		"draft, one case":            twice(`"draft":false`, `"draft":true,"draft":false`),
+		"draft, one case, reversed":  twice(`"draft":false`, `"draft":false,"draft":true`),
+		"state, two cases":           twice(`"state":"open"`, `"state":"closed","State":"open"`),
+		"state, two cases, reversed": twice(`"state":"open"`, `"State":"open","state":"closed"`),
+		"state, one case":            twice(`"state":"open"`, `"state":"closed","state":"open"`),
+		"state, one case, reversed":  twice(`"state":"open"`, `"state":"open","state":"closed"`),
+		"head, two cases":            twice(`"sha":"`+head+`"`, other+`,"SHA":"`+head+`"`),
+		"head, two cases, reversed":  twice(`"sha":"`+head+`"`, `"SHA":"`+head+`",`+other),
+		"head, one case":             twice(`"sha":"`+head+`"`, other+`,"sha":"`+head+`"`),
+		"head, one case, reversed":   twice(`"sha":"`+head+`"`, `"sha":"`+head+`",`+other),
+		"a second value":             func(b []byte, _ int) []byte { return append(b, []byte(" {}")...) },
+		"one byte over the bound": func(b []byte, _ int) []byte {
+			return append(b, []byte(strings.Repeat(" ", forge.MaxAnswer+1-len(b)))...)
+		},
+	}
+	for name, fn := range cases {
+		t.Run("first read, "+name, func(t *testing.T) {
+			e := newEnv(t)
+			e.f.rewrite = map[string]func([]byte, int) []byte{pullPath: fn}
+			a := e.check(t)
+			want(t, a, GatePull, Unknown, "the forge's answer for pull request 7 in team/app could not be read")
+			want(t, a, GateState, Unknown, notReadPull)
+		})
+		t.Run("last read only, "+name, func(t *testing.T) {
+			e := newEnv(t)
+			e.f.rewrite = map[string]func([]byte, int) []byte{pullPath: func(b []byte, read int) []byte {
+				if read == 0 {
+					return b
+				}
+				return fn(b, read)
+			}}
+			a := e.check(t)
+			want(t, a, GateState, Pass, "pull request 7 is open at "+head)
+			want(t, a, GateOneHead, Unknown, "the pull request could not be read again at the end of the check")
+		})
+	}
+	t.Run("exactly the bound", func(t *testing.T) {
+		e := newEnv(t)
+		e.f.rewrite = map[string]func([]byte, int) []byte{pullPath: func(b []byte, _ int) []byte {
+			return append(b, []byte(strings.Repeat(" ", forge.MaxAnswer-len(b)))...)
+		}}
+		a := e.check(t)
+		want(t, a, GateState, Pass, "pull request 7 is open at "+head)
+		want(t, a, GateOneHead, Pass, "every gate was read at "+head)
+	})
+	runs := "/api/v3/repos/" + path + "/commits/" + head + "/check-runs"
+	for name, n := range map[string]int{"a CI list at exactly the bound": 0, "a CI list one byte over the bound": 1} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.f.rewrite = map[string]func([]byte, int) []byte{runs: func(b []byte, _ int) []byte {
+				return append(b, []byte(strings.Repeat(" ", forge.MaxAnswer+n-len(b)))...)
+			}}
+			c := cell(e.check(t), GateCI)
+			if (n == 0) != (c.Value == Pass) {
+				t.Fatalf("%+v", c)
+			}
+			if n == 1 && c.Text != "the CI results at "+head+" could not be read" {
+				t.Fatalf("%+v", c)
+			}
+		})
+	}
 }

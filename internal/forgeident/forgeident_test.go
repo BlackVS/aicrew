@@ -603,6 +603,11 @@ func TestAppIdentity(t *testing.T) {
 		case "202":
 			w.WriteHeader(http.StatusAccepted)
 			w.Write([]byte(`{}`))
+		case "empty":
+			w.WriteHeader(http.StatusCreated)
+		case "not-json":
+			w.WriteHeader(http.StatusCreated)
+			w.Write([]byte(`<html>ok</html>`))
 		case "token-type":
 			w.WriteHeader(http.StatusCreated)
 			w.Write([]byte(`{"token":12345}`))
@@ -688,6 +693,8 @@ func TestAppIdentity(t *testing.T) {
 		{"202", "the forge's answer to the hub's token request carried no usable token"},
 		{"no-token", "the forge's answer to the hub's token request carried no usable token"},
 		{"token-type", "the forge's answer to the hub's token request carried no usable token"},
+		{"empty", "the forge's answer to the hub's token request carried no usable token"},
+		{"not-json", "the forge's answer to the hub's token request carried no usable token"},
 	} {
 		mode = c.mode
 		_, _, err = k.ForgeToken(context.Background(), project, forgeHost)

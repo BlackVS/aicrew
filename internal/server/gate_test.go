@@ -214,7 +214,20 @@ func TestGateRouteReadsTheForge(t *testing.T) {
 	e.hub.mu.Unlock()
 	g2("the binding moved", "person", "attempt "+id+"'s repository is not the one the hub binds to project project-example now")
 	e.hub.mu.Lock()
-	e.hub.repoURL = ""
+	e.hub.repoURL, e.hub.repoAccess = "", "read"
+	e.hub.mu.Unlock()
+	g2("the access changed", "person", "attempt "+id+"'s repository is not the one the hub binds to project project-example now")
+	e.hub.mu.Lock()
+	e.hub.repoAccess, e.hub.repoKind = "", "github"
+	e.hub.mu.Unlock()
+	g2("the kind changed", "person", "attempt "+id+"'s repository is not the one the hub binds to project project-example now")
+	e.hub.mu.Lock()
+	e.hub.repoKind, e.hub.bare = "", []string{"project-example"}
+	e.hub.mu.Unlock()
+	e.hub.set(false)
+	g2("granted with no repository", "person", "the hub binds no repository of project project-example to the attempt's team now")
+	e.hub.mu.Lock()
+	e.hub.bare = nil
 	e.hub.mu.Unlock()
 	e.hub.set(false)
 	g2("not granted", "person", "the hub binds no repository of project project-example to the attempt's team now")
@@ -224,6 +237,18 @@ func TestGateRouteReadsTheForge(t *testing.T) {
 	if after := stored(); after != before {
 		t.Errorf("the gate check changed the store:\n before %s\n after  %s", before, after)
 	}
+	// A step in flight, as the store says it (a pending key: the fixture
+	// sets it directly, since no step leaves one behind without a stalled
+	// aimem), reads G2 unknown.
+	db, err := sql.Open("sqlite", e.storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(ctx, `UPDATE attempts SET pending_key = 'k-1' WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	g2("a step in flight", "unknown", "a step of attempt "+id+" is in flight; the gate reads it once it settles")
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -231,5 +256,22 @@ func TestGateRouteReadsTheForge(t *testing.T) {
 		if !strings.HasPrefix(p, "GET ") {
 			t.Errorf("the gate check wrote: %s", p)
 		}
+	}
+}
+
+// sameBinding, the one comparison offer, claim and the gate check make: the
+// same kind, URL and access, and no binding is never the same.
+func TestSameBinding(t *testing.T) {
+	r := &store.GrantRepository{Kind: "gitea", URL: "https://git.example.test/crew/app.git", Access: "write"}
+	if !sameBinding(r, "gitea", r.URL, "write") {
+		t.Fatal("the same binding")
+	}
+	for _, c := range [][3]string{{"github", r.URL, "write"}, {"gitea", r.URL + "/", "write"}, {"gitea", r.URL, "read"}, {"Gitea", r.URL, "write"}} {
+		if sameBinding(r, c[0], c[1], c[2]) {
+			t.Errorf("%v reads as the same binding", c)
+		}
+	}
+	if sameBinding(nil, "", "", "") {
+		t.Error("no binding reads as the same")
 	}
 }

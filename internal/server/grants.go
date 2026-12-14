@@ -24,6 +24,14 @@ func (s *Server) liveGrant(ctx context.Context, teamID string, task store.TaskRe
 	return s.grantOf(ctx, teamID, task, s.readTeam)
 }
 
+// sameBinding says the hub's live binding r is the recorded one: the same
+// kind, URL and access. Offer and claim refuse an attempt whose repository
+// is not the binding, and the gate check reads a binding that changed since
+// as a person's decision; both use this one comparison.
+func sameBinding(r *store.GrantRepository, kind, url, access string) bool {
+	return r != nil && r.Kind == kind && r.URL == url && r.Access == access
+}
+
 // peekGrant is liveGrant without recording the read: the same team read and
 // the same grant mapping, for a read-only caller (the gate check), which
 // must not refresh the snapshot, re-block the team's attempts or announce.

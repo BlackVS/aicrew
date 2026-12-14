@@ -5,14 +5,20 @@ import (
 	"fmt"
 )
 
+// StepPending says a reservation step of the attempt is in flight with
+// aimem: the store refuses every work step until it settles (idleRunning).
+func (a Attempt) StepPending() bool { return a.PendingKey != "" }
+
 // GateSubject is what the hub's gate check (aicrew task 01a2607b-34f3)
 // reads of an attempt from aicrewd's own records: the attempt, its latest
 // result, the number of the pull request its worker's launcher reported
 // (only where the check looks; the forge's read of it is the check's own)
 // and the authors no internal review may come from. Review is nil when no
-// pull request is known for the attempt.
+// pull request is known for the attempt. StepPending is the store's own
+// "a step is in flight" (Attempt.StepPending), which every work step refuses.
 type GateSubject struct {
 	Attempt      Attempt
+	StepPending  bool
 	LatestResult int64
 	PullNumber   int64
 	Review       *ReviewSubject
@@ -34,7 +40,7 @@ func (s *Store) GateSubject(ctx context.Context, c Caller, id string) (GateSubje
 		if err != nil {
 			return err
 		}
-		out.Attempt = a
+		out.Attempt, out.StepPending = a, a.StepPending()
 		if out.LatestResult, err = latestResult(ctx, q, id); err != nil {
 			return err
 		}

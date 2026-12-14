@@ -118,6 +118,9 @@ type grantingHub struct {
 	// set, is the URL the hub binds to every granted project.
 	listed  []string
 	repoURL string
+	// repoKind and repoAccess, when set, are the kind and access the hub
+	// binds instead of gitea and write.
+	repoKind, repoAccess string
 	// bare are projects the hub grants with no repository bound.
 	bare []string
 	// reviewRead gives the hub's review read; stallReviews holds each
@@ -145,8 +148,15 @@ func (h *grantingHub) team(id string) hubteams.Team {
 		if h.repoURL != "" {
 			url = h.repoURL
 		}
+		kind, access := "gitea", "write"
+		if h.repoKind != "" {
+			kind = h.repoKind
+		}
+		if h.repoAccess != "" {
+			access = h.repoAccess
+		}
 		t.Projects = append(t.Projects, hubteams.Project{Project: p,
-			Repository: &hubteams.Repository{Kind: "gitea", URL: url, Host: "git.example.test", Access: "write"}})
+			Repository: &hubteams.Repository{Kind: kind, URL: url, Host: "git.example.test", Access: access}})
 	}
 	for _, p := range h.bare {
 		t.Projects = append(t.Projects, hubteams.Project{Project: p})

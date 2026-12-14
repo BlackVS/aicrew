@@ -262,8 +262,7 @@ func (s *Server) granted(w http.ResponseWriter, r *http.Request, token string, r
 		return true
 	}
 	g, code := s.liveGrant(r.Context(), b.TeamID, task)
-	if code == "" && (g.Repository == nil || g.Repository.Kind != repo.Kind || g.Repository.URL != repo.URL ||
-		g.Repository.Access != repo.Access) {
+	if code == "" && !sameBinding(g.Repository, repo.Kind, repo.URL, repo.Access) {
 		code = "repository_mismatch"
 	}
 	if code == "" && worker != "" {

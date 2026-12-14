@@ -98,7 +98,7 @@ func hubEnv(t *testing.T) (*env, *fakeBoard) {
 	e.reqHead = ""
 	e.attempt = &Attempt{ID: attempt, ServiceID: service, TeamID: team, TaskProject: project, TaskID: taskID,
 		State: "running", Phase: "accepted", AcceptedResult: 3, LatestResult: 3, Branch: "feat",
-		RepositoryURL: repoURL, BoundURL: repoURL, Authors: []string{uDev}, Unmapped: []string{}}
+		Authors: []string{uDev}, Unmapped: []string{}}
 	b := &fakeBoard{gates: ReviewGates{Status: "set", ExternalReview: "required", Reviewer: reviewer, Repository: true},
 		size:    "M",
 		reviews: []hubteams.Review{rev(1, uRev, verdictReady, head, "reviewer"), rev(2, uArch, verdictReady, head, "architect")},
@@ -174,10 +174,12 @@ func TestStoredGates(t *testing.T) {
 			"a result of attempt att-1 was submitted after the accepted one: the coordinator reviews it first"},
 		{"no accepted result", func(a *Attempt) { a.AcceptedResult, a.LatestResult = 0, 0 }, GateAttempt, Fail,
 			"a result of attempt att-1 was submitted after the accepted one: the coordinator reviews it first"},
-		{"no binding now", func(a *Attempt) { a.BoundURL = "" }, GateAttempt, Person, "the hub binds no repository of project aicrew to the attempt's team now"},
-		{"the binding unread", func(a *Attempt) { a.BoundURL, a.BindingUnread = "", true }, GateAttempt, Unknown,
+		{"a step in flight", func(a *Attempt) { a.StepPending = true }, GateAttempt, Unknown,
+			"a step of attempt att-1 is in flight; the gate reads it once it settles"},
+		{"no binding now", func(a *Attempt) { a.Unbound = true }, GateAttempt, Person, "the hub binds no repository of project aicrew to the attempt's team now"},
+		{"the binding unread", func(a *Attempt) { a.BindingUnread = true }, GateAttempt, Unknown,
 			"the hub's binding of project aicrew could not be read"},
-		{"another binding now", func(a *Attempt) { a.BoundURL = "https://forge/team/other.git" }, GateAttempt, Person,
+		{"another binding now", func(a *Attempt) { a.BindingChanged = true }, GateAttempt, Person,
 			"attempt att-1's repository is not the one the hub binds to project aicrew now"},
 		{"another branch", func(a *Attempt) { a.Branch = "feat-2" }, GateAttempt, Person,
 			`pull request 7's head branch is "feat", not attempt att-1's branch "feat-2"`},
@@ -198,7 +200,7 @@ func TestStoredGates(t *testing.T) {
 	t.Run("no pull request known, the binding changed", func(t *testing.T) {
 		e, _ := hubEnv(t)
 		e.number = 0
-		e.attempt.BoundURL = "https://github.com/team/other"
+		e.attempt.BindingChanged = true
 		a := e.check(t)
 		want(t, a, GateAttempt, Person, "attempt att-1's repository is not the one the hub binds to project aicrew now")
 		want(t, a, GateExternal, Unknown, notReadNoPull)

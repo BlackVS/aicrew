@@ -67,16 +67,17 @@ func (s *Server) gateCheck(w http.ResponseWriter, r *http.Request, op store.Call
 	}
 	in := &gatecheck.Attempt{ID: a.ID, ServiceID: s.cfg.ServiceID, TeamID: a.TeamID, TaskProject: a.Task.ProjectID,
 		TaskID: a.Task.TaskID, State: string(a.State), Phase: string(a.Phase), AcceptedResult: a.AcceptedResult,
-		LatestResult: subj.LatestResult, Stop: string(a.Stop), Branch: a.Branch, RepositoryURL: a.Repository.URL}
+		LatestResult: subj.LatestResult, StepPending: subj.StepPending, Stop: string(a.Stop), Branch: a.Branch}
 	if rv := subj.Review; rv != nil {
 		in.Authors, in.Unmapped = rv.Authors, rv.Unmapped
 	}
 	switch g, code := s.peekGrant(ctx, a.TeamID, a.Task); {
-	case code == "project_not_granted":
+	case code == "project_not_granted", code == "" && g.Repository == nil:
+		in.Unbound = true
 	case code != "":
 		in.BindingUnread = true
-	case g.Repository != nil:
-		in.BoundURL = g.Repository.URL
+	default:
+		in.BindingChanged = !sameBinding(g.Repository, a.Repository.Kind, a.Repository.URL, a.Repository.Access)
 	}
 	c := &gatecheck.Checker{IDs: s.forgeIDs, Client: s.gateForge, Board: s.gateBoard(ctx, a.TeamID)}
 	ans, err := c.Check(ctx, gatecheck.Request{ProjectID: a.Task.ProjectID, Forge: forge.Kind(a.Repository.Kind),

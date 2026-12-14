@@ -20,8 +20,8 @@ import (
 )
 
 // Attempt is what aicrewd's store holds of the attempt the check is for,
-// and the repository the hub binds to its project now (BoundURL, from the
-// team's live read).
+// and how the repository the hub binds to its project now (the team's live
+// read) compares with the attempt's.
 type Attempt struct {
 	ID             string
 	ServiceID      string
@@ -34,11 +34,16 @@ type Attempt struct {
 	LatestResult   int64
 	Stop           string
 	Branch         string
-	RepositoryURL  string
-	BoundURL       string
-	// BindingUnread says the team's live read did not answer, so BoundURL
-	// is not known.
-	BindingUnread bool
+	// StepPending says a step of the attempt is in flight, as the store
+	// says it (store.Attempt.StepPending).
+	StepPending bool
+	// BindingUnread says the team's live read did not answer; Unbound that
+	// the hub binds no repository of the project to the team now;
+	// BindingChanged that it binds another one than the attempt's, by kind,
+	// URL or access (the comparison offer and claim make).
+	BindingUnread  bool
+	Unbound        bool
+	BindingChanged bool
 	// Authors are the aimem users no internal review may come from, and
 	// Unmapped the workers among them with no verified aimem identity
 	// (store.ReviewSubject).
@@ -102,6 +107,8 @@ func (k *check) stored() {
 	switch {
 	case a.State != attemptRunning:
 		k.a.set(GateAttempt, Fail, "attempt %s is no longer open: it is %s", a.ID, a.State)
+	case a.StepPending:
+		k.a.set(GateAttempt, Unknown, "a step of attempt %s is in flight; the gate reads it once it settles", a.ID)
 	case a.Phase == phaseFinalized:
 		k.a.set(GateAttempt, Fail, "attempt %s is no longer open: its accepted result is finalized", a.ID)
 	case a.Phase != phaseAccepted:
@@ -110,9 +117,9 @@ func (k *check) stored() {
 		k.a.set(GateAttempt, Fail, "a result of attempt %s was submitted after the accepted one: the coordinator reviews it first", a.ID)
 	case a.BindingUnread:
 		k.a.set(GateAttempt, Unknown, "the hub's binding of project %s could not be read", k.r.ProjectID)
-	case a.BoundURL == "":
+	case a.Unbound:
 		k.a.set(GateAttempt, Person, "the hub binds no repository of project %s to the attempt's team now", k.r.ProjectID)
-	case a.BoundURL != a.RepositoryURL:
+	case a.BindingChanged:
 		k.a.set(GateAttempt, Person, "attempt %s's repository is not the one the hub binds to project %s now", a.ID, k.r.ProjectID)
 	}
 }

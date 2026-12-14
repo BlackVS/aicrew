@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -91,5 +92,22 @@ func TestForgeIdentityRouteSecretLeft(t *testing.T) {
 	}
 	if !strings.Contains(e.logs.String(), "removed_secret_left") {
 		t.Fatal("the outcome is not logged")
+	}
+}
+
+// A set refused because an own credential file cannot be read answers 500
+// with the fixed sentence, and its log line carries no reference: the
+// project ID it was sent with was never validated.
+func TestForgeIdentityRouteNotCompared(t *testing.T) {
+	e := setupAPI(t)
+	e.srv.ForgeIdentities().SetOwn([]string{filepath.Join(t.TempDir(), "gone")})
+	set := opapi.ForgeIdentitySetRequest{ProjectID: "bad project", Forge: "gitlab", Host: "git.example", Kind: "token",
+		Account: "crew-bot", Secret: "glpat-route-not-compared-0123456789"}
+	got := e.admin(t, http.MethodPost, opapi.ForgeIdentitySetPath, e.opToken, set, nil)
+	if got.status != http.StatusInternalServerError || !strings.Contains(got.raw, "could not be compared") {
+		t.Fatalf("set: %d %s", got.status, got.raw)
+	}
+	if logs := e.logs.String(); !strings.Contains(logs, "forge_identity.set") || strings.Contains(logs, "bad project") {
+		t.Fatalf("the log line: %s", logs)
 	}
 }

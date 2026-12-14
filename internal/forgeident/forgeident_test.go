@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -331,8 +332,8 @@ func TestSecretLeftAfterCommit(t *testing.T) {
 func TestRefusalTextExact(t *testing.T) {
 	jwt := "hdr.claims.Sig-123"
 	got := refusalText(errors.New("bad hdr.claims.Sig-123 and Sig-123 and hdr.claims"), jwt)
-	if strings.Contains(got, "Sig-123") || !strings.Contains(got, "hdr.claims") {
-		t.Fatalf("refusal text: %s", got)
+	if want := "bad [redacted] and [redacted] and hdr.claims"; got != want {
+		t.Fatalf("refusal text: %q, want %q", got, want)
 	}
 }
 
@@ -595,6 +596,24 @@ func TestAppIdentity(t *testing.T) {
 			// signature is the part that is secret.
 			sig := jwt[strings.LastIndex(jwt, ".")+1:]
 			fmt.Fprintf(w, `{"message":"ghs_echoedinstallationtoken0 eyJabc.def.ghi %s %s"}`, sig, jwt)
+		case "401", "403", "404":
+			code, _ := strconv.Atoi(mode)
+			w.WriteHeader(code)
+			fmt.Fprintf(w, `{"message":"ghs_echoedinstallationtoken0 %s"}`, jwt)
+		case "202":
+			w.WriteHeader(http.StatusAccepted)
+			w.Write([]byte(`{}`))
+		case "empty":
+			w.WriteHeader(http.StatusCreated)
+		case "not-json":
+			w.WriteHeader(http.StatusCreated)
+			w.Write([]byte(`<html>ok</html>`))
+		case "token-type":
+			w.WriteHeader(http.StatusCreated)
+			w.Write([]byte(`{"token":12345}`))
+		case "no-token":
+			w.WriteHeader(http.StatusCreated)
+			w.Write([]byte(`{"expires_at":"2026-12-14T08:00:00Z"}`))
 		default:
 			w.WriteHeader(http.StatusCreated)
 			fmt.Fprintf(w, `{"token":"ghs_installation%d00000000"}`, exchanges)
@@ -653,17 +672,41 @@ func TestAppIdentity(t *testing.T) {
 
 	mode = "echo"
 	_, _, err = k.ForgeToken(context.Background(), project, forgeHost)
-	wantUnknown(t, err, "the forge refused the identity of project aicrew")
+	wantUnknown(t, err, "the forge refused the hub's installation token (422)")
 	jwt, _ := forge.AppJWT(7, key, testNow)
 	sig := jwt[strings.LastIndex(jwt, ".")+1:]
-	for _, s := range []string{sig[:24], "ghs_echoedinstallationtoken0", "eyJabc.def.ghi"} {
-		if strings.Contains(err.Error(), s) {
-			t.Fatalf("the refusal quotes %q: %v", s, err)
+	noSecret := func(err error) {
+		t.Helper()
+		for _, s := range []string{sig[:24], "ghs_echoedinstallationtoken0", "eyJabc.def.ghi"} {
+			if strings.Contains(err.Error(), s) {
+				t.Fatalf("the refusal quotes %q: %v", s, err)
+			}
 		}
+	}
+	noSecret(err)
+	// Each case the forge's answer can be, worded by its status alone
+	// (observed on GitHub: a wrong or uninstalled installation is 404).
+	for _, c := range []struct{ mode, want string }{
+		{"401", "the forge refused the hub's app 7 (401): its key or the app is no longer valid"},
+		{"403", "the forge refused the hub's installation token (403)"},
+		{"404", "the forge knows no installation 42 of the hub's app 7 (404): it was uninstalled, or the ID is wrong"},
+		{"202", "the forge's answer to the hub's token request carried no usable token"},
+		{"no-token", "the forge's answer to the hub's token request carried no usable token"},
+		{"token-type", "the forge's answer to the hub's token request carried no usable token"},
+		{"empty", "the forge's answer to the hub's token request carried no usable token"},
+		{"not-json", "the forge's answer to the hub's token request carried no usable token"},
+	} {
+		mode = c.mode
+		_, _, err = k.ForgeToken(context.Background(), project, forgeHost)
+		wantUnknown(t, err, c.want)
+		if err.Error() != ErrUnknown.Error()+": "+c.want {
+			t.Fatalf("%s: %v", c.mode, err)
+		}
+		noSecret(err)
 	}
 	srv.Close()
 	_, _, err = k.ForgeToken(context.Background(), project, forgeHost)
-	wantUnknown(t, err, "the forge could not be reached")
+	wantUnknown(t, err, "the forge did not answer the hub's token request")
 }
 
 // A request that read the row before a replacement finds that row's file

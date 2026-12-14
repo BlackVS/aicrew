@@ -175,6 +175,10 @@ type Forge struct {
 	// Requests is every request, as "METHOD PATH" (the escaped path, without
 	// the query).
 	Requests []string
+	// RepoAnswer, when set, is the repository's answer instead of
+	// {"default_branch":"main"}: a test of a default branch's key in another
+	// spelling sets it.
+	RepoAnswer string
 	// Created is every label a request would have created.
 	Created []string
 	// Unauthorized counts requests without the token.
@@ -376,6 +380,10 @@ func (f *Forge) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case rest == "" && r.Method == http.MethodGet:
+		if f.RepoAnswer != "" {
+			w.Write([]byte(f.RepoAnswer))
+			return
+		}
 		w.Write([]byte(`{"default_branch":"main"}`))
 	case strings.HasPrefix(rest, "/labels/") && r.Method == http.MethodGet:
 		name, _ := url.PathUnescape(strings.TrimPrefix(rest, "/labels/"))

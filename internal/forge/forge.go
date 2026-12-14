@@ -21,6 +21,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Kind is a forge's API dialect.
@@ -134,6 +135,12 @@ func EncodePart(s string) string {
 // Client reads forges over https with one http.Client.
 type Client struct {
 	HTTP *http.Client
+	// Strict is the hub's reading of a forge (aicrew task 01a27382-0d6b, the
+	// gate check): no redirect is followed, so the answer with the redirect
+	// status is the answer and no reader takes it; and a JSON answer is
+	// taken only whole and unambiguous (strictAnswer). A member's client
+	// leaves it false.
+	Strict bool
 }
 
 // NewClient is a client with the system roots, a bounded timeout and no
@@ -148,6 +155,10 @@ func (c *Client) http() *http.Client {
 		base = &http.Client{Timeout: 20 * time.Second}
 	}
 	cl := *base
+	if c.Strict {
+		cl.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		return &cl
+	}
 	cl.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 5 {
 			return errors.New("too many redirects")
@@ -274,18 +285,26 @@ func (c *Client) WhoAmI(ctx context.Context, host string, k Kind, token string) 
 }
 
 // DefaultBranch is the repository's default branch.
+//
+// The branch is taken only from the exact key default_branch holding a
+// non-empty string: a struct decoder would match the key in any spelling of
+// its case, so the answer is read as generic JSON instead.
 func (c *Client) DefaultBranch(ctx context.Context, host string, k Kind, token, path string) (string, error) {
-	var r struct {
-		DefaultBranch string `json:"default_branch"`
-	}
-	if err := c.get(ctx, host, k, token, repoPath(k, path), &r); err != nil {
+	v, err := c.readJSON(ctx, host, k, token, repoPath(k, path))
+	if err != nil {
 		return "", err
 	}
-	if r.DefaultBranch == "" {
-		return "", errors.New("the forge's answer names no default branch")
+	m, _ := v.(map[string]any)
+	b, ok := m["default_branch"].(string)
+	if !ok || b == "" {
+		return "", ErrNoDefaultBranch
 	}
-	return r.DefaultBranch, nil
+	return b, nil
 }
+
+// ErrNoDefaultBranch is a repository answer without the exact key
+// default_branch holding a non-empty string.
+var ErrNoDefaultBranch = errors.New("the forge's answer names no default branch")
 
 var commitShape = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
@@ -453,6 +472,11 @@ func (c *Client) doURLHeader(ctx context.Context, method, u string, k Kind, toke
 		return h, ErrNotFound
 	case resp.StatusCode >= 500:
 		return h, fmt.Errorf("%w: status %d", ErrUnreachable, resp.StatusCode)
+	case c.Strict && out != nil && resp.StatusCode != http.StatusOK &&
+		(resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusCreated):
+		// A strict read that expects a value takes it only from a 200: "no
+		// content" holds no value, and "created" does not answer a read.
+		return h, fmt.Errorf("%w: status %d holds no value to read", ErrNotJSON, resp.StatusCode)
 	case resp.StatusCode == http.StatusNoContent:
 		return h, nil
 	case resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated:
@@ -461,10 +485,116 @@ func (c *Client) doURLHeader(ctx context.Context, method, u string, k Kind, toke
 	if out == nil {
 		return h, nil
 	}
+	if c.Strict {
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+		if err != nil {
+			return h, fmt.Errorf("%w: %s", ErrUnreachable, reason(err))
+		}
+		if len(raw) > maxBody {
+			return h, fmt.Errorf("%w: it is longer than %d bytes", ErrNotJSON, maxBody)
+		}
+		if err := strictAnswer(raw); err != nil {
+			return h, fmt.Errorf("%w: %v", ErrNotJSON, err)
+		}
+		if err := json.Unmarshal(raw, out); err != nil {
+			return h, fmt.Errorf("%w: %v", ErrNotJSON, err)
+		}
+		return h, nil
+	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(out); err != nil {
-		return h, fmt.Errorf("the forge's answer is not JSON: %w", err)
+		return h, fmt.Errorf("%w: %v", ErrNotJSON, err)
 	}
 	return h, nil
+}
+
+// MaxAnswer is the bound of a forge's JSON answer, in bytes.
+const MaxAnswer = maxBody
+
+// ErrNotJSON is a success answer whose body is not the JSON value a
+// reader takes: not JSON, or, for a strict client, not one whole and
+// unambiguous value.
+var ErrNotJSON = errors.New("the forge's answer is not JSON")
+
+// strictAnswer accepts raw only as exactly one JSON value, with nothing
+// but white space after it, in which no object has two keys that are
+// equal without regard to case (the same key twice included). Behind it a
+// decoder that matches keys loosely, as encoding/json does into a struct,
+// and a reader of exact keys read the same value.
+func strictAnswer(raw []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	type frame struct {
+		object bool
+		keys   map[string]bool
+		key    bool // the next token of the object is a key
+	}
+	var stack []*frame
+	values := 0
+	done := func() { // a value ended
+		if len(stack) == 0 {
+			values++
+		} else if top := stack[len(stack)-1]; top.object {
+			top.key = true
+		}
+	}
+	for {
+		t, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if len(stack) > 0 {
+			if top := stack[len(stack)-1]; top.object && top.key {
+				if d, ok := t.(json.Delim); ok && d == '}' {
+					stack = stack[:len(stack)-1]
+					done()
+					continue
+				}
+				name, _ := t.(string)
+				folded := foldKey(name)
+				if top.keys[folded] {
+					// The key is the forge's text and unbounded: it is not named.
+					return errors.New("an object has a key twice, without regard to case")
+				}
+				top.keys[folded] = true
+				top.key = false
+				continue
+			}
+		}
+		switch d, _ := t.(json.Delim); d {
+		case '{':
+			stack = append(stack, &frame{object: true, keys: map[string]bool{}, key: true})
+		case '[':
+			stack = append(stack, &frame{})
+		case ']':
+			stack = stack[:len(stack)-1]
+			done()
+		default:
+			done()
+		}
+	}
+	if values != 1 || len(stack) != 0 {
+		return errors.New("it holds not exactly one whole value")
+	}
+	return nil
+}
+
+// foldKey is a key folded as strings.EqualFold compares: every rune as the
+// smallest of its simple case folding orbit.
+func foldKey(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		m := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			if f < m {
+				m = f
+			}
+		}
+		b.WriteRune(m)
+	}
+	return b.String()
 }
 
 // StatusError is an answer with a status no other error names (not 401,

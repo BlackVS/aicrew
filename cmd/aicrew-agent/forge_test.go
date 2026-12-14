@@ -376,3 +376,20 @@ func TestForgePRWithUnredactableHome(t *testing.T) {
 		})
 	}
 }
+
+// A pull request opened without --base reads the default branch from its
+// exact key only: an answer that spells it otherwise opens nothing (aicrew
+// task 01a27382-0d6b, DefaultBranch's callers).
+func TestForgePROpenDefaultBranchKey(t *testing.T) {
+	f := fakeforge.New(t, "github")
+	f.RepoAnswer = `{"Default_Branch":"main"}`
+	home := forgeHome(t, f)
+	repo := "--repository=https://" + f.Host + "/team/app.git"
+	body := filepath.Join(t.TempDir(), "body.md")
+	os.WriteFile(body, []byte("Fixes the parser.\n"), 0o600)
+	code, out, errOut := runForge(t, home, "", "pr", "open", repo, "--title", "Fix the parser", "--body-file", body,
+		"--head", "feat/parser")
+	if code != exitFailed || !strings.Contains(errOut, "default branch") || f.Pull(1) != nil {
+		t.Fatalf("open: %d\n%s%s", code, out, errOut)
+	}
+}

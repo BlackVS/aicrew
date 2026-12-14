@@ -62,7 +62,7 @@ func (s *Server) setForgeIdentity(w http.ResponseWriter, r *http.Request, op sto
 	switch {
 	case errors.Is(err, forgeident.ErrNotCompared):
 		adminRefuse(w, http.StatusInternalServerError, opapi.CodeInternal, forgeident.ErrNotCompared.Error())
-		return opapi.CodeInternal, req.ProjectID
+		return opapi.CodeInternal, ""
 	case errors.Is(err, forgeident.ErrSecretLeft):
 		out := forgeIdentityOf(id, "present")
 		out.Note = forgeident.ErrSecretLeft.Error()

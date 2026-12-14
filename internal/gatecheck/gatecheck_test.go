@@ -892,3 +892,52 @@ func TestCIListNoContent(t *testing.T) {
 	e.f.codes = map[string]int{"/api/v3/repos/" + path + "/commits/" + head + "/check-runs": http.StatusNoContent}
 	want(t, e.check(t), GateCI, Unknown, "the CI results at "+head+" could not be read")
 }
+
+// A commit status's state is one of GitHub's four exactly: any other
+// spelling is not read, so G11 is unknown, never pass (the architect's probe
+// at 4a94676c).
+func TestStatusStateSpellings(t *testing.T) {
+	for _, st := range []string{"FAILURE", "Failure", "failed", "cancelled", ""} {
+		t.Run(st, func(t *testing.T) {
+			e := newEnv(t)
+			e.f.statuses = []map[string]any{{"context": "lint", "state": st}}
+			want(t, e.check(t), GateCI, Unknown, "the CI results at "+head+" could not be read")
+		})
+	}
+	for st, v := range map[string]string{"failure": Fail, "error": Fail, "pending": Pass, "success": Pass} {
+		t.Run(st, func(t *testing.T) {
+			e := newEnv(t)
+			e.f.statuses = []map[string]any{{"context": "lint", "state": st}}
+			if c := cell(e.check(t), GateCI); c.Value != v {
+				t.Fatalf("%+v", c)
+			}
+		})
+	}
+}
+
+// A ruleset rule whose type is "required_status_checks" only without regard
+// to case makes the rulesets unreadable, so G6 and G11 are unknown; a really
+// different type is skipped.
+func TestRuleTypeSpellings(t *testing.T) {
+	rule := func(typ string) []any {
+		return []any{map[string]any{"type": typ, "ruleset_id": 9, "parameters": map[string]any{
+			"required_status_checks": []any{map[string]any{"context": "build", "integration_id": 77}}}}}
+	}
+	for _, typ := range []string{"Required_Status_Checks", "REQUIRED_STATUS_CHECKS"} {
+		t.Run(typ, func(t *testing.T) {
+			e := newEnv(t)
+			e.f.rules = rule(typ)
+			a := e.check(t)
+			if c := cell(a, GateCI); c.Value != Unknown {
+				t.Fatalf("G11 %+v", c)
+			}
+		})
+	}
+	t.Run("another type", func(t *testing.T) {
+		e := newEnv(t)
+		e.f.rules = rule("required_deployments")
+		if c := cell(e.check(t), GateCI); c.Value != Pass {
+			t.Fatalf("G11 %+v", c)
+		}
+	})
+}

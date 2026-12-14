@@ -296,6 +296,12 @@ func (c *Client) hubRulesets(ctx context.Context, host, token, path, branch, che
 			continue
 		}
 		if typ != "required_status_checks" {
+			if strings.EqualFold(typ, "required_status_checks") {
+				// The same type in another spelling: whether it binds is
+				// not known, so the source is not readable.
+				out = append(out, hubSource{Unknown, readErr(source, errField{"type", `"required_status_checks" exactly`}), false})
+				whole = false
+			}
 			continue
 		}
 		id, ok := intOf(mapValue(rule, "ruleset_id"))
@@ -528,6 +534,11 @@ func (c *Client) StatusesAt(ctx context.Context, host, token, path, sha string) 
 			}
 			if s.State, err = stringAt(raw, "state"); err != nil {
 				return nil, err
+			}
+			switch s.State {
+			case "success", "pending", "failure", "error":
+			default:
+				return nil, errField{"state", `"success", "pending", "failure" or "error"`}
 			}
 			out = append(out, s)
 		}

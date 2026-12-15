@@ -69,13 +69,17 @@ var ErrPullChanged = fmt.Errorf("the attempt's pull request changed while the ac
 	ErrAttemptState)
 
 // acceptedHeadCheck is the store step's own check of an accept's head and
-// pull request: a head is a full SHA, and the pull request the route read
-// (pull, 0 when it read none) is still the attempt's recorded one.
+// pull request: a head is a full SHA, it comes with the pull request the
+// route read it on (pull, 0 when it read none), and that pull request is
+// still the attempt's recorded one.
 func acceptedHeadCheck(ctx context.Context, q querier, a Attempt, head string, pull int64) error {
 	if head != "" && !FullHead(head) {
 		return fmt.Errorf("%w: head must be a full commit SHA: 40 or 64 lowercase hexadecimal digits", ErrInvalid)
 	}
 	if pull == 0 {
+		if head != "" {
+			return fmt.Errorf("%w: an accept's head needs the pull request the hub read it on", ErrInvalid)
+		}
 		return nil
 	}
 	p, err := pullSeen(ctx, q, a.ID)

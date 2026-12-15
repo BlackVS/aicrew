@@ -103,6 +103,8 @@ func TestAcceptedHeadStoreChecks(t *testing.T) {
 			"head must be a full commit SHA: 40 or 64 lowercase hexadecimal digits"},
 		"an upper-case head": {ResultReview{Decision: ReviewAccept, Head: strings.ToUpper(head1), Pull: 7}, ErrInvalid,
 			"head must be a full commit SHA: 40 or 64 lowercase hexadecimal digits"},
+		"a head with no pull request read": {ResultReview{Decision: ReviewAccept, Head: head1}, ErrInvalid,
+			"an accept's head needs the pull request the hub read it on"},
 		"a rework with a head":         {ResultReview{Decision: ReviewRework, Head: head1}, ErrInvalid, "a rework names no head"},
 		"a rework with a pull request": {ResultReview{Decision: ReviewRework, Pull: 7}, ErrInvalid, "a rework names no head"},
 	} {

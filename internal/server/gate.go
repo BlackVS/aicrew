@@ -12,7 +12,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
 	"time"
@@ -171,28 +170,15 @@ func (b hubBoard) ReviewGates(ctx context.Context, teamID, project string) (gate
 	if err != nil {
 		return gatecheck.ReviewGates{}, errors.New(readFailure(err))
 	}
-	// G7's path is read by exact keys (returns 2 and 3 of pull request
-	// 348): the answer names team_id and projects exactly, once, and the
-	// project is one entry that names it by its exact key, once; any other
-	// spelling of that path gives no record, so G7 is unknown.
-	if !t.Exact {
-		return gatecheck.ReviewGates{}, errors.New("the team read does not name team_id and projects by their exact keys, once")
+	// G7's path is read once, from the answer's bytes and by exact keys
+	// alone (return 3 of pull request 348); any other answer gives no
+	// record, so G7 is unknown.
+	gates, repository, err := hubteams.ProjectGates(t.Answer, teamID, project)
+	if err != nil {
+		return gatecheck.ReviewGates{}, err
 	}
-	var found *hubteams.Project
-	for i, p := range t.Projects {
-		if p.Project != project {
-			continue
-		}
-		if found != nil || !p.Exact {
-			return gatecheck.ReviewGates{}, fmt.Errorf("the team read does not name project %s by its exact key, once", project)
-		}
-		found = &t.Projects[i]
-	}
-	if found == nil {
-		return gatecheck.ReviewGates{}, fmt.Errorf("the team has no grant on project %s", project)
-	}
-	g := gatecheck.ReviewGates{Repository: found.Repository != nil}
-	if status, review, reviewer, ok := reviewGatesRecord(found.ReviewGates); ok {
+	g := gatecheck.ReviewGates{Repository: repository}
+	if status, review, reviewer, ok := reviewGatesRecord(gates); ok {
 		g.Status, g.ExternalReview, g.Reviewer = status, review, reviewer
 	}
 	return g, nil

@@ -1780,9 +1780,10 @@ reports is an input:
   unknown and says to move the binding. A size other than `XS`, `S`, `M`,
   `L` and `XL` is unknown, shown quoted and cut to 16 characters. Both
   inputs are read by their exact keys, each named once: for G7 every key on
-  the path to the record (`team_id`, `projects`, the entry's `project`,
-  `review_gates` and its three keys), with the project in one entry; for
-  G10 `project`, `task_id` and `size`. A key in another case or Unicode fold
+  the path to the record, read once from the team read's answer as sent
+  (`team_id`, `projects`, every entry's `project`, then the project's
+  `review_gates` with its three keys and `repository`), with the project in
+  one entry; for G10 `project`, `task_id` and `size`. A key in another case or Unicode fold
   is absent, and a key named twice leaves the input unread, so the gate is
   unknown.
 

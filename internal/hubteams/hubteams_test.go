@@ -448,8 +448,7 @@ func TestPeerCredential(t *testing.T) {
 		t.Error("a refused read answered")
 	}
 	teams, err := pc.ReadTeams(ctx)
-	if err != nil || len(teams) != 1 || string(teams[0].Projects[0].ReviewGates) !=
-		`{"status":"set","external_review":"none","external_reviewer":null}` {
+	if err != nil || len(teams) != 1 || teams[0].Projects[0].Project != "proj" {
 		t.Fatalf("team.read: %+v %v", teams, err)
 	}
 	for _, b := range bearers {
@@ -568,8 +567,131 @@ func TestGateInputsByExactKey(t *testing.T) {
 		"twice":  "",
 	} {
 		team, err := pc.ReadTeam(ctx, "team-"+id)
-		if err != nil || len(team.Projects) != 1 || string(team.Projects[0].ReviewGates) != want {
-			t.Errorf("review_gates %s: %+v %v, want %q", id, team, err, want)
+		gates, _, gerr := ProjectGates(team.Answer, "team-"+id, "proj")
+		if id == "twice" {
+			if err != nil || gerr == nil {
+				t.Errorf("review_gates twice: %s %v %v, want no record", gates, err, gerr)
+			}
+			continue
 		}
+		if err != nil || gerr != nil || len(team.Projects) != 1 || string(gates) != want {
+			t.Errorf("review_gates %s: %s %v %v, want %q", id, gates, err, gerr, want)
+		}
+	}
+}
+
+// G7's path read once, from the answer's bytes and by exact keys alone
+// (return 3 of pull request 348). Each path key with the break-it's
+// spellings (another case; a long s where the key has an s, as the letter
+// and escaped; none has a k for a Kelvin sign; a JSON escape of the same
+// key; the key twice), alone and in a second entry beside a well-formed
+// first, in both orders; elements that are not objects; projects that is
+// not a list. Nothing encoding/json matched is read.
+func TestProjectGates(t *testing.T) {
+	const rec = `{"status":"set","external_review":"none","external_reviewer":null}`
+	const none = `{"status":"set","external_review":"none","external_reviewer":null}`
+	const repo = `{"kind":"github","url":"https://github.com/o/r","access":"write"}`
+	good := `{"project":"proj","repository":` + repo + `,"review_gates":` + rec + `}`
+	team := func(entries ...string) string {
+		return `{"team_id":"team-1","team_name":"crew","enabled":true,"projects":[` + strings.Join(entries, ",") + `]}`
+	}
+	type out struct {
+		gates string
+		repo  bool
+	}
+	read := &out{rec, true}
+	cases := map[string]struct {
+		answer string
+		want   *out // nil: no record
+	}{
+		"well-formed":              {team(good), read},
+		"no entries":               {team(), nil},
+		"another project only":     {team(`{"project":"other","repository":null}`), nil},
+		"not an object":            {`["team_id","team-1"]`, nil},
+		"trailing data":            {team(good) + `{}`, nil},
+		"team_id upper":            {`{"TEAM_ID":"team-1","projects":[` + good + `]}`, nil},
+		"team_id escaped":          {`{"team_id":"team-1","projects":[` + good + `]}`, read},
+		"team_id twice":            {`{"team_id":"team-1","team_id":"team-1","projects":[` + good + `]}`, nil},
+		"team_id upper first":      {`{"TEAM_ID":"other","team_id":"team-1","projects":[` + good + `]}`, read},
+		"team_id upper last":       {`{"team_id":"team-1","TEAM_ID":"other","projects":[` + good + `]}`, read},
+		"team_id another team":     {`{"team_id":"team-2","projects":[` + good + `]}`, nil},
+		"team_id not a string":     {`{"team_id":1,"projects":[` + good + `]}`, nil},
+		"team_id absent":           {`{"projects":[` + good + `]}`, nil},
+		"team_id null":             {`{"team_id":null,"projects":[` + good + `]}`, nil},
+		"projects upper":           {`{"team_id":"team-1","PROJECTS":[` + good + `]}`, nil},
+		"projects long s":          {"{\"team_id\":\"team-1\",\"projectſ\":[" + good + "]}", nil},
+		"projects long s escaped":  {`{"team_id":"team-1","projectſ":[` + good + `]}`, nil},
+		"projects escaped":         {`{"team_id":"team-1","projects":[` + good + `]}`, read},
+		"projects twice":           {`{"team_id":"team-1","projects":[],"projects":[` + good + `]}`, nil},
+		"projects upper first":     {`{"team_id":"team-1","PROJECTS":[],"projects":[` + good + `]}`, read},
+		"projects upper last":      {`{"team_id":"team-1","projects":[` + good + `],"PROJECTS":[]}`, read},
+		"projects an object":       {`{"team_id":"team-1","projects":{}}`, nil},
+		"projects a string":        {`{"team_id":"team-1","projects":"proj"}`, nil},
+		"projects null":            {`{"team_id":"team-1","projects":null}`, nil},
+		"projects a number":        {`{"team_id":"team-1","projects":1}`, nil},
+		"projects absent":          {`{"team_id":"team-1"}`, nil},
+		"review_gates absent":      {team(`{"project":"proj","repository":` + repo + `}`), &out{"", true}},
+		"review_gates upper":       {team(`{"project":"proj","repository":` + repo + `,"REVIEW_GATES":` + rec + `}`), &out{"", true}},
+		"review_gates long s":      {team("{\"project\":\"proj\",\"repository\":" + repo + ",\"review_gateſ\":" + rec + "}"), &out{"", true}},
+		"review_gates long s esc":  {team(`{"project":"proj","repository":` + repo + `,"review_gateſ":` + rec + `}`), &out{"", true}},
+		"review_gates escaped":     {team(`{"project":"proj","repository":` + repo + `,"review_gates":` + rec + `}`), read},
+		"review_gates twice":       {team(`{"project":"proj","repository":` + repo + `,"review_gates":` + rec + `,"review_gates":` + rec + `}`), nil},
+		"review_gates upper first": {team(`{"project":"proj","repository":` + repo + `,"REVIEW_GATES":{},"review_gates":` + rec + `}`), read},
+		"review_gates upper last":  {team(`{"project":"proj","repository":` + repo + `,"review_gates":` + rec + `,"REVIEW_GATES":{}}`), read},
+		"repository null":          {team(`{"project":"proj","repository":null,"review_gates":` + rec + `}`), &out{rec, false}},
+		"repository absent":        {team(`{"project":"proj","review_gates":` + rec + `}`), &out{rec, false}},
+		"repository upper":         {team(`{"project":"proj","REPOSITORY":` + repo + `,"review_gates":` + rec + `}`), &out{rec, false}},
+		"repository escaped":       {team(`{"project":"proj","repository":` + repo + `,"review_gates":` + rec + `}`), read},
+		"repository twice":         {team(`{"project":"proj","repository":null,"repository":` + repo + `,"review_gates":` + rec + `}`), nil},
+		"repository a string":      {team(`{"project":"proj","repository":"github","review_gates":` + rec + `}`), nil},
+		"repository a list":        {team(`{"project":"proj","repository":[],"review_gates":` + rec + `}`), nil},
+	}
+	// An entry's project, each spelling alone and beside the well-formed
+	// entry in both orders: alone, and beside, as the exact keys say.
+	for name, e := range map[string]struct {
+		entry         string
+		alone, beside *out
+	}{
+		"project upper":                {`{"PROJECT":"proj","repository":` + repo + `,"review_gates":` + rec + `}`, nil, nil},
+		"project escaped":              {`{"project":"proj","repository":` + repo + `,"review_gates":` + rec + `}`, read, nil},
+		"project twice":                {`{"project":"proj","project":"proj","review_gates":` + rec + `}`, nil, nil},
+		"project twice, another first": {`{"project":"other","project":"proj","review_gates":` + rec + `}`, nil, nil},
+		"project, upper other after":   {`{"project":"proj","PROJECT":"other","repository":` + repo + `,"review_gates":` + none + `}`, read, nil},
+		"project other, upper proj":    {`{"project":"other","PROJECT":"proj","review_gates":` + rec + `}`, nil, read},
+		"project not a string":         {`{"project":1,"review_gates":` + rec + `}`, nil, nil},
+		"project null":                 {`{"project":null,"review_gates":` + rec + `}`, nil, nil},
+		"project absent":               {`{"repository":null,"review_gates":` + rec + `}`, nil, nil},
+		"another project, gates twice": {`{"project":"other","review_gates":{},"review_gates":{}}`, nil, read},
+		"element null":                 {`null`, nil, nil},
+		"element a number":             {`1`, nil, nil},
+		"element a list":               {`["proj"]`, nil, nil},
+		"element a string":             {`"proj"`, nil, nil},
+	} {
+		cases[name+", alone"] = struct {
+			answer string
+			want   *out
+		}{team(e.entry), e.alone}
+		cases[name+", after a good entry"] = struct {
+			answer string
+			want   *out
+		}{team(good, e.entry), e.beside}
+		cases[name+", before a good entry"] = struct {
+			answer string
+			want   *out
+		}{team(e.entry, good), e.beside}
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			gates, repository, err := ProjectGates([]byte(c.answer), "team-1", "proj")
+			if c.want == nil {
+				if err == nil {
+					t.Fatalf("%s read as %s %v", c.answer, gates, repository)
+				}
+				return
+			}
+			if err != nil || string(gates) != c.want.gates || repository != c.want.repo {
+				t.Fatalf("%s: %s %v %v, want %+v", c.answer, gates, repository, err, *c.want)
+			}
+		})
 	}
 }

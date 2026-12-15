@@ -45,12 +45,24 @@ func (f *fakeGateReads) ReadTaskSize(_ context.Context, project, taskID string) 
 	return f.size, f.sizeErr
 }
 
+// gateTeam is team-1's read with project proj, its review gates record
+// gates (no key when empty) and a repository when repo, as the client
+// returns it: the decoded team and the answer's bytes, which G7 reads.
 func gateTeam(gates string, repo bool) hubteams.Team {
-	p := hubteams.Project{Project: "proj", ReviewGates: json.RawMessage(gates), Exact: true}
+	p := hubteams.Project{Project: "proj"}
+	entry := `{"project":"proj","process":null`
 	if repo {
 		p.Repository = &hubteams.Repository{Kind: "github", URL: "https://github.com/o/r"}
+		entry += `,"repository":{"kind":"github","url":"https://github.com/o/r","access":"write"}`
+	} else {
+		entry += `,"repository":null`
 	}
-	return hubteams.Team{TeamID: "team-1", Enabled: true, Projects: []hubteams.Project{p}, Exact: true}
+	if gates != "" {
+		entry += `,"review_gates":` + gates
+	}
+	entry += `}`
+	return hubteams.Team{TeamID: "team-1", Enabled: true, Projects: []hubteams.Project{p},
+		Answer: json.RawMessage(`{"team_id":"team-1","team_name":"crew","enabled":true,"projects":[` + entry + `]}`)}
 }
 
 // G7's input: team.read's review gates record of the attempt's project.
@@ -90,7 +102,8 @@ func TestHubBoardReviewGates(t *testing.T) {
 			want: gatecheck.ReviewGates{Repository: true}},
 		"external_review not a string": {f: fakeGateReads{canRead: true, team: gateTeam(`{"status":"set","external_review":1,"external_reviewer":null}`, true)},
 			want: gatecheck.ReviewGates{Repository: true}},
-		"project absent": {f: fakeGateReads{canRead: true, team: hubteams.Team{TeamID: "team-1", Enabled: true, Exact: true}},
+		"project absent": {f: fakeGateReads{canRead: true, team: hubteams.Team{TeamID: "team-1", Enabled: true,
+			Answer: json.RawMessage(`{"team_id":"team-1","team_name":"crew","enabled":true,"projects":[]}`)}},
 			err: "the team has no grant on project proj"},
 		"refused": {f: fakeGateReads{canRead: true, teamErr: &hubteams.Error{Code: "peer_forbidden"}}, err: "peer_forbidden"},
 		"team.read not on the list": {f: fakeGateReads{canRead: true, teamErr: notOnList("team.read")},

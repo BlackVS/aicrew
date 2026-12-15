@@ -29,7 +29,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -270,37 +269,66 @@ type Project struct {
 	Project    string      `json:"project"`
 	Repository *Repository `json:"repository"`
 	Process    *ProcessPin `json:"process"`
-	// ReviewGates is the project's review gates record as the hub sent it
-	// (aimem 0.23.0), kept unread here: the gate check reads it, and a
-	// record it cannot read fails only that gate, never the team read. It
-	// is taken only from the exact key review_gates, named once (see
-	// UnmarshalJSON).
-	ReviewGates json.RawMessage `json:"review_gates,omitempty"`
-	// Exact says the entry names project by its exact key, once, with the
-	// value Project holds. G7 reads only such an entry; every other reader
-	// takes the project as encoding/json reads it.
-	Exact bool `json:"-"`
 }
 
-// UnmarshalJSON reads a project as encoding/json does, except for G7's
-// path: ReviewGates comes only from the exact key review_gates, never from
-// a key that differs in case or Unicode folding, and not at all when the
-// key is named twice, and Exact says whether project is exact and once
-// (aicrew task 01a27602-e8f8, returns 2 and 3 of pull request 348).
-func (p *Project) UnmarshalJSON(data []byte) error {
-	type plain Project
-	var q plain
-	if err := json.Unmarshal(data, &q); err != nil {
-		return err
+// ProjectGates reads G7's path from answer, team.read's answer for teamID,
+// once and by exact keys alone, consulting nothing encoding/json matched
+// (aicrew task 01a27602-e8f8; return 3 of pull request 348): the answer's
+// team_id, the team asked, and projects, a list; every element an object
+// that names project exactly, once, as a string; exactly one element naming
+// project; and that element's review_gates and repository, each exact and
+// at most once. gates is the record as sent, nil when the key is absent;
+// repository says the element binds one. Any other answer is an error, and
+// G7 then has no record.
+func ProjectGates(answer []byte, teamID, project string) (gates json.RawMessage, repository bool, err error) {
+	top, ok := ExactKeys(answer, "team_id", "projects")
+	if id, isString := jsonString(top["team_id"]); !ok || !isString || id != teamID {
+		return nil, false, errors.New("the team read does not name team_id and projects by their exact keys, once")
 	}
-	q.ReviewGates, q.Exact = nil, false
-	if keys, ok := ExactKeys(data, "project", "review_gates"); ok {
-		q.ReviewGates = keys["review_gates"]
-		var name string
-		q.Exact = keys["project"] != nil && json.Unmarshal(keys["project"], &name) == nil && name == q.Project
+	var entries []json.RawMessage
+	if json.Unmarshal(top["projects"], &entries) != nil || entries == nil {
+		return nil, false, errors.New("the team read's projects is not a list")
 	}
-	*p = Project(q)
-	return nil
+	var found json.RawMessage
+	for _, e := range entries {
+		keys, ok := ExactKeys(e, "project")
+		name, isString := jsonString(keys["project"])
+		if !ok || !isString {
+			return nil, false, errors.New("the team read does not name every project by its exact key, once")
+		}
+		if name != project {
+			continue
+		}
+		if found != nil {
+			return nil, false, fmt.Errorf("the team read names project %s in more than one entry", project)
+		}
+		found = e
+	}
+	if found == nil {
+		return nil, false, fmt.Errorf("the team has no grant on project %s", project)
+	}
+	keys, ok := ExactKeys(found, "review_gates", "repository")
+	if !ok {
+		return nil, false, fmt.Errorf("the team read does not name project %s's review_gates and repository by their exact keys, once", project)
+	}
+	switch repo := bytes.TrimSpace(keys["repository"]); {
+	case len(repo) == 0 || string(repo) == "null":
+	case repo[0] == '{':
+		repository = true
+	default:
+		return nil, false, fmt.Errorf("the team read's repository of project %s is not an object", project)
+	}
+	return keys["review_gates"], repository, nil
+}
+
+// jsonString is raw's value when raw is a JSON string; a null, which
+// encoding/json reads into a string as no change, is not one.
+func jsonString(raw json.RawMessage) (string, bool) {
+	var s *string
+	if json.Unmarshal(raw, &s) != nil || s == nil {
+		return "", false
+	}
+	return *s, true
 }
 
 // ExactKeys reads the JSON object raw and returns the values of keys, each
@@ -353,32 +381,9 @@ type Team struct {
 	TeamName string    `json:"team_name"`
 	Enabled  bool      `json:"enabled"`
 	Projects []Project `json:"projects"`
-	// Exact says the answer names team_id and projects by their exact
-	// keys, once each, with the values TeamID and Projects hold. G7 reads
-	// the review gates record only through such an answer.
-	Exact bool `json:"-"`
-}
-
-// UnmarshalJSON reads a team as encoding/json does, and sets Exact (return
-// 3 of pull request 348).
-func (t *Team) UnmarshalJSON(data []byte) error {
-	type plain Team
-	var q plain
-	if err := json.Unmarshal(data, &q); err != nil {
-		return err
-	}
-	q.Exact = false
-	if keys, ok := ExactKeys(data, "team_id", "projects"); ok && keys["team_id"] != nil && keys["projects"] != nil {
-		// The values under the exact keys are the ones encoding/json kept:
-		// a key in another spelling beside the exact one, which the decoder
-		// may have taken in its place, makes the answer not exact.
-		var id string
-		var projects []Project
-		q.Exact = json.Unmarshal(keys["team_id"], &id) == nil && id == q.TeamID &&
-			json.Unmarshal(keys["projects"], &projects) == nil && reflect.DeepEqual(projects, q.Projects)
-	}
-	*t = Team(q)
-	return nil
+	// Answer is team.read's answer as the hub sent it, which G7 reads by
+	// exact keys alone (ProjectGates); ReadTeams leaves it empty.
+	Answer json.RawMessage `json:"-"`
 }
 
 // ReadTeam reads one of the peer's teams. An unknown team is the hub's
@@ -390,13 +395,18 @@ func (c *Client) ReadTeam(ctx context.Context, teamID string) (Team, error) {
 	if !validID(teamID) {
 		return Team{}, &Error{Code: "invalid_request", Reason: "team_id"}
 	}
-	var t Team
-	if err := c.call(ctx, http.MethodGet, "team-reads/"+url.PathEscape(teamID), c.cfg.ReadTokenFile, nil, &t); err != nil {
+	var raw json.RawMessage
+	if err := c.call(ctx, http.MethodGet, "team-reads/"+url.PathEscape(teamID), c.cfg.ReadTokenFile, nil, &raw); err != nil {
 		return Team{}, err
+	}
+	var t Team
+	if json.Unmarshal(raw, &t) != nil {
+		return Team{}, unavailable("shape")
 	}
 	if t.TeamID != teamID || !t.valid() {
 		return Team{}, unavailable("answer")
 	}
+	t.Answer = raw
 	return t, nil
 }
 

@@ -381,7 +381,7 @@ func (s *Store) AttemptResults(ctx context.Context, attemptID string) ([]Attempt
 
 // idleRunning requires a running attempt with no step in flight.
 func idleRunning(a Attempt) error {
-	if a.State != AttemptRunning || a.PendingKey != "" {
+	if a.State != AttemptRunning || a.StepPending() {
 		return fmt.Errorf("attempt %s is %s: %w", a.ID, a.State, ErrAttemptState)
 	}
 	return nil

@@ -88,6 +88,14 @@ func TestArchitectCredentialCommands(t *testing.T) {
 	if code, _, _ := call("merges", "extra"); code != 2 {
 		t.Fatalf("merges with an argument: exit %d, want 2", code)
 	}
+	if code, _, errs := call("gate", "no-such"); code != 1 || !strings.Contains(errs, "not_found") {
+		t.Fatalf("the gate check of an unknown attempt: %d %s", code, errs)
+	}
+	for _, args := range [][]string{{"gate"}, {"gate", "a", "b"}, {"gate", ""}} {
+		if code, _, _ := call(args...); code != 2 {
+			t.Fatalf("%q: exit %d, want 2", args, code)
+		}
+	}
 	if code, out, errs := call("status"); code != 0 || !strings.HasPrefix(strings.TrimSpace(out), "[") {
 		t.Fatalf("the architect reads the team states: %d %s %s", code, out, errs)
 	}

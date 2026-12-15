@@ -21,6 +21,27 @@ const GrantsRefresh = time.Minute
 // transaction then checks. The snapshot is never the answer: a hub that
 // does not answer refuses the step.
 func (s *Server) liveGrant(ctx context.Context, teamID string, task store.TaskRef) (store.TeamGrant, string) {
+	return s.grantOf(ctx, teamID, task, s.readTeam)
+}
+
+// sameBinding says the hub's live binding r is the recorded one: the same
+// kind, URL and access. Offer and claim refuse an attempt whose repository
+// is not the binding, and the gate check reads a binding that changed since
+// as a person's decision; both use this one comparison.
+func sameBinding(r *store.GrantRepository, kind, url, access string) bool {
+	return r != nil && r.Kind == kind && r.URL == url && r.Access == access
+}
+
+// peekGrant is liveGrant without recording the read: the same team read and
+// the same grant mapping, for a read-only caller (the gate check), which
+// must not refresh the snapshot, re-block the team's attempts or announce.
+func (s *Server) peekGrant(ctx context.Context, teamID string, task store.TaskRef) (store.TeamGrant, string) {
+	return s.grantOf(ctx, teamID, task, s.fetchTeam)
+}
+
+// grantOf maps a team read, made by read, to the grant of task's project.
+func (s *Server) grantOf(ctx context.Context, teamID string, task store.TaskRef,
+	read func(context.Context, store.Team) (store.TeamGrantsRead, string)) (store.TeamGrant, string) {
 	var none store.TeamGrant
 	t, err := s.store.GetTeam(ctx, teamID)
 	if err != nil {
@@ -32,11 +53,11 @@ func (s *Server) liveGrant(ctx context.Context, teamID string, task store.TaskRe
 	if b, ok := s.hubs[t.Hub]; ok && task.HubID != b.id {
 		return none, "project_not_granted"
 	}
-	read, code := s.readTeam(ctx, t)
+	got, code := read(ctx, t)
 	if code != "" {
 		return none, code
 	}
-	for _, g := range read.Grants {
+	for _, g := range got.Grants {
 		if g.ProjectID == task.ProjectID {
 			return g, ""
 		}
@@ -48,6 +69,20 @@ func (s *Server) liveGrant(ctx context.Context, teamID string, task store.TaskRe
 // the read, or hub_unavailable when the hub did not answer, refused the
 // read, or its block has no team.read credential.
 func (s *Server) readTeam(ctx context.Context, t store.Team) (store.TeamGrantsRead, string) {
+	read, code := s.fetchTeam(ctx, t)
+	if code != "" {
+		return read, code
+	}
+	if _, err := s.store.RecordTeamGrants(ctx, store.ReconcilerCaller(), t.ID, read); err != nil {
+		s.log.Error("record a team's grants", "team_id", t.ID, "err", err)
+		return read, "hub_unavailable"
+	}
+	return read, ""
+}
+
+// fetchTeam reads the team's grants from its hub, once, and records
+// nothing: the read, or hub_unavailable as readTeam answers it.
+func (s *Server) fetchTeam(ctx context.Context, t store.Team) (store.TeamGrantsRead, string) {
 	b, configured := s.hubs[t.Hub]
 	if !configured || b.teams == nil || !b.teams.CanRead() {
 		s.log.Warn("team read: the team's hub has no team.read credential", "team_id", t.ID, "hub", t.Hub)
@@ -57,10 +92,6 @@ func (s *Server) readTeam(ctx context.Context, t store.Team) (store.TeamGrantsRe
 	read, ok := grantsRead(b.id, team, err, s.grantsNow())
 	if !ok {
 		s.log.Warn("team read", "team_id", t.ID, "hub", t.Hub, "code", hubteams.Code(err))
-		return read, "hub_unavailable"
-	}
-	if _, err := s.store.RecordTeamGrants(ctx, store.ReconcilerCaller(), t.ID, read); err != nil {
-		s.log.Error("record a team's grants", "team_id", t.ID, "err", err)
 		return read, "hub_unavailable"
 	}
 	return read, ""

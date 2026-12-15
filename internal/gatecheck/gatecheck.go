@@ -1,12 +1,13 @@
-// Package gatecheck reads the forge-side gates of a pull request with the
-// hub's own forge identity (docs/DESIGN-HOST-BOUNDARY.md, sections 11 and
-// 12; aicrew task 01a27382-0d6b, the first part of the gate check task
-// 01a2607b-34f3). For a project, its bound repository, a pull request and a
-// head H it answers each gate of this part with pass, fail, unknown or
-// person and one fixed sentence. Nothing a member's host reports is an
-// input, nothing is written to the forge or the store, and no route reaches
-// it yet: the second part adds the store and board gates, the whole answer
-// and its route.
+// Package gatecheck is the hub's gate check (docs/DESIGN-HOST-BOUNDARY.md,
+// sections 11 and 12; aicrew task 01a2607b-34f3, built in two parts, the
+// first of them task 01a27382-0d6b). For an attempt, its project's bound
+// repository and its pull request, it reads every gate G1 to G14 itself: the
+// forge's with the hub's own forge identity, the store's from what aicrewd's
+// store holds of the attempt, and the board's through the hub's peer reads.
+// Each gate answers pass, fail, unknown or person with one fixed sentence,
+// and the whole answer is "merge" only when every gate passes at one head H.
+// Nothing a member's host reports is an input, and nothing is written to the
+// forge, the store or the board.
 //
 // The fault model: one report or step of a member's host, or one forge
 // action of a member's identity, never makes the hub decide for a head whose
@@ -35,20 +36,33 @@ const (
 	Person  = "person"
 )
 
-// The gates of this part, in the order they are read and answered.
+// The gates.
 const (
 	GateIdentity  = "G1 identity"
+	GateAttempt   = "G2 accepted result"
 	GatePull      = "G3 pull request"
 	GateState     = "G4 state and head"
 	GateBase      = "G5 base branch"
 	GateRule      = "G6 base rule"
+	GateExternal  = "G7 external review"
+	GateInternal  = "G8 internal review"
+	GateArchitect = "G9 architect review"
+	GateSize      = "G10 size"
 	GateCI        = "G11 CI"
 	GateMergeRule = "G12 merge rule A"
+	GateStop      = "G13 no stop"
 	GateOneHead   = "G14 one head"
 )
 
-// Order is the gates of this part in the order of an answer.
-var Order = []string{GateIdentity, GatePull, GateState, GateBase, GateRule, GateCI, GateMergeRule, GateOneHead}
+// Order is every gate, once each, in the order of an answer.
+var Order = []string{GateIdentity, GateAttempt, GatePull, GateState, GateBase, GateRule, GateExternal, GateInternal,
+	GateArchitect, GateSize, GateCI, GateMergeRule, GateStop, GateOneHead}
+
+// The whole answer's words. Merge is every gate passing at one head;
+// otherwise the first of person, unknown and fail that any gate holds.
+const (
+	Merge = "merge"
+)
 
 // HubCheck is the check the base branch's rule requires from the hub's
 // application, and the one the merge posts at H. G11 never counts it when
@@ -62,7 +76,14 @@ type Identities interface {
 }
 
 // Request names what is checked: the project, the repository the hub binds
-// it to, a pull request in it and the head H an accepted result names.
+// it to and a pull request in it. Head is H when the caller names one, and
+// "" to take H from the hub's own read of the pull request: an accepted
+// result names no head (the coordinator's accept covers the attempt's
+// result, not a commit), so the route reads H from the forge, and a head
+// pushed after the accept is held only by the gates judged at H. Attempt is
+// what aicrewd's store holds of the attempt; nil checks the forge gates
+// alone, and the store and board gates then read unknown. Number may be 0
+// only with an attempt: no pull request is known for it yet.
 type Request struct {
 	ProjectID string
 	Forge     forge.Kind
@@ -70,6 +91,7 @@ type Request struct {
 	Path      string
 	Number    int64
 	Head      string
+	Attempt   *Attempt
 }
 
 // Result is one gate's answer.
@@ -79,16 +101,24 @@ type Result struct {
 	Text  string `json:"text"`
 }
 
-// Answer is every gate of this part, in Order, for one head.
+// Answer is the whole answer for one head: the repository, the pull request
+// and H once, the answer's word, and every gate in Order. Head is "" when H
+// was not read.
 type Answer struct {
-	Head    string   `json:"head"`
-	Results []Result `json:"results"`
+	Repository string   `json:"repository"`
+	Number     int64    `json:"number"`
+	Head       string   `json:"head"`
+	Answer     string   `json:"answer"`
+	Results    []Result `json:"results"`
 }
 
-// Checker reads the gates with the hub's identity.
+// Checker reads the gates with the hub's identity, aicrewd's store record
+// of the attempt and the hub's peer reads.
 type Checker struct {
 	IDs    Identities
 	Client *forge.Client
+	// Board is the hub's peer reads; nil reads every board gate as unknown.
+	Board Board
 	// Decide is merge rule A's decision; nil is mergerule.Decide. Tests
 	// replace it to answer without a forge's tree.
 	Decide func(ctx context.Context, r mergerule.Reader, n int64) mergerule.Decision
@@ -106,16 +136,17 @@ var ErrRequest = errors.New("not a gate check request")
 const (
 	notReadIdentity = "not read: the hub's forge identity is not usable"
 	notReadPull     = "not read: the pull request is not open at the requested head"
+	notReadNoPull   = "not read: no pull request is known for the attempt"
 )
 
 // Check reads every gate of this part for r and answers them in Order.
 func (c *Checker) Check(ctx context.Context, r Request) (Answer, error) {
 	switch {
-	case !headShape.MatchString(r.Head):
+	case r.Head != "" && !headShape.MatchString(r.Head):
 		return Answer{}, fmt.Errorf("%w: the head %q is not a full commit SHA", ErrRequest, r.Head)
 	case r.ProjectID == "", r.Host == "", r.Path == "":
 		return Answer{}, fmt.Errorf("%w: a project, a host and a repository path are required", ErrRequest)
-	case r.Number <= 0:
+	case r.Number < 0, r.Number == 0 && r.Attempt == nil:
 		return Answer{}, fmt.Errorf("%w: the pull request number %d is not positive", ErrRequest, r.Number)
 	case r.Forge != forge.GitHub && r.Forge != forge.Gitea && r.Forge != forge.GitLab:
 		return Answer{}, fmt.Errorf("%w: the forge %q is not one aicrew reads", ErrRequest, r.Forge)
@@ -130,38 +161,54 @@ func (c *Checker) Check(ctx context.Context, r Request) (Answer, error) {
 	cl.Strict = true
 	reads := *c
 	reads.Client = &cl
-	a := &answer{head: r.Head, res: map[string]Result{}}
+	a := &answer{res: map[string]Result{}}
 	k := &check{Checker: &reads, r: r, a: a}
 	k.run(ctx)
-	return a.done(), nil
+	out := a.done()
+	out.Repository, out.Number, out.Head = r.Path, r.Number, k.r.Head
+	return out, nil
 }
 
 // answer collects the results.
 type answer struct {
-	head string
-	res  map[string]Result
+	res map[string]Result
 }
 
 func (a *answer) set(gate, value, format string, args ...any) {
 	a.res[gate] = Result{Gate: gate, Value: value, Text: fmt.Sprintf(format, args...)}
 }
 
-// rest answers every gate from the given one on that has no answer yet as
-// not read.
-func (a *answer) rest(from, text string) {
-	on := false
+// rest answers every gate that has no answer yet as not read.
+func (a *answer) rest(text string) {
 	for _, g := range Order {
-		on = on || g == from
-		if _, done := a.res[g]; on && !done {
+		if _, done := a.res[g]; !done {
 			a.res[g] = Result{Gate: g, Value: Unknown, Text: text}
 		}
 	}
 }
 
+func (a *answer) has(gate string) bool {
+	_, ok := a.res[gate]
+	return ok
+}
+
+// done is every gate in Order and the answer's word: merge when every gate
+// passed, else the first of person, unknown and fail any gate holds.
 func (a *answer) done() Answer {
-	out := Answer{Head: a.head}
+	out := Answer{Answer: Merge}
+	seen := map[string]bool{}
 	for _, g := range Order {
-		out.Results = append(out.Results, a.res[g])
+		r, ok := a.res[g]
+		if !ok {
+			r = Result{Gate: g, Value: Unknown, Text: "not read"}
+		}
+		seen[r.Value] = true
+		out.Results = append(out.Results, r)
+	}
+	for _, v := range []string{Fail, Unknown, Person} {
+		if seen[v] {
+			out.Answer = v
+		}
 	}
 	return out
 }
@@ -177,19 +224,33 @@ type check struct {
 	rule *forge.HubRule
 }
 
+// run reads the gates: the store's first, then the forge's, the board's at
+// H, and G14 last, so that a head that moved at any time during the check
+// is seen.
 func (k *check) run(ctx context.Context) {
+	k.stored()
+	if k.r.Number == 0 {
+		// A G2 the store's read already decided keeps its value and reason.
+		if !k.a.has(GateAttempt) {
+			k.a.set(GateAttempt, Fail, "no pull request is known for attempt %s yet", k.r.Attempt.ID)
+		}
+		k.a.rest(notReadNoPull)
+		return
+	}
 	if !k.identity(ctx) {
-		k.a.rest(GatePull, notReadIdentity)
+		k.a.rest(notReadIdentity)
 		return
 	}
 	if !k.pullRequest(ctx) {
-		k.a.rest(GateBase, notReadPull)
+		k.a.rest(notReadPull)
 		return
 	}
+	k.branch()
 	k.base(ctx)
 	k.baseRule(ctx)
 	k.ci(ctx)
 	k.mergeRule(ctx)
+	k.boardGates(ctx)
 	k.oneHead(ctx)
 }
 
@@ -274,6 +335,11 @@ func (k *check) pullRequest(ctx context.Context) bool {
 	default:
 		k.a.set(GatePull, Pass, "pull request %d is in %s", r.Number, r.Path)
 	}
+	// With no head asked for, H is the forge's head whenever it is a full
+	// SHA, also when G4 fails, so the answer names the head the hub read.
+	if r.Head == "" && headShape.MatchString(p.HeadCommit) {
+		k.r.Head = p.HeadCommit
+	}
 	switch {
 	case p.State == forge.PullMerged:
 		k.a.set(GateState, Fail, "pull request %d is already merged", r.Number)
@@ -283,6 +349,9 @@ func (k *check) pullRequest(ctx context.Context) bool {
 		k.a.set(GateState, Fail, "pull request %d is a draft", r.Number)
 	case !headShape.MatchString(p.HeadCommit):
 		k.a.set(GateState, Unknown, "the forge gave pull request %d no full head commit", r.Number)
+	case r.Head == "":
+		k.a.set(GateState, Pass, "pull request %d is open at %s", r.Number, p.HeadCommit)
+		return true
 	case p.HeadCommit != r.Head:
 		k.a.set(GateState, Fail, "pull request %d is at %s, not at %s: the result is for another head", r.Number, p.HeadCommit, r.Head)
 	default:

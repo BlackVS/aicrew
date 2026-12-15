@@ -674,3 +674,40 @@ type ForgeIdentity struct {
 	// behind, which aicrewd removes at its next start; empty otherwise.
 	Note string `json:"note,omitempty"`
 }
+
+// The hub's gate check of an attempt's pull request (aicrew task
+// 01a2607b-34f3; docs/DESIGN-HOST-BOUNDARY.md, sections 11 and 12): every
+// gate G1 to G14 read by aicrewd itself, with the hub's forge identity,
+// aicrewd's store and the hub's peer reads, and the whole answer. The
+// operator credential and an architect credential may read it; the attempt
+// is looked up only after the credential is checked.
+const GatePath = "/v1/admin/gate" // GET ?attempt=ID
+
+// The gate check's answers: merge only when every gate passes at one head;
+// otherwise the first of person, unknown and fail that a gate holds.
+const (
+	GateMerge   = "merge"
+	GatePerson  = "person"
+	GateUnknown = "unknown"
+	GateFail    = "fail"
+)
+
+// GateAnswer is the whole answer for one head: the attempt, the
+// repository, the pull request and the head H once ("" when H was not
+// read), the answer's word and every gate in the order G1 to G14.
+type GateAnswer struct {
+	AttemptID  string       `json:"attempt_id"`
+	Repository string       `json:"repository"`
+	Number     int64        `json:"number"`
+	Head       string       `json:"head"`
+	Answer     string       `json:"answer"`
+	Gates      []GateResult `json:"gates"`
+}
+
+// GateResult is one gate's value (pass, fail, unknown or person) and its
+// sentence.
+type GateResult struct {
+	Gate  string `json:"gate"`
+	Value string `json:"value"`
+	Text  string `json:"text"`
+}

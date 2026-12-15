@@ -9,6 +9,7 @@ POST /v1/admin/escalations/answer
 GET /v1/admin/forge-identities
 POST /v1/admin/forge-identities/remove
 POST /v1/admin/forge-identities/set
+GET /v1/admin/gate
 GET /v1/admin/hub-credentials
 POST /v1/admin/hub-credentials
 POST /v1/admin/hub-credentials/revoke

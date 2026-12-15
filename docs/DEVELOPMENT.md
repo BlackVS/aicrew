@@ -530,7 +530,7 @@ these steps, on the machine that runs aicrewd, with an aimem release that
 issues credential lists:
 1. Issue the one credential into the directory the hub was provisioned
    into, beside `aimem-hub-id`:
-   `aimem identity cred issue SERVICE --operation identity.redeem,reservation.read,team.register,team.read,board.read,review.read,task.read --output DIR/aimem-peer.token`,
+   `aimem identity cred issue SERVICE --operation identity.redeem,reservation.read,team.register,team.read,board.read,review.read,task.read --expires 90d --output DIR/aimem-peer.token`,
    with the hub's admin flags as `aimem identity peer provision` takes
    them.
 2. Rewrite the hub's entry: `aicrew hub add NAME` with the entry's flags
@@ -538,8 +538,8 @@ issues credential lists:
    -cred-dir DIR`. On an upgrade, the installer with `AICREW_CRED_DIR=DIR`
    does this step and the next.
 3. Restart aicrewd.
-4. Check: `aicrew gate ATTEMPT` on an open attempt shows G10 read from the
-   board, not "no task.read credential".
+4. Check: aicrewd's log at start no longer warns `no task.read credential`
+   for the hub, which it does for a binding of the per-operation files.
 
 The old per-operation credentials are then unused; revoke them on the hub
 when convenient. A later operation is a change of the credential's list on

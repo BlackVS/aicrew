@@ -306,10 +306,17 @@ func (e acceptEnv) wantG2(t *testing.T, value, text string) {
 // it, and G2 passes.
 func TestAcceptHeadPushedAfterTheRead(t *testing.T) {
 	e := newAcceptEnv(t, true, true)
+	// The worker pushes after the hub read pull request 7 and before the
+	// store step: the hook runs once the fake answered with gateHead.
+	e.f.mu.Lock()
+	e.f.after = func() { e.f.pull(otherHead, "", 0) }
+	e.f.mu.Unlock()
 	if got := e.review(t, e.lead.token, "review-1", map[string]any{"decision": "accept", "head": gateHead}); got.status != http.StatusOK {
 		t.Fatalf("accept: %d %s", got.status, got.raw)
 	}
-	e.f.pull(otherHead, "", 0) // the worker pushes
+	if e.pullReads() != 1 {
+		t.Fatalf("pull reads %d", e.pullReads())
+	}
 	if _, head := e.stored(t); head != gateHead {
 		t.Fatalf("stored %q", head)
 	}
@@ -353,4 +360,26 @@ func TestAcceptPullChangedDuringTheRead(t *testing.T) {
 	e.f.mu.Unlock()
 	e.refused(t, e.review(t, e.lead.token, "k", map[string]any{"decision": "accept", "head": gateHead}),
 		http.StatusConflict, "accept_refused", acceptPullMoved)
+}
+
+// The server as aicrewd builds it, with no forge client given: the accept's
+// read goes through forge.HubClient, and a forge host that does not answer
+// is the 503 with nothing recorded.
+func TestAcceptWithTheServiceForgeClient(t *testing.T) {
+	e := setupCoordinationWith(t, true)
+	ctx := context.Background()
+	id := e.runningOffer(t)
+	if _, err := e.store.ObservePullWithToken(ctx, e.worker.token, store.PullObservation{Host: "git.example.test",
+		Repository: "crew/project-example", Number: 7, URL: "https://git.example.test/crew/project-example/pulls/7",
+		State: "open", Head: "work/task-1", HeadCommit: gateHead, Checks: forge.ChecksNone, Baseline: true}); err != nil {
+		t.Fatal(err)
+	}
+	seq := e.submit(t, id, "submit-1")
+	e.setIdentity(t, "gitea", "git.example.test")
+	a := acceptEnv{coordEnv: e, f: &gateForge{}, id: id, seq: seq}
+	a.refused(t, a.review(t, e.lead.token, "k", map[string]any{"decision": "accept", "head": gateHead}),
+		http.StatusServiceUnavailable, "forge_unavailable", fmt.Sprintf(acceptUnread, 7))
+	if phase, head := a.stored(t); phase != store.PhaseSubmitted || head != "" {
+		t.Fatalf("recorded: %s %q", phase, head)
+	}
 }

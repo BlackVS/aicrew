@@ -149,6 +149,18 @@ func NewClient() *Client {
 	return &Client{HTTP: &http.Client{Timeout: 20 * time.Second}}
 }
 
+// HubClient is the client every read of the hub's own makes (the gate
+// check and the accept's head): a copy of c, or a new client when c is nil,
+// with Strict set. The copy leaves c as it was.
+func HubClient(c *Client) *Client {
+	cl := Client{}
+	if c != nil {
+		cl = *c
+	}
+	cl.Strict = true
+	return &cl
+}
+
 func (c *Client) http() *http.Client {
 	base := c.HTTP
 	if base == nil {

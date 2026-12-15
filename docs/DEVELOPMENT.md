@@ -1730,8 +1730,10 @@ Nothing is recorded on a refusal. The store keeps the head in
 `attempts.accepted_head` (store schema 42, one-way: an older aicrewd refuses
 the store). A rework or a stop forgets it with the accept, and a re-accept
 replaces it. G2 then fails while the pull request is at another head than
-the accepted one, and answers `person` for an accept with no head: one
-recorded before schema 42, or for a project with no forge identity.
+the accepted one, and answers `person` for an accept with no head, one
+recorded before schema 42 or while the project had no forge identity, once
+the project has one. While it has none, G1 answers `person` and G2 stays
+`unknown`: the check reads no pull request without an identity.
 
 A head pushed between aicrewd's read and the store step is recorded as
 accepted at the head the coordinator reviewed, never at the pushed one, so

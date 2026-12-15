@@ -86,7 +86,7 @@ func (s *Server) checkAcceptHead(w http.ResponseWriter, r *http.Request, token, 
 	case p == nil:
 		return refuse("accept_refused", fmt.Sprintf(acceptNoPull, a.ID))
 	}
-	pull, err := s.gateForge.HubPull(ctx, host, u.Kind, u.Token, path, p.Number)
+	pull, err := forge.HubClient(s.gateForge).HubPull(ctx, host, u.Kind, u.Token, path, p.Number)
 	switch {
 	case err != nil:
 		return refuse("forge_unavailable", fmt.Sprintf(acceptUnread, p.Number))

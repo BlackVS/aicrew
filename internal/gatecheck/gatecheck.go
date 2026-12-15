@@ -154,13 +154,8 @@ func (c *Checker) Check(ctx context.Context, r Request) (Answer, error) {
 	// Every read of the check is strict: it follows no redirect, and it
 	// takes a JSON answer only whole and unambiguous (forge.Client.Strict).
 	// A redirected, oversized or ambiguous answer is unreadable.
-	cl := forge.Client{}
-	if c.Client != nil {
-		cl = *c.Client
-	}
-	cl.Strict = true
 	reads := *c
-	reads.Client = &cl
+	reads.Client = forge.HubClient(c.Client)
 	a := &answer{res: map[string]Result{}}
 	k := &check{Checker: &reads, r: r, a: a}
 	k.run(ctx)

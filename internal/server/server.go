@@ -77,8 +77,9 @@ type Server struct {
 	admin                                    adminState      // admin.go
 	live                                     liveness        // control.go
 	forgeIDs                                 *forgeident.Keeper
-	// gateForge is the gate check's forge client (gate.go); nil is
-	// forge.NewClient().
+	// gateForge is the forge client of the hub's own reads (gate.go,
+	// accepthead.go), each through forge.HubClient; nil, as aicrewd builds
+	// the server, is a new client.
 	gateForge *forge.Client
 }
 

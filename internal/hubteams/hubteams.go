@@ -87,6 +87,7 @@ type Error struct {
 	Reason     string
 	RetryAfter time.Duration
 	cause      error
+	PeerList   bool // the refusal is for an operation not on the credential's list
 }
 
 func (e *Error) Error() string { return "hub team operation: " + e.Code + " (" + e.Reason + ")" }
@@ -101,6 +102,17 @@ func Code(err error) string {
 	var e *Error
 	if errors.As(err, &e) {
 		return e.Code
+	}
+	return ""
+}
+
+// NotOnList is the reason of a refusal because the operation is not on the
+// list of the credential in peer_token_file, naming the operation and the
+// key; "" for any other error.
+func NotOnList(err error) string {
+	var e *Error
+	if errors.As(err, &e) && e.PeerList {
+		return e.Reason
 	}
 	return ""
 }
@@ -443,7 +455,7 @@ func (c *Client) callBounded(ctx context.Context, method, path, tokenFile string
 	if resp.StatusCode != http.StatusOK {
 		e := refusal(resp, data)
 		if e.Code == "peer_forbidden" && c.cfg.PeerTokenFile != "" {
-			e.Reason = operationOf(path) + " is not on the list of the credential in peer_token_file"
+			e.Reason, e.PeerList = operationOf(path)+" is not on the list of the credential in peer_token_file", true
 		}
 		return e
 	}

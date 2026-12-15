@@ -97,6 +97,17 @@ type Error struct {
 	Retryable bool
 	Reason    string
 	cause     error
+	PeerList  bool // the refusal is for an operation not on the credential's list
+}
+
+// NotOnList is the reason of a refusal because identity.redeem is not on
+// the list of the credential in peer_token_file; "" for any other error.
+func NotOnList(err error) string {
+	var e *Error
+	if errors.As(err, &e) && e.PeerList {
+		return e.Reason
+	}
+	return ""
 }
 
 func (e *Error) Error() string { return "aimem redemption: " + e.Code + " (" + e.Reason + ")" }
@@ -278,7 +289,7 @@ func (c *Client) Redeem(ctx context.Context, req store.RedeemRequest) (store.Ver
 	if resp.StatusCode != http.StatusOK {
 		e := refusal(resp.StatusCode, data)
 		if e.Code == "peer_forbidden" && c.cfg.OnePeerCredential {
-			e.Reason = "identity.redeem is not on the list of the credential in peer_token_file"
+			e.Reason, e.PeerList = "identity.redeem is not on the list of the credential in peer_token_file", true
 		}
 		return store.VerifiedIdentity{}, e
 	}

@@ -467,6 +467,7 @@ func (s *Server) enter(w http.ResponseWriter, r *http.Request, key string, form 
 		entry, secrets, err = s.store.ResumeSessionWithProof(r.Context(), s.verifier, key, challengeID, receipt, sessionID, s.cfg.ServiceID)
 	}
 	if err != nil {
+		s.warnNotOnList(r, err)
 		s.refuseSession(w, r, refusalCode(err), true, 0)
 		return
 	}

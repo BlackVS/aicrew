@@ -665,12 +665,14 @@ func TestOnePeerCredentialRefusal(t *testing.T) {
 		io.WriteString(w, `{"code":"peer_forbidden","message":"m","retryable":false}`)
 	})
 	c := f.client(t, fx)
-	if _, err := c.Redeem(context.Background(), redeemReq(fx)); err == nil || err.Error() != "aimem redemption: peer_forbidden (refused)" {
+	if _, err := c.Redeem(context.Background(), redeemReq(fx)); err == nil || err.Error() != "aimem redemption: peer_forbidden (refused)" ||
+		NotOnList(err) != "" {
 		t.Fatalf("per-operation file: %v", err)
 	}
 	c.cfg.OnePeerCredential = true
 	if _, err := c.Redeem(context.Background(), redeemReq(fx)); err == nil ||
-		err.Error() != "aimem redemption: peer_forbidden (identity.redeem is not on the list of the credential in peer_token_file)" {
+		err.Error() != "aimem redemption: peer_forbidden (identity.redeem is not on the list of the credential in peer_token_file)" ||
+		NotOnList(err) != "identity.redeem is not on the list of the credential in peer_token_file" {
 		t.Fatalf("one peer credential: %v", err)
 	}
 }

@@ -182,6 +182,27 @@ func TestAddHubPeerCredential(t *testing.T) {
 // Q1 through hub add: a later one-file hub serves nothing and is told which
 // hub does; a later per-operation hub drops its read file, as today.
 func TestAddHubReadScopeWithPeer(t *testing.T) {
+	// rerun adds each hub again with its unchanged directory, as a refresh
+	// does: the serving hub stays, and no line says it moved (return 1 of
+	// pull request 348: the refresh of a six-file reader gave the scope to
+	// a later one-file hub).
+	rerun := func(t *testing.T, path string, dirs [][2]string) {
+		t.Helper()
+		before, err := LoadConfig(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range dirs {
+			r, err := AddHub(path, hubRequest(d[0], d[1]), (&recordProbe{}).probe)
+			if err != nil || r.Scope != nil {
+				t.Fatalf("hub add %s again: %+v %v", d[0], r.Scope, err)
+			}
+			c, err := LoadConfig(path)
+			if err != nil || c.ReadScope() != before.ReadScope() {
+				t.Fatalf("hub add %s again: serving hub %q %v, want %q", d[0], c.ReadScope(), err, before.ReadScope())
+			}
+		}
+	}
 	// second is a copy of dir provisioned by another hub.
 	second := func(t *testing.T, dir string) string {
 		t.Helper()
@@ -205,14 +226,17 @@ func TestAddHubReadScopeWithPeer(t *testing.T) {
 		if _, err := AddHub(path, hubRequest("a", a), (&recordProbe{}).probe); err != nil {
 			t.Fatal(err)
 		}
-		r, err := AddHub(path, hubRequest("b", second(t, a)), (&recordProbe{}).probe)
+		b := second(t, a)
+		r, err := AddHub(path, hubRequest("b", b), (&recordProbe{}).probe)
 		if err != nil || r.ReadScope != "a" || r.Hub.PeerTokenFile == "" {
 			t.Fatalf("%+v %v", r, err)
 		}
+		rerun(t, path, [][2]string{{"a", a}, {"b", b}})
 	})
 	t.Run("six after one file", func(t *testing.T) {
 		path := writeConfig(t, validConfig)
-		if _, err := AddHub(path, hubRequest("a", peerDir(t)), (&recordProbe{}).probe); err != nil {
+		a := peerDir(t)
+		if _, err := AddHub(path, hubRequest("a", a), (&recordProbe{}).probe); err != nil {
 			t.Fatal(err)
 		}
 		b := second(t, credDir(t))
@@ -220,6 +244,7 @@ func TestAddHubReadScopeWithPeer(t *testing.T) {
 		if err != nil || r.ReadScope != "a" || r.Hub.ReadTokenFile != "" || r.Hub.RedemptionTokenFile == "" {
 			t.Fatalf("%+v %v", r, err)
 		}
+		rerun(t, path, [][2]string{{"a", a}, {"b", b}})
 	})
 	t.Run("one file after six with read", func(t *testing.T) {
 		path := writeConfig(t, validConfig)
@@ -235,6 +260,12 @@ func TestAddHubReadScopeWithPeer(t *testing.T) {
 		c, err := LoadConfig(path)
 		if err != nil || c.ReadScope() != "a" {
 			t.Fatalf("scope %q %v", c.ReadScope(), err)
+		}
+		// The refresh: a again with its unchanged six files keeps its
+		// read file and the scope, beside a later one-file hub.
+		rerun(t, path, [][2]string{{"a", a}, {"b", b}})
+		if c, _ := LoadConfig(path); c.AimemHubs[0].ReadTokenFile == "" {
+			t.Fatal("the refresh dropped a's read_token_file")
 		}
 	})
 }
@@ -395,6 +426,14 @@ func TestMoveChangesReadScope(t *testing.T) {
 					if after, _ := os.ReadFile(path); string(after) != string(before) {
 						t.Fatal("the file changed")
 					}
+					if how == "config migrate" {
+						_, err = MigrateConfig(path, MigrateOptions{Now: migrateNow, CredDir: dir})
+					} else {
+						_, err = AddHub(path, hubRequest("a", dir), (&recordProbe{}).probe)
+					}
+					if err == nil || !strings.HasSuffix(err.Error(), c.err) {
+						t.Fatalf("second run: got %v, want an error ending %q", err, c.err)
+					}
 					return
 				}
 				if err != nil || !reflect.DeepEqual(scope, c.scope) {
@@ -403,6 +442,23 @@ func TestMoveChangesReadScope(t *testing.T) {
 				cfg, err := LoadConfig(path)
 				if err != nil || cfg.ReadScope() != c.after {
 					t.Fatalf("serving hub %q %v, want %q", cfg.ReadScope(), err, c.after)
+				}
+				// The same command a second time changes nothing and says
+				// nothing of the scope.
+				if how == "config migrate" {
+					var r MigrateReport
+					r, err = MigrateConfig(path, MigrateOptions{Now: migrateNow, CredDir: dir})
+					scope = r.Scope
+				} else {
+					var r HubReport
+					r, err = AddHub(path, hubRequest("a", dir), (&recordProbe{}).probe)
+					scope = r.Scope
+				}
+				if err != nil || scope != nil {
+					t.Fatalf("second run: %+v %v", scope, err)
+				}
+				if cfg, err = LoadConfig(path); err != nil || cfg.ReadScope() != c.after {
+					t.Fatalf("second run: serving hub %q %v, want %q", cfg.ReadScope(), err, c.after)
 				}
 			})
 		}

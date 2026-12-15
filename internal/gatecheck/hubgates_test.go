@@ -448,6 +448,7 @@ func TestInternalReviews(t *testing.T) {
 			text: `the task's size "MMMMMMMMMMMMMMMM" (cut) is not one of XS, S, M, L, XL`},
 		{name: "G10 control character", size: "M\n", gate: GateSize, value: Unknown, text: `the task's size "M\n" is not one of XS, S, M, L, XL`},
 		{name: "G10 a number", sizeRaw: "3", gate: GateSize, value: Unknown, text: "the task's size is a number, not one of XS, S, M, L, XL"},
+		{name: "G10 a number out of float64's range", sizeRaw: "1e400", gate: GateSize, value: Unknown, text: "the task's size is a number, not one of XS, S, M, L, XL"},
 		{name: "G10 an object", sizeRaw: `{"size":"M"}`, gate: GateSize, value: Unknown, text: "the task's size is an object, not one of XS, S, M, L, XL"},
 		{name: "G10 a list", sizeRaw: `["M"]`, gate: GateSize, value: Unknown, text: "the task's size is a list, not one of XS, S, M, L, XL"},
 		{name: "G10 true", sizeRaw: "true", gate: GateSize, value: Unknown, text: "the task's size is true, not one of XS, S, M, L, XL"},

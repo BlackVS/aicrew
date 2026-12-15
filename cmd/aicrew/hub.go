@@ -106,6 +106,10 @@ func liveTeamRead(ctx context.Context) svcconfig.Probe {
 			return err
 		}
 		if _, err := cl.ReadTeams(ctx); err != nil {
+			if reason := hubteams.NotOnList(err); reason != "" {
+				return fmt.Errorf("the hub refused the team read with peer_forbidden: %s: issue the credential again with it "+
+					"(aimem identity cred issue ... --operation)", reason)
+			}
 			code := hubteams.Code(err)
 			if remedy, ok := hubRemedies[code]; ok {
 				return fmt.Errorf("the hub refused the team read with %s: %s", code, remedy)

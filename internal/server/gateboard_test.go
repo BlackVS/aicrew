@@ -1,14 +1,21 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
+	"net/http"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/BlackVS/aicrew/internal/forge"
 	"github.com/BlackVS/aicrew/internal/gatecheck"
 	"github.com/BlackVS/aicrew/internal/hubteams"
+	"github.com/BlackVS/aicrew/internal/verifier"
 )
 
 // fakeGateReads is the hub client's G7 and G10 reads (aicrew task
@@ -63,9 +70,21 @@ func TestHubBoardReviewGates(t *testing.T) {
 		"record absent":     {f: fakeGateReads{canRead: true, team: gateTeam(``, true)}, want: gatecheck.ReviewGates{Repository: true}},
 		"record malformed":  {f: fakeGateReads{canRead: true, team: gateTeam(`{"status":3}`, true)}, want: gatecheck.ReviewGates{Repository: true}},
 		"record not object": {f: fakeGateReads{canRead: true, team: gateTeam(`"set"`, true)}, want: gatecheck.ReviewGates{Repository: true}},
+		"external_reviewer key absent": {f: fakeGateReads{canRead: true, team: gateTeam(`{"status":"set","external_review":"none"}`, true)},
+			want: gatecheck.ReviewGates{Repository: true}},
+		"external_review key absent": {f: fakeGateReads{canRead: true, team: gateTeam(`{"status":"set","external_reviewer":null}`, true)},
+			want: gatecheck.ReviewGates{Repository: true}},
+		"status key absent": {f: fakeGateReads{canRead: true, team: gateTeam(`{"external_review":"none","external_reviewer":null}`, true)},
+			want: gatecheck.ReviewGates{Repository: true}},
+		"status null": {f: fakeGateReads{canRead: true, team: gateTeam(`{"status":null,"external_review":"none","external_reviewer":null}`, true)},
+			want: gatecheck.ReviewGates{Repository: true}},
+		"external_review not a string": {f: fakeGateReads{canRead: true, team: gateTeam(`{"status":"set","external_review":1,"external_reviewer":null}`, true)},
+			want: gatecheck.ReviewGates{Repository: true}},
 		"project absent": {f: fakeGateReads{canRead: true, team: hubteams.Team{TeamID: "team-1", Enabled: true}},
 			err: "the team has no grant on project proj"},
-		"refused":      {f: fakeGateReads{canRead: true, teamErr: &hubteams.Error{Code: "peer_forbidden"}}, err: "peer_forbidden"},
+		"refused": {f: fakeGateReads{canRead: true, teamErr: &hubteams.Error{Code: "peer_forbidden"}}, err: "peer_forbidden"},
+		"team.read not on the list": {f: fakeGateReads{canRead: true, teamErr: notOnList("team.read")},
+			err: "peer_forbidden: team.read is not on the list of the credential in peer_token_file"},
 		"no team.read": {f: fakeGateReads{}, err: gatecheck.ErrNoPeerRead.Error()},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -106,11 +125,66 @@ func TestHubBoardTaskSize(t *testing.T) {
 	if _, err := b.TaskSize(ctx, "proj", "task-1"); err == nil || err.Error() != "task_not_found" {
 		t.Fatalf("refused: %v", err)
 	}
+	// G10's text names the operation and the key, whole within the bound
+	// the gate check shows (return 1 of pull request 348).
+	f.sizeErr = notOnList("task.read")
+	want := "peer_forbidden: task.read is not on the list of the credential in peer_token_file"
+	if _, err := b.TaskSize(ctx, "proj", "task-1"); err == nil || err.Error() != want || strings.Contains(forge.Shown(want), "(cut)") {
+		t.Fatalf("not on the list: %v", err)
+	}
 	six := &fakeGateReads{}
 	if _, err := (hubBoard{rc: six, g: six}).TaskSize(ctx, "proj", "task-1"); !errors.Is(err, gatecheck.ErrNoTaskRead) || len(six.asked) != 0 {
 		t.Fatalf("a six-file binding: %v %v", err, six.asked)
 	}
 	if _, err := (hubBoard{rc: six}).TaskSize(ctx, "proj", "task-1"); !errors.Is(err, gatecheck.ErrNoPeerRead) {
 		t.Fatalf("no gate reads: %v", err)
+	}
+}
+
+// notOnList is the client's refusal of an operation that is not on the list
+// of the one-file credential.
+func notOnList(op string) *hubteams.Error {
+	return &hubteams.Error{Code: "peer_forbidden", Reason: op + " is not on the list of the credential in peer_token_file", PeerList: true}
+}
+
+// A redemption the hub refuses because identity.redeem is not on the
+// credential's list: the member is refused as before, and the operator's
+// log names the operation and the key, on the session entry and on an
+// invitation's completion (return 1 of pull request 348).
+func TestRedemptionNotOnTheListIsLogged(t *testing.T) {
+	const line = "identity.redeem is not on the list of the credential in peer_token_file"
+	refusal := &verifier.Error{Code: "peer_forbidden", Reason: line, PeerList: true}
+	e := setupAPI(t)
+	form := e.entryForm(t)
+	e.v.mu.Lock()
+	e.v.refusal = refusal
+	e.v.mu.Unlock()
+	refused(t, e.exchange(t, "enter-nolist", form), http.StatusServiceUnavailable, "aimem_unconfigured")
+	if logs := e.logs.String(); !strings.Contains(logs, "redemption refused by the hub") || !strings.Contains(logs, line) {
+		t.Fatalf("session entry: the log does not name the operation:\n%s", logs)
+	}
+	r := setupRedeem(t, true)
+	_, code := r.join(t, "inv-nolist")
+	ch := r.begin(t, "b-nolist", code)
+	r.v.mu.Lock()
+	r.v.refusal = refusal
+	r.v.mu.Unlock()
+	got := r.complete(t, "c-nolist", code, ch.body["challenge_id"].(string), r.v.receipt(1))
+	if got.status == http.StatusOK {
+		t.Fatalf("completed: %s", got.raw)
+	}
+	if logs := r.logs.String(); !strings.Contains(logs, "redemption refused by the hub") || !strings.Contains(logs, line) {
+		t.Fatalf("invitation: the log does not name the operation:\n%s", logs)
+	}
+}
+
+// The warnings of a team read, a grants refresh and a board read name the
+// operation and the key when the credential's list lacks it.
+func TestHubReadWarningsNameTheOperation(t *testing.T) {
+	var logs bytes.Buffer
+	s := &Server{log: slog.New(slog.NewTextHandler(&logs, nil)), boardPaused: map[string]time.Time{}}
+	s.boardRefused(context.Background(), "main", "hub-a", notOnList("board.read"))
+	if !strings.Contains(logs.String(), `reason="board.read is not on the list of the credential in peer_token_file"`) {
+		t.Fatalf("board read:\n%s", logs.String())
 	}
 }

@@ -338,7 +338,11 @@ an address; it holds no secret itself:
   alone`), and a block with neither it nor `redemption_token_file` is
   refused too. When the hub refuses a call for an operation the credential's
   list lacks, the error names the operation and the key, for example
-  `task.read is not on the list of the credential in peer_token_file`. The
+  `task.read is not on the list of the credential in peer_token_file`.
+  `aicrew hub add`, the gate check, team registration and the team grants
+  read show it in place of their usual advice, the warnings of the board and
+  team reads carry it, and a refused redemption logs it, since the member's
+  refusal names no credential of this service. The
   per-operation keys below are the binding before one peer credential: they
   are still read, and "Moving a hub to one peer credential" (below) moves
   them.
@@ -1769,7 +1773,9 @@ reports is an input:
   by the account the project's review gates record names, G8 and G9 the
   internal and architect reviews from the task's review records, and G10 the
   task's typed size. G7 reads the project's review gates record from
-  `team.read`; G10 reads the size from `task.read`, which only a binding of
+  `team.read`, only when its three keys (`status`, `external_review`,
+  `external_reviewer`) are all present: a record without one gives no
+  status. G10 reads the size from `task.read`, which only a binding of
   one peer credential carries: with the per-operation files, G10 answers
   unknown and says to move the binding. A size other than `XS`, `S`, `M`,
   `L` and `XL` is unknown, shown quoted and cut to 16 characters.

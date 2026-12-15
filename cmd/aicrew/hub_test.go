@@ -233,3 +233,30 @@ func TestHubAddSaysTheReadScopeMoved(t *testing.T) {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
 }
+
+// A one-file credential whose list lacks team.read: hub add's probe names
+// the operation and the key, not service_id (return 1 of pull request 348).
+func TestHubAddNamesTheMissingOperation(t *testing.T) {
+	dir, _ := provisionDir(t)
+	peer := "aimem_peer_" + strings.Repeat("9", 64)
+	f, err := privatefile.Create(filepath.Join(dir, svcconfig.PeerTokenFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(peer + "\n")
+	f.Close()
+	srv, pin := fakeHub(t, peer, "peer_forbidden")
+	path := filepath.Join(t.TempDir(), "aicrewd.json")
+	if err := os.WriteFile(path, []byte(hubTestConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runHubCmd(t, "add", "main", "--config", path, "--base-url", srv.URL,
+		"--tls-trust-mode", "spki_sha256", "--tls-trust-value", pin, "--cred-dir", dir)
+	if code == 0 || !strings.Contains(errOut, "the hub refused the team read with peer_forbidden: team.read is not on the list "+
+		"of the credential in peer_token_file: issue the credential again with it") || strings.Contains(errOut, "service_id") {
+		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+	}
+	if raw, _ := os.ReadFile(path); string(raw) != hubTestConfig {
+		t.Fatal("the config changed")
+	}
+}

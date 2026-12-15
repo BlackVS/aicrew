@@ -91,7 +91,7 @@ func (s *Server) fetchTeam(ctx context.Context, t store.Team) (store.TeamGrantsR
 	team, err := b.teams.ReadTeam(ctx, t.ID)
 	read, ok := grantsRead(b.id, team, err, s.grantsNow())
 	if !ok {
-		s.log.Warn("team read", "team_id", t.ID, "hub", t.Hub, "code", hubteams.Code(err))
+		s.log.Warn("team read", "team_id", t.ID, "hub", t.Hub, "code", hubteams.Code(err), "reason", hubteams.NotOnList(err))
 		return read, "hub_unavailable"
 	}
 	return read, ""
@@ -167,7 +167,7 @@ func (s *Server) refreshGrants(ctx context.Context) {
 		at := s.grantsNow()
 		all, err := b.teams.ReadTeams(ctx)
 		if err != nil {
-			s.log.Warn("refresh grants", "hub", alias, "code", hubteams.Code(err))
+			s.log.Warn("refresh grants", "hub", alias, "code", hubteams.Code(err), "reason", hubteams.NotOnList(err))
 			continue
 		}
 		byID := make(map[string]hubteams.Team, len(all))

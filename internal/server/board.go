@@ -124,7 +124,7 @@ func (s *Server) boardRefused(ctx context.Context, alias, hubID string, err erro
 			s.log.Error("read the board: reset the cursor", "hub", alias, "err", err)
 		}
 	default:
-		s.log.Warn("read the board", "hub", alias, "code", code)
+		s.log.Warn("read the board", "hub", alias, "code", code, "reason", hubteams.NotOnList(err))
 		var e *hubteams.Error
 		if errors.As(err, &e) && e.Retryable {
 			s.boardPaused[alias] = time.Now().Add(max(e.RetryAfter, BoardTick))

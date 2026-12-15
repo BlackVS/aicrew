@@ -125,14 +125,15 @@ func AddHub(path string, req HubRequest, probe Probe) (HubReport, error) {
 			r.Pending = append(r.Pending, h.Name)
 		}
 	}
-	// The first hub that can read serves the read scope. A per-operation
-	// entry drops its read file when another hub can read, as only one hub
-	// may name one; a one-file entry after the serving hub makes no read.
+	// The first hub that can read serves the read scope. An entry is not
+	// the first when a hub before it can read. A per-operation entry also
+	// drops its read file when a later hub names a read_token_file, as only
+	// one hub may name one; a later one-file hub is never a reason.
 	for i, h := range c.AimemHubs {
 		if h.Name == req.Name || !h.ReadsReservations() {
 			continue
 		}
-		if hub.PeerTokenFile == "" || i < r.Index {
+		if i < r.Index || hub.PeerTokenFile == "" && h.ReadTokenFile != "" {
 			r.ReadScope = h.Name
 			break
 		}

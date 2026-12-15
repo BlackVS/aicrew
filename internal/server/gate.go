@@ -132,11 +132,31 @@ type hubBoard struct {
 	g  hubGateReads
 }
 
-// reviewGatesRecord is the record as team.read gives it; a null is nil.
-type reviewGatesRecord struct {
-	Status           string  `json:"status"`
-	ExternalReview   *string `json:"external_review"`
-	ExternalReviewer *string `json:"external_reviewer"`
+// reviewGatesRecord reads the record as team.read gives it: its three keys
+// always present, a null value read as "". A record without one of them, or
+// with a value of another kind, is not in the form, and gives no status.
+func reviewGatesRecord(raw json.RawMessage) (status, review, reviewer string, ok bool) {
+	var rec map[string]json.RawMessage
+	if json.Unmarshal(raw, &rec) != nil {
+		return "", "", "", false
+	}
+	var vals [3]*string
+	for i, key := range []string{"status", "external_review", "external_reviewer"} {
+		v, present := rec[key]
+		if !present || json.Unmarshal(v, &vals[i]) != nil {
+			return "", "", "", false
+		}
+	}
+	if vals[0] == nil {
+		return "", "", "", false
+	}
+	str := func(p *string) string {
+		if p == nil {
+			return ""
+		}
+		return *p
+	}
+	return *vals[0], str(vals[1]), str(vals[2]), true
 }
 
 // ReviewGates reads the team and the project's record in it. A record that
@@ -155,16 +175,8 @@ func (b hubBoard) ReviewGates(ctx context.Context, teamID, project string) (gate
 			continue
 		}
 		g := gatecheck.ReviewGates{Repository: p.Repository != nil}
-		var rec reviewGatesRecord
-		if len(p.ReviewGates) == 0 || json.Unmarshal(p.ReviewGates, &rec) != nil {
-			return g, nil
-		}
-		g.Status = rec.Status
-		if rec.ExternalReview != nil {
-			g.ExternalReview = *rec.ExternalReview
-		}
-		if rec.ExternalReviewer != nil {
-			g.Reviewer = *rec.ExternalReviewer
+		if status, review, reviewer, ok := reviewGatesRecord(p.ReviewGates); ok {
+			g.Status, g.ExternalReview, g.Reviewer = status, review, reviewer
 		}
 		return g, nil
 	}

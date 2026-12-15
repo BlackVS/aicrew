@@ -162,6 +162,9 @@ func holderOutside(team opapi.TeamReview, authors []string) bool {
 // hub_unavailable with the failed step.
 func readFailure(err error) string {
 	code := hubteams.Code(err)
+	if reason := hubteams.NotOnList(err); reason != "" {
+		return code + ": " + reason
+	}
 	if code == "" {
 		return hubteams.CodeUnavailable
 	}

@@ -437,8 +437,12 @@ func TestPeerCredential(t *testing.T) {
 		t.Errorf("an answer for another task: %v", err)
 	}
 	if _, err := pc.ReadTaskSize(ctx, "proj", "task-forbidden"); err == nil || err.Error() !=
-		"hub team operation: peer_forbidden (task.read is not on the list of the credential in peer_token_file)" {
+		"hub team operation: peer_forbidden (task.read is not on the list of the credential in peer_token_file)" ||
+		NotOnList(err) != "task.read is not on the list of the credential in peer_token_file" {
 		t.Errorf("an operation not on the list: %v", err)
+	}
+	if NotOnList(&Error{Code: "peer_forbidden", Reason: "refused"}) != "" {
+		t.Error("a refusal of the per-operation files read as not on the list")
 	}
 	if _, err := pc.ReadTaskSize(ctx, "proj", "task-gone"); err == nil {
 		t.Error("a refused read answered")

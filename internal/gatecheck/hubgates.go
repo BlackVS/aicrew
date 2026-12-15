@@ -8,6 +8,7 @@ package gatecheck
 // task's typed size.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -340,7 +341,9 @@ func (k *check) size(ctx context.Context, a *Attempt) string {
 		k.a.set(GateSize, Unknown, sizeNotCarried)
 		return ""
 	}
-	if json.Unmarshal(raw, &v) != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if dec.Decode(&v) != nil {
 		k.a.set(GateSize, Unknown, "the task's size is not JSON the hub's read gives")
 		return ""
 	}
@@ -367,7 +370,7 @@ func kindOf(v any) string {
 	switch v := v.(type) {
 	case bool:
 		return strconv.FormatBool(v)
-	case float64:
+	case json.Number:
 		return "a number"
 	case map[string]any:
 		return "an object"

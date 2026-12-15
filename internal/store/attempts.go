@@ -169,8 +169,12 @@ type Attempt struct {
 	PendingMessage  string       `json:"pending_message,omitempty"`
 	// PendingRefusal is aimem's refusal code the acting member reported for
 	// the pending step when it voided it.
-	PendingRefusal       string `json:"pending_refusal,omitempty"`
-	AcceptedResult       int64  `json:"accepted_result,omitempty"`
+	PendingRefusal string `json:"pending_refusal,omitempty"`
+	AcceptedResult int64  `json:"accepted_result,omitempty"`
+	// AcceptedHead is the full commit SHA the accept named and the hub read
+	// on the forge; "" for an accept recorded before schema v42 or for a
+	// project with no forge identity set (accepthead.go).
+	AcceptedHead         string `json:"accepted_head,omitempty"`
 	AcceptedBySession    string `json:"accepted_by_session,omitempty"`
 	AcceptedByGeneration int64  `json:"accepted_by_generation,omitempty"`
 	FinalizedResult      int64  `json:"finalized_result,omitempty"`
@@ -1296,7 +1300,8 @@ const attemptColumns = `id, team_id, task_hub_id, task_project_id, task_id, work
 	terminal_evidence, stop, stop_by, stop_session, stop_reason, stop_at, origin, process_verified_receipt,
 	delivery_result, delivery_evidence, delivery_by_agent, delivery_by_session, delivery_by_generation, delivery_at,
 	recovered_by, recovered_fence, recovered_at, revision, created_at, updated_at,
-	repository_kind, repository_url, repository_access, default_branch, blocked_reason, blocked_since, pending_refusal`
+	repository_kind, repository_url, repository_access, default_branch, blocked_reason, blocked_since, pending_refusal,
+	accepted_head`
 
 func getAttempt(ctx context.Context, q querier, id string) (Attempt, error) {
 	var (
@@ -1320,7 +1325,7 @@ func getAttempt(ctx context.Context, q querier, id string) (Attempt, error) {
 		&a.DeliveryResult, &a.DeliveryEvidence, &a.DeliveryByAgent, &a.DeliveryBySession, &a.DeliveryByGeneration, &deliveryAt,
 		&a.RecoveredBy, &a.RecoveredFence, &a.RecoveredAt, &a.Revision, &created, &updated,
 		&a.Repository.Kind, &a.Repository.URL, &a.Repository.Access, &a.Repository.DefaultBranch, &blockedReason, &blockedAt,
-		&a.PendingRefusal)
+		&a.PendingRefusal, &a.AcceptedHead)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Attempt{}, fmt.Errorf("attempt %s: %w", id, ErrNotFound)
 	}

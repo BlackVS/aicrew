@@ -22,6 +22,9 @@ type releaseBody struct {
 type reviewBody struct {
 	ResultSeq int64                `json:"result_seq"`
 	Decision  store.ReviewDecision `json:"decision"`
+	// Head is the full commit SHA the coordinator reviewed: required for
+	// an accept, refused for a rework (accepthead.go).
+	Head string `json:"head,omitempty"`
 }
 
 type deliveryBody struct {

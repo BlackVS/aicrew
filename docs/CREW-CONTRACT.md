@@ -619,9 +619,17 @@ begin needs an `Idempotency-Key`; settle does not.
     journals nothing more. The default `answer-wake` subscription wakes the
     worker with one `action.needed` message whose `answer` subject carries
     the text ("Event delivery").
-- **Review.** `/{id}/review`, with `{result_seq, decision}`: the team's
-  current coordinator accepts the latest submitted result, or returns it for
-  rework. It is local, and no member reviews its own result.
+- **Review.** `/{id}/review`, with `{result_seq, decision, head}`: the
+  team's current coordinator accepts the latest submitted result, or returns
+  it for rework. It is local, and no member reviews its own result. An
+  accept names `head`, the full commit SHA the coordinator reviewed; a
+  rework names none. aicrewd reads the attempt's pull request with the
+  project's forge identity before it records the accept, and refuses it
+  (`accept_refused`) when the pull request is at another head, is closed,
+  or is not known, and answers `forge_unavailable` when it cannot read it.
+  For a project with no forge identity set it records the accept with no
+  head and says so in the answer's `note` (DEVELOPMENT.md, "The accept's
+  head").
 - **Confirmed delivery.** `/{id}/confirm-delivery`, with `{result_seq,
   evidence}`: a team member confirms that the accepted result was delivered.
   It is local, and it is audited.

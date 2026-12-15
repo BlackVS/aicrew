@@ -515,7 +515,16 @@ func dropMemberHolds(t *testing.T, raw *sql.DB) {
 // dropForgeIdentities takes a store back to v40.
 func dropForgeIdentities(t *testing.T, raw *sql.DB) {
 	t.Helper()
+	dropAcceptedHead(t, raw)
 	if _, err := raw.Exec(`DROP TABLE forge_identities`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// dropAcceptedHead takes a store back to v41.
+func dropAcceptedHead(t *testing.T, raw *sql.DB) {
+	t.Helper()
+	if _, err := raw.Exec(`ALTER TABLE attempts DROP COLUMN accepted_head`); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -1424,5 +1433,36 @@ func TestMigrationV41AddsForgeIdentities(t *testing.T) {
 	if err := s2.db.QueryRow(`SELECT (SELECT COUNT(*) FROM attempts), (SELECT COUNT(*) FROM forge_identities)`).Scan(&after, &ids); err != nil ||
 		after != before || ids != 0 {
 		t.Fatalf("after v41: %d attempts (were %d), %d identities, %v", after, before, ids, err)
+	}
+}
+
+// Schema v42 adds the accepted head to a populated v41 store: every attempt
+// is kept with its accepted result, and none names a head, so the gate
+// check answers person for an accept recorded before it.
+func TestMigrationV42AddsTheAcceptedHead(t *testing.T) {
+	ctx := context.Background()
+	s, path := populatedStore(t)
+	var before, accepted int
+	if err := s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(accepted_result > 0), 0) FROM attempts`).Scan(&before, &accepted); err != nil ||
+		before == 0 {
+		t.Fatalf("the populated store's attempts: %d, %v", before, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw := rawDB(t, path)
+	dropAcceptedHead(t, raw)
+	if _, err := raw.Exec(`UPDATE schema_version SET version = 41`); err != nil {
+		t.Fatal(err)
+	}
+	s2, err := Open(ctx, path)
+	if err != nil {
+		t.Fatalf("open the v41 store: %v", err)
+	}
+	defer s2.Close()
+	var after, acceptedAfter, heads int
+	if err := s2.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(accepted_result > 0), 0), COALESCE(SUM(accepted_head != ''), 0) FROM attempts`).Scan(
+		&after, &acceptedAfter, &heads); err != nil || after != before || acceptedAfter != accepted || heads != 0 {
+		t.Fatalf("after v42: %d attempts (were %d), %d accepted (were %d), %d heads, %v", after, before, acceptedAfter, accepted, heads, err)
 	}
 }

@@ -1679,7 +1679,8 @@ does not (`docs/DESIGN-HOST-BOUNDARY.md`, sections 11 and 12; aicrew task
 reports is an input:
 - **The store's gates.** G2, the attempt's accepted result, which must be its
   latest, with the pull request on the attempt's branch in the repository the
-  hub binds to the project now; and G13, no stop of the attempt.
+  hub binds to the project now, at the head the coordinator's accept named
+  ("The accept's head", below); and G13, no stop of the attempt.
 - **The forge's gates**, read with the project's forge identity
   (`aicrew forge-identity`): G1 the identity, G3 to G5 the pull request, its
   state and head and its base, G6 the base branch's rule, G11 CI, G12 merge
@@ -1705,6 +1706,45 @@ credential is checked before the attempt is looked up, so an unknown attempt
 is `404 not_found` only to a caller that may read it. One check makes a
 bounded number of forge reads within 12 seconds; a read the bound ends is
 unknown. Nothing is written to the forge, the store or the board.
+
+### The accept's head
+
+The coordinator's accept names the full commit SHA it reviewed: the review
+step's body is `{"result_seq": N, "decision": "accept", "head": SHA}`
+(CREW-CONTRACT.md, "Review"; aicrew task 01a2781e-7386). Before the store
+step, aicrewd reads the attempt's pull request with the project's forge
+identity and compares its head with the named one:
+- A head that is absent, or not 40 or 64 lower-case hexadecimal digits, is
+  refused `400 invalid_request` before any read. A rework that names a head
+  is refused the same way.
+- The same head: the accept is recorded with it, also for a pull request a
+  person already merged at that head.
+- Another head, a closed pull request, or none known for the attempt:
+  `409 accept_refused`, with a sentence that names it.
+- The forge refuses or does not answer, gives no full head, or the
+  project's identity cannot be used: `503 forge_unavailable`.
+- A project with **no** forge identity set: the accept is recorded with no
+  head, and the answer's `note` says that the head was not checked.
+
+Nothing is recorded on a refusal. The store keeps the head in
+`attempts.accepted_head` (store schema 42, one-way: an older aicrewd refuses
+the store). A rework or a stop forgets it with the accept, and a re-accept
+replaces it. G2 then fails while the pull request is at another head than
+the accepted one, and answers `person` for an accept with no head: one
+recorded before schema 42, or for a project with no forge identity.
+
+A head pushed between aicrewd's read and the store step is recorded as
+accepted at the head the coordinator reviewed, never at the pushed one, so
+the next gate check fails G2. A replay of an accept after the head moved
+answers the 409; the record stands.
+
+**Upgrade order: the hub first, then the members.** An older aicrewd
+decodes the review body strictly and refuses the `head` field, so a member
+upgraded first cannot accept until the hub is upgraded. A member of an older
+release against the new hub sends no head, and its accept is refused with
+the sentence that asks for one; its coordinator can accept again with
+`head`, also before its home is upgraded, since the launcher forwards the
+step's body as it is.
 
 ### The team's state from the architect seat: `aicrew status`
 

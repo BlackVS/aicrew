@@ -667,7 +667,7 @@ func TestReviewDeliveryFinalizeEndToEnd(t *testing.T) {
 	id := e.runningOffer(t)
 	seq := e.submit(t, id, "submit-1")
 	path := func(action string) string { return AttemptsPath + "/" + id + "/" + action }
-	review := map[string]any{"result_seq": seq, "decision": "accept"}
+	review := map[string]any{"result_seq": seq, "decision": "accept", "head": anyHead}
 	refused(t, e.call(t, e.worker.token, path("review"), "review-self", review), http.StatusForbidden, "attempt_forbidden")
 	if got := e.call(t, e.lead.token, path("review"), "review-1", review); got.status != http.StatusOK ||
 		got.body["phase"] != "accepted" || got.body["accepted_result"] != float64(seq) {
@@ -722,7 +722,7 @@ func TestFinalizeWithoutEvidenceIsRefusedByAimem(t *testing.T) {
 	id := e.runningOffer(t)
 	seq := e.submit(t, id, "submit-1")
 	path := func(action string) string { return AttemptsPath + "/" + id + "/" + action }
-	if got := e.call(t, e.lead.token, path("review"), "review-1", map[string]any{"result_seq": seq, "decision": "accept"}); got.status != http.StatusOK {
+	if got := e.call(t, e.lead.token, path("review"), "review-1", map[string]any{"result_seq": seq, "decision": "accept", "head": anyHead}); got.status != http.StatusOK {
 		t.Fatalf("review: %d %s", got.status, got.raw)
 	}
 	if got := e.call(t, e.lead.token, path("confirm-delivery"), "confirm-1",
@@ -780,7 +780,7 @@ func TestCompleteLoopThroughTheRoutes(t *testing.T) {
 		t.Fatalf("submitted: %v", a)
 	}
 	seq := float64(1)
-	if got := e.call(t, e.lead.token, path("review"), "review-1", map[string]any{"result_seq": seq, "decision": "accept"}); got.status != http.StatusOK {
+	if got := e.call(t, e.lead.token, path("review"), "review-1", map[string]any{"result_seq": seq, "decision": "accept", "head": anyHead}); got.status != http.StatusOK {
 		t.Fatalf("review: %d %s", got.status, got.raw)
 	}
 	if got := e.call(t, e.lead.token, path("confirm-delivery"), "confirm-1",

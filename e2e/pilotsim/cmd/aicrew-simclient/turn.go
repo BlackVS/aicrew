@@ -1338,10 +1338,18 @@ func (m *member) reviewResult(ctx context.Context, r submitted, a agent.OpenAtte
 		}
 		m.note("Posted the local review of %s at head %s with forge pr comment: READY_FOR_HUMAN_MERGE.", r.pull, head)
 	}
-	if _, err := m.step(ctx, "review", r.attempt, "", map[string]any{"result_seq": seq, "decision": "accept"}); err != nil {
+	// This release's guidance names the head the review read, which the
+	// hub checks against the forge with its own identity. A home of an
+	// earlier release (the upgrade scenario's first cycle, on the earlier
+	// hub) accepts without one, as its guidance says.
+	body := map[string]any{"result_seq": seq, "decision": "accept"}
+	if m.acceptNamesHead() {
+		body["head"] = head
+	}
+	if _, err := m.step(ctx, "review", r.attempt, "", body); err != nil {
 		return err
 	}
-	m.note("Accepted result %d of attempt %s.", seq, r.attempt)
+	m.note("Accepted result %d of attempt %s at head %s.", seq, r.attempt, head)
 	return nil
 }
 
@@ -1442,6 +1450,17 @@ func (m *member) submitAnyway(ctx context.Context, b brief) error {
 // review`, as the stand-in follows its home's guidance: the upgrade
 // scenario's first cycle runs on the previous release's homes. A home
 // whose guidance cannot be read is taken as an earlier one.
+// acceptHeadGuidance is the part of this release's guidance that tells the
+// coordinator its accept names the head it reviewed.
+const acceptHeadGuidance = "An `accept` names `head`, the full commit SHA you reviewed"
+
+// acceptNamesHead says whether the home's guidance has its accept name the
+// head, as this release's does.
+func (m *member) acceptNamesHead() bool {
+	raw, err := os.ReadFile(filepath.Join(m.home, "docs", "ROLES.md"))
+	return err == nil && bytes.Contains(raw, []byte(acceptHeadGuidance))
+}
+
 func (m *member) reviewCommand() bool {
 	raw, err := os.ReadFile(filepath.Join(m.home, "docs", "ROLES.md"))
 	return err == nil && bytes.Contains(raw, []byte(reviewGuidance))

@@ -739,6 +739,10 @@ This is feature 5's check.
 
 ### Upgrading a member (member host)
 
+Upgrade the hub's aicrewd first, then the members: a release whose
+coordinator's accept names the reviewed head (DEVELOPMENT.md, "The accept's
+head") is refused by an older aicrewd.
+
 An upgrade is three steps on each member's host, in this order:
 1. Step 5's aicrew one-liner, at the new release's tag. It replaces the
    binaries. A home's service that runs is stopped before the swap and

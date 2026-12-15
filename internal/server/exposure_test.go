@@ -89,6 +89,10 @@ var (
 		// The member's open attempt as its worker, in its session status,
 		// for the turn loop's continuation (A3).
 		"MemberAttemptFor": true,
+		// The accept's subject, by the team's current coordinator's session
+		// token, read before the hub reads the forge for the accept's head
+		// (7386).
+		"AcceptSubject": true,
 	}
 	// operatorOps are the *store.Store operations only the operator API's
 	// functions handed the operator's caller may call.
@@ -132,6 +136,8 @@ var (
 		// The settle route's read scope under one deadline (a wrapper of
 		// the configured reader; it trusts no caller).
 		"store.ReaderUntil": true,
+		// The shape of a full commit SHA (7386).
+		"store.FullHead": true,
 	}
 )
 

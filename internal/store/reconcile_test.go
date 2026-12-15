@@ -144,7 +144,7 @@ func TestReconcileFinalizeOnlyOnItsReceipt(t *testing.T) {
 	finalizing := func(t *testing.T) (claimStopEnv, Attempt, Step) {
 		e := newClaimStopEnv(t)
 		a, seq := e.submitted(t, "task-1")
-		if _, err := e.s.ReviewWithToken(ctx, "review-1", e.leadTok, a.ID, seq, ReviewAccept); err != nil {
+		if _, err := e.s.ReviewWithToken(ctx, "review-1", e.leadTok, a.ID, ResultReview{ResultSeq: seq, Decision: ReviewAccept}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := e.s.ConfirmDeliveryWithToken(ctx, "confirm-1", e.leadTok, a.ID, seq, deliveryEvidence); err != nil {

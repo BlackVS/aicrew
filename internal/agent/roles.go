@@ -126,6 +126,12 @@ const resultSeqSource = "`result_seq` is the latest result's number: the worker'
 	"(`(result_seq N)`), and `aicrew-agent attempts` shows it as the attempt's `latest_result`. Never guess it: " +
 	"each submit after a rework is a new result with the next number."
 
+// acceptHeadSource says what an accept's head is (aicrew task 01a2781e-7386).
+const acceptHeadSource = "An `accept` names `head`, the full commit SHA you reviewed: the `head:` line of " +
+	"`aicrew-agent forge pr show` when you read the pull request. The hub reads the pull request with its own identity " +
+	"and refuses the accept when its head is another one: then read it again, review the new head and accept naming it. " +
+	"A `rework` names no head."
+
 // workerResultSeq says where a worker's finalize reads the result's number.
 const workerResultSeq = "`result_seq` is the number in the coordinator's \"confirmed the delivery of result N\" message; " +
 	"never guess it."
@@ -188,8 +194,8 @@ var guideRoles = []guideRole{
 				"dependencies itself and refuses an offer while any is not DONE."},
 			{"withdraw", "--attempt ATTEMPT_ID --task TASK_ID", "", "Release an offer that was declined, expired or is no " +
 				"longer wanted, before it was accepted."},
-			{"review", "--attempt ATTEMPT_ID", `{"result_seq": 1, "decision": "accept"}`, "Decide on the worker's latest " +
-				"submitted result: `accept`, or `rework` to send it back. " + resultSeqSource},
+			{"review", "--attempt ATTEMPT_ID", `{"result_seq": 1, "decision": "accept", "head": "HEAD_SHA"}`, "Decide on the worker's latest " +
+				"submitted result: `accept`, or `rework` to send it back. " + resultSeqSource + " " + acceptHeadSource},
 			{"confirm-delivery", "--attempt ATTEMPT_ID", `{"result_seq": 1, "evidence": [` +
 				`{"kind": "reviewed_head", "ref": "REVIEW_URL"}, {"kind": "human_merge", "ref": "MERGE_COMMIT_URL"}, ` +
 				`{"kind": "post_merge_ci", "ref": "CI_RUN_URL"}]}`, "Your launcher takes this step itself after the " +

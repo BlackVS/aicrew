@@ -76,6 +76,9 @@ func runHub(ctx context.Context, args []string, stdout, stderr io.Writer, now ti
 	case r.ReadScope != "":
 		fmt.Fprintf(stdout, "%s is not used: hub %s serves the reservation read scope, and only one hub may\n", svcconfig.ReadTokenFile, r.ReadScope)
 	}
+	if r.Scope != nil {
+		fmt.Fprintln(stdout, r.Scope)
+	}
 	if len(r.Unused) > 0 {
 		fmt.Fprintf(stdout, "the %d per-operation files in the directory are not used: %s holds the one peer credential (%s)\n",
 			len(r.Unused), svcconfig.PeerTokenFile, strings.Join(r.Unused, ", "))

@@ -13,6 +13,11 @@ import (
 // The one peer credential (aicrew task 01a27602-e8f8): the cells of the
 // criterion 1 table (comments 988 and 990 on the task).
 
+// secondReader is the refusal of a read file on a hub after the serving
+// one, with its remedy.
+const secondReader = "config: aimem_hubs[1].read_token_file: only one hub serves the reservation read scope (a does); " +
+	"move hub b to one peer credential first (aicrew hub add b with its directory), and hub a then serves the scope"
+
 // emptyKey is a per-operation key written with no file.
 var emptyKey = regexp.MustCompile(`_token_file"\s*:\s*""`)
 
@@ -109,9 +114,9 @@ func TestReadScopeAcrossHubs(t *testing.T) {
 		"six with read, one file":    {hubs: []AimemHub{sixHub("a", testHubID, true), peerHub("b", otherHubID)}, scope: "a"},
 		"six without read, one file": {hubs: []AimemHub{sixHub("a", testHubID, false), peerHub("b", otherHubID)}, scope: "b"},
 		"one file, six with read": {hubs: []AimemHub{peerHub("a", testHubID), sixHub("b", otherHubID, true)},
-			want: `config: aimem_hubs[1].read_token_file: only one hub serves the reservation read scope (a does)`},
+			want: secondReader},
 		"six with read, six with read": {hubs: []AimemHub{sixHub("a", testHubID, true), sixHub("b", otherHubID, true)},
-			want: `config: aimem_hubs[1].read_token_file: only one hub serves the reservation read scope (a does)`},
+			want: secondReader},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg, err := parseHubs(t, c.hubs...)
@@ -323,4 +328,87 @@ func TestMovePeerCredential(t *testing.T) {
 			t.Fatalf("%+v %v", c.AimemHubs, err)
 		}
 	})
+}
+
+// The cells of the read scope crossed with the move (the architect's
+// break-it on pull request 348): hub a's directory holds the one file, and
+// a is moved by config migrate or by hub add. A move that changes the
+// serving hub says so; one refused for a later read file names the remedy;
+// one that keeps the serving hub says nothing of it.
+func TestMoveChangesReadScope(t *testing.T) {
+	writeHubs := func(t *testing.T, dir string, b AimemHub) string {
+		t.Helper()
+		a := AimemHub{Name: "a", HubID: testHubID, AimemConfig: AimemConfig{BaseURL: "https://hub.example:8443",
+			TLSTrustMode: "ca_dns", TLSTrustValue: "hub.example", RedemptionTokenFile: filepath.Join(dir, RedemptionTokenFile)},
+			TeamRegisterTokenFile: filepath.Join(dir, TeamRegisterTokenFile), TeamReadTokenFile: filepath.Join(dir, TeamReadTokenFile),
+			BoardReadTokenFile: filepath.Join(dir, BoardReadTokenFile)}
+		hubs := []AimemHub{a, b}
+		if b.Name == "b-first" {
+			b.Name = "b"
+			hubs = []AimemHub{b, a}
+		}
+		var c map[string]any
+		if err := json.Unmarshal([]byte(validConfig), &c); err != nil {
+			t.Fatal(err)
+		}
+		c["aimem_hubs"] = hubs
+		raw, err := json.Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return writeConfig(t, string(raw))
+	}
+	bPeer := peerHub("b", otherHubID)
+	bRead := sixHub("b", otherHubID, true)
+	bFirst := sixHub("b-first", otherHubID, true)
+	moved := &ScopeMove{From: "b", To: "a"}
+	for name, c := range map[string]struct {
+		b     AimemHub
+		scope *ScopeMove
+		after string
+		err   string
+	}{
+		"a six without read, b one file":  {b: bPeer, scope: moved, after: "a"},
+		"a six without read, b read file": {b: bRead, err: secondReader},
+		"b read file, a six without read": {b: bFirst, after: "b"},
+	} {
+		for _, how := range []string{"config migrate", "hub add"} {
+			t.Run(name+", "+how, func(t *testing.T) {
+				dir := peerDir(t)
+				path := writeHubs(t, dir, c.b)
+				before, _ := os.ReadFile(path)
+				var scope *ScopeMove
+				var err error
+				if how == "config migrate" {
+					var r MigrateReport
+					r, err = MigrateConfig(path, MigrateOptions{Now: migrateNow, CredDir: dir})
+					scope = r.Scope
+				} else {
+					var r HubReport
+					r, err = AddHub(path, hubRequest("a", dir), (&recordProbe{}).probe)
+					scope = r.Scope
+				}
+				if c.err != "" {
+					if err == nil || !strings.HasSuffix(err.Error(), c.err) {
+						t.Fatalf("got %v, want an error ending %q", err, c.err)
+					}
+					if after, _ := os.ReadFile(path); string(after) != string(before) {
+						t.Fatal("the file changed")
+					}
+					return
+				}
+				if err != nil || !reflect.DeepEqual(scope, c.scope) {
+					t.Fatalf("scope %+v, %v; want %+v", scope, err, c.scope)
+				}
+				cfg, err := LoadConfig(path)
+				if err != nil || cfg.ReadScope() != c.after {
+					t.Fatalf("serving hub %q %v, want %q", cfg.ReadScope(), err, c.after)
+				}
+			})
+		}
+	}
+	if got := moved.String(); got != "hub a now serves the reservation read scope in place of hub b: the first hub in "+
+		"aimem_hubs that can read serves it, and reservations on hub b are no longer read" {
+		t.Fatalf("line %q", got)
+	}
 }

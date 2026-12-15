@@ -96,6 +96,27 @@ func (c Config) ReadScope() string {
 	return ""
 }
 
+// ScopeMove is a change of the hub that serves the reservation read scope,
+// which an edit of aimem_hubs can make (aicrew task 01a27602-e8f8): From
+// served it before the edit, To after it.
+type ScopeMove struct{ From, To string }
+
+// scopeMove is the change from before to after, or nil when the serving hub
+// stays, or none served before.
+func scopeMove(before, after Config) *ScopeMove {
+	from, to := before.ReadScope(), after.ReadScope()
+	if from == "" || from == to {
+		return nil
+	}
+	return &ScopeMove{From: from, To: to}
+}
+
+// String is the line both commands print.
+func (m ScopeMove) String() string {
+	return fmt.Sprintf("hub %s now serves the reservation read scope in place of hub %s: the first hub in aimem_hubs "+
+		"that can read serves it, and reservations on hub %s are no longer read", m.To, m.From, m.From)
+}
+
 // ReadsReservations says the hub's binding holds a reservation.read
 // credential. Of the hubs that do, the first in aimem_hubs serves the read
 // scope.
@@ -334,7 +355,9 @@ func (c Config) validate() error {
 		if h.ReadTokenFile != "" {
 			if readers != "" {
 				// ReceiptByProof names no hub: one hub serves the read scope.
-				return fmt.Errorf("config: %s.read_token_file: only one hub serves the reservation read scope (%s does)", at, readers)
+				return fmt.Errorf("config: %s.read_token_file: only one hub serves the reservation read scope (%s does); "+
+					"move hub %s to one peer credential first (aicrew hub add %s with its directory), and hub %s then serves the scope",
+					at, readers, h.Name, h.Name, readers)
 			}
 			readers = h.Name
 			if samePath(h.ReadTokenFile, h.RedemptionTokenFile) {

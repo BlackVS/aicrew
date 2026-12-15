@@ -60,6 +60,9 @@ type MigrateReport struct {
 	Note  string
 	// Unused names the per-operation files the moved entry no longer uses.
 	Unused []string
+	// Scope is set when the move changes the hub that serves the
+	// reservation read scope.
+	Scope *ScopeMove
 }
 
 // MissingField is a field still to supply and where its value comes from.
@@ -446,6 +449,6 @@ func movePeer(path string, raw []byte, info os.FileInfo, c Config, opt MigrateOp
 		return MigrateReport{}, err
 	}
 	r = report(nc)
-	r.Migrated, r.Backup, r.Moved, r.Unused = true, backup, old.Name, unusedFiles(dir, moved)
+	r.Migrated, r.Backup, r.Moved, r.Unused, r.Scope = true, backup, old.Name, unusedFiles(dir, moved), scopeMove(c, nc)
 	return r, nil
 }

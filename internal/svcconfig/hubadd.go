@@ -68,6 +68,9 @@ type HubReport struct {
 	// Unused names the per-operation files in the directory that were not
 	// used, because it holds the one peer credential.
 	Unused []string
+	// Scope is set when the edit changes the hub that serves the
+	// reservation read scope.
+	Scope *ScopeMove
 }
 
 // Probe checks the hub with the entry about to be written, live, before
@@ -156,6 +159,7 @@ func AddHub(path string, req HubRequest, probe Probe) (HubReport, error) {
 	if !reflect.DeepEqual(nc, want) {
 		return HubReport{}, errors.New("the rewritten config would not read as the original with this hub added; nothing was written")
 	}
+	r.Scope = scopeMove(c, nc)
 	if probe != nil {
 		if err := probe(hub, c.ServiceID); err != nil {
 			return HubReport{}, err

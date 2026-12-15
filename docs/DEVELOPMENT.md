@@ -541,6 +541,13 @@ issues credential lists:
 4. Check: aicrewd's log at start no longer warns `no task.read credential`
    for the hub, which it does for a binding of the per-operation files.
 
+With several hubs, the order of `aimem_hubs` decides which hub serves the
+reservation read scope: the first that can read. A move that makes an
+earlier hub able to read moves the scope to it, and both commands say so in
+one line; reservations on the hub that served it before are then no longer
+read. A move refused because a later hub names a `read_token_file` says to
+move that hub first.
+
 The old per-operation credentials are then unused; revoke them on the hub
 when convenient. A later operation is a change of the credential's list on
 the hub (`aimem identity cred operations`), with nothing changed here.

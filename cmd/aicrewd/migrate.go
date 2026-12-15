@@ -90,6 +90,9 @@ func migrate(args []string, stdout, stderr io.Writer, now time.Time) int {
 	case r.Moved != "":
 		fmt.Fprintf(stdout, "%s: hub %s now uses the one peer credential (peer_token_file); the previous file is kept as %s\n",
 			*path, r.Moved, r.Backup)
+		if r.Scope != nil {
+			fmt.Fprintln(stdout, r.Scope)
+		}
 		if len(r.Unused) > 0 {
 			fmt.Fprintf(stdout, "the %d per-operation files in the directory are not used: %s holds the one peer credential (%s)\n",
 				len(r.Unused), svcconfig.PeerTokenFile, strings.Join(r.Unused, ", "))

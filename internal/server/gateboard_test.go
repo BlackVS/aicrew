@@ -46,11 +46,11 @@ func (f *fakeGateReads) ReadTaskSize(_ context.Context, project, taskID string) 
 }
 
 func gateTeam(gates string, repo bool) hubteams.Team {
-	p := hubteams.Project{Project: "proj", ReviewGates: json.RawMessage(gates)}
+	p := hubteams.Project{Project: "proj", ReviewGates: json.RawMessage(gates), Exact: true}
 	if repo {
 		p.Repository = &hubteams.Repository{Kind: "github", URL: "https://github.com/o/r"}
 	}
-	return hubteams.Team{TeamID: "team-1", Enabled: true, Projects: []hubteams.Project{p}}
+	return hubteams.Team{TeamID: "team-1", Enabled: true, Projects: []hubteams.Project{p}, Exact: true}
 }
 
 // G7's input: team.read's review gates record of the attempt's project.
@@ -90,7 +90,7 @@ func TestHubBoardReviewGates(t *testing.T) {
 			want: gatecheck.ReviewGates{Repository: true}},
 		"external_review not a string": {f: fakeGateReads{canRead: true, team: gateTeam(`{"status":"set","external_review":1,"external_reviewer":null}`, true)},
 			want: gatecheck.ReviewGates{Repository: true}},
-		"project absent": {f: fakeGateReads{canRead: true, team: hubteams.Team{TeamID: "team-1", Enabled: true}},
+		"project absent": {f: fakeGateReads{canRead: true, team: hubteams.Team{TeamID: "team-1", Enabled: true, Exact: true}},
 			err: "the team has no grant on project proj"},
 		"refused": {f: fakeGateReads{canRead: true, teamErr: &hubteams.Error{Code: "peer_forbidden"}}, err: "peer_forbidden"},
 		"team.read not on the list": {f: fakeGateReads{canRead: true, teamErr: notOnList("team.read")},

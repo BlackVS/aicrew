@@ -29,6 +29,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -275,22 +276,28 @@ type Project struct {
 	// is taken only from the exact key review_gates, named once (see
 	// UnmarshalJSON).
 	ReviewGates json.RawMessage `json:"review_gates,omitempty"`
+	// Exact says the entry names project by its exact key, once, with the
+	// value Project holds. G7 reads only such an entry; every other reader
+	// takes the project as encoding/json reads it.
+	Exact bool `json:"-"`
 }
 
-// UnmarshalJSON reads a project as encoding/json does, except ReviewGates:
-// G7 decides on it, so it comes only from the exact key review_gates,
-// never from a key that differs in case or Unicode folding, and not at all
-// when the key is named twice (aicrew task 01a27602-e8f8, return 2 of pull
-// request 348).
+// UnmarshalJSON reads a project as encoding/json does, except for G7's
+// path: ReviewGates comes only from the exact key review_gates, never from
+// a key that differs in case or Unicode folding, and not at all when the
+// key is named twice, and Exact says whether project is exact and once
+// (aicrew task 01a27602-e8f8, returns 2 and 3 of pull request 348).
 func (p *Project) UnmarshalJSON(data []byte) error {
 	type plain Project
 	var q plain
 	if err := json.Unmarshal(data, &q); err != nil {
 		return err
 	}
-	q.ReviewGates = nil
-	if keys, ok := ExactKeys(data, "review_gates"); ok {
+	q.ReviewGates, q.Exact = nil, false
+	if keys, ok := ExactKeys(data, "project", "review_gates"); ok {
 		q.ReviewGates = keys["review_gates"]
+		var name string
+		q.Exact = keys["project"] != nil && json.Unmarshal(keys["project"], &name) == nil && name == q.Project
 	}
 	*p = Project(q)
 	return nil
@@ -346,6 +353,32 @@ type Team struct {
 	TeamName string    `json:"team_name"`
 	Enabled  bool      `json:"enabled"`
 	Projects []Project `json:"projects"`
+	// Exact says the answer names team_id and projects by their exact
+	// keys, once each, with the values TeamID and Projects hold. G7 reads
+	// the review gates record only through such an answer.
+	Exact bool `json:"-"`
+}
+
+// UnmarshalJSON reads a team as encoding/json does, and sets Exact (return
+// 3 of pull request 348).
+func (t *Team) UnmarshalJSON(data []byte) error {
+	type plain Team
+	var q plain
+	if err := json.Unmarshal(data, &q); err != nil {
+		return err
+	}
+	q.Exact = false
+	if keys, ok := ExactKeys(data, "team_id", "projects"); ok && keys["team_id"] != nil && keys["projects"] != nil {
+		// The values under the exact keys are the ones encoding/json kept:
+		// a key in another spelling beside the exact one, which the decoder
+		// may have taken in its place, makes the answer not exact.
+		var id string
+		var projects []Project
+		q.Exact = json.Unmarshal(keys["team_id"], &id) == nil && id == q.TeamID &&
+			json.Unmarshal(keys["projects"], &projects) == nil && reflect.DeepEqual(projects, q.Projects)
+	}
+	*t = Team(q)
+	return nil
 }
 
 // ReadTeam reads one of the peer's teams. An unknown team is the hub's

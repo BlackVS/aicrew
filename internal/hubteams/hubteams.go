@@ -271,8 +271,72 @@ type Project struct {
 	Process    *ProcessPin `json:"process"`
 	// ReviewGates is the project's review gates record as the hub sent it
 	// (aimem 0.23.0), kept unread here: the gate check reads it, and a
-	// record it cannot read fails only that gate, never the team read.
+	// record it cannot read fails only that gate, never the team read. It
+	// is taken only from the exact key review_gates, named once (see
+	// UnmarshalJSON).
 	ReviewGates json.RawMessage `json:"review_gates,omitempty"`
+}
+
+// UnmarshalJSON reads a project as encoding/json does, except ReviewGates:
+// G7 decides on it, so it comes only from the exact key review_gates,
+// never from a key that differs in case or Unicode folding, and not at all
+// when the key is named twice (aicrew task 01a27602-e8f8, return 2 of pull
+// request 348).
+func (p *Project) UnmarshalJSON(data []byte) error {
+	type plain Project
+	var q plain
+	if err := json.Unmarshal(data, &q); err != nil {
+		return err
+	}
+	q.ReviewGates = nil
+	if keys, ok := ExactKeys(data, "review_gates"); ok {
+		q.ReviewGates = keys["review_gates"]
+	}
+	*p = Project(q)
+	return nil
+}
+
+// ExactKeys reads the JSON object raw and returns the values of keys, each
+// matched byte for byte against the key as JSON spells it after its own
+// escapes are read ("\u0073ize" is size), never by case or Unicode folding
+// as encoding/json matches a struct's fields. ok is false when raw is not
+// one object, or names one of keys more than once; a key raw lacks is
+// absent from the map.
+func ExactKeys(raw []byte, keys ...string) (map[string]json.RawMessage, bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return nil, false
+	}
+	want := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		want[k] = true
+	}
+	out := make(map[string]json.RawMessage, len(keys))
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, false
+		}
+		key, _ := tok.(string)
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return nil, false
+		}
+		if !want[key] {
+			continue
+		}
+		if _, twice := out[key]; twice {
+			return nil, false
+		}
+		out[key] = v
+	}
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') {
+		return nil, false
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, false
+	}
+	return out, true
 }
 
 // Team is one team as team.read reports it: a disabled profile has no
@@ -565,19 +629,21 @@ func (c *Client) ReadTaskSize(ctx context.Context, project, taskID string) (Task
 	if !validID(project) || !validID(taskID) {
 		return TaskSize{}, &Error{Code: "invalid_request", Reason: "task"}
 	}
-	var t struct {
-		Project string          `json:"project"`
-		TaskID  string          `json:"task_id"`
-		Size    json.RawMessage `json:"size"`
-	}
+	var raw json.RawMessage
 	if err := c.call(ctx, http.MethodGet, "task-reads/"+url.PathEscape(project)+"/"+url.PathEscape(taskID),
-		c.cfg.PeerTokenFile, nil, &t); err != nil {
+		c.cfg.PeerTokenFile, nil, &raw); err != nil {
 		return TaskSize{}, err
 	}
-	if t.Project != project || t.TaskID != taskID {
+	// G10 decides on the size: the answer is read by exact key, each named
+	// once, so a key in another case is absent and a key named twice makes
+	// the answer unusable (return 2 of pull request 348).
+	keys, ok := ExactKeys(raw, "project", "task_id", "size")
+	var p, id string
+	if !ok || json.Unmarshal(keys["project"], &p) != nil || json.Unmarshal(keys["task_id"], &id) != nil ||
+		p != project || id != taskID {
 		return TaskSize{}, unavailable("answer")
 	}
-	return TaskSize{Size: t.Size}, nil
+	return TaskSize{Size: keys["size"]}, nil
 }
 
 // operationOf names the peer operation of a call's path.

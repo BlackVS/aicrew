@@ -133,11 +133,12 @@ type hubBoard struct {
 }
 
 // reviewGatesRecord reads the record as team.read gives it: its three keys
-// always present, a null value read as "". A record without one of them, or
-// with a value of another kind, is not in the form, and gives no status.
+// always present, each by its exact spelling and once, a null value read as
+// "". A record without one of them, with one named twice, or with a value of
+// another kind, is not in the form, and gives no status.
 func reviewGatesRecord(raw json.RawMessage) (status, review, reviewer string, ok bool) {
-	var rec map[string]json.RawMessage
-	if json.Unmarshal(raw, &rec) != nil {
+	rec, ok := hubteams.ExactKeys(raw, "status", "external_review", "external_reviewer")
+	if !ok {
 		return "", "", "", false
 	}
 	var vals [3]*string

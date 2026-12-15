@@ -1778,7 +1778,11 @@ reports is an input:
   status. G10 reads the size from `task.read`, which only a binding of
   one peer credential carries: with the per-operation files, G10 answers
   unknown and says to move the binding. A size other than `XS`, `S`, `M`,
-  `L` and `XL` is unknown, shown quoted and cut to 16 characters.
+  `L` and `XL` is unknown, shown quoted and cut to 16 characters. Both
+  inputs are read by their exact keys (`review_gates` and its three keys;
+  `project`, `task_id` and `size`), each named once: a key in another case
+  or Unicode fold is absent, and a key named twice leaves the input unread,
+  so the gate is unknown.
 
 Each gate answers `pass`, `fail`, `unknown` or `person` with one fixed
 sentence. The answer is `merge` only when every gate passes at one head H;

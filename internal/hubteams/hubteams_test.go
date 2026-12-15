@@ -458,3 +458,118 @@ func TestPeerCredential(t *testing.T) {
 		}
 	}
 }
+
+// The two gate inputs are read by exact key, each named once (return 2 of
+// pull request 348). Every spelling a reader might call "the same key" is a
+// cell: case, Unicode folds encoding/json applies (a long s, a Kelvin sign),
+// JSON escapes, whitespace and NUL inside the key, and a key named twice.
+func TestExactKeys(t *testing.T) {
+	for name, c := range map[string]struct {
+		raw  string
+		want map[string]string // nil: not ok
+	}{
+		"exact":                    {`{"size":"S"}`, map[string]string{"size": `"S"`}},
+		"absent":                   {`{"other":"S"}`, map[string]string{}},
+		"upper case":               {`{"SIZE":"S"}`, map[string]string{}},
+		"title case":               {`{"Size":"S"}`, map[string]string{}},
+		"long s, the letter":       {"{\"\u017fize\":\"S\"}", map[string]string{}},
+		"long s, escaped":          {"{\"\\u017fize\":\"S\"}", map[string]string{}},
+		"escaped, the same key":    {"{\"\\u0073ize\":\"S\"}", map[string]string{"size": `"S"`}},
+		"escaped upper case":       {"{\"\\u0053IZE\":\"S\"}", map[string]string{}},
+		"leading space":            {`{" size":"S"}`, map[string]string{}},
+		"trailing space":           {`{"size ":"S"}`, map[string]string{}},
+		"NUL inside":               {"{\"size\\u0000\":\"S\"}", map[string]string{}},
+		"other case before exact":  {`{"SIZE":"S","size":"XL"}`, map[string]string{"size": `"XL"`}},
+		"other case after exact":   {`{"size":"XL","SIZE":"S"}`, map[string]string{"size": `"XL"`}},
+		"long s beside exact":      {"{\"size\":\"XL\",\"\u017fize\":\"S\"}", map[string]string{"size": `"XL"`}},
+		"exact twice":              {`{"size":"XL","size":"S"}`, nil},
+		"exact and escaped":        {"{\"size\":\"XL\",\"\\u0073ize\":\"S\"}", nil},
+		"twice, the same value":    {`{"size":"S","size":"S"}`, nil},
+		"whitespace around":        {" { \"size\" :\t\"S\" } ", map[string]string{"size": `"S"`}},
+		"null value":               {`{"size":null}`, map[string]string{"size": "null"}},
+		"not an object":            {`["size","S"]`, nil},
+		"trailing data":            {`{"size":"S"}{}`, nil},
+		"nested key not top level": {`{"x":{"size":"S"}}`, map[string]string{}},
+		"kelvin, the letter":       {"{\"tas\u212a_id\":\"t\"}", map[string]string{}},
+		"kelvin, escaped":          {"{\"tas\\u212a_id\":\"t\"}", map[string]string{}},
+		"exact task_id":            {`{"task_id":"t"}`, map[string]string{"task_id": `"t"`}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw := c.raw
+			got, ok := ExactKeys([]byte(raw), "size", "task_id")
+			if c.want == nil {
+				if ok {
+					t.Fatalf("%s read as %v", raw, got)
+				}
+				return
+			}
+			if !ok || len(got) != len(c.want) {
+				t.Fatalf("%s: %v %v, want %v", raw, got, ok, c.want)
+			}
+			for k, v := range c.want {
+				if string(got[k]) != v {
+					t.Fatalf("%s: %s = %s, want %s", raw, k, got[k], v)
+				}
+			}
+		})
+	}
+}
+
+// task.read's answer and a team.read project through the client: a key in
+// another spelling is absent, the exact key beside it is read, and a key
+// named twice makes the size's answer unusable and the record absent.
+func TestGateInputsByExactKey(t *testing.T) {
+	sizes := map[string]string{
+		"exact":         `{"project":"proj","task_id":"t","size":"S"}`,
+		"upper":         `{"project":"proj","task_id":"t","SIZE":"S"}`,
+		"longs":         `{"project":"proj","task_id":"t","ſize":"S"}`,
+		"beside":        `{"project":"proj","task_id":"t","SIZE":"S","size":"XL"}`,
+		"twice":         `{"project":"proj","task_id":"t","size":"XL","size":"S"}`,
+		"escaped-twice": `{"project":"proj","task_id":"t","size":"XL","\u0073ize":"S"}`,
+		"echo-upper":    `{"PROJECT":"proj","task_id":"t","size":"S"}`,
+		"echo-kelvin":   `{"project":"proj","tas\u212a_id":"t","size":"S"}`,
+		"echo-twice":    `{"project":"other","project":"proj","task_id":"t","size":"S"}`,
+	}
+	gates := map[string]string{
+		"exact":  `"review_gates":{"status":"set","external_review":"none","external_reviewer":null}`,
+		"upper":  `"REVIEW_GATES":{"status":"set","external_review":"none","external_reviewer":null}`,
+		"longs":  `"review_gate\u017f":{"status":"set","external_review":"none","external_reviewer":null}`,
+		"beside": `"REVIEW_GATES":{"status":"set","external_review":"none","external_reviewer":null},"review_gates":{"status":"not_set","external_review":null,"external_reviewer":null}`,
+		"twice":  `"review_gates":{"status":"not_set","external_review":null,"external_reviewer":null},"review_gates":{"status":"set","external_review":"none","external_reviewer":null}`,
+	}
+	h := newHub(t, func(w http.ResponseWriter, r *http.Request, _ []byte) {
+		parts := strings.Split(r.URL.Path, "/")
+		last := parts[len(parts)-1]
+		if strings.Contains(r.URL.Path, "/task-reads/") {
+			w.Write([]byte(strings.Replace(sizes[last], `"task_id":"t"`, `"task_id":"`+last+`"`, 1)))
+			return
+		}
+		w.Write([]byte(`{"team_id":"` + last + `","team_name":"crew","enabled":true,"projects":[{"project":"proj",` +
+			`"repository":null,"process":null,` + gates[strings.TrimPrefix(last, "team-")] + `}]}`))
+	})
+	pc := h.peerClient(t)
+	ctx := context.Background()
+	for id, want := range map[string]string{"exact": `"S"`, "upper": "", "longs": "", "beside": `"XL"`} {
+		got, err := pc.ReadTaskSize(ctx, "proj", id)
+		if err != nil || string(got.Size) != want {
+			t.Errorf("size %s: %q %v, want %q", id, got.Size, err, want)
+		}
+	}
+	for _, id := range []string{"twice", "escaped-twice", "echo-upper", "echo-kelvin", "echo-twice"} {
+		if got, err := pc.ReadTaskSize(ctx, "proj", id); Code(err) != CodeUnavailable {
+			t.Errorf("size %s: %q %v, want unavailable", id, got.Size, err)
+		}
+	}
+	for id, want := range map[string]string{
+		"exact":  `{"status":"set","external_review":"none","external_reviewer":null}`,
+		"upper":  "",
+		"longs":  "",
+		"beside": `{"status":"not_set","external_review":null,"external_reviewer":null}`,
+		"twice":  "",
+	} {
+		team, err := pc.ReadTeam(ctx, "team-"+id)
+		if err != nil || len(team.Projects) != 1 || string(team.Projects[0].ReviewGates) != want {
+			t.Errorf("review_gates %s: %+v %v, want %q", id, team, err, want)
+		}
+	}
+}

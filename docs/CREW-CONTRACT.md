@@ -1674,8 +1674,9 @@ coordinator must react to as `board.changed` messages
 (DEVELOPMENT, "Board wake").
 
 **The read.**
-- **The credential:** a hub's `board.read` peer credential
-  (`board_read_token_file`).
+- **The credential:** the hub binding's one peer credential
+  (`peer_token_file`), or in a binding before it the `board.read`
+  credential (`board_read_token_file`).
 - **When:** every reconcile tick, from the cursor aicrewd stored, at most 4
   pages a tick.
 - **Recording:** each page is recorded in one transaction: its changes as

@@ -70,6 +70,79 @@ type AimemHub struct {
 	// writers' roles in the team. Without it no internal review can be
 	// read, and the team's status says so.
 	ReviewReadTokenFile string `json:"review_read_token_file,omitempty"`
+	// PeerTokenFile holds the one peer credential whose list holds every
+	// operation aicrewd uses with this hub (aimem's credential lists; aicrew
+	// task 01a27602-e8f8). It is given alone, in place of the six files
+	// above and the redemption and read files.
+	PeerTokenFile string `json:"peer_token_file,omitempty"`
+}
+
+// RedemptionFile is the file of the hub's identity.redeem credential.
+func (h AimemHub) RedemptionFile() string {
+	if h.PeerTokenFile != "" {
+		return h.PeerTokenFile
+	}
+	return h.RedemptionTokenFile
+}
+
+// ReadScope names the hub that serves the reservation read scope: the first
+// in aimem_hubs whose binding can read, or "" when none can.
+func (c Config) ReadScope() string {
+	for _, h := range c.Hubs() {
+		if h.ReadsReservations() {
+			return h.Name
+		}
+	}
+	return ""
+}
+
+// ScopeMove is a change of the hub that serves the reservation read scope,
+// which an edit of aimem_hubs can make (aicrew task 01a27602-e8f8): From
+// served it before the edit, To after it.
+type ScopeMove struct{ From, To string }
+
+// scopeMove is the change from before to after, or nil when the serving hub
+// stays, or none served before.
+func scopeMove(before, after Config) *ScopeMove {
+	from, to := before.ReadScope(), after.ReadScope()
+	if from == "" || from == to {
+		return nil
+	}
+	return &ScopeMove{From: from, To: to}
+}
+
+// String is the line both commands print.
+func (m ScopeMove) String() string {
+	return fmt.Sprintf("hub %s now serves the reservation read scope in place of hub %s: the first hub in aimem_hubs "+
+		"that can read serves it, and reservations on hub %s are no longer read", m.To, m.From, m.From)
+}
+
+// ReadsReservations says the hub's binding holds a reservation.read
+// credential. Of the hubs that do, the first in aimem_hubs serves the read
+// scope.
+func (h AimemHub) ReadsReservations() bool { return h.ReadTokenFile != "" || h.PeerTokenFile != "" }
+
+// ReservationReadFile is the file of the hub's reservation.read credential.
+func (h AimemHub) ReservationReadFile() string {
+	if h.PeerTokenFile != "" {
+		return h.PeerTokenFile
+	}
+	return h.ReadTokenFile
+}
+
+// perOperationKeys are the per-operation keys the hub block sets.
+func (h AimemHub) perOperationKeys() []string {
+	var keys []string
+	for _, k := range []struct{ name, value string }{
+		{"redemption_token_file", h.RedemptionTokenFile}, {"read_token_file", h.ReadTokenFile},
+		{"team_register_token_file", h.TeamRegisterTokenFile}, {"team_read_token_file", h.TeamReadTokenFile},
+		{"board_read_token_file", h.BoardReadTokenFile}, {"review_read_token_file", h.ReviewReadTokenFile},
+	} {
+		if k.value != "" {
+			keys = append(keys, k.name)
+		}
+	}
+	return keys
 }
 
 // LegacyHubName is the name the single block before 0.3.0 is read under.
@@ -91,6 +164,10 @@ func (c Config) Hubs() []AimemHub {
 // review.read client configuration, or false when it has none of the
 // credentials.
 func (h AimemHub) TeamsConfig(serviceID string) (hubteams.Config, bool) {
+	if h.PeerTokenFile != "" {
+		return hubteams.Config{BaseURL: h.BaseURL, ServiceID: serviceID, TLSMode: h.TLSTrustMode, TLSValue: h.TLSTrustValue,
+			PeerTokenFile: h.PeerTokenFile}, true
+	}
 	if h.TeamRegisterTokenFile == "" && h.TeamReadTokenFile == "" && h.BoardReadTokenFile == "" && h.ReviewReadTokenFile == "" {
 		return hubteams.Config{}, false
 	}
@@ -110,7 +187,7 @@ type AimemConfig struct {
 	TLSTrustValue string `json:"tls_trust_value"`
 	// RedemptionTokenFile is the private file holding the redemption bearer
 	// aimem issued to this service.
-	RedemptionTokenFile string `json:"redemption_token_file"`
+	RedemptionTokenFile string `json:"redemption_token_file,omitempty"`
 	// ReadTokenFile is the private file holding the reservation.read bearer
 	// aimem issued to this service, a separate credential. Without it aicrew
 	// has no read scope, and member-driven steps stay pending
@@ -261,13 +338,26 @@ func (c Config) validate() error {
 		if err := h.checkOrigin(); err != nil {
 			return fmt.Errorf("config: %s: %w", at, err)
 		}
-		if h.RedemptionTokenFile == "" {
+		if h.PeerTokenFile != "" {
+			if old := h.perOperationKeys(); len(old) > 0 {
+				return fmt.Errorf("config: %s: peer_token_file and %s are given together; name peer_token_file alone", at, old[0])
+			}
+		} else if h.RedemptionTokenFile == "" && c.Aimem != nil {
 			return fmt.Errorf("config: %s.redemption_token_file is required", at)
+		} else if h.RedemptionTokenFile == "" {
+			return fmt.Errorf("config: %s: peer_token_file is required (or redemption_token_file in a binding before one peer credential)", at)
+		}
+		if h.PeerTokenFile != "" && readers == "" {
+			// The first hub that can read serves the read scope; a one-file
+			// hub after it makes no reservation read.
+			readers = h.Name
 		}
 		if h.ReadTokenFile != "" {
 			if readers != "" {
 				// ReceiptByProof names no hub: one hub serves the read scope.
-				return fmt.Errorf("config: %s.read_token_file: only one hub serves the reservation read scope (%s does)", at, readers)
+				return fmt.Errorf("config: %s.read_token_file: only one hub serves the reservation read scope (%s does); "+
+					"move hub %s to one peer credential first (aicrew hub add %s with its directory), and hub %s then serves the scope",
+					at, readers, h.Name, h.Name, readers)
 			}
 			readers = h.Name
 			if samePath(h.ReadTokenFile, h.RedemptionTokenFile) {

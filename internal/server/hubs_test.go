@@ -84,7 +84,7 @@ func (c *countVerifier) Redeem(context.Context, store.RedeemRequest) (store.Veri
 }
 
 // fakeHubTeams registers by name: "taken" is team_name_taken, "down" is an
-// unreachable hub.
+// unreachable hub, "nolist" a one-file credential without team.register.
 type fakeHubTeams struct{ registered map[string]string }
 
 func (f *fakeHubTeams) CanRegister() bool { return true }
@@ -95,6 +95,8 @@ func (f *fakeHubTeams) Register(_ context.Context, teamID, name string) (hubteam
 		return hubteams.Registration{}, &hubteams.Error{Code: "team_name_taken"}
 	case "down":
 		return hubteams.Registration{}, &hubteams.Error{Code: hubteams.CodeUnavailable}
+	case "nolist":
+		return hubteams.Registration{}, notOnList("team.register")
 	}
 	f.registered[teamID] = name
 	return hubteams.Registration{ProfileID: "p", TeamID: teamID, TeamName: name}, nil
@@ -128,6 +130,8 @@ type grantingHub struct {
 	// answer does.
 	reviewRead, stallReviews bool
 	stalled                  int
+	// refusal, when set, is every team read's answer.
+	refusal error
 	// reviewClient, when set, answers the review reads: a real hub
 	// client, so that a test reads a hub's raw reply through the decoder.
 	reviewClient hubReviews
@@ -173,6 +177,9 @@ func (h *grantingHub) ReadTeam(_ context.Context, id string) (hubteams.Team, err
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.reads++
+	if h.refusal != nil {
+		return hubteams.Team{}, h.refusal
+	}
 	if h.down {
 		return hubteams.Team{}, &hubteams.Error{Code: hubteams.CodeUnavailable}
 	}
@@ -182,6 +189,9 @@ func (h *grantingHub) ReadTeams(_ context.Context) ([]hubteams.Team, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.reads++
+	if h.refusal != nil {
+		return nil, h.refusal
+	}
 	if h.down {
 		return nil, &hubteams.Error{Code: hubteams.CodeUnavailable}
 	}
@@ -255,6 +265,13 @@ func TestTeamRegistration(t *testing.T) {
 	if got := e.admin(t, http.MethodPost, opapi.TeamsPath, tok, opapi.TeamRequest{Name: "taken", Hub: "main"}, &taken); got.status != http.StatusCreated ||
 		taken.Registration.State != "team_name_taken" || !strings.Contains(taken.Registration.Detail, "aicrew team register") {
 		t.Fatalf("taken: %d %s", got.status, got.raw)
+	}
+	var nolist opapi.Team
+	e.admin(t, http.MethodPost, opapi.TeamsPath, tok, opapi.TeamRequest{Name: "nolist", Hub: "main"}, &nolist)
+	if nolist.Registration == nil || nolist.Registration.State != "peer_forbidden" ||
+		nolist.Registration.Detail != "team.register is not on the list of the credential in peer_token_file: issue the credential "+
+			"again with it (aimem identity cred issue ... --operation), then run aicrew team register" {
+		t.Fatalf("nolist: %+v", nolist.Registration)
 	}
 	var down opapi.Team
 	e.admin(t, http.MethodPost, opapi.TeamsPath, tok, opapi.TeamRequest{Name: "down", Hub: "main"}, &down)
@@ -680,5 +697,33 @@ func TestTeamGrantsReadLive(t *testing.T) {
 	adminRefused(t, got, http.StatusServiceUnavailable, opapi.CodeHubUnavailable)
 	if !strings.Contains(string(got.raw), hubteams.CodeUnavailable) {
 		t.Fatalf("the hub's code is not named: %s", got.raw)
+	}
+	hub.mu.Lock()
+	hub.refusal = notOnList("team.read")
+	hub.mu.Unlock()
+	got = e.admin(t, http.MethodPost, opapi.TeamGrantsPath, tok, opapi.TeamGrantsRequest{ID: e.teamID}, nil)
+	adminRefused(t, got, http.StatusServiceUnavailable, opapi.CodeHubUnavailable)
+	if got.body["message"] != "the hub did not answer the team read (peer_forbidden: team.read is not on the list of the credential in peer_token_file)" {
+		t.Fatalf("one-file refusal: %s", got.raw)
+	}
+	// The warnings of a live team read and of a grants refresh name it too.
+	hub.mu.Lock()
+	hub.listed = []string{e.teamID}
+	hub.mu.Unlock()
+	if _, code := e.srv.liveGrant(context.Background(), e.teamID, store.TaskRef{HubID: "hub-a", ProjectID: "docs"}); code != "hub_unavailable" {
+		t.Fatalf("live grant: %q", code)
+	}
+	e.srv.refreshGrants(context.Background())
+	reason := `"reason":"team.read is not on the list of the credential in peer_token_file"`
+	for _, msg := range []string{`"msg":"team read"`, `"msg":"refresh grants"`} {
+		found := false
+		for _, l := range strings.Split(e.logs.String(), "\n") {
+			if strings.Contains(l, msg) && strings.Contains(l, reason) {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("no %s warning with the reason:\n%s", msg, e.logs.String())
+		}
 	}
 }

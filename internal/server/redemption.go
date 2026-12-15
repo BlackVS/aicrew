@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/BlackVS/aicrew/internal/store"
+	"github.com/BlackVS/aicrew/internal/verifier"
 )
 
 // Invitation redemption over HTTPS (docs/ONBOARDING-CONTRACT.md,
@@ -71,6 +72,15 @@ func (s *Server) refuseRedemption(w http.ResponseWriter, r *http.Request, code s
 	n := s.redemption.refusals.add(code)
 	s.log.Info("invitation redemption refused", "route", s.routeOf(r), "code", code, "count", n)
 	s.refuseSession(w, r, code, false, retryAfter)
+}
+
+// warnNotOnList logs a redemption the hub refused because identity.redeem
+// is not on the list of the credential in peer_token_file: the client's
+// refusal names no credential of this service, so the operator's log does.
+func (s *Server) warnNotOnList(r *http.Request, err error) {
+	if reason := verifier.NotOnList(err); reason != "" {
+		s.log.Warn("redemption refused by the hub", "route", s.routeOf(r), "reason", reason)
+	}
 }
 
 // redemptionCode maps a redemption error to its refusal code.
@@ -157,6 +167,7 @@ func (s *Server) completeInvitation(w http.ResponseWriter, r *http.Request) {
 	res, err := s.store.CompleteRedemption(r.Context(), s.verifier, key, store.NewSecret(req.Code), req.ChallengeID,
 		store.NewSecret(req.Receipt))
 	if err != nil {
+		s.warnNotOnList(r, err)
 		s.refuseRedemption(w, r, redemptionCode(err), 0)
 		return
 	}

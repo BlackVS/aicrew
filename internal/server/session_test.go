@@ -32,13 +32,18 @@ type fakeVerifier struct {
 	ids    map[string]store.VerifiedIdentity
 	inside chan struct{}
 	gate   chan struct{}
+	// refusal, when set, is every redemption's answer.
+	refusal error
 }
 
 func (f *fakeVerifier) Redeem(ctx context.Context, req store.RedeemRequest) (store.VerifiedIdentity, error) {
 	f.mu.Lock()
 	id, ok := f.ids[req.Receipt.Reveal()]
-	inside, gate := f.inside, f.gate
+	inside, gate, refusal := f.inside, f.gate, f.refusal
 	f.mu.Unlock()
+	if refusal != nil {
+		return store.VerifiedIdentity{}, refusal
+	}
 	if gate != nil {
 		close(inside)
 		<-gate

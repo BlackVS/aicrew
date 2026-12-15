@@ -124,6 +124,10 @@ type Config struct {
 	// RedemptionTokenFile is the redemption bearer's file, which the read
 	// credential must never be.
 	RedemptionTokenFile string
+	// OnePeerCredential says TokenFile is the hub binding's one peer
+	// credential (aicrew task 01a27602-e8f8): a refusal for want of the
+	// operation then names the operation and the config key.
+	OnePeerCredential bool
 }
 
 // Client reads aimem's reservation scope. It implements
@@ -387,7 +391,11 @@ func (c *Client) get(ctx context.Context, path string, out any, keys func([]byte
 		return unavailable("oversize")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return refusal(resp, data)
+		e := refusal(resp, data)
+		if e.Code == "peer_forbidden" && c.cfg.OnePeerCredential {
+			e.Reason = "reservation.read is not on the list of the credential in peer_token_file"
+		}
+		return e
 	}
 	if err := keys(data); err != nil {
 		return err

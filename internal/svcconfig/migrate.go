@@ -54,6 +54,15 @@ type MigrateReport struct {
 	ServiceID string
 	// Hubs is the number of configured hubs.
 	Hubs int
+	// Moved names the hub entry moved to the one peer credential, and Note
+	// says why no entry was moved by a -cred-dir alone (MovePeerCredential).
+	Moved string
+	Note  string
+	// Unused names the per-operation files the moved entry no longer uses.
+	Unused []string
+	// Scope is set when the move changes the hub that serves the
+	// reservation read scope.
+	Scope *ScopeMove
 }
 
 // MissingField is a field still to supply and where its value comes from.
@@ -92,6 +101,10 @@ func MigrateConfig(path string, opt MigrateOptions) (MigrateReport, error) {
 	if err != nil {
 		return MigrateReport{}, err
 	}
+	if c.Aimem == nil && opt.CredDir != "" && opt.Name == "" && opt.HubID == "" && opt.TeamRegisterTokenFile == "" &&
+		opt.TeamReadTokenFile == "" && opt.ServiceID == "" {
+		return movePeer(path, raw, info, c, opt)
+	}
 	if c.Aimem == nil {
 		if opt.any() {
 			return MigrateReport{}, errors.New("config has no aimem block: migrate changes nothing, and its flags apply only to that block")
@@ -105,7 +118,7 @@ func MigrateConfig(path string, opt MigrateOptions) (MigrateReport, error) {
 		if opt.HubID != "" || opt.TeamRegisterTokenFile != "" || opt.TeamReadTokenFile != "" {
 			return MigrateReport{}, errors.New("the provisioned directory names the hub ID and the team credential files: give it alone, without them")
 		}
-		h, err := provisioned(HubRequest{CredDir: opt.CredDir})
+		h, err := provisionedFiles(HubRequest{CredDir: opt.CredDir}, false)
 		if err != nil {
 			return MigrateReport{}, err
 		}
@@ -202,6 +215,10 @@ func report(c Config) MigrateReport {
 		at := fmt.Sprintf("aimem_hubs[%d]", i)
 		if h.HubID == "" {
 			r.Missing = append(r.Missing, MissingField{at + ".hub_id", "`aicrew hub add " + h.Name + " --cred-dir DIR ...` sets it from the directory `aimem identity peer provision` wrote", true})
+		}
+		if h.PeerTokenFile != "" {
+			// The one peer credential carries both team operations.
+			continue
 		}
 		if h.TeamRegisterTokenFile == "" {
 			r.Missing = append(r.Missing, MissingField{at + ".team_register_token_file",
@@ -374,4 +391,64 @@ func replaceFile(path string, data []byte, prev os.FileInfo) error {
 		return fmt.Errorf("write config: %w", err)
 	}
 	return nil
+}
+
+// movePeer moves the entry whose hub_id is the directory's hub ID to the one
+// peer credential the directory holds (aicrew task 01a27602-e8f8): the
+// per-operation keys go, peer_token_file comes. Nothing is moved when the
+// directory holds no aimem-peer.token, when no entry has its hub ID, or when
+// the entry already names that file; the report's Note says which. No probe
+// runs: the move is offline, as on the installer's scratch copy.
+func movePeer(path string, raw []byte, info os.FileInfo, c Config, opt MigrateOptions) (MigrateReport, error) {
+	r := report(c)
+	dir, err := filepath.Abs(opt.CredDir)
+	if err != nil {
+		return MigrateReport{}, err
+	}
+	if _, err := os.Lstat(filepath.Join(dir, PeerTokenFile)); errors.Is(err, os.ErrNotExist) {
+		r.Note = fmt.Sprintf("%s holds no %s: no binding moved", dir, PeerTokenFile)
+		return r, nil
+	}
+	h, err := provisioned(HubRequest{CredDir: dir})
+	if err != nil {
+		return MigrateReport{}, err
+	}
+	idx := -1
+	for i, e := range c.AimemHubs {
+		if e.HubID == h.HubID {
+			idx = i
+		}
+	}
+	if idx < 0 {
+		r.Note = fmt.Sprintf("no hub in aimem_hubs has hub_id %s: nothing moved", h.HubID)
+		return r, nil
+	}
+	old := c.AimemHubs[idx]
+	if old.PeerTokenFile == h.PeerTokenFile && len(old.perOperationKeys()) == 0 {
+		r.Note = fmt.Sprintf("aimem_hubs[%d] already uses %s", idx, h.PeerTokenFile)
+		return r, nil
+	}
+	moved := AimemHub{Name: old.Name, HubID: old.HubID, PeerTokenFile: h.PeerTokenFile, AimemConfig: AimemConfig{
+		BaseURL: old.BaseURL, TLSTrustMode: old.TLSTrustMode, TLSTrustValue: old.TLSTrustValue}}
+	out, err := withHub(raw, moved, idx, true)
+	if err != nil {
+		return MigrateReport{}, err
+	}
+	nc, err := checkEdited(out)
+	if err != nil {
+		return MigrateReport{}, err
+	}
+	want := c
+	want.AimemHubs = append([]AimemHub(nil), c.AimemHubs...)
+	want.AimemHubs[idx] = moved
+	if !reflect.DeepEqual(nc, want) {
+		return MigrateReport{}, errors.New("the rewritten config would not read as the original with this hub moved; nothing was written")
+	}
+	backup, err := commitEdit(path, raw, out, info, opt.Now)
+	if err != nil {
+		return MigrateReport{}, err
+	}
+	r = report(nc)
+	r.Migrated, r.Backup, r.Moved, r.Unused, r.Scope = true, backup, old.Name, unusedFiles(dir, moved), scopeMove(c, nc)
+	return r, nil
 }

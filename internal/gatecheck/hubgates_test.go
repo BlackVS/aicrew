@@ -2,7 +2,9 @@ package gatecheck
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -27,7 +29,7 @@ const (
 type fakeBoard struct {
 	gates      ReviewGates
 	gatesErr   error
-	size       string
+	size       json.RawMessage
 	sizeErr    error
 	reviews    []hubteams.Review
 	reviewsErr error
@@ -42,9 +44,9 @@ func (b *fakeBoard) ReviewGates(_ context.Context, teamID, p string) (ReviewGate
 	return b.gates, b.gatesErr
 }
 
-func (b *fakeBoard) TaskSize(_ context.Context, p, id string) (string, error) {
+func (b *fakeBoard) TaskSize(_ context.Context, p, id string) (json.RawMessage, error) {
 	if p != project || id != taskID {
-		return "", errors.New("another task")
+		return nil, errors.New("another task")
 	}
 	return b.size, b.sizeErr
 }
@@ -100,7 +102,7 @@ func hubEnv(t *testing.T) (*env, *fakeBoard) {
 		State: "running", Phase: "accepted", AcceptedResult: 3, AcceptedHead: head, LatestResult: 3, Branch: "feat",
 		Authors: []string{uDev}, Unmapped: []string{}}
 	b := &fakeBoard{gates: ReviewGates{Status: "set", ExternalReview: "required", Reviewer: reviewer, Repository: true},
-		size:    "M",
+		size:    json.RawMessage(`"M"`),
 		reviews: []hubteams.Review{rev(1, uRev, verdictReady, head, "reviewer"), rev(2, uArch, verdictReady, head, "architect")},
 		holders: []hubteams.RoleHolder{{UserID: uRev, Role: "reviewer"}, {UserID: uArch, Role: "architect"}}}
 	e.board = b
@@ -386,6 +388,7 @@ func TestInternalReviews(t *testing.T) {
 		name     string
 		gates    *ReviewGates
 		size     string
+		sizeRaw  string // the size's JSON as sent; "absent" is no key
 		sizeErr  error
 		reviews  []hubteams.Review
 		holders  []hubteams.RoleHolder
@@ -429,18 +432,44 @@ func TestInternalReviews(t *testing.T) {
 		{name: "G10 refused", sizeErr: errors.New("task_not_found"), gate: GateSize, value: Unknown, text: `the task's size could not be read: "task_not_found"`},
 		{name: "G10 another spelling", size: "m", gate: GateSize, value: Unknown, text: `the task's size "m" is not one of XS, S, M, L, XL`},
 		{name: "G10 XS", size: "XS", gate: GateSize, value: Pass, text: "size XS"},
+		{name: "G10 S", size: "S", gate: GateSize, value: Pass, text: "size S"},
+		{name: "G10 M", size: "M", gate: GateSize, value: Pass, text: "size M: an architect review is required"},
+		{name: "G10 L", size: "L", gate: GateSize, value: Pass, text: "size L: an architect review is required"},
+		{name: "G10 XL", size: "XL", gate: GateSize, value: Pass, text: "size XL: an architect review is required"},
+		{name: "G10 size key absent", sizeRaw: "absent", gate: GateSize, value: Unknown, text: sizeNotCarried},
+		{name: "G10 no task.read", sizeErr: ErrNoTaskRead, gate: GateSize, value: Unknown,
+			text: "the hub binding has no task.read credential: move it to one peer credential (aicrew hub add)"},
+		{name: "G10 leading space", size: " M", gate: GateSize, value: Unknown, text: `the task's size " M" is not one of XS, S, M, L, XL`},
+		{name: "G10 trailing space", size: "M ", gate: GateSize, value: Unknown, text: `the task's size "M " is not one of XS, S, M, L, XL`},
+		{name: "G10 empty string", sizeRaw: `""`, gate: GateSize, value: Unknown, text: `the task's size "" is not one of XS, S, M, L, XL`},
+		{name: "G10 XXL", size: "XXL", gate: GateSize, value: Unknown, text: `the task's size "XXL" is not one of XS, S, M, L, XL`},
+		{name: "G10 medium", size: "medium", gate: GateSize, value: Unknown, text: `the task's size "medium" is not one of XS, S, M, L, XL`},
+		{name: "G10 long string cut", size: strings.Repeat("M", 200), gate: GateSize, value: Unknown,
+			text: `the task's size "MMMMMMMMMMMMMMMM" (cut) is not one of XS, S, M, L, XL`},
+		{name: "G10 control character", size: "M\n", gate: GateSize, value: Unknown, text: `the task's size "M\n" is not one of XS, S, M, L, XL`},
+		{name: "G10 a number", sizeRaw: "3", gate: GateSize, value: Unknown, text: "the task's size is a number, not one of XS, S, M, L, XL"},
+		{name: "G10 a number out of float64's range", sizeRaw: "1e400", gate: GateSize, value: Unknown, text: "the task's size is a number, not one of XS, S, M, L, XL"},
+		{name: "G10 an object", sizeRaw: `{"size":"M"}`, gate: GateSize, value: Unknown, text: "the task's size is an object, not one of XS, S, M, L, XL"},
+		{name: "G10 a list", sizeRaw: `["M"]`, gate: GateSize, value: Unknown, text: "the task's size is a list, not one of XS, S, M, L, XL"},
+		{name: "G10 true", sizeRaw: "true", gate: GateSize, value: Unknown, text: "the task's size is true, not one of XS, S, M, L, XL"},
+		{name: "G10 false", sizeRaw: "false", gate: GateSize, value: Unknown, text: "the task's size is false, not one of XS, S, M, L, XL"},
+		{name: "G10 not JSON", sizeRaw: "{", gate: GateSize, value: Unknown, text: "the task's size is not JSON the hub's read gives"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e, b := hubEnv(t)
 			if c.gates != nil {
 				b.gates = *c.gates
 			}
-			switch c.size {
-			case "":
-			case "-":
-				b.size = ""
+			switch {
+			case c.sizeRaw == "absent":
+				b.size = nil
+			case c.sizeRaw != "":
+				b.size = json.RawMessage(c.sizeRaw)
+			case c.size == "":
+			case c.size == "-":
+				b.size = json.RawMessage("null")
 			default:
-				b.size = c.size
+				b.size = json.RawMessage(strconv.Quote(c.size))
 			}
 			b.sizeErr = c.sizeErr
 			if c.reviews != nil {

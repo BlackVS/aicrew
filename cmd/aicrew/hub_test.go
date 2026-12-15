@@ -168,3 +168,95 @@ func TestHubAddWithAPendingHub(t *testing.T) {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
 }
+
+// With aimem-peer.token in the directory, hub add binds that file alone,
+// probes with it, and names the per-operation files it does not use
+// (aicrew task 01a27602-e8f8).
+func TestHubAddOnePeerCredential(t *testing.T) {
+	dir, _ := provisionDir(t)
+	peer := "aimem_peer_" + strings.Repeat("9", 64)
+	f, err := privatefile.Create(filepath.Join(dir, svcconfig.PeerTokenFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(peer + "\n")
+	f.Close()
+	srv, pin := fakeHub(t, peer, "")
+	path := filepath.Join(t.TempDir(), "aicrewd.json")
+	if err := os.WriteFile(path, []byte(hubTestConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runHubCmd(t, "add", "main", "--config", path, "--base-url", srv.URL,
+		"--tls-trust-mode", "spki_sha256", "--tls-trust-value", pin, "--cred-dir", dir)
+	unused := "the 5 per-operation files in the directory are not used: aimem-peer.token holds the one peer credential " +
+		"(aimem-redeem.token, aimem-read.token, aimem-team-register.token, aimem-team-read.token, aimem-board-read.token)\n"
+	if code != 0 || !strings.Contains(out, unused) || strings.Contains(out, svcconfig.ReviewReadTokenFile+" is absent") ||
+		!strings.Contains(out, "Restart aicrewd") {
+		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+	}
+	c, err := svcconfig.LoadConfig(path)
+	if err != nil || c.AimemHubs[0].PeerTokenFile != filepath.Join(dir, svcconfig.PeerTokenFile) || c.AimemHubs[0].TeamReadTokenFile != "" {
+		t.Fatalf("config = %+v, %v", c.AimemHubs, err)
+	}
+	if strings.Contains(out+errOut, peer) {
+		t.Fatal("a credential was printed")
+	}
+}
+
+// hub add of a hub that comes first in aimem_hubs and moves to the one peer
+// credential takes the reservation read scope from the later hub, and says
+// so (the architect's break-it on pull request 348).
+func TestHubAddSaysTheReadScopeMoved(t *testing.T) {
+	dir, _ := provisionDir(t)
+	peer := "aimem_peer_" + strings.Repeat("9", 64)
+	f, err := privatefile.Create(filepath.Join(dir, svcconfig.PeerTokenFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(peer + "\n")
+	f.Close()
+	srv, pin := fakeHub(t, peer, "")
+	file := func(name string) string { return strings.ReplaceAll(filepath.Join(dir, name), `\`, `\\`) }
+	hubs := `"aimem_hubs":[{"name":"main","hub_id":"` + hubTestID + `","base_url":"` + srv.URL + `","tls_trust_mode":"spki_sha256",
+	"tls_trust_value":"` + pin + `","redemption_token_file":"` + file(svcconfig.RedemptionTokenFile) + `",
+	"team_read_token_file":"` + file(svcconfig.TeamReadTokenFile) + `"},
+	{"name":"lab","hub_id":"01a119aa-85ea-7000-80e5-1ee514e3db41","base_url":"https://lab.example:8443","tls_trust_mode":"ca_dns",
+	"tls_trust_value":"lab.example","peer_token_file":"/etc/aicrew/lab/aimem-peer.token"}]`
+	path := filepath.Join(t.TempDir(), "aicrewd.json")
+	if err := os.WriteFile(path, []byte(strings.Replace(hubTestConfig, "}", ","+hubs+"}", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runHubCmd(t, "add", "main", "--config", path, "--base-url", srv.URL,
+		"--tls-trust-mode", "spki_sha256", "--tls-trust-value", pin, "--cred-dir", dir)
+	if code != 0 || !strings.Contains(out, "hub main now serves the reservation read scope in place of hub lab: the first hub in "+
+		"aimem_hubs that can read serves it, and reservations on hub lab are no longer read\n") {
+		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+	}
+}
+
+// A one-file credential whose list lacks team.read: hub add's probe names
+// the operation and the key, not service_id (return 1 of pull request 348).
+func TestHubAddNamesTheMissingOperation(t *testing.T) {
+	dir, _ := provisionDir(t)
+	peer := "aimem_peer_" + strings.Repeat("9", 64)
+	f, err := privatefile.Create(filepath.Join(dir, svcconfig.PeerTokenFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(peer + "\n")
+	f.Close()
+	srv, pin := fakeHub(t, peer, "peer_forbidden")
+	path := filepath.Join(t.TempDir(), "aicrewd.json")
+	if err := os.WriteFile(path, []byte(hubTestConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runHubCmd(t, "add", "main", "--config", path, "--base-url", srv.URL,
+		"--tls-trust-mode", "spki_sha256", "--tls-trust-value", pin, "--cred-dir", dir)
+	if code == 0 || !strings.Contains(errOut, "the hub refused the team read with peer_forbidden: team.read is not on the list "+
+		"of the credential in peer_token_file: issue the credential again with it") || strings.Contains(errOut, "service_id") {
+		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+	}
+	if raw, _ := os.ReadFile(path); string(raw) != hubTestConfig {
+		t.Fatal("the config changed")
+	}
+}

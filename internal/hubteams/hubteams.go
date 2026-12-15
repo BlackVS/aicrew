@@ -87,6 +87,7 @@ type Error struct {
 	Reason     string
 	RetryAfter time.Duration
 	cause      error
+	PeerList   bool // the refusal is for an operation not on the credential's list
 }
 
 func (e *Error) Error() string { return "hub team operation: " + e.Code + " (" + e.Reason + ")" }
@@ -105,6 +106,17 @@ func Code(err error) string {
 	return ""
 }
 
+// NotOnList is the reason of a refusal because the operation is not on the
+// list of the credential in peer_token_file, naming the operation and the
+// key; "" for any other error.
+func NotOnList(err error) string {
+	var e *Error
+	if errors.As(err, &e) && e.PeerList {
+		return e.Reason
+	}
+	return ""
+}
+
 // Config names the hub, how to trust it, and the credential files. A client
 // without one of the files cannot do that operation.
 type Config struct {
@@ -115,6 +127,11 @@ type Config struct {
 	ReadTokenFile     string // the team.read credential
 	BoardTokenFile    string // the board.read credential
 	ReviewTokenFile   string // the review.read credential
+	// PeerTokenFile is the one peer credential whose list holds every
+	// operation (aimem's credential lists, aimem pull request 494; aicrew task
+	// 01a27602-e8f8). It is given alone, never beside the four files above,
+	// and it is the only file of task.read.
+	PeerTokenFile string
 }
 
 // Client calls the hub's team operations for one peer.
@@ -137,15 +154,23 @@ func newClient(cfg Config, roots *x509.CertPool) (*Client, error) {
 	if !validID(cfg.ServiceID) {
 		return nil, errors.New("hub teams: the service ID is not a valid identity.v1 ID")
 	}
-	if cfg.RegisterTokenFile == "" && cfg.ReadTokenFile == "" && cfg.BoardTokenFile == "" && cfg.ReviewTokenFile == "" {
+	perOperation := cfg.RegisterTokenFile != "" || cfg.ReadTokenFile != "" || cfg.BoardTokenFile != "" || cfg.ReviewTokenFile != ""
+	switch {
+	case cfg.PeerTokenFile != "" && perOperation:
+		return nil, errors.New("hub teams: the peer credential file is given beside per-operation files; name it alone")
+	case cfg.PeerTokenFile != "":
+		cfg.RegisterTokenFile, cfg.ReadTokenFile, cfg.BoardTokenFile, cfg.ReviewTokenFile =
+			cfg.PeerTokenFile, cfg.PeerTokenFile, cfg.PeerTokenFile, cfg.PeerTokenFile
+	case !perOperation:
 		return nil, errors.New("hub teams: no team.register, team.read, board.read or review.read credential file is configured")
-	}
-	files := map[string]bool{}
-	for _, f := range cfg.files() {
-		if f != "" && files[f] {
-			return nil, errors.New("hub teams: team.register, team.read, board.read and review.read are separate credentials; name a file for each")
+	default:
+		files := map[string]bool{}
+		for _, f := range cfg.files() {
+			if f != "" && files[f] {
+				return nil, errors.New("hub teams: team.register, team.read, board.read and review.read are separate credentials; name a file for each")
+			}
+			files[f] = true
 		}
-		files[f] = true
 	}
 	trust := tlstrust.Binding{Mode: cfg.TLSMode, Value: cfg.TLSValue}
 	if err := trust.Check(u.Hostname()); err != nil {
@@ -161,6 +186,9 @@ func newClient(cfg Config, roots *x509.CertPool) (*Client, error) {
 func validID(id string) bool { return idShape.MatchString(id) && id != "." && id != ".." }
 
 func (cfg Config) files() []string {
+	if cfg.PeerTokenFile != "" {
+		return []string{cfg.PeerTokenFile}
+	}
 	return []string{cfg.RegisterTokenFile, cfg.ReadTokenFile, cfg.BoardTokenFile, cfg.ReviewTokenFile}
 }
 
@@ -170,6 +198,10 @@ func (c *Client) CanRegister() bool    { return c.cfg.RegisterTokenFile != "" }
 func (c *Client) CanRead() bool        { return c.cfg.ReadTokenFile != "" }
 func (c *Client) CanReadBoard() bool   { return c.cfg.BoardTokenFile != "" }
 func (c *Client) CanReadReviews() bool { return c.cfg.ReviewTokenFile != "" }
+
+// CanReadTasks says the client holds task.read: only the one peer
+// credential does (aicrew reads no per-operation task.read file).
+func (c *Client) CanReadTasks() bool { return c.cfg.PeerTokenFile != "" }
 
 // CheckCredentials reads each configured bearer as a call would. Its errors
 // name the file, never the content.
@@ -239,6 +271,109 @@ type Project struct {
 	Process    *ProcessPin `json:"process"`
 }
 
+// ProjectGates reads G7's path from answer, team.read's answer for teamID,
+// once and by exact keys alone, consulting nothing encoding/json matched
+// (aicrew task 01a27602-e8f8; return 3 of pull request 348): the answer's
+// team_id, the team asked, and projects, a list; every element an object
+// that names project exactly, once, as a string; exactly one element naming
+// project; and that element's review_gates and repository, each exact and
+// at most once. gates is the record as sent, nil when the key is absent;
+// repository says the element binds one. Any other answer is an error, and
+// G7 then has no record.
+func ProjectGates(answer []byte, teamID, project string) (gates json.RawMessage, repository bool, err error) {
+	top, ok := ExactKeys(answer, "team_id", "projects")
+	if id, isString := jsonString(top["team_id"]); !ok || !isString || id != teamID {
+		return nil, false, errors.New("the team read does not name team_id and projects by their exact keys, once")
+	}
+	var entries []json.RawMessage
+	if json.Unmarshal(top["projects"], &entries) != nil || entries == nil {
+		return nil, false, errors.New("the team read's projects is not a list")
+	}
+	var found json.RawMessage
+	for _, e := range entries {
+		keys, ok := ExactKeys(e, "project")
+		name, isString := jsonString(keys["project"])
+		if !ok || !isString {
+			return nil, false, errors.New("the team read does not name every project by its exact key, once")
+		}
+		if name != project {
+			continue
+		}
+		if found != nil {
+			return nil, false, fmt.Errorf("the team read names project %s in more than one entry", project)
+		}
+		found = e
+	}
+	if found == nil {
+		return nil, false, fmt.Errorf("the team has no grant on project %s", project)
+	}
+	keys, ok := ExactKeys(found, "review_gates", "repository")
+	if !ok {
+		return nil, false, fmt.Errorf("the team read does not name project %s's review_gates and repository by their exact keys, once", project)
+	}
+	switch repo := bytes.TrimSpace(keys["repository"]); {
+	case len(repo) == 0 || string(repo) == "null":
+	case repo[0] == '{':
+		repository = true
+	default:
+		return nil, false, fmt.Errorf("the team read's repository of project %s is not an object", project)
+	}
+	return keys["review_gates"], repository, nil
+}
+
+// jsonString is raw's value when raw is a JSON string; a null, which
+// encoding/json reads into a string as no change, is not one.
+func jsonString(raw json.RawMessage) (string, bool) {
+	var s *string
+	if json.Unmarshal(raw, &s) != nil || s == nil {
+		return "", false
+	}
+	return *s, true
+}
+
+// ExactKeys reads the JSON object raw and returns the values of keys, each
+// matched byte for byte against the key as JSON spells it after its own
+// escapes are read ("\u0073ize" is size), never by case or Unicode folding
+// as encoding/json matches a struct's fields. ok is false when raw is not
+// one object, or names one of keys more than once; a key raw lacks is
+// absent from the map.
+func ExactKeys(raw []byte, keys ...string) (map[string]json.RawMessage, bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return nil, false
+	}
+	want := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		want[k] = true
+	}
+	out := make(map[string]json.RawMessage, len(keys))
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, false
+		}
+		key, _ := tok.(string)
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return nil, false
+		}
+		if !want[key] {
+			continue
+		}
+		if _, twice := out[key]; twice {
+			return nil, false
+		}
+		out[key] = v
+	}
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') {
+		return nil, false
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, false
+	}
+	return out, true
+}
+
 // Team is one team as team.read reports it: a disabled profile has no
 // projects.
 type Team struct {
@@ -246,6 +381,9 @@ type Team struct {
 	TeamName string    `json:"team_name"`
 	Enabled  bool      `json:"enabled"`
 	Projects []Project `json:"projects"`
+	// Answer is team.read's answer as the hub sent it, which G7 reads by
+	// exact keys alone (ProjectGates); ReadTeams leaves it empty.
+	Answer json.RawMessage `json:"-"`
 }
 
 // ReadTeam reads one of the peer's teams. An unknown team is the hub's
@@ -257,13 +395,18 @@ func (c *Client) ReadTeam(ctx context.Context, teamID string) (Team, error) {
 	if !validID(teamID) {
 		return Team{}, &Error{Code: "invalid_request", Reason: "team_id"}
 	}
-	var t Team
-	if err := c.call(ctx, http.MethodGet, "team-reads/"+url.PathEscape(teamID), c.cfg.ReadTokenFile, nil, &t); err != nil {
+	var raw json.RawMessage
+	if err := c.call(ctx, http.MethodGet, "team-reads/"+url.PathEscape(teamID), c.cfg.ReadTokenFile, nil, &raw); err != nil {
 		return Team{}, err
+	}
+	var t Team
+	if json.Unmarshal(raw, &t) != nil {
+		return Team{}, unavailable("shape")
 	}
 	if t.TeamID != teamID || !t.valid() {
 		return Team{}, unavailable("answer")
 	}
+	t.Answer = raw
 	return t, nil
 }
 
@@ -417,7 +560,11 @@ func (c *Client) callBounded(ctx context.Context, method, path, tokenFile string
 		return unavailable("oversize")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return refusal(resp, data)
+		e := refusal(resp, data)
+		if e.Code == "peer_forbidden" && c.cfg.PeerTokenFile != "" {
+			e.Reason, e.PeerList = operationOf(path)+" is not on the list of the credential in peer_token_file", true
+		}
+		return e
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	if err := dec.Decode(out); err != nil {
@@ -508,4 +655,47 @@ func readCredential(path string) (string, error) {
 		}
 	}
 	return s, nil
+}
+
+// TaskSize is task.read's answer as the gate check needs it: the task's
+// size exactly as the hub sent it, nil when the answer has no size key.
+type TaskSize struct {
+	Size json.RawMessage
+}
+
+// ReadTaskSize reads one task through task.read and returns its size. The
+// answer must name the task asked for.
+func (c *Client) ReadTaskSize(ctx context.Context, project, taskID string) (TaskSize, error) {
+	if !c.CanReadTasks() {
+		return TaskSize{}, &Error{Code: "no_credential", Reason: "task_read_credential"}
+	}
+	if !validID(project) || !validID(taskID) {
+		return TaskSize{}, &Error{Code: "invalid_request", Reason: "task"}
+	}
+	var raw json.RawMessage
+	if err := c.call(ctx, http.MethodGet, "task-reads/"+url.PathEscape(project)+"/"+url.PathEscape(taskID),
+		c.cfg.PeerTokenFile, nil, &raw); err != nil {
+		return TaskSize{}, err
+	}
+	// G10 decides on the size: the answer is read by exact key, each named
+	// once, so a key in another case is absent and a key named twice makes
+	// the answer unusable (return 2 of pull request 348).
+	keys, ok := ExactKeys(raw, "project", "task_id", "size")
+	var p, id string
+	if !ok || json.Unmarshal(keys["project"], &p) != nil || json.Unmarshal(keys["task_id"], &id) != nil ||
+		p != project || id != taskID {
+		return TaskSize{}, unavailable("answer")
+	}
+	return TaskSize{Size: keys["size"]}, nil
+}
+
+// operationOf names the peer operation of a call's path.
+func operationOf(path string) string {
+	for prefix, op := range map[string]string{"team-registrations/": "team.register", "team-reads": "team.read",
+		"board-changes": "board.read", "review-reads/": "review.read", "task-reads/": "task.read"} {
+		if strings.HasPrefix(path, prefix) {
+			return op
+		}
+	}
+	return "the operation"
 }

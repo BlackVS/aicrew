@@ -435,26 +435,36 @@ func (s *Server) bindHubs() error {
 			"announces; move it into aimem_hubs with its name and hub_id")
 	}
 	verifiers := hubVerifier{}
+	readScope := cfg.ReadScope()
 	for i, h := range hubs {
 		at := fmt.Sprintf("aimem_hubs[%d]", i)
 		if cfg.Aimem != nil {
 			at = "aimem"
 		}
-		v, err := verifier.New(verifierConfig(h.AimemConfig, cfg.ServiceID))
+		key := "redemption_token_file"
+		if h.PeerTokenFile != "" {
+			key = "peer_token_file"
+		}
+		v, err := verifier.New(verifierConfig(h, cfg.ServiceID))
 		if err != nil {
 			return fmt.Errorf("%s: %w", at, err)
 		}
 		if err := v.CheckCredential(); err != nil {
-			return fmt.Errorf("%s.redemption_token_file: %w", at, err)
+			return fmt.Errorf("%s.%s: %w", at, key, err)
 		}
 		verifiers[h.HubID] = v
-		if h.ReadTokenFile != "" {
-			r, err := aimemread.New(readerConfig(h.AimemConfig, cfg.ServiceID))
+		if h.Name == readScope {
+			// The first hub whose binding can read serves the read scope
+			// (svcconfig validates that no later one names a read file).
+			if h.PeerTokenFile == "" {
+				key = "read_token_file"
+			}
+			r, err := aimemread.New(readerConfig(h, cfg.ServiceID))
 			if err != nil {
 				return fmt.Errorf("%s: %w", at, err)
 			}
 			if err := r.CheckCredential(); err != nil {
-				return fmt.Errorf("%s.read_token_file: %w", at, err)
+				return fmt.Errorf("%s.%s: %w", at, key, err)
 			}
 			var scope store.ReservationReader = r
 			if h.HubID != "" {
@@ -470,11 +480,18 @@ func (s *Server) bindHubs() error {
 				return fmt.Errorf("%s: %w", at, err)
 			}
 			if err := c.CheckCredentials(); err != nil {
+				if h.PeerTokenFile != "" {
+					return fmt.Errorf("%s.peer_token_file: %w", at, err)
+				}
 				return fmt.Errorf("%s: team credentials: %w", at, err)
 			}
 			b.teams = c
 		}
-		if h.BoardReadTokenFile == "" && cfg.Aimem == nil {
+		if h.PeerTokenFile == "" && cfg.Aimem == nil {
+			s.log.Warn(at + ": no task.read credential: the gate check's G10 reads the task's size as unknown; move " +
+				"the binding to one peer credential (aimem-peer.token, then aicrew hub add with its directory)")
+		}
+		if h.PeerTokenFile == "" && h.BoardReadTokenFile == "" && cfg.Aimem == nil {
 			s.log.Warn(at + ": no board_read_token_file: this hub's board changes wake no coordinator; run aimem " +
 				"identity peer provision again on the hub (aimem 0.10.0 or later), then aicrew hub add with its directory")
 		}

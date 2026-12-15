@@ -441,6 +441,10 @@ func (s *Server) registerTeam(ctx context.Context, op store.Caller, t store.Team
 		reg.Name = r.TeamName
 	} else {
 		reg.State, reg.Detail = registrationOutcome(hubteams.Code(err), t.Name)
+		if reason := hubteams.NotOnList(err); reason != "" {
+			reg.Detail = reason + ": issue the credential again with it (aimem identity cred issue ... --operation), " +
+				"then run aicrew team register"
+		}
 	}
 	recorded, rerr := s.store.RecordTeamRegistration(ctx, op, commandKey(), t.ID, reg)
 	if rerr != nil {
@@ -529,6 +533,9 @@ func (s *Server) readTeamGrants(w http.ResponseWriter, r *http.Request, _ store.
 		code := hubteams.Code(err)
 		if code == "" {
 			code = hubteams.CodeUnavailable
+		}
+		if reason := hubteams.NotOnList(err); reason != "" {
+			code += ": " + reason
 		}
 		adminRefuse(w, http.StatusServiceUnavailable, opapi.CodeHubUnavailable, "the hub did not answer the team read ("+code+")")
 		return opapi.CodeHubUnavailable, t.ID

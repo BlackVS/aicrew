@@ -70,10 +70,20 @@ func runHub(ctx context.Context, args []string, stdout, stderr io.Writer, now ti
 		verb = "updated in place at"
 	}
 	fmt.Fprintf(stdout, "hub %s (hub ID %s) %s aimem_hubs[%d]; the previous file is kept as %s\n", r.Hub.Name, r.Hub.HubID, verb, r.Index, r.Backup)
-	if r.ReadScope != "" {
+	switch {
+	case r.ReadScope != "" && r.Hub.PeerTokenFile != "":
+		fmt.Fprintf(stdout, "hub %s serves the reservation read scope; hub %s's credential is not used for it\n", r.ReadScope, r.Hub.Name)
+	case r.ReadScope != "":
 		fmt.Fprintf(stdout, "%s is not used: hub %s serves the reservation read scope, and only one hub may\n", svcconfig.ReadTokenFile, r.ReadScope)
 	}
-	if r.Hub.ReviewReadTokenFile == "" {
+	if r.Scope != nil {
+		fmt.Fprintln(stdout, r.Scope)
+	}
+	if len(r.Unused) > 0 {
+		fmt.Fprintf(stdout, "the %d per-operation files in the directory are not used: %s holds the one peer credential (%s)\n",
+			len(r.Unused), svcconfig.PeerTokenFile, strings.Join(r.Unused, ", "))
+	}
+	if r.Hub.PeerTokenFile == "" && r.Hub.ReviewReadTokenFile == "" {
 		fmt.Fprintf(stdout, "%s is absent: the directory was provisioned before aimem 0.21.0, so aicrewd reads no internal review from this hub; "+
 			"after the hub's upgrade, run aimem identity peer provision again with the same arguments, then aicrew hub add again\n", svcconfig.ReviewReadTokenFile)
 	}
@@ -91,11 +101,15 @@ func runHub(ctx context.Context, args []string, stdout, stderr io.Writer, now ti
 func liveTeamRead(ctx context.Context) svcconfig.Probe {
 	return func(h svcconfig.AimemHub, serviceID string) error {
 		cl, err := hubteams.New(hubteams.Config{BaseURL: h.BaseURL, ServiceID: serviceID, TLSMode: h.TLSTrustMode,
-			TLSValue: h.TLSTrustValue, ReadTokenFile: h.TeamReadTokenFile})
+			TLSValue: h.TLSTrustValue, ReadTokenFile: h.TeamReadTokenFile, PeerTokenFile: h.PeerTokenFile})
 		if err != nil {
 			return err
 		}
 		if _, err := cl.ReadTeams(ctx); err != nil {
+			if reason := hubteams.NotOnList(err); reason != "" {
+				return fmt.Errorf("the hub refused the team read with peer_forbidden: %s: issue the credential again with it "+
+					"(aimem identity cred issue ... --operation)", reason)
+			}
 			code := hubteams.Code(err)
 			if remedy, ok := hubRemedies[code]; ok {
 				return fmt.Errorf("the hub refused the team read with %s: %s", code, remedy)

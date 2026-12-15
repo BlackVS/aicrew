@@ -97,6 +97,17 @@ type Error struct {
 	Retryable bool
 	Reason    string
 	cause     error
+	PeerList  bool // the refusal is for an operation not on the credential's list
+}
+
+// NotOnList is the reason of a refusal because identity.redeem is not on
+// the list of the credential in peer_token_file; "" for any other error.
+func NotOnList(err error) string {
+	var e *Error
+	if errors.As(err, &e) && e.PeerList {
+		return e.Reason
+	}
+	return ""
 }
 
 func (e *Error) Error() string { return "aimem redemption: " + e.Code + " (" + e.Reason + ")" }
@@ -123,6 +134,10 @@ type Config struct {
 	TLSValue string
 	// TokenFile is the private file holding the redemption bearer.
 	TokenFile string
+	// OnePeerCredential says TokenFile is the hub binding's one peer
+	// credential: a refusal for want of the operation then names the
+	// operation and the config key.
+	OnePeerCredential bool
 }
 
 // Client redeems receipts with one aimem hub. It implements store.Verifier.
@@ -272,7 +287,11 @@ func (c *Client) Redeem(ctx context.Context, req store.RedeemRequest) (store.Ver
 		return store.VerifiedIdentity{}, unavailable("oversize")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return store.VerifiedIdentity{}, refusal(resp.StatusCode, data)
+		e := refusal(resp.StatusCode, data)
+		if e.Code == "peer_forbidden" && c.cfg.OnePeerCredential {
+			e.Reason, e.PeerList = "identity.redeem is not on the list of the credential in peer_token_file", true
+		}
+		return store.VerifiedIdentity{}, e
 	}
 	return c.verify(req, key, data)
 }

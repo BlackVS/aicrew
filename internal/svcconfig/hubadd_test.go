@@ -310,9 +310,16 @@ func TestMigrateFromCredDir(t *testing.T) {
 			}
 		})
 	}
-	// On a file already migrated the directory is a flag like any other.
-	if _, err := MigrateConfig(path, MigrateOptions{Now: migrateNow, CredDir: dir}); err == nil || !strings.Contains(err.Error(), "no aimem block") {
-		t.Fatalf("migrated file: %v", err)
+	// On a file already migrated, the directory alone is the move to the one
+	// peer credential, which it does not hold: nothing moves.
+	if r, err := MigrateConfig(path, MigrateOptions{Now: migrateNow, CredDir: dir}); err != nil || r.Migrated ||
+		r.Note != dir+" holds no aimem-peer.token: no binding moved" {
+		t.Fatalf("migrated file: %+v %v", r, err)
+	}
+	// With another flag it is still refused on that file.
+	if _, err := MigrateConfig(path, MigrateOptions{Now: migrateNow, CredDir: dir, Name: "x"}); err == nil ||
+		!strings.Contains(err.Error(), "no aimem block") {
+		t.Fatalf("migrated file with a flag: %v", err)
 	}
 }
 

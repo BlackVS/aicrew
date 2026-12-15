@@ -319,7 +319,8 @@ with 404; without the role, with `not_a_team_member`. Check: <!-- check: role-ho
 team where nobody but the pull request's author holds a role has no
 internal review aicrewd can count, and each open attempt's
 `internal_review` then says `no_holder_outside_authors`. aicrewd reads the
-records with the hub binding's sixth credential file,
+records with the hub binding's `review.read` operation: its one peer
+credential, `aimem-peer.token`, or in a binding before it the sixth file,
 `aimem-review-read.token` (DEVELOPMENT.md, "Binding a hub").
 
 ### 3. The member's forge account and token (operator, on the forge)

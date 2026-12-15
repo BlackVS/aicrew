@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/BlackVS/aicrew/internal/svcconfig"
@@ -72,7 +73,7 @@ func migrate(args []string, stdout, stderr io.Writer, now time.Time) int {
 	fs.StringVar(&opt.TeamRegisterTokenFile, "team-register-token-file", "", "the file holding the team.register credential")
 	fs.StringVar(&opt.TeamReadTokenFile, "team-read-token-file", "", "the file holding the team.read credential")
 	fs.StringVar(&opt.ServiceID, "service-id", "", "a new service_id, the peer ID the hub lists for this service")
-	fs.StringVar(&opt.CredDir, "cred-dir", "", "the directory aimem identity peer provision wrote: the hub ID and the two team credential files come from it")
+	fs.StringVar(&opt.CredDir, "cred-dir", "", "the directory aimem identity peer provision wrote: for the aimem block, the hub ID and the team credential files come from it; alone, on a file in the aimem_hubs form, it moves the hub with that directory's hub ID to the directory's one peer credential")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -85,9 +86,22 @@ func migrate(args []string, stdout, stderr io.Writer, now time.Time) int {
 		fmt.Fprintf(stderr, "aicrewd config migrate: %v; nothing was written\n", err)
 		return 1
 	}
-	if r.Migrated {
+	switch {
+	case r.Moved != "":
+		fmt.Fprintf(stdout, "%s: hub %s now uses the one peer credential (peer_token_file); the previous file is kept as %s\n",
+			*path, r.Moved, r.Backup)
+		if r.Scope != nil {
+			fmt.Fprintln(stdout, r.Scope)
+		}
+		if len(r.Unused) > 0 {
+			fmt.Fprintf(stdout, "the %d per-operation files in the directory are not used: %s holds the one peer credential (%s)\n",
+				len(r.Unused), svcconfig.PeerTokenFile, strings.Join(r.Unused, ", "))
+		}
+	case r.Note != "":
+		fmt.Fprintf(stdout, "%s: %s\n", *path, r.Note)
+	case r.Migrated:
 		fmt.Fprintf(stdout, "%s: the aimem block is now an aimem_hubs entry; the previous file is kept as %s\n", *path, r.Backup)
-	} else {
+	default:
 		fmt.Fprintf(stdout, "%s: no aimem block to migrate; nothing changed\n", *path)
 	}
 	if len(r.Missing) > 0 {
@@ -96,7 +110,7 @@ func migrate(args []string, stdout, stderr io.Writer, now time.Time) int {
 			fmt.Fprintf(stdout, "  %s: %s\n", m.Field, m.From)
 		}
 	}
-	if r.Hubs > 0 {
+	if r.Hubs > 0 && r.Note == "" {
 		fmt.Fprintf(stdout, "Check: service_id %q must be the peer ID each hub lists for this service (`aimem identity peer list`).\n", r.ServiceID)
 	}
 	if r.Incomplete() {

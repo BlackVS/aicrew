@@ -263,14 +263,15 @@ func (s *Store) BeginStopReleaseWithToken(ctx context.Context, key, token, attem
 
 // ReviewWithToken records the current coordinator's decision on the latest
 // submitted result, as the token's session. It is local.
-func (s *Store) ReviewWithToken(ctx context.Context, key, token, attemptID string, resultSeq int64,
-	decision ReviewDecision) (Attempt, error) {
+// The session and generation are the token's; in names the result, the
+// decision and, for an accept, the head and pull request the route read.
+func (s *Store) ReviewWithToken(ctx context.Context, key, token, attemptID string, in ResultReview) (Attempt, error) {
 	t, c, err := s.tokenCaller(ctx, token)
 	if err != nil {
 		return Attempt{}, err
 	}
-	cmd, _ := s.withToken(reviewCommand(c, key, attemptID, ResultReview{SessionID: t.sessionID, Generation: t.generation,
-		ResultSeq: resultSeq, Decision: decision}), token, t)
+	in.SessionID, in.Generation = t.sessionID, t.generation
+	cmd, _ := s.withToken(reviewCommand(c, key, attemptID, in), token, t)
 	return s.localStep(ctx, c, cmd, attemptID)
 }
 

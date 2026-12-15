@@ -1090,7 +1090,7 @@ func TestCoordinatorReviewsASubmit(t *testing.T) {
 		!strings.Contains(body, "\nReview: oh-code-review (high) via "+coordinatorReview+"\n") {
 		t.Fatalf("the local review:\n%s", body)
 	}
-	if got := f.bodies["review"]; got["result_seq"] != float64(1) || got["decision"] != "accept" {
+	if got := f.bodies["review"]; got["result_seq"] != float64(1) || got["decision"] != "accept" || got["head"] != tHead {
 		t.Fatalf("review body = %v", got)
 	}
 	// The worker's second submit is result 2; the first message, delivered

@@ -67,7 +67,7 @@ func (s *Server) gateCheck(w http.ResponseWriter, r *http.Request, op store.Call
 	}
 	in := &gatecheck.Attempt{ID: a.ID, ServiceID: s.cfg.ServiceID, TeamID: a.TeamID, TaskProject: a.Task.ProjectID,
 		TaskID: a.Task.TaskID, State: string(a.State), Phase: string(a.Phase), AcceptedResult: a.AcceptedResult,
-		LatestResult: subj.LatestResult, StepPending: subj.StepPending, Stop: string(a.Stop), Branch: a.Branch}
+		AcceptedHead: a.AcceptedHead, LatestResult: subj.LatestResult, StepPending: subj.StepPending, Stop: string(a.Stop), Branch: a.Branch}
 	if rv := subj.Review; rv != nil {
 		in.Authors, in.Unmapped = rv.Authors, rv.Unmapped
 	}

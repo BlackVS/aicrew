@@ -312,7 +312,7 @@ func (h *harness) f1LostAimemReplies(t *testing.T) {
 	sc.check("aimem: the superseding update was submitted", h.readTask(sc, task.ID).State == "REVIEW")
 
 	// finalize.
-	h.local(sc, coord, "review", id, map[string]any{"result_seq": 1, "decision": "accept"})
+	h.local(sc, coord, "review", id, map[string]any{"result_seq": 1, "decision": "accept", "head": acceptHead})
 	h.local(sc, coord, "confirm-delivery", id, map[string]any{"result_seq": 1, "evidence": deliveryEvidence})
 	h.lostRequest(sc, worker, "finalize", "finalize", id, task.ID, map[string]any{"result_seq": 1})
 	h.settledNotCommitted(sc, "the lost finalize", id, func(a attemptRow) bool { return a.State == "running" })

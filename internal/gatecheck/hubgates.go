@@ -31,9 +31,12 @@ type Attempt struct {
 	State          string
 	Phase          string
 	AcceptedResult int64
-	LatestResult   int64
-	Stop           string
-	Branch         string
+	// AcceptedHead is the head the accept named and the hub read on the
+	// forge; "" when none was checked (store.Attempt.AcceptedHead).
+	AcceptedHead string
+	LatestResult int64
+	Stop         string
+	Branch       string
 	// StepPending says a step of the attempt is in flight, as the store
 	// says it (store.Attempt.StepPending).
 	StepPending bool
@@ -135,8 +138,17 @@ func (k *check) branch() {
 			k.r.Number, shown(k.pull.Head), a.ID, shown(a.Branch))
 		return
 	}
-	k.a.set(GateAttempt, Pass, "accepted result %d of attempt %s, pull request %d on its branch %s",
-		a.AcceptedResult, a.ID, k.r.Number, shown(a.Branch))
+	switch {
+	case a.AcceptedHead == "":
+		k.a.set(GateAttempt, Person, "the accept of attempt %s names no head the hub checked: it was recorded before "+
+			"the hub read accepted heads, or without a forge identity for project %s", a.ID, k.r.ProjectID)
+	case k.pull.HeadCommit != a.AcceptedHead:
+		k.a.set(GateAttempt, Fail, "pull request %d is at %s, not at the head the coordinator accepted (%s): "+
+			"the coordinator reviews it again", k.r.Number, k.pull.HeadCommit, a.AcceptedHead)
+	default:
+		k.a.set(GateAttempt, Pass, "accepted result %d of attempt %s at %s, pull request %d on its branch %s",
+			a.AcceptedResult, a.ID, a.AcceptedHead, k.r.Number, shown(a.Branch))
+	}
 }
 
 // boardGates is G7 to G10 at H.

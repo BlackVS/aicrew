@@ -82,12 +82,38 @@ const gateHead = "3333333333333333333333333333333333333333"
 type gateForge struct {
 	mu    sync.Mutex
 	paths []string
+	// head, state and status change pull request 7's answer: its head
+	// commit ("" is gateHead), its state ("" is open; "closed" or "merged")
+	// and the HTTP status (0 is 200, -1 no answer at all).
+	head, state string
+	status      int
+	// after runs once after pull request 7 was answered, as an event of a
+	// member's host that lands between the hub's read and what follows it.
+	after func()
+}
+
+// pull sets pull request 7's answer.
+func (f *gateForge) pull(head, state string, status int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.head, f.state, f.status = head, state, status
 }
 
 func (f *gateForge) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.paths = append(f.paths, r.Method+" "+r.URL.Path)
+	head, state, status := f.head, f.state, f.status
+	after := f.after
+	if r.URL.Path == "/api/v1/repos/crew/project-example/pulls/7" {
+		f.after = nil
+	}
 	f.mu.Unlock()
+	if after != nil {
+		defer after()
+	}
+	if head == "" {
+		head = gateHead
+	}
 	answer := func(v any) {
 		w.WriteHeader(http.StatusOK)
 		_ = json.NewEncoder(w).Encode(v)
@@ -96,9 +122,27 @@ func (f *gateForge) serve(w http.ResponseWriter, r *http.Request) {
 	case "/api/v1/user":
 		answer(map[string]any{"login": "crew-hub"})
 	case "/api/v1/repos/crew/project-example/pulls/7":
+		if status < 0 { // no answer: the connection is closed at once
+			if c, _, err := w.(http.Hijacker).Hijack(); err == nil {
+				_ = c.Close()
+			}
+			return
+		}
+		if status != 0 {
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{"message":"refused"}`))
+			return
+		}
+		st, merged := "open", false
+		switch state {
+		case "closed":
+			st = "closed"
+		case "merged":
+			st, merged = "closed", true
+		}
 		answer(map[string]any{"number": 7, "html_url": "https://git.example.test/crew/project-example/pulls/7",
-			"title": "the change", "state": "open", "merged": false, "user": map[string]any{"login": "dev"},
-			"head": map[string]any{"ref": "work/task-1", "sha": gateHead, "repo": map[string]any{"full_name": "crew/project-example"}},
+			"title": "the change", "state": st, "merged": merged, "user": map[string]any{"login": "dev"},
+			"head": map[string]any{"ref": "work/task-1", "sha": head, "repo": map[string]any{"full_name": "crew/project-example"}},
 			"base": map[string]any{"ref": "main"}})
 	case "/api/v1/repos/crew/project-example":
 		answer(map[string]any{"default_branch": "main"})
@@ -130,18 +174,15 @@ func TestGateRouteReadsTheForge(t *testing.T) {
 		t.Fatal(err)
 	}
 	seq := e.submit(t, id, "submit-1")
-	b, err := e.store.AuthenticateSessionToken(ctx, e.lead.token)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.store.ReviewResult(ctx, e.lead.caller, "review-1", id, store.ResultReview{SessionID: b.SessionID,
-		Generation: b.Generation, ResultSeq: seq, Decision: store.ReviewAccept}); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := e.srv.ForgeIdentities().Set(ctx, e.op, "set-1", forgeident.SetInput{ProjectID: "project-example",
 		Forge: "gitea", Host: "git.example.test", Kind: store.IdentityToken, Account: "crew-hub",
 		Secret: []byte("hub-token-0001")}); err != nil {
 		t.Fatal(err)
+	}
+	// The accept names the head the forge shows the hub's identity.
+	if got := e.call(t, e.lead.token, AttemptsPath+"/"+id+"/review", "review-1",
+		map[string]any{"result_seq": seq, "decision": "accept", "head": gateHead}); got.status != http.StatusOK {
+		t.Fatalf("accept: %d %s", got.status, got.raw)
 	}
 	// What the gate check must leave as it is: the team's recorded grants,
 	// the attempt (its block state and revision) and the team's messages.
@@ -183,7 +224,7 @@ func TestGateRouteReadsTheForge(t *testing.T) {
 	}
 	want := map[string]string{
 		"G1 identity":        "pass the hub's forge identity for project project-example is usable (account crew-hub)",
-		"G2 accepted result": `pass accepted result 1 of attempt ` + id + `, pull request 7 on its branch "work/task-1"`,
+		"G2 accepted result": `pass accepted result 1 of attempt ` + id + ` at ` + gateHead + `, pull request 7 on its branch "work/task-1"`,
 		"G4 state and head":  "pass pull request 7 is open at " + gateHead,
 		"G13 no stop":        "pass no stop of attempt " + id + " is requested",
 	}

@@ -76,6 +76,11 @@ type ResultReview struct {
 	Generation int64          `json:"generation"`
 	ResultSeq  int64          `json:"result_seq"`
 	Decision   ReviewDecision `json:"decision"`
+	// Head is the full commit SHA an accept names, "" when the hub could
+	// not check one (no forge identity set); a rework names none. Pull is
+	// the pull request the route read the head of, 0 when it read none.
+	Head string `json:"head,omitempty"`
+	Pull int64  `json:"pull,omitempty"`
 }
 
 // FinalizeRequest finalizes the accepted result as DONE. Delivery comes from
@@ -222,9 +227,12 @@ func reviewCommand(c Caller, key, attemptID string, in ResultReview) command {
 			}
 			switch in.Decision {
 			case ReviewAccept:
+				if err := acceptedHeadCheck(ctx, tx, a, in.Head, in.Pull); err != nil {
+					return nil, err
+				}
 				err = updateAttempt(ctx, tx, a.ID, now,
-					`phase = 'accepted', accepted_result = ?, accepted_by_session = ?, accepted_by_generation = ?`,
-					in.ResultSeq, sess.ID, sess.Generation)
+					`phase = 'accepted', accepted_result = ?, accepted_by_session = ?, accepted_by_generation = ?, accepted_head = ?`,
+					in.ResultSeq, sess.ID, sess.Generation, in.Head)
 				if err == nil {
 					err = journalAttemptChange(ctx, tx, a, PhaseAccepted, "", now)
 				}
@@ -233,6 +241,9 @@ func reviewCommand(c Caller, key, attemptID string, in ResultReview) command {
 						now, labelOf(sess.AgentID), in.ResultSeq, taskName(a.Task))
 				}
 			case ReviewRework:
+				if in.Head != "" || in.Pull != 0 {
+					return nil, fmt.Errorf("%w: a rework names no head", ErrInvalid)
+				}
 				err = updateAttempt(ctx, tx, a.ID, now,
 					`phase = 'rework', `+acceptanceCleared)
 				if err == nil {
@@ -403,8 +414,9 @@ func workable(a Attempt) error {
 // of the accepted result; acceptanceVoided also returns an accepted result to
 // submitted.
 const (
-	acceptanceCleared = `accepted_result = 0, accepted_by_session = '', accepted_by_generation = 0, ` + deliveryCleared
-	acceptanceVoided  = `phase = CASE phase WHEN 'accepted' THEN 'submitted' ELSE phase END, ` + acceptanceCleared
+	acceptanceCleared = `accepted_result = 0, accepted_by_session = '', accepted_by_generation = 0, accepted_head = '', ` +
+		deliveryCleared
+	acceptanceVoided = `phase = CASE phase WHEN 'accepted' THEN 'submitted' ELSE phase END, ` + acceptanceCleared
 )
 
 func phaseIn(p AttemptPhase, allowed []AttemptPhase) bool {

@@ -124,7 +124,7 @@ func TestDeliveryEvidenceShape(t *testing.T) {
 	ctx := context.Background()
 	e := newClaimStopEnv(t)
 	a, seq := e.submitted(t, "task-1")
-	if _, err := e.s.ReviewWithToken(ctx, "review-1", e.leadTok, a.ID, seq, ReviewAccept); err != nil {
+	if _, err := e.s.ReviewWithToken(ctx, "review-1", e.leadTok, a.ID, ResultReview{ResultSeq: seq, Decision: ReviewAccept}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.s.ConfirmDeliveryWithToken(ctx, "confirm-bidi", e.leadTok, a.ID, seq, with("ref‮").Evidence); !errors.Is(err, ErrInvalid) {
@@ -143,7 +143,7 @@ func TestFinalizeFactCarriesTheEvidenceDigest(t *testing.T) {
 	ctx := context.Background()
 	e := newClaimStopEnv(t)
 	a, seq := e.submitted(t, "task-1")
-	if _, err := e.s.ReviewWithToken(ctx, "review-1", e.leadTok, a.ID, seq, ReviewAccept); err != nil {
+	if _, err := e.s.ReviewWithToken(ctx, "review-1", e.leadTok, a.ID, ResultReview{ResultSeq: seq, Decision: ReviewAccept}); err != nil {
 		t.Fatal(err)
 	}
 	evidence := []Evidence{deliveryEvidence[2], deliveryEvidence[0], deliveryEvidence[1]}

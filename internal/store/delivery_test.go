@@ -86,10 +86,10 @@ func TestConfirmedDeliveryGatesFinalize(t *testing.T) {
 	if _, _, err := e.s.BeginFinalizeWithToken(ctx, "fin-0", e.indepTk, a.ID, seq); !errors.Is(err, ErrAttemptState) {
 		t.Fatalf("a finalize before review: %v", err)
 	}
-	if _, err := e.s.ReviewWithToken(ctx, "review-self", e.indepTk, a.ID, seq, ReviewAccept); !errors.Is(err, ErrForbidden) {
+	if _, err := e.s.ReviewWithToken(ctx, "review-self", e.indepTk, a.ID, ResultReview{ResultSeq: seq, Decision: ReviewAccept}); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("a review by the holder: %v", err)
 	}
-	a, err := e.s.ReviewWithToken(ctx, "review-1", e.leadTok, a.ID, seq, ReviewAccept)
+	a, err := e.s.ReviewWithToken(ctx, "review-1", e.leadTok, a.ID, ResultReview{ResultSeq: seq, Decision: ReviewAccept})
 	if err != nil || a.Phase != PhaseAccepted || a.AcceptedResult != seq {
 		t.Fatalf("accept: %+v %v", a, err)
 	}
@@ -114,14 +114,14 @@ func TestConfirmedDeliveryGatesFinalize(t *testing.T) {
 
 	// Rework voids the confirmation with the acceptance: the next result
 	// needs its own review and its own confirmed delivery.
-	if a, err = e.s.ReviewWithToken(ctx, "rework-1", e.leadTok, a.ID, seq, ReviewRework); err != nil ||
+	if a, err = e.s.ReviewWithToken(ctx, "rework-1", e.leadTok, a.ID, ResultReview{ResultSeq: seq, Decision: ReviewRework}); err != nil ||
 		a.DeliveryResult != 0 || a.DeliveryEvidence != "" || a.AcceptedResult != 0 {
 		t.Fatalf("rework: %+v %v", a, err)
 	}
 	a = e.work(t, a, "resume-1", IntentResume, "")
 	a = e.work(t, a, "submit-2", IntentSubmit, "https://forge.example/pull/8")
 	seq++
-	if a, err = e.s.ReviewWithToken(ctx, "review-2", e.leadTok, a.ID, seq, ReviewAccept); err != nil {
+	if a, err = e.s.ReviewWithToken(ctx, "review-2", e.leadTok, a.ID, ResultReview{ResultSeq: seq, Decision: ReviewAccept}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := e.s.BeginFinalizeWithToken(ctx, "fin-2", e.indepTk, a.ID, seq); !errors.Is(err, ErrDeliveryUnconfirmed) {
@@ -157,7 +157,7 @@ func TestStopVoidsConfirmedDelivery(t *testing.T) {
 	ctx := context.Background()
 	e := newClaimStopEnv(t)
 	a, seq := e.submitted(t, "task-1")
-	if _, err := e.s.ReviewWithToken(ctx, "review-1", e.leadTok, a.ID, seq, ReviewAccept); err != nil {
+	if _, err := e.s.ReviewWithToken(ctx, "review-1", e.leadTok, a.ID, ResultReview{ResultSeq: seq, Decision: ReviewAccept}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.s.ConfirmDeliveryWithToken(ctx, "confirm-1", e.leadTok, a.ID, seq, deliveryEvidence); err != nil {
@@ -196,12 +196,12 @@ func TestDeliveryWritesRecheckTheToken(t *testing.T) {
 	}
 
 	e.s.afterTokenLookup = die
-	_, err := e.s.ReviewWithToken(ctx, "review-1", e.leadTok, a.ID, seq, ReviewAccept)
+	_, err := e.s.ReviewWithToken(ctx, "review-1", e.leadTok, a.ID, ResultReview{ResultSeq: seq, Decision: ReviewAccept})
 	dead("a review", err)
 	if current().Phase != PhaseSubmitted {
 		t.Fatal("a dead token reviewed the result")
 	}
-	if _, err := e.s.ReviewWithToken(ctx, "review-1", e.leadTok, a.ID, seq, ReviewAccept); err != nil {
+	if _, err := e.s.ReviewWithToken(ctx, "review-1", e.leadTok, a.ID, ResultReview{ResultSeq: seq, Decision: ReviewAccept}); err != nil {
 		t.Fatal(err)
 	}
 	e.s.afterTokenLookup = die
@@ -251,7 +251,7 @@ func TestOnlyAnotherCoordinatorConfirmsDelivery(t *testing.T) {
 	ctx := context.Background()
 	e := newClaimStopEnv(t)
 	a, seq := e.submitted(t, "task-1")
-	if _, err := e.s.ReviewWithToken(ctx, "review-1", e.leadTok, a.ID, seq, ReviewAccept); err != nil {
+	if _, err := e.s.ReviewWithToken(ctx, "review-1", e.leadTok, a.ID, ResultReview{ResultSeq: seq, Decision: ReviewAccept}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.s.ConfirmDeliveryWithToken(ctx, "confirm-w", e.workerTok, a.ID, seq, deliveryEvidence); !errors.Is(err, ErrForbidden) {
@@ -295,7 +295,7 @@ func TestFinalizeNeedsTheAcceptedResultsConfirmation(t *testing.T) {
 	ctx := context.Background()
 	e := newClaimStopEnv(t)
 	a, seq := e.submitted(t, "task-1")
-	if _, err := e.s.ReviewWithToken(ctx, "review-1", e.leadTok, a.ID, seq, ReviewAccept); err != nil {
+	if _, err := e.s.ReviewWithToken(ctx, "review-1", e.leadTok, a.ID, ResultReview{ResultSeq: seq, Decision: ReviewAccept}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.s.ConfirmDeliveryWithToken(ctx, "confirm-1", e.leadTok, a.ID, seq, deliveryEvidence); err != nil {

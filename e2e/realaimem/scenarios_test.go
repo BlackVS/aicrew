@@ -520,7 +520,7 @@ func (h *harness) s1OfferFlow(t *testing.T) {
 	}
 	sc.check("aimem: the result reference names the attempt and the member", noted, got.CandidateRefs)
 
-	h.local(sc, coord, "review", id, map[string]any{"result_seq": 1, "decision": "accept"})
+	h.local(sc, coord, "review", id, map[string]any{"result_seq": 1, "decision": "accept", "head": acceptHead})
 	h.local(sc, coord, "confirm-delivery", id, map[string]any{"result_seq": 1, "evidence": deliveryEvidence})
 	keys["finalize"] = h.committed(sc, worker, "finalize", id, task.ID, map[string]any{"result_seq": 1}).RequestKey
 
@@ -560,7 +560,7 @@ func (h *harness) s2IndependentClaim(t *testing.T) {
 	id := claim.AttemptID
 	sc.check("aicrew: the claim runs", h.attempt(sc, id).State == "running", h.attempt(sc, id))
 	h.committed(sc, indep, "work", id, task.ID, map[string]string{"intent": "submit", "detail": "https://forge.example.test/e2e/pull/2"})
-	h.local(sc, coord, "review", id, map[string]any{"result_seq": 1, "decision": "accept"})
+	h.local(sc, coord, "review", id, map[string]any{"result_seq": 1, "decision": "accept", "head": acceptHead})
 	h.local(sc, coord, "confirm-delivery", id, map[string]any{"result_seq": 1, "evidence": deliveryEvidence})
 	h.committed(sc, coord, "finalize", id, task.ID, map[string]any{"result_seq": 1})
 	got := h.readTask(sc, task.ID)
@@ -685,3 +685,8 @@ func (h *harness) s5Dependencies(t *testing.T) {
 	sc.check("aimem: no hold for the refused offer", holdState(h.hold(sc, task2.ID)) != "held", h.hold(sc, task2.ID))
 	sc.check("aicrew: the worker's capacity is free", h.openWorkOf(sc, worker.agentID) == 0)
 }
+
+// acceptHead is the head the scenarios' coordinator accepts. The hub of
+// these scenarios has no forge identity set for the project, so it records
+// the accept with no head checked and says so in the answer.
+const acceptHead = "7777777777777777777777777777777777777777"

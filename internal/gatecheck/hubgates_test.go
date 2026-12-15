@@ -97,7 +97,7 @@ func hubEnv(t *testing.T) (*env, *fakeBoard) {
 	e := newEnv(t)
 	e.reqHead = ""
 	e.attempt = &Attempt{ID: attempt, ServiceID: service, TeamID: team, TaskProject: project, TaskID: taskID,
-		State: "running", Phase: "accepted", AcceptedResult: 3, LatestResult: 3, Branch: "feat",
+		State: "running", Phase: "accepted", AcceptedResult: 3, AcceptedHead: head, LatestResult: 3, Branch: "feat",
 		Authors: []string{uDev}, Unmapped: []string{}}
 	b := &fakeBoard{gates: ReviewGates{Status: "set", ExternalReview: "required", Reviewer: reviewer, Repository: true},
 		size:    "M",
@@ -120,7 +120,7 @@ func wantAnswer(t *testing.T, a Answer, word string) {
 func TestWholeAnswerMerge(t *testing.T) {
 	e, _ := hubEnv(t)
 	a := e.check(t)
-	want(t, a, GateAttempt, Pass, `accepted result 3 of attempt att-1, pull request 7 on its branch "feat"`)
+	want(t, a, GateAttempt, Pass, `accepted result 3 of attempt att-1 at `+head+`, pull request 7 on its branch "feat"`)
 	want(t, a, GateExternal, Pass, `external review READY from "hands-bot" at `+head)
 	want(t, a, GateInternal, Pass, "not a gate: the project counts its external review")
 	want(t, a, GateArchitect, Pass, "architect review READY at "+head+" from u-arch")
@@ -183,6 +183,11 @@ func TestStoredGates(t *testing.T) {
 			"attempt att-1's repository is not the one the hub binds to project aicrew now"},
 		{"another branch", func(a *Attempt) { a.Branch = "feat-2" }, GateAttempt, Person,
 			`pull request 7's head branch is "feat", not attempt att-1's branch "feat-2"`},
+		{"an accept with no head checked", func(a *Attempt) { a.AcceptedHead = "" }, GateAttempt, Person,
+			"the accept of attempt att-1 names no head the hub checked: it was recorded before the hub read accepted heads, " +
+				"or without a forge identity for project aicrew"},
+		{"the pull request moved past the accept", func(a *Attempt) { a.AcceptedHead = other }, GateAttempt, Fail,
+			"pull request 7 is at " + head + ", not at the head the coordinator accepted (" + other + "): the coordinator reviews it again"},
 		{"a stop requested", func(a *Attempt) { a.Stop = "requested" }, GateStop, Person, "a stop of attempt att-1 is requested: it is never merged"},
 		{"a stop confirmed", func(a *Attempt) { a.Stop = "confirmed" }, GateStop, Person, "a stop of attempt att-1 is confirmed: it is never merged"},
 		{"an unknown stop", func(a *Attempt) { a.Stop = "Requested" }, GateStop, Unknown, "the stop state of attempt att-1 is not one the hub reads"},

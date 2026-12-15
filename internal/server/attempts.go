@@ -330,6 +330,11 @@ type attemptView struct {
 	// DeliveryResult the one whose delivery a team member confirmed.
 	AcceptedResult int64 `json:"accepted_result,omitempty"`
 	DeliveryResult int64 `json:"delivery_result,omitempty"`
+	// AcceptedHead is the head the accept named and the hub read on the
+	// forge; absent when none was checked. Note says, on an accept's
+	// answer, why its head was not checked.
+	AcceptedHead string `json:"accepted_head,omitempty"`
+	Note         string `json:"note,omitempty"`
 	// ProcessVerifiedReceipt names the committed claim receipt under which
 	// aimem verified the attempt's process pin; absent while the pin is
 	// unverified input.
@@ -343,7 +348,7 @@ type attemptView struct {
 
 func viewOf(a store.Attempt) attemptView {
 	return attemptView{ID: a.ID, State: string(a.State), Declined: a.Declined, Stop: string(a.Stop), Phase: string(a.Phase),
-		CloseReason: a.CloseReason, AcceptedResult: a.AcceptedResult, DeliveryResult: a.DeliveryResult,
+		CloseReason: a.CloseReason, AcceptedResult: a.AcceptedResult, DeliveryResult: a.DeliveryResult, AcceptedHead: a.AcceptedHead,
 		ProcessVerifiedReceipt: a.ProcessVerifiedReceipt, Repository: repositoryOf(a), Blocked: a.Blocked}
 }
 
@@ -522,8 +527,23 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	a, err := s.store.ReviewWithToken(r.Context(), key, token, id, in.ResultSeq, in.Decision)
-	s.writeAttempt(w, r, a, err)
+	c, ok := s.checkAcceptHead(w, r, token, id, in)
+	if !ok {
+		return
+	}
+	a, err := s.store.ReviewWithToken(r.Context(), key, token, id,
+		store.ResultReview{ResultSeq: in.ResultSeq, Decision: in.Decision, Head: c.head, Pull: c.pull})
+	if errors.Is(err, store.ErrPullChanged) {
+		s.refuseSessionSaying(w, r, "accept_refused", false, 0, acceptPullMoved)
+		return
+	}
+	if err != nil || c.note == "" {
+		s.writeAttempt(w, r, a, err)
+		return
+	}
+	v := viewOf(a)
+	v.Note = c.note
+	writeJSON(w, http.StatusOK, v)
 }
 
 // confirmDelivery records the team's current coordinator's confirmation that

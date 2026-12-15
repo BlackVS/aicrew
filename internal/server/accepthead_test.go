@@ -288,15 +288,19 @@ func (e acceptEnv) wantG2(t *testing.T, value, text string) {
 	if got.status != http.StatusOK {
 		t.Fatalf("gate: %d %s", got.status, got.raw)
 	}
+	n := 0
 	for _, g := range a.Gates {
-		if g.Gate == "G2 accepted result" {
-			if g.Value != value || g.Text != text {
-				t.Fatalf("G2: %s %s\n want %s %s", g.Value, g.Text, value, text)
-			}
-			return
+		if g.Gate != "G2 accepted result" {
+			continue
+		}
+		n++
+		if g.Value != value || g.Text != text {
+			t.Fatalf("G2: %s %s\n want %s %s", g.Value, g.Text, value, text)
 		}
 	}
-	t.Fatalf("no G2: %s", got.raw)
+	if n != 1 {
+		t.Fatalf("G2 appears %d times, want once: %s", n, got.raw)
+	}
 }
 
 // The window the threat model names: a head pushed between the route's

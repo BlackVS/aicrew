@@ -10,7 +10,9 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"time"
@@ -110,21 +112,79 @@ func (s *Server) gateBoard(ctx context.Context, teamID string) gatecheck.Board {
 	if !ok {
 		return nil
 	}
-	return hubBoard{rc}
+	g, _ := b.teams.(hubGateReads)
+	return hubBoard{rc: rc, g: g}
 }
 
-// hubBoard is gatecheck.Board over a hub's client. The project's review
-// gates record and a task's typed size are not in the peer reads aicrewd
-// holds yet (aimem task 01a27321-3c3e, and a task.read credential after
-// it), so G7 and G10 read unknown.
-type hubBoard struct{ rc hubReviews }
-
-func (hubBoard) ReviewGates(context.Context, string, string) (gatecheck.ReviewGates, error) {
-	return gatecheck.ReviewGates{}, gatecheck.ErrNoPeerRead
+// hubGateReads is the hub client's reads of G7 and G10: team.read's review
+// gates and task.read's size (aicrew task 01a27602-e8f8).
+type hubGateReads interface {
+	ReadTeam(ctx context.Context, teamID string) (hubteams.Team, error)
+	CanReadTasks() bool
+	ReadTaskSize(ctx context.Context, project, taskID string) (hubteams.TaskSize, error)
 }
 
-func (hubBoard) TaskSize(context.Context, string, string) (string, error) {
-	return "", gatecheck.ErrNoPeerRead
+// hubBoard is gatecheck.Board over a hub's client: G7 reads the project's
+// review gates record from team.read, G10 the task's size from task.read
+// (aimem 0.23.0). A client without those reads answers ErrNoPeerRead.
+type hubBoard struct {
+	rc hubReviews
+	g  hubGateReads
+}
+
+// reviewGatesRecord is the record as team.read gives it; a null is nil.
+type reviewGatesRecord struct {
+	Status           string  `json:"status"`
+	ExternalReview   *string `json:"external_review"`
+	ExternalReviewer *string `json:"external_reviewer"`
+}
+
+// ReviewGates reads the team and the project's record in it. A record that
+// is absent or not of the form decodes to no status, which the gate reads
+// as not in a form it reads.
+func (b hubBoard) ReviewGates(ctx context.Context, teamID, project string) (gatecheck.ReviewGates, error) {
+	if b.g == nil || !b.rc.CanRead() {
+		return gatecheck.ReviewGates{}, gatecheck.ErrNoPeerRead
+	}
+	t, err := b.g.ReadTeam(ctx, teamID)
+	if err != nil {
+		return gatecheck.ReviewGates{}, errors.New(readFailure(err))
+	}
+	for _, p := range t.Projects {
+		if p.Project != project {
+			continue
+		}
+		g := gatecheck.ReviewGates{Repository: p.Repository != nil}
+		var rec reviewGatesRecord
+		if len(p.ReviewGates) == 0 || json.Unmarshal(p.ReviewGates, &rec) != nil {
+			return g, nil
+		}
+		g.Status = rec.Status
+		if rec.ExternalReview != nil {
+			g.ExternalReview = *rec.ExternalReview
+		}
+		if rec.ExternalReviewer != nil {
+			g.Reviewer = *rec.ExternalReviewer
+		}
+		return g, nil
+	}
+	return gatecheck.ReviewGates{}, fmt.Errorf("the team has no grant on project %s", project)
+}
+
+// TaskSize reads the task through task.read. A binding of the six
+// per-operation files holds no task.read credential.
+func (b hubBoard) TaskSize(ctx context.Context, project, taskID string) (json.RawMessage, error) {
+	if b.g == nil {
+		return nil, gatecheck.ErrNoPeerRead
+	}
+	if !b.g.CanReadTasks() {
+		return nil, gatecheck.ErrNoTaskRead
+	}
+	t, err := b.g.ReadTaskSize(ctx, project, taskID)
+	if err != nil {
+		return nil, errors.New(readFailure(err))
+	}
+	return t.Size, nil
 }
 
 func (b hubBoard) TaskReviews(ctx context.Context, teamID, project, taskID string) (hubteams.TaskReviews, error) {

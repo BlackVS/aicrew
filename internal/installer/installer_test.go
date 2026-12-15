@@ -618,6 +618,87 @@ func TestUpgradeLegacyConfig(t *testing.T) {
 	})
 }
 
+// sixFileHub gives the sandbox's configuration one aimem_hubs entry bound
+// by the per-operation files in dir.
+func sixFileHub(t *testing.T, s *sandbox, dir string) {
+	t.Helper()
+	raw, err := os.ReadFile(s.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg["aimem_hubs"] = []map[string]string{{"name": "main", "hub_id": testHubID, "base_url": "https://localhost:1",
+		"tls_trust_mode": "ca_dns", "tls_trust_value": "localhost",
+		"redemption_token_file": filepath.Join(dir, "aimem-redeem.token"), "read_token_file": filepath.Join(dir, "aimem-read.token"),
+		"team_register_token_file": filepath.Join(dir, "aimem-team-register.token"),
+		"team_read_token_file":     filepath.Join(dir, "aimem-team-read.token"),
+		"board_read_token_file":    filepath.Join(dir, "aimem-board-read.token")}}
+	raw, _ = json.MarshalIndent(cfg, "", "  ")
+	if err := os.WriteFile(s.config, append(raw, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An upgrade with AICREW_CRED_DIR holding aimem-peer.token moves the hub
+// binding with that directory's hub ID to the one peer credential, after a
+// scratch run of the move; a malformed file is refused before anything
+// changes, and a directory without the file moves nothing (aicrew task
+// 01a27602-e8f8).
+func TestUpgradeMovesToOnePeerCredential(t *testing.T) {
+	shellOnly(t)
+	old, next := release(t, "v0.0.1"), release(t, "v0.0.2")
+	t.Run("moved", func(t *testing.T) {
+		dir := credDir(t)
+		writePrivate(t, filepath.Join(dir, "aimem-peer.token"), "aimem_peer_"+strings.Repeat("9", 64)+"\n")
+		s := newSandbox(t, old, false, "")
+		sixFileHub(t, s, dir)
+		out, code := runUpgrade(t, s, next, "AICREW_CRED_DIR="+dir)
+		if code != 0 || !strings.Contains(out, "hub main now uses the one peer credential (peer_token_file)") ||
+			!strings.Contains(out, "health now: v0.0.2") {
+			t.Fatalf("exit %d:\n%s", code, out)
+		}
+		raw, _ := os.ReadFile(s.config)
+		var c struct {
+			AimemHubs []map[string]string `json:"aimem_hubs"`
+		}
+		if err := json.Unmarshal(raw, &c); err != nil || len(c.AimemHubs) != 1 ||
+			c.AimemHubs[0]["peer_token_file"] != filepath.Join(dir, "aimem-peer.token") || len(c.AimemHubs[0]) != 6 {
+			t.Fatalf("moved config (%v):\n%s", err, raw)
+		}
+	})
+	t.Run("no peer file", func(t *testing.T) {
+		dir := credDir(t)
+		s := newSandbox(t, old, false, "")
+		sixFileHub(t, s, dir)
+		before, _ := os.ReadFile(s.config)
+		out, code := runUpgrade(t, s, next, "AICREW_CRED_DIR="+dir)
+		if code != 0 || strings.Contains(out, "peer credential") || !strings.Contains(out, "health now: v0.0.2") {
+			t.Fatalf("exit %d:\n%s", code, out)
+		}
+		if after, _ := os.ReadFile(s.config); string(after) != string(before) {
+			t.Fatalf("the configuration changed:\n%s", after)
+		}
+	})
+	t.Run("malformed peer file", func(t *testing.T) {
+		dir := credDir(t)
+		writePrivate(t, filepath.Join(dir, "aimem-peer.token"), "aimem_peer_short\n")
+		s := newSandbox(t, old, false, "")
+		sixFileHub(t, s, dir)
+		before := snapshot(t, s.root)
+		out, code := runUpgrade(t, s, next, "AICREW_CRED_DIR="+dir)
+		if code == 0 || !strings.Contains(out, "does not hold a peer credential") ||
+			!strings.Contains(out, "the move of "+s.config+"'s hub binding to "+dir+"/aimem-peer.token would not complete (above); nothing was changed.") {
+			t.Fatalf("exit %d:\n%s", code, out)
+		}
+		if after := snapshot(t, s.root); !equalSnapshots(before, after) {
+			t.Fatalf("files changed:\nbefore %v\nafter  %v", before, after)
+		}
+	})
+}
+
 // snapshot is every file under root but the store's own SQLite files, which
 // the running service writes (and so the directories), with its size and
 // modification time.

@@ -49,11 +49,11 @@ func checkClients(c Config) error {
 		if c.Aimem != nil {
 			at = "aimem"
 		}
-		if _, err := verifier.New(verifierConfig(h.AimemConfig, c.ServiceID)); err != nil {
+		if _, err := verifier.New(verifierConfig(h, c.ServiceID)); err != nil {
 			return fmt.Errorf("config: %s: %w", at, err)
 		}
-		if h.ReadTokenFile != "" {
-			if _, err := aimemread.New(readerConfig(h.AimemConfig, c.ServiceID)); err != nil {
+		if h.ReadsReservations() {
+			if _, err := aimemread.New(readerConfig(h, c.ServiceID)); err != nil {
 				return fmt.Errorf("config: %s: %w", at, err)
 			}
 		}
@@ -66,12 +66,20 @@ func checkClients(c Config) error {
 	return nil
 }
 
-func verifierConfig(a AimemConfig, serviceID string) verifier.Config {
-	return verifier.Config{BaseURL: a.BaseURL, ServiceID: serviceID, TLSMode: a.TLSTrustMode,
-		TLSValue: a.TLSTrustValue, TokenFile: a.RedemptionTokenFile}
+func verifierConfig(h AimemHub, serviceID string) verifier.Config {
+	return verifier.Config{BaseURL: h.BaseURL, ServiceID: serviceID, TLSMode: h.TLSTrustMode,
+		TLSValue: h.TLSTrustValue, TokenFile: h.RedemptionFile(), OnePeerCredential: h.PeerTokenFile != ""}
 }
 
-func readerConfig(a AimemConfig, serviceID string) aimemread.Config {
-	return aimemread.Config{BaseURL: a.BaseURL, ServiceID: serviceID, TLSMode: a.TLSTrustMode,
-		TLSValue: a.TLSTrustValue, TokenFile: a.ReadTokenFile, RedemptionTokenFile: a.RedemptionTokenFile}
+// readerConfig is the read client's configuration. A binding of one peer
+// credential names no redemption file beside it: the read file's checks
+// against the redemption credential are for separate per-operation files.
+func readerConfig(h AimemHub, serviceID string) aimemread.Config {
+	redeem := h.RedemptionTokenFile
+	if h.PeerTokenFile != "" {
+		redeem = ""
+	}
+	return aimemread.Config{BaseURL: h.BaseURL, ServiceID: serviceID, TLSMode: h.TLSTrustMode,
+		TLSValue: h.TLSTrustValue, TokenFile: h.ReservationReadFile(), RedemptionTokenFile: redeem,
+		OnePeerCredential: h.PeerTokenFile != ""}
 }

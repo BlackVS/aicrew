@@ -22,17 +22,23 @@ func (s *Server) openForgeIdentities() error {
 	if s.cfg.StorePath == "" {
 		return fmt.Errorf("store_path is required for the forge identities")
 	}
-	own := []string{s.cfg.OperatorTokenFile}
-	for _, h := range s.cfg.Hubs() {
-		own = append(own, h.RedemptionTokenFile, h.ReadTokenFile, h.TeamRegisterTokenFile, h.TeamReadTokenFile,
-			h.BoardReadTokenFile, h.ReviewReadTokenFile)
-	}
-	k, err := forgeident.Open(context.Background(), s.cfg.StorePath, s.store, nil, own)
+	k, err := forgeident.Open(context.Background(), s.cfg.StorePath, s.store, nil, ownCredentialFiles(s.cfg))
 	if err != nil {
 		return err
 	}
 	s.forgeIDs = k
 	return nil
+}
+
+// ownCredentialFiles are aicrewd's own credential files, which no forge
+// identity's secret may equal.
+func ownCredentialFiles(cfg Config) []string {
+	own := []string{cfg.OperatorTokenFile}
+	for _, h := range cfg.Hubs() {
+		own = append(own, h.PeerTokenFile, h.RedemptionTokenFile, h.ReadTokenFile, h.TeamRegisterTokenFile, h.TeamReadTokenFile,
+			h.BoardReadTokenFile, h.ReviewReadTokenFile)
+	}
+	return own
 }
 
 func (s *Server) registerForgeIdentities() {

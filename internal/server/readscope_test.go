@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -398,5 +399,59 @@ func TestAnInterruptedStepDoesNotStarveARecoverableHold(t *testing.T) {
 				t.Fatalf("the interrupted step closed: %+v", a)
 			}
 		})
+	}
+}
+
+// One peer credential per hub (aicrew task 01a27602-e8f8): the verifier,
+// the read client and the team client all read the one file; of two such
+// hubs the first serves the read scope; a bad file is refused at start,
+// named by its key.
+func TestNewBindsOnePeerCredential(t *testing.T) {
+	certFile, keyFile, _ := testCert(t)
+	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "aicrew.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a-peer.token"), filepath.Join(dir, "b-peer.token")
+	opFile, _ := operatorToken(t)
+	hub := func(name, id, file string) AimemHub {
+		return AimemHub{Name: name, HubID: id, PeerTokenFile: file, AimemConfig: AimemConfig{BaseURL: "https://" + name + ".example",
+			TLSTrustMode: "ca_dns", TLSTrustValue: name + ".example"}}
+	}
+	cfg := Config{StorePath: filepath.Join(t.TempDir(), "aicrew.db"), ListenAddr: "127.0.0.1:0", TLSCertFile: certFile,
+		TLSKeyFile: keyFile, ServiceID: "aicrew-test", OperatorTokenFile: opFile, ShutdownTimeout: Duration(time.Second),
+		AimemHubs: []AimemHub{hub("a", "hub-a", a), hub("b", "hub-b", b)}}
+	log := slogDiscard()
+	if _, err := New(cfg, st, log); err == nil || !strings.HasPrefix(err.Error(), "aimem_hubs[0].peer_token_file: ") {
+		t.Fatalf("a missing file: %v", err)
+	}
+	writePrivate(t, a, testReadCredential)
+	writePrivate(t, b, "not-a-peer-credential")
+	if _, err := New(cfg, st, log); err == nil || !strings.HasPrefix(err.Error(), "aimem_hubs[1].peer_token_file: ") ||
+		strings.Contains(err.Error(), "not-a-peer-credential") {
+		t.Fatalf("a malformed file: %v", err)
+	}
+	writePrivate(t, b, testReadCredential)
+	s, err := New(cfg, st, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, ok := s.reader.(store.HubReader); !ok || r.HubID != "hub-a" || s.loop == nil {
+		t.Fatalf("the read scope is %#v", s.reader)
+	}
+	if v, ok := s.verifier.(hubVerifier); !ok || len(v) != 2 {
+		t.Fatalf("verifiers %#v", s.verifier)
+	}
+	for _, name := range []string{"a", "b"} {
+		if s.hubs[name].teams == nil {
+			t.Fatalf("hub %s has no team client", name)
+		}
+	}
+	// A forge identity's secret may not be the one file's credential.
+	own := ownCredentialFiles(cfg)
+	if !slices.Contains(own, a) || !slices.Contains(own, b) {
+		t.Fatalf("own credential files %v", own)
 	}
 }

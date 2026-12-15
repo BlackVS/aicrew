@@ -123,6 +123,10 @@ type Config struct {
 	TLSValue string
 	// TokenFile is the private file holding the redemption bearer.
 	TokenFile string
+	// OnePeerCredential says TokenFile is the hub binding's one peer
+	// credential: a refusal for want of the operation then names the
+	// operation and the config key.
+	OnePeerCredential bool
 }
 
 // Client redeems receipts with one aimem hub. It implements store.Verifier.
@@ -272,7 +276,11 @@ func (c *Client) Redeem(ctx context.Context, req store.RedeemRequest) (store.Ver
 		return store.VerifiedIdentity{}, unavailable("oversize")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return store.VerifiedIdentity{}, refusal(resp.StatusCode, data)
+		e := refusal(resp.StatusCode, data)
+		if e.Code == "peer_forbidden" && c.cfg.OnePeerCredential {
+			e.Reason = "identity.redeem is not on the list of the credential in peer_token_file"
+		}
+		return store.VerifiedIdentity{}, e
 	}
 	return c.verify(req, key, data)
 }

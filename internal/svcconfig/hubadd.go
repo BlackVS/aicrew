@@ -27,7 +27,16 @@ const (
 	TeamReadTokenFile     = "aimem-team-read.token"
 	BoardReadTokenFile    = "aimem-board-read.token"
 	ReviewReadTokenFile   = "aimem-review-read.token"
+	// PeerTokenFile is the one peer credential whose list holds every
+	// operation (aicrew task 01a27602-e8f8). When the directory holds it,
+	// it is read alone and the per-operation files are not used.
+	PeerTokenFile = "aimem-peer.token"
 )
+
+// perOperationFiles are the per-operation files provision writes that
+// aicrew reads, in the order of AimemHub's keys.
+var perOperationFiles = []string{RedemptionTokenFile, ReadTokenFile, TeamRegisterTokenFile, TeamReadTokenFile,
+	BoardReadTokenFile, ReviewReadTokenFile}
 
 // HubRequest is one hub as the operator names it: its alias, how to reach
 // and trust it, and the directory aimem provisioned its files into.
@@ -56,6 +65,9 @@ type HubReport struct {
 	ReadScope string
 	// Pending names the other hubs that still have no hub_id.
 	Pending []string
+	// Unused names the per-operation files in the directory that were not
+	// used, because it holds the one peer credential.
+	Unused []string
 }
 
 // Probe checks the hub with the entry about to be written, live, before
@@ -101,16 +113,25 @@ func AddHub(path string, req HubRequest, probe Probe) (HubReport, error) {
 	if err != nil {
 		return HubReport{}, err
 	}
-	r := HubReport{Index: len(c.AimemHubs)}
+	r := HubReport{Index: len(c.AimemHubs), Unused: unusedFiles(req.CredDir, hub)}
 	for i, h := range c.AimemHubs {
-		switch {
-		case h.Name == req.Name:
+		if h.Name == req.Name {
 			r.Index, r.Updated = i, true
-		case h.ReadTokenFile != "":
-			r.ReadScope = h.Name
 		}
 		if h.Name != req.Name && h.HubID == "" {
 			r.Pending = append(r.Pending, h.Name)
+		}
+	}
+	// The first hub that can read serves the read scope. A per-operation
+	// entry drops its read file when another hub can read, as only one hub
+	// may name one; a one-file entry after the serving hub makes no read.
+	for i, h := range c.AimemHubs {
+		if h.Name == req.Name || !h.ReadsReservations() {
+			continue
+		}
+		if hub.PeerTokenFile == "" || i < r.Index {
+			r.ReadScope = h.Name
+			break
 		}
 	}
 	if r.ReadScope != "" {
@@ -149,7 +170,12 @@ func AddHub(path string, req HubRequest, probe Probe) (HubReport, error) {
 // provisioned is the entry req describes, its hub ID and credential files
 // read from req.CredDir and checked. Errors name the file, never its
 // content.
-func provisioned(req HubRequest) (AimemHub, error) {
+func provisioned(req HubRequest) (AimemHub, error) { return provisionedFiles(req, true) }
+
+// provisionedFiles is provisioned; with peer false the directory's one peer
+// credential is not read, for the 0.2.0 block's move, which keeps the
+// per-operation files.
+func provisionedFiles(req HubRequest, peer bool) (AimemHub, error) {
 	if req.CredDir == "" {
 		return AimemHub{}, errors.New("--cred-dir is required: the directory aimem identity peer provision wrote")
 	}
@@ -166,6 +192,24 @@ func provisioned(req HubRequest) (AimemHub, error) {
 	}
 	h := AimemHub{Name: req.Name, HubID: hubID, AimemConfig: AimemConfig{BaseURL: req.BaseURL,
 		TLSTrustMode: req.TLSTrustMode, TLSTrustValue: req.TLSTrustValue}}
+	one := filepath.Join(dir, PeerTokenFile)
+	if _, err := os.Lstat(one); err == nil && peer {
+		peer := one
+		if err := privatefile.Check(peer); err != nil {
+			return AimemHub{}, err
+		}
+		cred, err := readOneLine(peer)
+		if err != nil {
+			return AimemHub{}, err
+		}
+		if !peerCredentialShape.MatchString(cred) {
+			return AimemHub{}, fmt.Errorf("%s does not hold a peer credential (aimem_peer_ and 64 lowercase hex)", peer)
+		}
+		h.PeerTokenFile = peer
+		return h, nil
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return AimemHub{}, err
+	}
 	seen := map[string]string{}
 	for _, f := range []struct {
 		name string
@@ -206,6 +250,21 @@ func provisioned(req HubRequest) (AimemHub, error) {
 		*f.dst = p
 	}
 	return h, nil
+}
+
+// unusedFiles names the per-operation files in dir that a one-file entry
+// does not use.
+func unusedFiles(dir string, h AimemHub) []string {
+	if h.PeerTokenFile == "" {
+		return nil
+	}
+	var unused []string
+	for _, f := range perOperationFiles {
+		if _, err := os.Lstat(filepath.Join(filepath.Dir(h.PeerTokenFile), f)); err == nil {
+			unused = append(unused, f)
+		}
+	}
+	return unused
 }
 
 // readOneLine returns the one line path holds, without its line ending.

@@ -655,3 +655,22 @@ func TestBearerFile(t *testing.T) {
 		t.Fatal("a refused credential file still sent a request")
 	}
 }
+
+// With the hub binding's one peer credential, a refusal for want of the
+// operation names it and the config key (aicrew task 01a27602-e8f8).
+func TestOnePeerCredentialRefusal(t *testing.T) {
+	fx := loadFixture(t)
+	f := newFake(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		io.WriteString(w, `{"code":"peer_forbidden","message":"m","retryable":false}`)
+	})
+	c := f.client(t, fx)
+	if _, err := c.Redeem(context.Background(), redeemReq(fx)); err == nil || err.Error() != "aimem redemption: peer_forbidden (refused)" {
+		t.Fatalf("per-operation file: %v", err)
+	}
+	c.cfg.OnePeerCredential = true
+	if _, err := c.Redeem(context.Background(), redeemReq(fx)); err == nil ||
+		err.Error() != "aimem redemption: peer_forbidden (identity.redeem is not on the list of the credential in peer_token_file)" {
+		t.Fatalf("one peer credential: %v", err)
+	}
+}

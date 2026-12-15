@@ -9,8 +9,10 @@ package gatecheck
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -68,7 +70,9 @@ type ReviewGates struct {
 // Board is the hub's peer reads the board gates need.
 type Board interface {
 	ReviewGates(ctx context.Context, teamID, project string) (ReviewGates, error)
-	TaskSize(ctx context.Context, project, taskID string) (string, error)
+	// TaskSize is task.read's size exactly as the hub sent it: nil when the
+	// answer has no size key, the JSON null when no size is set.
+	TaskSize(ctx context.Context, project, taskID string) (json.RawMessage, error)
 	TaskReviews(ctx context.Context, teamID, project, taskID string) (hubteams.TaskReviews, error)
 	RoleHolders(ctx context.Context, teamID string) (hubteams.RoleHolders, error)
 }
@@ -77,6 +81,11 @@ type Board interface {
 // release that adds it is not in use, or aicrewd holds no credential for
 // it.
 var ErrNoPeerRead = errors.New("the hub's peer reads do not carry it")
+
+// ErrNoTaskRead is a task size asked of a hub binding with no task.read
+// credential: a binding of the six per-operation files (aicrew task
+// 01a27602-e8f8). Its text is G10's sentence.
+var ErrNoTaskRead = errors.New("the hub binding has no task.read credential: move it to one peer credential (aicrew hub add)")
 
 // The store's attempt states and phases the gates name.
 const (
@@ -306,16 +315,41 @@ var (
 	largeSizes = []string{"M", "L", "XL"}
 )
 
-// size is G10; it answers the size, or "" when it is not known.
+// maxSizeShown bounds a size value that is repeated back.
+const maxSizeShown = 16
+
+// size is G10; it answers the size, or "" when it is not known. The value
+// is read from task.read's answer as sent: a string of one of the five
+// sizes, exactly; null is no size; anything else is repeated back only as
+// a quoted string cut to maxSizeShown characters, or by its kind.
 func (k *check) size(ctx context.Context, a *Attempt) string {
-	s, err := k.Board.TaskSize(ctx, a.TaskProject, a.TaskID)
-	switch {
-	case errors.Is(err, ErrNoPeerRead):
+	raw, err := k.Board.TaskSize(ctx, a.TaskProject, a.TaskID)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrNoPeerRead):
+			k.a.set(GateSize, Unknown, sizeNotCarried)
+		case errors.Is(err, ErrNoTaskRead):
+			k.a.set(GateSize, Unknown, "%s", ErrNoTaskRead.Error())
+		default:
+			k.a.set(GateSize, Unknown, "the task's size could not be read: %s", shown(err.Error()))
+		}
+		return ""
+	}
+	var v any
+	if raw == nil {
 		k.a.set(GateSize, Unknown, sizeNotCarried)
-	case err != nil:
-		k.a.set(GateSize, Unknown, "the task's size could not be read: %s", shown(err.Error()))
-	case s == "":
+		return ""
+	}
+	if json.Unmarshal(raw, &v) != nil {
+		k.a.set(GateSize, Unknown, "the task's size is not JSON the hub's read gives")
+		return ""
+	}
+	s, isString := v.(string)
+	switch {
+	case v == nil:
 		k.a.set(GateSize, Unknown, "the task has no size set")
+	case !isString:
+		k.a.set(GateSize, Unknown, "the task's size is %s, not one of XS, S, M, L, XL", kindOf(v))
 	case slices.Contains(smallSizes, s):
 		k.a.set(GateSize, Pass, "size %s", s)
 		return s
@@ -323,9 +357,33 @@ func (k *check) size(ctx context.Context, a *Attempt) string {
 		k.a.set(GateSize, Pass, "size %s: an architect review is required", s)
 		return s
 	default:
-		k.a.set(GateSize, Unknown, "the task's size %s is not one of XS, S, M, L, XL", shown(s))
+		k.a.set(GateSize, Unknown, "the task's size %s is not one of XS, S, M, L, XL", shownCut(s, maxSizeShown))
 	}
 	return ""
+}
+
+// kindOf names a decoded JSON value that is not a string, never showing it.
+func kindOf(v any) string {
+	switch v := v.(type) {
+	case bool:
+		return strconv.FormatBool(v)
+	case float64:
+		return "a number"
+	case map[string]any:
+		return "an object"
+	case []any:
+		return "a list"
+	}
+	return "a value of another kind"
+}
+
+// shownCut quotes s cut to n characters, marking a cut.
+func shownCut(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return strconv.Quote(s)
+	}
+	return strconv.Quote(string(r[:n])) + " (cut)"
 }
 
 // internal is G8 and G9, from one read of the task's review records counted

@@ -168,3 +168,37 @@ func TestHubAddWithAPendingHub(t *testing.T) {
 		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
 	}
 }
+
+// With aimem-peer.token in the directory, hub add binds that file alone,
+// probes with it, and names the per-operation files it does not use
+// (aicrew task 01a27602-e8f8).
+func TestHubAddOnePeerCredential(t *testing.T) {
+	dir, _ := provisionDir(t)
+	peer := "aimem_peer_" + strings.Repeat("9", 64)
+	f, err := privatefile.Create(filepath.Join(dir, svcconfig.PeerTokenFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(peer + "\n")
+	f.Close()
+	srv, pin := fakeHub(t, peer, "")
+	path := filepath.Join(t.TempDir(), "aicrewd.json")
+	if err := os.WriteFile(path, []byte(hubTestConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runHubCmd(t, "add", "main", "--config", path, "--base-url", srv.URL,
+		"--tls-trust-mode", "spki_sha256", "--tls-trust-value", pin, "--cred-dir", dir)
+	unused := "the 5 per-operation files in the directory are not used: aimem-peer.token holds the one peer credential " +
+		"(aimem-redeem.token, aimem-read.token, aimem-team-register.token, aimem-team-read.token, aimem-board-read.token)\n"
+	if code != 0 || !strings.Contains(out, unused) || strings.Contains(out, svcconfig.ReviewReadTokenFile+" is absent") ||
+		!strings.Contains(out, "Restart aicrewd") {
+		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+	}
+	c, err := svcconfig.LoadConfig(path)
+	if err != nil || c.AimemHubs[0].PeerTokenFile != filepath.Join(dir, svcconfig.PeerTokenFile) || c.AimemHubs[0].TeamReadTokenFile != "" {
+		t.Fatalf("config = %+v, %v", c.AimemHubs, err)
+	}
+	if strings.Contains(out+errOut, peer) {
+		t.Fatal("a credential was printed")
+	}
+}

@@ -56,7 +56,10 @@
 #                                   certificate for this name instead
 #   AICREW_CRED_DIR=                upgrade over a 0.2.0 configuration: the
 #                                   directory aimem identity peer provision
-#                                   wrote (the hub ID and the team credentials)
+#                                   wrote (the hub ID and the team credentials);
+#                                   or, on any upgrade, a directory holding
+#                                   aimem-peer.token: the hub binding with its
+#                                   aimem-hub-id moves to that one credential
 #   AICREW_BASE=/abs/dir|https://...  install from an aiforge export instead
 #                                   of github.com: <base>/MANIFEST names the
 #                                   release, <base>/aicrew/<tag>/ holds its
@@ -185,7 +188,8 @@ fetch_release() {
 # The caller defines svc_stop and svc_start (this installation's aicrewd
 # service), crew_as (runs a command as the service's user), AICREWD_BIN and
 # AICREW_BIN (the installed binaries), CONFIG (aicrewd's configuration) and
-# AICREW_CRED_DIR when the configuration still has the 0.2.0 aimem block.
+# AICREW_CRED_DIR when the configuration still has the 0.2.0 aimem block, or
+# to move a hub binding to the one peer credential that directory holds.
 # NO_SERVICE=1 is install-only mode: a supervisor of the operator's choice
 # runs aicrewd, so nothing here starts it or waits for its health.
 
@@ -231,9 +235,17 @@ refuse_legacy() { # reason service-id listen-address
   } >&2
 }
 
+# peer_move: AICREW_CRED_DIR holds the one peer credential, so the upgrade
+# moves the hub binding with that directory's hub ID to it (aicrewd config
+# migrate -cred-dir). The file is only looked for, never read here.
+peer_move() {
+  [ -n "${AICREW_CRED_DIR:-}" ] && crew_as test -e "$AICREW_CRED_DIR/aimem-peer.token"
+}
+
 # preflight_upgrade new-aicrewd: refuse, before anything changes, an upgrade
 # the new release could not finish. A 0.2.0 configuration must migrate
-# completely from AICREW_CRED_DIR: the migration runs on a scratch copy.
+# completely from AICREW_CRED_DIR, and a move to the one peer credential
+# must complete: either runs on a scratch copy first.
 preflight_upgrade() {
   local new=$1 show scratch out rc=0
   show=$(crew_as "$new" config show -config "$CONFIG") || {
@@ -244,7 +256,19 @@ preflight_upgrade() {
     echo "ERROR: aicrewd answers at $(cfg_field "$show" listen_addr), and with AICREW_NO_SERVICE=1 this installer does not stop it. Stop aicrewd, run this again, then start it. Nothing was changed." >&2
     return 1
   fi
-  [ "$(cfg_field "$show" legacy_aimem_block)" = yes ] || return 0
+  if [ "$(cfg_field "$show" legacy_aimem_block)" != yes ]; then
+    peer_move || return 0
+    scratch=$(crew_as mktemp -d)
+    crew_as cp -p "$CONFIG" "$scratch/aicrewd.json"
+    out=$(crew_as "$new" config migrate -config "$scratch/aicrewd.json" -cred-dir "$AICREW_CRED_DIR" 2>&1) || rc=$?
+    crew_as rm -rf "$scratch"
+    if [ "$rc" != 0 ]; then
+      printf '%s\n' "$out" >&2
+      echo "ERROR: the move of $CONFIG's hub binding to $AICREW_CRED_DIR/aimem-peer.token would not complete (above); nothing was changed." >&2
+      return 1
+    fi
+    return 0
+  fi
   if [ -z "${AICREW_CRED_DIR:-}" ]; then
     refuse_legacy "AICREW_CRED_DIR is not set" "$(cfg_field "$show" service_id)" "$(cfg_field "$show" listen_addr)"
     return 1
@@ -300,7 +324,7 @@ upgrade_txn() {
     rollback "$ts" "$store" "$listen" "$old_v"
     return 1
   fi
-  if [ "$legacy" = yes ]; then
+  if [ "$legacy" = yes ] || peer_move; then
     if ! crew_as "$AICREWD_BIN" config migrate -config "$CONFIG" -cred-dir "$AICREW_CRED_DIR"; then
       echo "ERROR: aicrewd config migrate did not complete; rolling back." >&2
       rollback "$ts" "$store" "$listen" "$old_v"

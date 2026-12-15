@@ -228,9 +228,16 @@ func TestGateRouteReadsTheForge(t *testing.T) {
 		"G4 state and head":  "pass pull request 7 is open at " + gateHead,
 		"G13 no stop":        "pass no stop of attempt " + id + " is requested",
 	}
+	seen := map[string]int{}
 	for _, g := range a.Gates {
+		seen[g.Gate]++
 		if w, ok := want[g.Gate]; ok && g.Value+" "+g.Text != w {
 			t.Errorf("%s: %s %s\n want %s", g.Gate, g.Value, g.Text, w)
+		}
+	}
+	for gate := range want {
+		if seen[gate] != 1 {
+			t.Errorf("%s appears %d times, want once", gate, seen[gate])
 		}
 	}
 	// G2 reads the hub's binding live, after the offer: a binding that
@@ -241,10 +248,18 @@ func TestGateRouteReadsTheForge(t *testing.T) {
 		if got := e.adminCall(t, http.MethodGet, opapi.GatePath, e.opToken, url.Values{"attempt": {id}}, nil, &b); got.status != http.StatusOK {
 			t.Fatalf("%s: %d %s", name, got.status, got.raw)
 		}
+		n := 0
 		for _, g := range b.Gates {
-			if g.Gate == "G2 accepted result" && (g.Value != wantValue || g.Text != wantText) {
+			if g.Gate != "G2 accepted result" {
+				continue
+			}
+			n++
+			if g.Value != wantValue || g.Text != wantText {
 				t.Errorf("%s: %s %s\n want %s %s", name, g.Value, g.Text, wantValue, wantText)
 			}
+		}
+		if n != 1 {
+			t.Errorf("%s: G2 appears %d times, want once", name, n)
 		}
 		if b.Answer == opapi.GateMerge {
 			t.Errorf("%s: the answer is merge", name)

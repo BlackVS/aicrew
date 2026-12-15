@@ -345,3 +345,112 @@ func TestConfig(t *testing.T) {
 	}
 	_ = os.Remove
 }
+
+// peerClient is a client of the one peer credential (aicrew task
+// 01a27602-e8f8).
+func (s *hub) peerClient(t *testing.T) *Client {
+	t.Helper()
+	sum := sha256.Sum256(s.cert.Leaf.RawSubjectPublicKeyInfo)
+	p := filepath.Join(t.TempDir(), "aimem-peer.token")
+	f, err := privatefile.Create(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(peerTok + "\n")
+	f.Close()
+	c, err := New(Config{BaseURL: s.srv.URL, ServiceID: service, TLSMode: "spki_sha256",
+		TLSValue: "sha256-" + base64.StdEncoding.EncodeToString(sum[:]), PeerTokenFile: p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CheckCredentials(); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+const peerTok = "aimem_peer_" + "9999999999999999999999999999999999999999999999999999999999999999"
+
+// The one file is the bearer of every operation, task.read included; it is
+// given alone.
+func TestPeerCredential(t *testing.T) {
+	ok := Config{BaseURL: "https://hub.example", ServiceID: service, TLSMode: "ca_dns", TLSValue: "hub.example",
+		PeerTokenFile: "peer.token"}
+	c, err := New(ok)
+	if err != nil || !c.CanRegister() || !c.CanRead() || !c.CanReadBoard() || !c.CanReadReviews() || !c.CanReadTasks() {
+		t.Fatalf("one file: %v", err)
+	}
+	for name, mod := range map[string]func(*Config){
+		"beside register": func(c *Config) { c.RegisterTokenFile = "r" },
+		"beside read":     func(c *Config) { c.ReadTokenFile = "r" },
+		"beside board":    func(c *Config) { c.BoardTokenFile = "r" },
+		"beside review":   func(c *Config) { c.ReviewTokenFile = "r" },
+	} {
+		cfg := ok
+		mod(&cfg)
+		if _, err := New(cfg); err == nil || err.Error() != "hub teams: the peer credential file is given beside per-operation files; name it alone" {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	six := ok
+	six.PeerTokenFile, six.ReadTokenFile = "", "read.token"
+	if c, err := New(six); err != nil || c.CanReadTasks() {
+		t.Fatalf("a per-operation client reads no task: %v", err)
+	}
+	sc, _ := New(six)
+	if _, err := sc.ReadTaskSize(context.Background(), "p", "t"); Code(err) != "no_credential" {
+		t.Fatalf("task.read without the one file: %v", err)
+	}
+
+	var bearers []string
+	h := newHub(t, func(w http.ResponseWriter, r *http.Request, _ []byte) {
+		bearers = append(bearers, r.Header.Get("Authorization"))
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/task-reads/proj/task-1"):
+			w.Write([]byte(`{"project":"proj","task_id":"task-1","revision":3,"state":"READY","title":"t","size":"M"}`))
+		case strings.HasSuffix(r.URL.Path, "/task-reads/proj/task-null"):
+			w.Write([]byte(`{"project":"proj","task_id":"task-null","size":null}`))
+		case strings.HasSuffix(r.URL.Path, "/task-reads/proj/task-absent"):
+			w.Write([]byte(`{"project":"proj","task_id":"task-absent"}`))
+		case strings.HasSuffix(r.URL.Path, "/task-reads/proj/task-other"):
+			w.Write([]byte(`{"project":"proj","task_id":"task-1","size":"S"}`))
+		case strings.HasSuffix(r.URL.Path, "/task-reads/proj/task-forbidden"):
+			refuse(w, http.StatusForbidden, "peer_forbidden")
+		case strings.HasSuffix(r.URL.Path, "/task-reads/proj/task-gone"):
+			refuse(w, http.StatusNotFound, "task_not_found")
+		case strings.HasSuffix(r.URL.Path, "/team-reads"):
+			w.Write([]byte(`{"teams":[{"team_id":"` + teamID + `","team_name":"crew","enabled":true,"projects":[` +
+				`{"project":"proj","repository":null,"process":null,"review_gates":{"status":"set","external_review":"none","external_reviewer":null}}]}]}`))
+		default:
+			refuse(w, http.StatusNotFound, "not_found")
+		}
+	})
+	pc := h.peerClient(t)
+	ctx := context.Background()
+	for id, want := range map[string]string{"task-1": `"M"`, "task-null": "null", "task-absent": ""} {
+		got, err := pc.ReadTaskSize(ctx, "proj", id)
+		if err != nil || string(got.Size) != want {
+			t.Errorf("%s: %q %v, want %q", id, got.Size, err, want)
+		}
+	}
+	if _, err := pc.ReadTaskSize(ctx, "proj", "task-other"); Code(err) != CodeUnavailable {
+		t.Errorf("an answer for another task: %v", err)
+	}
+	if _, err := pc.ReadTaskSize(ctx, "proj", "task-forbidden"); err == nil || err.Error() !=
+		"hub team operation: peer_forbidden (task.read is not on the list of the credential in peer_token_file)" {
+		t.Errorf("an operation not on the list: %v", err)
+	}
+	if _, err := pc.ReadTaskSize(ctx, "proj", "task-gone"); err == nil {
+		t.Error("a refused read answered")
+	}
+	teams, err := pc.ReadTeams(ctx)
+	if err != nil || len(teams) != 1 || string(teams[0].Projects[0].ReviewGates) !=
+		`{"status":"set","external_review":"none","external_reviewer":null}` {
+		t.Fatalf("team.read: %+v %v", teams, err)
+	}
+	for _, b := range bearers {
+		if b != "Bearer "+peerTok {
+			t.Fatalf("bearer %q", b)
+		}
+	}
+}

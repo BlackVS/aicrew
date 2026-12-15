@@ -323,6 +323,25 @@ an address; it holds no secret itself:
   bearer aimem issued to this service; it must be readable by the service's
   account only, and the service refuses to start otherwise. It is read on
   every redemption, so replacing it rotates the bearer without a restart.
+- `peer_token_file` is the hub binding's one peer credential (aicrew task
+  01a27602-e8f8): one file holding one credential whose list of operations
+  carries every operation aicrewd makes on that hub, `identity.redeem`,
+  `reservation.read`, `team.register`, `team.read`, `board.read`,
+  `review.read` and `task.read`. aimem issues it with
+  `aimem identity cred issue SERVICE --operation OP[,OP...]` in a release
+  with credential lists. It is checked at start as the other files are, and
+  read on every call. A hub block names it alone: with any of
+  `redemption_token_file`, `read_token_file`, `team_register_token_file`,
+  `team_read_token_file`, `board_read_token_file` or
+  `review_read_token_file` beside it, aicrewd refuses to start
+  (`peer_token_file and <key> are given together; name peer_token_file
+  alone`), and a block with neither it nor `redemption_token_file` is
+  refused too. When the hub refuses a call for an operation the credential's
+  list lacks, the error names the operation and the key, for example
+  `task.read is not on the list of the credential in peer_token_file`. The
+  per-operation keys below are the binding before one peer credential: they
+  are still read, and "Moving a hub to one peer credential" (below) moves
+  them.
 - `read_token_file` is optional. It holds the separate `reservation.read`
   credential aimem issued to this service (`aimem_peer_` and 64 lowercase
   hex), which reads aimem's reservation scope: the receipts and holds this
@@ -332,9 +351,12 @@ an address; it holds no secret itself:
   is missing, readable by another account, not a peer credential, the
   redemption file, or holding the redemption credential. It is read on every
   call, like the redemption bearer. A refused or unreadable answer from
-  aimem never counts as "nothing committed": the step stays pending. One
-  block at most has a `read_token_file`, and that hub's read scope settles
-  and reconciles only its own tasks: a step on another hub stays pending.
+  aimem never counts as "nothing committed": the step stays pending. The
+  first hub in `aimem_hubs` whose binding can read, by a `read_token_file`
+  or a `peer_token_file`, serves the reservation read scope; a
+  `read_token_file` on a later hub is refused at start. That hub's read
+  scope settles and reconciles only its own tasks: a step on another hub
+  stays pending.
 - `team_register_token_file` and `team_read_token_file` are optional. They
   hold the `team.register` and `team.read` credentials aimem issued to this
   service (`aimem identity cred issue … --operation team.register`), each its
@@ -354,6 +376,9 @@ an address; it holds no secret itself:
   attempt's task's review records and counts the internal reviews at its
   pull request's head (docs/DESIGN-HOST-BOUNDARY.md, 12.2). Without it,
   that count says `unknown` with `no_review_read_credential`.
+- A binding of the per-operation files has no `task.read`: the gate check's
+  G10 then reads the task's size as unknown, and aicrewd logs a warning at
+  start that says to move the binding to one peer credential.
 - The single `aimem` block of earlier releases, without `name` or
   `hub_id`, is still read as the hub `default` and logs a warning: it is
   kept until every member runs a release past it, then removed in a later
@@ -388,6 +413,16 @@ entry, in the block's place:
   with them. The installer passes it;
 - `-service-id` replaces `service_id`.
 
+On a file already in the `aimem_hubs` form, `-cred-dir DIR` given alone
+moves a hub to one peer credential. When `DIR` holds `aimem-peer.token`,
+the entry whose `hub_id` is the one in `DIR/aimem-hub-id` is rewritten with
+`peer_token_file` and without its per-operation keys, and the command says
+so and names the files in `DIR` it no longer uses. The file is checked
+first as `aicrew hub add` checks it. Nothing is written, and the command
+says why, when `DIR` holds no `aimem-peer.token`, when no entry has that
+hub ID, or when the entry already uses that file. The installer runs this
+move on an upgrade when `AICREW_CRED_DIR` holds `aimem-peer.token`.
+
 Every other field keeps its value and its place. The file is replaced
 atomically, with its mode (and, on Unix, its owner and group). The previous
 file is kept beside it as `aicrewd.json.<UTC time>.bak`. The backup gets the
@@ -403,10 +438,12 @@ case, as aicrewd reads them. Before writing, migrate also checks that
 aicrewd would read the result as the original with the block moved.
 
 A file already in the `aimem_hubs` form, or with no hub, is left as it is:
-a second run changes nothing. Flags are refused on such a file.
+a second run changes nothing. Flags are refused on such a file, except
+`-cred-dir` alone, which is the move above.
 
-Each run names the fields still to supply: a hub's `hub_id`, and its
-`team_register_token_file` and `team_read_token_file`. `aicrew hub add`
+Each run names the fields still to supply: a hub's `hub_id`, and, for a
+hub without `peer_token_file`, its `team_register_token_file` and
+`team_read_token_file`. `aicrew hub add`
 (below) sets all three from the directory `aimem identity peer provision`
 wrote.
 
@@ -444,8 +481,15 @@ side, then carried to this machine. Its files have fixed names:
   credentials, and from aimem 0.21.0 a sixth, `aimem-review-read.token`. Each must be readable by its owner only and hold one peer
   credential alone on one line. Two files holding the same credential are
   refused. A credential is never printed.
-- A directory provisioned before aimem 0.10.0 has no
-  `aimem-board-read.token`, and is refused with what to do: run
+- `aimem-peer.token`: the one peer credential ("Moving a hub to one peer
+  credential", below). When the directory holds it, the entry gets
+  `peer_token_file` alone, the per-operation files are not read, and the
+  command names them in one line: `the N per-operation files in the
+  directory are not used: aimem-peer.token holds the one peer credential
+  (...)`. The live check reads with it. A malformed or exposed file is
+  refused by name, as the others are.
+- Without `aimem-peer.token`, a directory provisioned before aimem 0.10.0
+  has no `aimem-board-read.token`, and is refused with what to do: run
   `aimem identity peer provision` again with the same arguments. That
   rerun issues only the missing `board.read` credential and keeps every
   other file. Then run `aicrew hub add` again with the directory: it
@@ -467,9 +511,10 @@ Then it writes the `aimem_hubs` entry for `NAME`:
 - every path is absolute;
 - an entry of that name is replaced in place, and any other name is
   appended;
-- only one hub may serve the reservation read scope. When another hub
-  already has a `read_token_file`, the entry gets none, and the command
-  says so.
+- only one hub may serve the reservation read scope, the first that can
+  read. When an earlier hub already reads, a per-operation entry gets no
+  `read_token_file` and a one-file entry serves no read, and the command
+  names the hub that does.
 
 The file is checked, written and kept as `aicrewd config migrate` does: a
 read-back check, an atomic replace with the file's mode, and the previous
@@ -477,6 +522,28 @@ file kept as `aicrewd.json.<UTC time>.bak`. A legacy `aimem` block is
 refused; run `aicrewd config migrate` first. Restart aicrewd to apply the
 change. If another hub still lacks its `hub_id`, the command names that
 hub and exits 3, as migrate does: do not restart aicrewd yet.
+
+### Moving a hub to one peer credential
+
+A hub bound by the per-operation files moves to one peer credential in
+these steps, on the machine that runs aicrewd, with an aimem release that
+issues credential lists:
+1. Issue the one credential into the directory the hub was provisioned
+   into, beside `aimem-hub-id`:
+   `aimem identity cred issue SERVICE --operation identity.redeem,reservation.read,team.register,team.read,board.read,review.read,task.read --output DIR/aimem-peer.token`,
+   with the hub's admin flags as `aimem identity peer provision` takes
+   them.
+2. Rewrite the hub's entry: `aicrew hub add NAME` with the entry's flags
+   and `--cred-dir DIR`, or `aicrewd config migrate -config aicrewd.json
+   -cred-dir DIR`. On an upgrade, the installer with `AICREW_CRED_DIR=DIR`
+   does this step and the next.
+3. Restart aicrewd.
+4. Check: `aicrew gate ATTEMPT` on an open attempt shows G10 read from the
+   board, not "no task.read credential".
+
+The old per-operation credentials are then unused; revoke them on the hub
+when convenient. A later operation is a change of the credential's list on
+the hub (`aimem identity cred operations`), with nothing changed here.
 
 ### Installing and upgrading on a hub host: `install-aicrewd.sh`
 
@@ -539,6 +606,11 @@ The script then:
      script refuses with nothing changed. It prints the two steps:
      provision on the hub, then rerun with the directory.
    - A configuration already in the `aimem_hubs` form needs no directory.
+     With `AICREW_CRED_DIR` naming a directory that holds
+     `aimem-peer.token`, the upgrade moves the hub with that directory's
+     hub ID to it ("Moving a hub to one peer credential"). The move runs
+     first on a scratch copy, and one that would not complete is refused
+     with nothing changed.
 2. It stops aicrewd and copies the configuration and the store (with its
    `-wal` and `-shm` files) beside themselves as `<file>.backup-<UTC time>`.
    The previous binaries are kept as `aicrewd.prev` and `aicrew.prev`.
@@ -1689,8 +1761,11 @@ reports is an input:
 - **The board's gates**, through the hub's peer reads: G7 the external review
   by the account the project's review gates record names, G8 and G9 the
   internal and architect reviews from the task's review records, and G10 the
-  task's typed size. Until the hub's peer reads carry the review gates record
-  and the size, G7 and G10 answer unknown.
+  task's typed size. G7 reads the project's review gates record from
+  `team.read`; G10 reads the size from `task.read`, which only a binding of
+  one peer credential carries: with the per-operation files, G10 answers
+  unknown and says to move the binding. A size other than `XS`, `S`, `M`,
+  `L` and `XL` is unknown, shown quoted and cut to 16 characters.
 
 Each gate answers `pass`, `fail`, `unknown` or `person` with one fixed
 sentence. The answer is `merge` only when every gate passes at one head H;

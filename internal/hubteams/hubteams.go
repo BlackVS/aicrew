@@ -115,6 +115,11 @@ type Config struct {
 	ReadTokenFile     string // the team.read credential
 	BoardTokenFile    string // the board.read credential
 	ReviewTokenFile   string // the review.read credential
+	// PeerTokenFile is the one peer credential whose list holds every
+	// operation (aimem's credential lists, aimem pull request 494; aicrew task
+	// 01a27602-e8f8). It is given alone, never beside the four files above,
+	// and it is the only file of task.read.
+	PeerTokenFile string
 }
 
 // Client calls the hub's team operations for one peer.
@@ -137,15 +142,23 @@ func newClient(cfg Config, roots *x509.CertPool) (*Client, error) {
 	if !validID(cfg.ServiceID) {
 		return nil, errors.New("hub teams: the service ID is not a valid identity.v1 ID")
 	}
-	if cfg.RegisterTokenFile == "" && cfg.ReadTokenFile == "" && cfg.BoardTokenFile == "" && cfg.ReviewTokenFile == "" {
+	perOperation := cfg.RegisterTokenFile != "" || cfg.ReadTokenFile != "" || cfg.BoardTokenFile != "" || cfg.ReviewTokenFile != ""
+	switch {
+	case cfg.PeerTokenFile != "" && perOperation:
+		return nil, errors.New("hub teams: the peer credential file is given beside per-operation files; name it alone")
+	case cfg.PeerTokenFile != "":
+		cfg.RegisterTokenFile, cfg.ReadTokenFile, cfg.BoardTokenFile, cfg.ReviewTokenFile =
+			cfg.PeerTokenFile, cfg.PeerTokenFile, cfg.PeerTokenFile, cfg.PeerTokenFile
+	case !perOperation:
 		return nil, errors.New("hub teams: no team.register, team.read, board.read or review.read credential file is configured")
-	}
-	files := map[string]bool{}
-	for _, f := range cfg.files() {
-		if f != "" && files[f] {
-			return nil, errors.New("hub teams: team.register, team.read, board.read and review.read are separate credentials; name a file for each")
+	default:
+		files := map[string]bool{}
+		for _, f := range cfg.files() {
+			if f != "" && files[f] {
+				return nil, errors.New("hub teams: team.register, team.read, board.read and review.read are separate credentials; name a file for each")
+			}
+			files[f] = true
 		}
-		files[f] = true
 	}
 	trust := tlstrust.Binding{Mode: cfg.TLSMode, Value: cfg.TLSValue}
 	if err := trust.Check(u.Hostname()); err != nil {
@@ -161,6 +174,9 @@ func newClient(cfg Config, roots *x509.CertPool) (*Client, error) {
 func validID(id string) bool { return idShape.MatchString(id) && id != "." && id != ".." }
 
 func (cfg Config) files() []string {
+	if cfg.PeerTokenFile != "" {
+		return []string{cfg.PeerTokenFile}
+	}
 	return []string{cfg.RegisterTokenFile, cfg.ReadTokenFile, cfg.BoardTokenFile, cfg.ReviewTokenFile}
 }
 
@@ -170,6 +186,10 @@ func (c *Client) CanRegister() bool    { return c.cfg.RegisterTokenFile != "" }
 func (c *Client) CanRead() bool        { return c.cfg.ReadTokenFile != "" }
 func (c *Client) CanReadBoard() bool   { return c.cfg.BoardTokenFile != "" }
 func (c *Client) CanReadReviews() bool { return c.cfg.ReviewTokenFile != "" }
+
+// CanReadTasks says the client holds task.read: only the one peer
+// credential does (aicrew reads no per-operation task.read file).
+func (c *Client) CanReadTasks() bool { return c.cfg.PeerTokenFile != "" }
 
 // CheckCredentials reads each configured bearer as a call would. Its errors
 // name the file, never the content.
@@ -237,6 +257,10 @@ type Project struct {
 	Project    string      `json:"project"`
 	Repository *Repository `json:"repository"`
 	Process    *ProcessPin `json:"process"`
+	// ReviewGates is the project's review gates record as the hub sent it
+	// (aimem 0.23.0), kept unread here: the gate check reads it, and a
+	// record it cannot read fails only that gate, never the team read.
+	ReviewGates json.RawMessage `json:"review_gates,omitempty"`
 }
 
 // Team is one team as team.read reports it: a disabled profile has no
@@ -417,7 +441,11 @@ func (c *Client) callBounded(ctx context.Context, method, path, tokenFile string
 		return unavailable("oversize")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return refusal(resp, data)
+		e := refusal(resp, data)
+		if e.Code == "peer_forbidden" && c.cfg.PeerTokenFile != "" {
+			e.Reason = operationOf(path) + " is not on the list of the credential in peer_token_file"
+		}
+		return e
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	if err := dec.Decode(out); err != nil {
@@ -508,4 +536,45 @@ func readCredential(path string) (string, error) {
 		}
 	}
 	return s, nil
+}
+
+// TaskSize is task.read's answer as the gate check needs it: the task's
+// size exactly as the hub sent it, nil when the answer has no size key.
+type TaskSize struct {
+	Size json.RawMessage
+}
+
+// ReadTaskSize reads one task through task.read and returns its size. The
+// answer must name the task asked for.
+func (c *Client) ReadTaskSize(ctx context.Context, project, taskID string) (TaskSize, error) {
+	if !c.CanReadTasks() {
+		return TaskSize{}, &Error{Code: "no_credential", Reason: "task_read_credential"}
+	}
+	if !validID(project) || !validID(taskID) {
+		return TaskSize{}, &Error{Code: "invalid_request", Reason: "task"}
+	}
+	var t struct {
+		Project string          `json:"project"`
+		TaskID  string          `json:"task_id"`
+		Size    json.RawMessage `json:"size"`
+	}
+	if err := c.call(ctx, http.MethodGet, "task-reads/"+url.PathEscape(project)+"/"+url.PathEscape(taskID),
+		c.cfg.PeerTokenFile, nil, &t); err != nil {
+		return TaskSize{}, err
+	}
+	if t.Project != project || t.TaskID != taskID {
+		return TaskSize{}, unavailable("answer")
+	}
+	return TaskSize{Size: t.Size}, nil
+}
+
+// operationOf names the peer operation of a call's path.
+func operationOf(path string) string {
+	for prefix, op := range map[string]string{"team-registrations/": "team.register", "team-reads": "team.read",
+		"board-changes": "board.read", "review-reads/": "review.read", "task-reads/": "task.read"} {
+		if strings.HasPrefix(path, prefix) {
+			return op
+		}
+	}
+	return "the operation"
 }

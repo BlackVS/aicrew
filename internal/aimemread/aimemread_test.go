@@ -479,3 +479,24 @@ func TestLocalValidation(t *testing.T) {
 		t.Error("a dot-dot task ID")
 	}
 }
+
+// With the hub binding's one peer credential, a refusal for want of the
+// operation names it and the config key (aicrew task 01a27602-e8f8); a
+// per-operation file keeps the plain reason.
+func TestOnePeerCredentialRefusal(t *testing.T) {
+	fx := loadFixture(t)
+	path := fx.ReadScope.Exchanges[0].HTTP.Path
+	s := newStub(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		json.NewEncoder(w).Encode(map[string]any{"code": "peer_forbidden", "message": "m", "retryable": false})
+	})
+	c := s.client(t, fx)
+	if _, err := call(c, path); err == nil || err.Error() != "aimem read scope: peer_forbidden (refused)" {
+		t.Fatalf("per-operation file: %v", err)
+	}
+	c.cfg.OnePeerCredential = true
+	if _, err := call(c, path); err == nil ||
+		err.Error() != "aimem read scope: peer_forbidden (reservation.read is not on the list of the credential in peer_token_file)" {
+		t.Fatalf("one peer credential: %v", err)
+	}
+}

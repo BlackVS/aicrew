@@ -24,12 +24,15 @@ type GateSubject struct {
 	Review       *ReviewSubject
 }
 
-// GateSubject reads the gate check's subject for attempt id. The operator
-// and an architect credential may read it; an unknown attempt is
+// GateSubject reads the gate check's subject for attempt id. The operator,
+// an architect credential and the hub's merge job (aicrewd's reconciler
+// caller, task 01a2607b-3504) may read it; an unknown attempt is
 // ErrNotFound.
 func (s *Store) GateSubject(ctx context.Context, c Caller, id string) (GateSubject, error) {
-	if err := requireEscalationReader(c); err != nil {
-		return GateSubject{}, err
+	if c.kind != callerReconciler {
+		if err := requireEscalationReader(c); err != nil {
+			return GateSubject{}, err
+		}
 	}
 	if id == "" || len(id) > maxRefLen {
 		return GateSubject{}, fmt.Errorf("%w: an attempt's ID is required", ErrInvalid)

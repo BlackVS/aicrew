@@ -51,20 +51,50 @@ func (s *Server) gateCheck(w http.ResponseWriter, r *http.Request, op store.Call
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), gateBudget)
 	defer cancel()
-	id := q.Get("attempt")
-	subj, err := s.store.GateSubject(ctx, op, id)
-	if err != nil {
+	ans, a, err := s.gateAnswer(ctx, op, q.Get("attempt"))
+	var gr *gateRefusal
+	switch {
+	case errors.As(err, &gr):
+		adminRefuse(w, gr.status, gr.code, gr.msg)
+		return gr.code, ""
+	case err != nil:
 		return adminFail(w, err), ""
+	}
+	out := opapi.GateAnswer{AttemptID: a.ID, Repository: ans.Repository, Number: ans.Number, Head: ans.Head,
+		Answer: ans.Answer, Gates: make([]opapi.GateResult, 0, len(ans.Results))}
+	for _, g := range ans.Results {
+		out.Gates = append(out.Gates, opapi.GateResult{Gate: g.Gate, Value: g.Value, Text: g.Text})
+	}
+	writeJSON(w, http.StatusOK, out)
+	return "ok", ""
+}
+
+// gateRefusal is a gate check that could not run for a reason of the
+// attempt's or the hub's, with the answer the admin route gives.
+type gateRefusal struct {
+	status    int
+	code, msg string
+}
+
+func (g *gateRefusal) Error() string { return g.msg }
+
+// gateAnswer runs the hub's gate check of attempt id as c, within ctx's
+// budget: the route's and the merge job's one check. A store error is
+// returned as it is; any other reason it could not run is a *gateRefusal.
+func (s *Server) gateAnswer(ctx context.Context, c store.Caller, id string) (gatecheck.Answer, store.Attempt, error) {
+	subj, err := s.store.GateSubject(ctx, c, id)
+	if err != nil {
+		return gatecheck.Answer{}, store.Attempt{}, err
 	}
 	a := subj.Attempt
 	if s.forgeIDs == nil {
-		adminRefuse(w, http.StatusServiceUnavailable, opapi.CodeUnavailable, "the hub's forge identities are not open")
-		return opapi.CodeUnavailable, ""
+		return gatecheck.Answer{}, a, &gateRefusal{http.StatusServiceUnavailable, opapi.CodeUnavailable,
+			"the hub's forge identities are not open"}
 	}
 	host, path, err := forge.Repository(a.Repository.URL)
 	if err != nil {
-		adminRefuse(w, http.StatusConflict, opapi.CodeInvalid, "the attempt records no repository the gate check reads")
-		return opapi.CodeInvalid, ""
+		return gatecheck.Answer{}, a, &gateRefusal{http.StatusConflict, opapi.CodeInvalid,
+			"the attempt records no repository the gate check reads"}
 	}
 	in := &gatecheck.Attempt{ID: a.ID, ServiceID: s.cfg.ServiceID, TeamID: a.TeamID, TaskProject: a.Task.ProjectID,
 		TaskID: a.Task.TaskID, State: string(a.State), Phase: string(a.Phase), AcceptedResult: a.AcceptedResult,
@@ -80,20 +110,13 @@ func (s *Server) gateCheck(w http.ResponseWriter, r *http.Request, op store.Call
 	default:
 		in.BindingChanged = !sameBinding(g.Repository, a.Repository.Kind, a.Repository.URL, a.Repository.Access)
 	}
-	c := &gatecheck.Checker{IDs: s.forgeIDs, Client: s.gateForge, Board: s.gateBoard(ctx, a.TeamID)}
-	ans, err := c.Check(ctx, gatecheck.Request{ProjectID: a.Task.ProjectID, Forge: forge.Kind(a.Repository.Kind),
+	chk := &gatecheck.Checker{IDs: s.forgeIDs, Client: s.gateForge, Board: s.gateBoard(ctx, a.TeamID)}
+	ans, err := chk.Check(ctx, gatecheck.Request{ProjectID: a.Task.ProjectID, Forge: forge.Kind(a.Repository.Kind),
 		Host: host, Path: path, Number: subj.PullNumber, Attempt: in})
 	if err != nil {
-		adminRefuse(w, http.StatusConflict, opapi.CodeInvalid, err.Error())
-		return opapi.CodeInvalid, ""
+		return gatecheck.Answer{}, a, &gateRefusal{http.StatusConflict, opapi.CodeInvalid, err.Error()}
 	}
-	out := opapi.GateAnswer{AttemptID: a.ID, Repository: ans.Repository, Number: ans.Number, Head: ans.Head,
-		Answer: ans.Answer, Gates: make([]opapi.GateResult, 0, len(ans.Results))}
-	for _, g := range ans.Results {
-		out.Gates = append(out.Gates, opapi.GateResult{Gate: g.Gate, Value: g.Value, Text: g.Text})
-	}
-	writeJSON(w, http.StatusOK, out)
-	return "ok", ""
+	return ans, a, nil
 }
 
 // gateBoard is the team's hub's peer reads for the gate check, or nil when

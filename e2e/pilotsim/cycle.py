@@ -160,10 +160,14 @@ def check(step, d, case=""):
     # accepted pull request on the simulation's Gitea for a person, with one
     # escalation of category merge, which the operator answers before the
     # merge (MERGE-RULE.md, "The merge on the hub").
+    # A cycle merged before the merge job existed (the upgrade scenario's
+    # first cycle, read again after the upgrade) has no merge escalation:
+    # the store at the cycle's merge step decides, not the store read now.
+    job_era = merge_job_era(d, db)
     holds = q("SELECT agent_id, kind FROM member_holds")
     expect(not holds, "aicrewd: member holds %s" % [tuple(h) for h in holds])
     merges = q("SELECT id, answered_by FROM escalations WHERE task_id = ? AND %s = 'merge'" % CATEGORY, task)
-    if not has_merge_jobs(db):
+    if not job_era:
         expect(not merges, "aicrewd: %d merge escalations on the task, from a release without the merge job" % len(merges))
     elif after("merge"):
         expect(len(merges) == 1 and merges[0]["answered_by"].startswith("operator"),
@@ -198,7 +202,7 @@ def check(step, d, case=""):
                    "aicrewd: the %s's turn reports %s" % (role, [r["cost_usd"] for r in reports]))
     # The audit: the operator's calls are the runner's own, and a member
     # calls only member operations.
-    allowed = OPERATOR_OPS | (CASE_OPS if case else set())
+    allowed = OPERATOR_OPS | (CASE_OPS if case else set()) | ({"escalation.answer"} if job_era else set())
     offered = max(int(os.environ.get("PILOTSIM_OFFERED_NUDGES") or 0), 0)
     for r in q("SELECT caller_kind, caller_id, operation FROM audit"):
         if r["caller_kind"] == "operator" and r["operation"] == "control.nudge" and not case and offered > 0:
@@ -525,6 +529,19 @@ CATEGORY = "json_extract(request, '$.category')"
 
 def has_merge_jobs(db):
     return bool(db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'merge_jobs'").fetchall())
+
+
+def merge_job_era(d, db):
+    """Whether the store had the merge job at the cycle's merge step: the
+    cycle's merge snapshot beside D when there is one, else D's own store."""
+    at_merge = os.path.join(os.path.dirname(os.path.abspath(d)), "merge", "store", "aicrew.db")
+    if os.path.abspath(d) != os.path.dirname(os.path.dirname(at_merge)) and os.path.exists(at_merge):
+        m = sqlite3.connect(at_merge)
+        try:
+            return has_merge_jobs(m)
+        finally:
+            m.close()
+    return has_merge_jobs(db)
 
 
 def merge_escalation(store, task):

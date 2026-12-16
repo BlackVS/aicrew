@@ -341,6 +341,32 @@ func TestMergeJobNamesTheMissingIdentity(t *testing.T) {
 	}
 }
 
+// A repository on another forge than GitHub is left for a person at once,
+// before any gate is read: the gate check never answers merge there.
+func TestMergeJobLeavesAnotherForge(t *testing.T) {
+	e := newJobEnv(t, true)
+	db, err := sql.Open("sqlite", e.storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`UPDATE attempts SET repository_kind = 'gitea' WHERE id = ?`, e.id); err != nil {
+		t.Fatal(err)
+	}
+	asked := false
+	e.mu.Lock()
+	e.onAsk = func() { asked = true }
+	e.mu.Unlock()
+	e.answer(gatecheck.Merge, jobHead)
+	j := e.tick(t)
+	if j.State != store.MergeLeft || j.Code != "forge_kind" || asked || e.merges() != 0 || len(e.b.sets) != 0 {
+		t.Fatalf("%+v, gate asked %v", j, asked)
+	}
+	if list := e.escalations(t); len(list) != 1 || !strings.Contains(list[0].Question, "merges only on GitHub") {
+		t.Fatalf("the escalation: %+v", list)
+	}
+}
+
 // S2: a gate that can hold later waits, and after a day the record is
 // left with what it waited on.
 func TestMergeJobWaitsADay(t *testing.T) {

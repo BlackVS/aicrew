@@ -151,8 +151,7 @@ func (m *merger) target(ctx context.Context) (t *mergeTarget, code, why string) 
 	case err != nil:
 		return nil, "repository", fmt.Sprintf("attempt %s records no repository the hub reads", m.a.ID)
 	case forge.Kind(m.a.Repository.Kind) != forge.GitHub:
-		return nil, "forge_kind", fmt.Sprintf("the product merges only on GitHub, and %s is a %s repository: a person merges",
-			m.a.Repository.URL, m.a.Repository.Kind)
+		return nil, "forge_kind", notGitHub(m.a)
 	case m.s.forgeIDs == nil:
 		return nil, "identity", "the hub's forge identities are not open"
 	}
@@ -172,6 +171,11 @@ func (m *merger) target(ctx context.Context) (t *mergeTarget, code, why string) 
 	m.t = &mergeTarget{host: host, path: path, token: u.Token, account: u.Identity.Account, app: u.Identity.AppID,
 		client: c, bound: m.s.boundCheck(c, u.Identity.AppID)}
 	return m.t, "", ""
+}
+
+func notGitHub(a store.Attempt) string {
+	return fmt.Sprintf("the product merges only on GitHub, and %s is a %s repository: a person merges", a.Repository.URL,
+		a.Repository.Kind)
 }
 
 // boundCheck is the hub's bound check through c.
@@ -212,6 +216,13 @@ func (m *merger) step(ctx context.Context) {
 	}
 	if m.j.State == store.MergeRequesting && m.j.Calls >= maxMergeCalls {
 		m.leave(ctx, "merge_failed", "the merge failed: "+first(m.j.LastError, "the forge gave no answer"))
+		return
+	}
+	// The product merges only on GitHub: on another forge the gate check
+	// never answers merge, and the pull request goes to a person at once,
+	// not after a day of waiting.
+	if forge.Kind(m.a.Repository.Kind) != forge.GitHub {
+		m.leave(ctx, "forge_kind", notGitHub(m.a))
 		return
 	}
 	gate := m.s.gateAnswer

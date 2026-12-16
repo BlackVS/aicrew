@@ -265,6 +265,9 @@ func (m *merger) step(ctx context.Context) {
 	// A pull request first known from this answer is read back before a wait
 	// or a leave: it may be merged or closed already.
 	if !known && m.j.PullNumber > 0 && ans.Answer != gatecheck.Merge && !m.readBack(ctx) {
+		// Counted here too: the record is written with the pull request,
+		// so the next look reads it first.
+		m.notRead(ctx)
 		return
 	}
 	switch ans.Answer {

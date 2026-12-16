@@ -745,22 +745,35 @@ func TestMergeJobWithdrawsAfterMerge(t *testing.T) {
 
 // E5, a pull request the hub can no longer read: a look that could not read
 // counts as waiting, and after a day the record is left for a person, from
-// waiting as from requesting, where no call is made without a read.
+// waiting as from requesting, where no call is made without a read, and for
+// a pull request first known from the gate's answer.
 func TestMergeJobNotReadForADay(t *testing.T) {
-	for _, requesting := range []bool{false, true} {
-		t.Run(fmt.Sprintf("requesting=%v", requesting), func(t *testing.T) {
+	for _, from := range []string{"waiting", "requesting", "first known"} {
+		t.Run(from, func(t *testing.T) {
 			e := newJobEnv(t, true)
 			now := time.Now().UTC()
 			e.store.SetClock(func() time.Time { return now })
 			state, calls := store.MergeWaiting, 0
-			if requesting {
+			switch from {
+			case "requesting":
 				e.f.merge = "refuse"
 				e.answer(gatecheck.Merge, jobHead)
 				state, calls = store.MergeRequesting, 1
-			} else {
+			default:
 				e.answer(gatecheck.Fail, jobHead, gatecheck.Result{Gate: "G11 CI", Value: gatecheck.Fail, Text: "pending"})
 			}
-			if j := e.tick(t); j.State != state || j.Calls != calls {
+			if from == "first known" {
+				// The forge is down from the first look: the pull request
+				// is known only from the gate's answer.
+				e.f.mu.Lock()
+				e.f.down = true
+				e.f.mu.Unlock()
+				j := e.tick(t)
+				if j.PullNumber != 7 || !strings.Contains(j.LastError, "not read") || j.WaitSince.IsZero() {
+					t.Fatalf("the first look: %+v", j)
+				}
+				state = j.State
+			} else if j := e.tick(t); j.State != state || j.Calls != calls {
 				t.Fatalf("the first look: %+v", j)
 			}
 			e.f.mu.Lock()
@@ -776,7 +789,8 @@ func TestMergeJobNotReadForADay(t *testing.T) {
 				t.Fatalf("an escalation before a day: %+v", list)
 			}
 			// A waiting record counts from its first wait, a requesting one,
-			// whose decision cleared the count, from its first failed read.
+			// whose decision cleared the count, from its first failed read,
+			// and one first known from the gate's answer from its first look.
 			now = now.Add(time.Hour + 2*time.Minute)
 			j := e.tick(t)
 			if j.State != store.MergeLeft || j.Code != "waiting" || !strings.Contains(j.Reason, "not read for a day") || e.merges() != calls {

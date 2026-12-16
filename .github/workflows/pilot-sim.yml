@@ -76,6 +76,13 @@ jobs:
         with:
           go-version: '1.25'
           cache: true
+      # The merge on the hub as one scenario (docs/MERGE-RULE.md): the
+      # simulation's forge is Gitea, on which the hub merges nothing, so the
+      # GitHub merge and its escalation run in process, with the real gate
+      # check against a GitHub stand-in.
+      - name: the merge on the hub, in process
+        if: env.REQUESTED == 'true'
+        run: go test -count=1 -run 'TestMergeScenario' -v ./internal/server/
       - name: pilot simulation
         if: env.REQUESTED == 'true'
         run: bash scripts/pilot-sim.sh -out "$RUNNER_TEMP/pilotsim"

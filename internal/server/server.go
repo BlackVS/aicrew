@@ -86,7 +86,10 @@ type Server struct {
 	// shorten it), and bound, when set, replaces the hub's bound check
 	// (mergejob.go; tests stand in for it).
 	mergeEvery time.Duration
-	bound      func(c *forge.Client, app int64) forge.BoundCheck
+	// mergeKick wakes the merge job after an accept, so it looks at once
+	// rather than at its next tick.
+	mergeKick chan struct{}
+	bound     func(c *forge.Client, app int64) forge.BoundCheck
 	// gateFn, when set, replaces the gate check the merge job runs. Only
 	// the job's tests set it, to stand in for the gates' many sources.
 	gateFn func(ctx context.Context, c store.Caller, id string) (gatecheck.Answer, store.Attempt, error)
@@ -217,10 +220,12 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		go func() { s.runBoard(boardCtx); close(read) }()
 		defer func() { stopBoard(); <-read }()
 	}
-	mergeCtx, stopMerges := context.WithCancel(ctx)
-	merged := make(chan struct{})
-	go func() { s.runMerges(mergeCtx); close(merged) }()
-	defer func() { stopMerges(); <-merged }()
+	if s.mergeEvery > 0 {
+		mergeCtx, stopMerges := context.WithCancel(ctx)
+		merged := make(chan struct{})
+		go func() { s.runMerges(mergeCtx); close(merged) }()
+		defer func() { stopMerges(); <-merged }()
+	}
 	eventsCtx, stopEvents := context.WithCancel(ctx)
 	delivered := make(chan struct{})
 	go func() { s.runEvents(eventsCtx); close(delivered) }()
@@ -449,6 +454,7 @@ func (s *Server) bindHubs() error {
 	s.grantsEvery = GrantsRefresh
 	s.boardEvery = BoardTick
 	s.mergeEvery = MergeEvery
+	s.mergeKick = make(chan struct{}, 1)
 	s.eventsEvery = EventTick
 	if len(hubs) == 0 {
 		return nil

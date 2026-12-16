@@ -61,7 +61,16 @@ func (s *Server) runMerges(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+		case <-s.mergeKick:
 		}
+	}
+}
+
+// kickMerges wakes the merge job; a wake already pending is enough.
+func (s *Server) kickMerges() {
+	select {
+	case s.mergeKick <- struct{}{}:
+	default:
 	}
 }
 
@@ -116,6 +125,8 @@ type merger struct {
 	a store.Attempt
 	j store.MergeJob
 	t *mergeTarget
+	// called says this look's merge call answered with a merge.
+	called bool
 }
 
 // mergeTarget is the attempt's repository on GitHub with the project's
@@ -299,6 +310,11 @@ func (m *merger) merge(ctx context.Context, ans gatecheck.Answer) {
 	if _, err := t.client.MergePull(ctx, t.host, forge.GitHub, t.token, t.path, m.j.PullNumber, base, m.j.Head); err != nil {
 		m.j.LastError = forge.Shown(err.Error())
 		m.put(ctx)
+	} else {
+		// The call answered and the forge read the pull request as merged
+		// after it: the product's merge, also for an app identity, whose
+		// account name the hub does not hold.
+		m.called = true
 	}
 	// Whatever the call answered, the record says only what a read shows.
 	m.readBack(ctx)
@@ -369,8 +385,8 @@ func (m *merger) readBack(ctx context.Context) bool {
 // product's.
 func (m *merger) merged(ctx context.Context, commit, by, how string) {
 	m.j.State, m.j.MergeCommit, m.j.MergedBy, m.j.MergedHow = store.MergeMerged, commit, by, how
-	m.j.ByProduct = how == store.MergedThroughPull && m.j.Calls > 0 && m.t != nil && m.t.account != "" &&
-		strings.EqualFold(by, m.t.account)
+	m.j.ByProduct = how == store.MergedThroughPull && m.j.Calls > 0 &&
+		(m.called || m.t != nil && m.t.account != "" && strings.EqualFold(by, m.t.account))
 	if m.j.CheckState == store.CheckSet {
 		// The head is merged: a green check on it lets nothing else through.
 		m.j.CheckState = ""

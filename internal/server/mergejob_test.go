@@ -200,7 +200,7 @@ func newJobEnv(t *testing.T, identity bool) *jobEnv {
 		}
 		return ans, store.Attempt{}, err
 	}
-	e := setupCoordinationWith(t, true, WithGateForge(client), WithMergeEvery(time.Hour),
+	e := setupCoordinationWith(t, true, WithGateForge(client), WithMergeEvery(0),
 		WithBoundCheck(func(*forge.Client, int64) forge.BoundCheck { return b }),
 		func(s *Server) { s.gateFn = gate })
 	ctx := context.Background()

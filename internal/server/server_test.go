@@ -139,6 +139,9 @@ func startWith(t *testing.T, serviceID string, register func(*Server)) *running 
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The merge job runs only in a test that asks for it (WithMergeEvery):
+	// another test's accept would otherwise start a look of its own.
+	srv.mergeEvery = 0
 	if register != nil {
 		register(srv)
 	}

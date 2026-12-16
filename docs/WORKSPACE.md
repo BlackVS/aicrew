@@ -157,9 +157,8 @@ survey, the options and the decision (D-STORE) are recorded in
   - the Read and Edit tools on `creds/**` and `aimem/hub.json` (which also
     covers Write and Claude Code's own file searches);
   - the Edit tool on `.claude/skills/**` and `~/.claude/skills/**`, whose
-    verify-delivery and forge-gates scripts a coordinator's launcher runs
-    (CREW-CONTRACT.md, "A coordinator's delivery check"; MERGE-RULE.md, "The
-    merge step");
+    verify-delivery script a coordinator's launcher runs (CREW-CONTRACT.md,
+    "A coordinator's delivery check");
   - a Bash or PowerShell command with a redirect (`>`) before
     `.claude/skills/` (either slash), and a PowerShell command with
     `Set-Content`, `Out-File` or `Add-Content` before `.claude` and

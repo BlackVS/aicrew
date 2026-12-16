@@ -1,8 +1,9 @@
 # Merge rule A: which pull requests the product may merge
 
 The forge calls and the decision are in `internal/forge` and
-`internal/mergerule`; the coordinator's launcher calls them in its merge
-step (`internal/agent/merge.go`), described under "The merge step" below.
+`internal/mergerule`. aicrewd calls them in its merge job
+(`internal/server/mergejob.go`), described under "The merge on the hub"
+below. A member's launcher merges nothing.
 
 ## The rule
 
@@ -13,10 +14,11 @@ pull request on a sensitive surface and a release preparation.
 
 The product reads the two halves of that rule from two places:
 
-- **Readiness** (the reviews at the head, CI, a draft, an `OWNER-RISK:`
-  line) is read by the forge-gates skill's `gates`, the same rules the
-  delivery check applies after the merge. The merge step runs it; an
-  answer that is not `ready`, or no answer, never merges.
+- **Readiness** (the reviews at the head, CI, a draft) is read by the
+  hub's gate check (DEVELOPMENT.md, "The hub's gate check"), from the
+  forge with the project's forge identity and from the board through the
+  hub's peer reads. An answer that is not `merge`, or no answer, never
+  merges.
 - **The surface** is decided by `mergerule.Decide` at the merge, from the
   pull request's changed files at its head and the project's declared list
   read from the base branch. This document describes that half.
@@ -112,113 +114,86 @@ symbolic link is never followed. GitHub's listing is the git tree, Gitea's
 the contents listing with its stated type, GitLab's the repository tree
 with each entry's mode.
 
-## The merge step
+## The merge on the hub
 
-The coordinator's launcher (`aicrew-agent serve` in a coordinator's home)
-reads the team's open attempts at its first tick, every five minutes and
-after each turn. An attempt whose result the coordinator accepted, and whose
-result is a pull request, is taken one step further at each look. A worker's
-launcher has no merge step. The step spends no model turn.
+aicrewd's merge job runs every five minutes, as aicrewd's own reconciler,
+and spends no model turn. A member's launcher, the coordinator's included,
+merges nothing and holds no merging credential.
 
-It merges only when all of these hold, read in this order:
+The job takes every running attempt whose latest result the coordinator
+accepted, naming the head it reviewed ("The accept's head" in
+DEVELOPMENT.md), and asks the hub's gate check about it. The gate check's
+answer decides:
 
-1. The home has a forge credential for the pull request's host, and the
-   URL is a pull request in that forge's dialect (`/pull/N` on GitHub,
-   `/pulls/N` on Gitea).
-2. The pull request is of the repository the hub binds to the attempt's
-   project (host, path and forge kind), with the binding's access `write`,
-   read live from aicrewd before the pull request itself is read. The
-   attempt's result reference can be a text a worker's turn wrote, so this
-   check, not the reference, holds the merge to the project. Any other
-   access, or none, is left for a person; projects that could not be read
-   are read again at the next look.
-3. The forge is GitHub or Gitea, where both reproducers (a merge naming a
-   stale head merges nothing; a tag named as the base does not shadow the
-   branch) were observed. On any other kind a person merges.
-4. This launcher did not ask the attempt to stop. aicrewd's list of open
-   attempts shows no requested stop, and a stop may be asked of an accepted
-   attempt, so the launcher notes every stop in the home
-   (`state/stops.json`) before it asks for it and keeps the note whatever
-   the answer. A noted attempt, or a note file that cannot be read, is
-   never merged.
-5. The pull request's author is the attempt's worker's account on the host.
-6. The external review's author is configured for the host (agent.json's
-   `external_reviewer`, set by `join --reviewer HOST=ACCOUNT`) and is
-   neither the worker's account nor this home's. `gates` runs on every
-   forge kind with explicit authors: the local review is the worker's or
-   this home's, the external one only that account's. Without explicit
-   lists GitHub's checker would trust any collaborator, the worker's account
-   included, as the external review's author.
-7. The installed forge-gates is from ai-skills 1.50.0 or later, as the
-   installer's record `.ai-skills.json` beside the skill says: its version,
-   and its `skills` list naming `forge-gates`. The installer writes the
-   version of the run and the skills that run installed, so a run that
-   installed other skills leaves an older forge-gates under a newer version;
-   a record without the list or without the name is an unrecorded checker. Earlier
-   releases answer `ready` for a pull request with an `OWNER-RISK:` line,
-   and their answer has the same shape as a later one's, so only the record
-   can tell them apart. A home with an older or unrecorded skill set gets no
-   merges by the product until the operator upgrades the skills there; the
-   escalation names the version found and the version needed.
-8. `gates` answers `ready`, with an exit code that matches its status, a
-   full 40-character head and a base branch.
-9. `mergerule.Decide` answers `ordinary` at the same head `gates` answered
-   for, and the pull request still has that head.
-10. The pull request's base is the repository's default branch, as `gates`,
-    the decision and the forge all name it.
+- **`merge`**: the job records the decision, sets the hub's own check
+  (`hub-gate`, bound to the hub's GitHub App) green at the head, and
+  checks in one store transaction that the accept, the head and the result
+  still stand and that no stop and no step of the attempt is pending. Only
+  then it records `requesting` and asks GitHub to merge by squash at that
+  head. The outcome is read back from the forge, never taken from the
+  call's answer; a refused call is read back and tried once more, and a
+  head gets at most two calls.
+- **`person`**: no call. The pull request is left for a person with one
+  escalation of category `merge`, urgency `today`, to the team's
+  coordinator, that names the gate and its sentence. A person sees it in
+  `aicrew escalations list --open`.
+- **`fail` or `unknown`**: the job waits and asks again at its next look.
+  After a day it leaves the pull request for a person, with what it waited
+  on.
 
-Then the step reads the open attempts again and goes on only while the
-attempt is still accepted with the same result and reference. It records
-the stage `requesting` and the head in the home's `state/turns.json`
-(`merges`, by attempt), and only after that record is written asks the
-forge to merge by squash at that head into the approved base. The forge
-client reads the pull request just before the call and makes no call when
-the head or the base differs. It records the
-merge only after it read the pull request back as merged; a merge by the
-home's own account after its request is the product's, any other merge is
-recorded as another account's. Whatever the answer, the pull request is
-read again before another merge call, and a head gets at most two calls.
-After a restart, a record in `requesting` is read back first. A record in
-`requesting` whose attempt is no longer accepted (sent back, stopped or
-closed), or whose result was replaced by a newer one, is only read back: a
-merge or a close is recorded, and otherwise the record is dropped; no merge
-call is made for it.
+The job merges only on GitHub: on Gitea and GitLab the gate check never
+answers `merge`, and every pull request there goes to a person. It also
+leaves a pull request for a person, with the reason code in the
+escalation's context, when the attempt names no repository the hub reads
+(`repository`), when the repository is not on GitHub (`forge_kind`), when
+the project has no usable GitHub forge identity (`identity`), when the
+head moved during three looks in a row (`head_moving`) and when two calls
+did not merge (`merge_failed`); the gate's own answers are `person`,
+`gate` (a refusal of the check itself) and `waiting`.
 
-What waits, with no message: CI pending, the external review in progress
-(`hands-reviewing`), and a head that moved between the reads. A decision
-that names no head (the changed files could not be read, a head that moved
-during that read included) is left at once; the allowance of three reads is
-for a decision whose head differs from the other reads. A wait longer
-than a day, a head that moved during three reads in a row, and every other
-answer are left for a person: no merge call, and one escalation of category
-`merge`, urgency `today`, with the key `merge:<attempt>:<result>:<head>:<reason>` (`unknown` for a head not yet read),
-so a repeat is a replay, and a new accepted result of the same attempt
-raises its own escalation even at the same head. The reasons: `reviews`, `ci`, `draft`, `owner_risk`,
-`sensitive`, `release`, `checker`, `base`, `author`, `repository`,
-`forge_kind`, `credential`, `reviewer`, `stopped`, `head_moving`,
-`merge_failed` and `waiting`. A
-person sees them in `aicrew escalations list --open`. A pull request merged
-or closed by anyone else is recorded as such and needs nothing.
+The job keeps its records in aicrewd's store (`merge_jobs`), one per
+accepted result, and writes each one before a forge action whose answer
+could be lost:
+
+- A record found in `requesting` after a restart is read back before
+  anything else, and gets no second call without a read between them.
+- `merged` is written only from a read-back. A pull request closed with
+  its head in the base branch, a head merged through another pull request
+  or pushed by a person, is merged too, never "not merged". A merge is the
+  product's only when the job made the call and the hub's own account
+  merged it.
+- The hub's check is withdrawn when the decision no longer holds: a head
+  that moved, a pull request left for a person or closed, and an attempt
+  sent back or stopped. The intent to withdraw stays in the record until a
+  read shows the check is not green.
+- A left record keeps reading the pull request until it is merged or
+  closed, and records who merged it. A record whose accept no longer
+  stands is withdrawn and dropped.
 
 After the merge the delivery check runs as for a person's merge: aicrewd's
-message that the pull request was merged starts it.
+message that the pull request was merged starts it in the coordinator's
+launcher.
 
-A left record is final for its result: the step does not look at it again
-until the attempt has a new result, however long that result stays
-accepted. A record is removed only when its attempt is no longer accepted
-or its result was replaced. In a team, the accept comes after both
-reviews: with `gates-green` in the worker's set the launcher submits only
-once the worker's review and the external one are READY at the head and CI
-is green there, and where a process disables it the worker submits when its
-gates are green. So at the step's first look the reviews are normally READY,
-and `reviews` means a returned or stale review, which needs rework and a new
-result anyway.
+### Before the product merges for a project
 
-The stated limits: the team's members may share one forge account, and the
-forge then cannot tell the worker from the coordinator; and the checker's
-files: a turn's file tools cannot change the checker, and the deny list
-refuses a plain shell write to the skill directories (WORKSPACE.md, "Deny
-rules"), but that is a first line against a mistake, not a boundary: a shell
-command can get past it. The boundary is the host's setup, in which the
-member's system user cannot write the skill directories; it is a separate
-task, required before the first run of a team in which the product merges.
+The product merges nothing for a project until the operator has done two
+things on the hub, and both come before the members' launchers are
+upgraded to the release that removed the launcher's merge:
+
+1. The project's forge identity, the hub's GitHub App for the project:
+   `aicrew forge-identity set --project PROJECT --forge github --host
+   github.com --kind github-app --app-id N --installation-id N
+   --secret-file KEY.pem` (DEVELOPMENT.md, "The hub's forge identities").
+2. The hub's binding with one peer credential, which the gate check's G10
+   reads through: `aicrew hub add NAME --config aicrewd.json --base-url URL
+   --tls-trust-mode MODE --tls-trust-value VALUE --cred-dir DIR` with a
+   directory that holds `aimem-peer.token`, then a restart of aicrewd
+   (DEVELOPMENT.md, "Binding a hub" and "Moving a hub to one peer
+   credential").
+
+Without the first, every accepted pull request is left for a person with
+an escalation that names `aicrew forge-identity set`; without the second,
+G10 answers unknown with the sentence that says to move the binding, and
+after a day the pull request is left for a person with that sentence. On
+Gitea and GitLab a person merges every pull request: the launcher's merge
+on Gitea is removed with the launcher's merge step.

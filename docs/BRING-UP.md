@@ -744,6 +744,17 @@ Upgrade the hub's aicrewd first, then the members: a release whose
 coordinator's accept names the reviewed head (DEVELOPMENT.md, "The accept's
 head") is refused by an older aicrewd.
 
+From the release in which the hub merges (MERGE-RULE.md, "The merge on the
+hub"), a coordinator's launcher merges nothing. The product then merges
+nothing for a project until the operator has set the project's forge
+identity on the hub (`aicrew forge-identity set`) and moved the hub's
+binding to one peer credential (`aicrew hub add` with `aimem-peer.token`):
+both before the launchers are upgraded (MERGE-RULE.md, "Before the product
+merges for a project"). Every pull request on Gitea or GitLab goes to a
+person. Without the two steps, each accepted pull request is left for a
+person with an escalation that names the one that is missing. A home's
+`state/stops.json` is no longer read and may be deleted.
+
 An upgrade is three steps on each member's host, in this order:
 1. Step 5's aicrew one-liner, at the new release's tag. It replaces the
    binaries. A home's service that runs is stopped before the swap and
@@ -840,8 +851,8 @@ is edited by hand. In this order:
 ## The operator during a cycle
 
 Once the team is resumed, the coordinator offers a task, the worker works
-on it and opens its pull request, and the reviews and CI decide when a
-person merges it. The operator watches and answers with these commands,
+on it and opens its pull request, and the reviews and CI decide when the
+hub merges it or leaves it to a person (MERGE-RULE.md). The operator watches and answers with these commands,
 on the host where the operator's commands run ("Before step 1"). Each
 prints JSON.
 
@@ -940,8 +951,10 @@ resume.
 **On the forge.** The worker's pull request carries the worker's review,
 the external reviewer's and the coordinator's, each naming the head it
 read, and CI's checks. When all three are `READY_FOR_HUMAN_MERGE` at the
-same head and CI is green, the pull request is marked ready, and a person
-merges it: neither the members nor the operator's commands merge. Until
+same head and CI is green, the pull request is marked ready. The hub
+merges an ordinary one on GitHub after the coordinator's accept, and leaves
+every other one, every one on Gitea or GitLab included, to a person with an
+escalation: neither the members nor the operator's commands merge. Until
 task 01a1fa07-5db2 is done, the readiness check does not read the
 worker's and the coordinator's reviews, whose headers are not yet in the
 form it reads, so the pull request waits for the person's own look at

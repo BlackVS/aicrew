@@ -122,7 +122,8 @@ var crewCommands = []crewCommand{
 			"3. Decide with the review step below: `accept`, or `rework` to send it back. " + resultSeqSource + " Before you accept a pull " +
 			"request that is still a draft, when the project's process marks it ready once its gates are green, mark " +
 			"it with `aicrew-agent forge pr ready --pr N`: it needs no person.\n" +
-			"4. Stop there. A person merges the pull request. After the merge your launcher runs the delivery " +
+			"4. Stop there. The hub merges the pull request under merge rule A, or leaves it to a person with an " +
+			"escalation. After the merge your launcher runs the delivery " +
 			"check itself, with the home's forge credential, and records the confirmed delivery with the check's " +
 			"own evidence: you do not run the check. When the brief says the launcher's check is not confirmed, " +
 			"escalate with the reason it gives and acknowledge the attempt's messages.",

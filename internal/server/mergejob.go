@@ -149,7 +149,8 @@ func (m *merger) target(ctx context.Context) (t *mergeTarget, code, why string) 
 	switch {
 	case errors.Is(err, forgeident.ErrNoIdentity):
 		return nil, "identity", fmt.Sprintf("the hub has no forge identity for project %s: the operator sets it "+
-			"(aicrew forge-identity set) and the coordinator accepts the pull request again", m.a.Task.ProjectID)
+			"with aicrew forge-identity set before the product merges anything there, and a person merges this "+
+			"pull request", m.a.Task.ProjectID)
 	case err != nil:
 		return nil, "identity", fmt.Sprintf("the hub's forge identity for project %s could not be used: %s",
 			m.a.Task.ProjectID, forge.Shown(err.Error()))

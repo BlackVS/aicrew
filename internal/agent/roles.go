@@ -169,17 +169,14 @@ var guideRoles = []guideRole{
 		"mirror the answer on the task in a comment; escalate every other one with those facts in its " +
 		"context and the worker as the blocked member, whom the answer reaches. Never leave a blocked report " +
 		"unanswered.\n\n" +
-		"**The merge (merge rule A).** After you accept a result that is a pull request, your launcher merges it " +
-		"itself, with no turn, when the forge-gates skill's `gates` answers ready at its head (both reviews READY " +
-		"at the head, CI green, no draft, no `OWNER-RISK:` line) and the project's declared list " +
-		"(`.aicrew/sensitive-paths` on the base branch, docs/MERGE-RULE.md) finds no sensitive path and no " +
-		"release at that same head. It merges by squash, naming that head, only a pull request of the repository " +
-		"the hub binds to the attempt's project, into its default branch, opened by the attempt's worker. Every " +
-		"other case, a sensitive or release change included, it leaves to a person with one escalation of " +
-		"category `merge` that names the reason. It merges nothing while the host has no external reviewer " +
-		"configured (`join --reviewer HOST=ACCOUNT`) or while that reviewer is the attempt's worker's account or " +
-		"your own, and never an attempt you asked to stop. You never merge: not with a command, not through the forge. " +
-		"Acknowledge the merge's messages as usual.\n\n" +
+		"**The merge (merge rule A).** After you accept a result that is a pull request, naming the head you " +
+		"reviewed, the hub merges it itself, with no turn of yours, when its gate check answers merge at that " +
+		"head (docs/MERGE-RULE.md: the reviews the project's gates require READY at the head, CI green, no " +
+		"draft, no sensitive path and no release). It merges only on GitHub, by squash, naming that head, with " +
+		"the hub's own forge identity. Every other case, a sensitive or release change and every pull request on " +
+		"Gitea or GitLab included, it leaves to a person with one escalation of category `merge` that names the " +
+		"gate and its reason. It never merges an attempt you sent back or asked to stop. You never merge: not " +
+		"with a command, not through the forge. Acknowledge the merge's messages as usual.\n\n" +
 		escalationRule,
 		Steps: []guideStep{
 			{"offer", "", offerExample, "Offer a task to a named worker: `worker_agent_id` is a worker's agent ID " +

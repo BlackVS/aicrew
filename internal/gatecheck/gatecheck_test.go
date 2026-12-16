@@ -311,7 +311,7 @@ func TestIdentity(t *testing.T) {
 		e := newEnv(t)
 		e.ids = fakeIDs{err: fmt.Errorf("%w: %w for project aicrew", forgeident.ErrUnknown, forgeident.ErrNoIdentity)}
 		a := e.check(t)
-		want(t, a, GateIdentity, Person, "no forge identity is set for project aicrew: the product merges nothing there")
+		want(t, a, GateIdentity, Person, "the hub has no forge identity for project aicrew: the operator sets it with aicrew forge-identity set, and a person merges until then")
 		notRead(t, a)
 	})
 	t.Run("the keeper refuses", func(t *testing.T) {

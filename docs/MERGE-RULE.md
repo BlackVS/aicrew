@@ -146,10 +146,14 @@ answers `merge`, and every pull request there goes to a person. It also
 leaves a pull request for a person, with the reason code in the
 escalation's context, when the attempt names no repository the hub reads
 (`repository`), when the repository is not on GitHub (`forge_kind`), when
-the project has no usable GitHub forge identity (`identity`), when the
+the project's GitHub forge identity cannot be used at the merge itself
+(`identity`), when the
 head moved during three looks in a row (`head_moving`) and when two calls
 did not merge (`merge_failed`); the gate's own answers are `person`,
-`gate` (a refusal of the check itself) and `waiting`.
+`gate` (a refusal of the check itself) and `waiting`. A project without any
+forge identity is the gate's answer: G1 answers `person` with the sentence
+that the operator sets the identity with `aicrew forge-identity set` and
+that a person merges until then, so the record's code is `person`.
 
 The job keeps its records in aicrewd's store (`merge_jobs`), one per
 accepted result, and writes each one before a forge action whose answer
@@ -203,8 +207,9 @@ upgraded to the release that removed the launcher's merge:
    (DEVELOPMENT.md, "Binding a hub" and "Moving a hub to one peer
    credential").
 
-Without the first, every accepted pull request is left for a person with
-an escalation that names `aicrew forge-identity set`; without the second,
+Without the first, every accepted pull request is left for a person
+(code `person`) with an escalation whose G1 sentence names `aicrew
+forge-identity set`; without the second,
 G10 answers unknown with the sentence that says to move the binding, and
 after a day the pull request is left for a person with that sentence. On
 Gitea and GitLab a person merges every pull request: the launcher's merge

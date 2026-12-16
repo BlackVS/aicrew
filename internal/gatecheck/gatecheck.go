@@ -255,7 +255,8 @@ func (k *check) identity(ctx context.Context) bool {
 	u, err := k.IDs.Use(ctx, r.ProjectID, r.Host)
 	switch {
 	case errors.Is(err, forgeident.ErrNoIdentity):
-		k.a.set(GateIdentity, Person, "no forge identity is set for project %s: the product merges nothing there", r.ProjectID)
+		k.a.set(GateIdentity, Person, "the hub has no forge identity for project %s: the operator sets it with aicrew forge-identity set, "+
+			"and a person merges until then", r.ProjectID)
 		return false
 	case err != nil:
 		k.a.set(GateIdentity, Unknown, "%s", strings.TrimPrefix(err.Error(), forgeident.ErrUnknown.Error()+": "))

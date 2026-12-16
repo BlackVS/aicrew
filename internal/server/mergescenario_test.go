@@ -208,6 +208,14 @@ func (h scnHub) ReadTaskSize(_ context.Context, project, taskID string) (hubteam
 // the scenario's GitHub, changing files.
 func scnEnv(t *testing.T, every time.Duration, files ...string) (*coordEnv, *scnForge, string) {
 	t.Helper()
+	return scnEnvIdentity(t, every, true, files...)
+}
+
+// scnEnvIdentity is scnEnv with the project's forge identity set only when
+// withIdentity: without it the keeper is open and holds none, as on a hub
+// upgraded before the operator ran aicrew forge-identity set.
+func scnEnvIdentity(t *testing.T, every time.Duration, withIdentity bool, files ...string) (*coordEnv, *scnForge, string) {
+	t.Helper()
 	f := &scnForge{t: t, files: files, state: "open", runs: []map[string]any{
 		{"id": int64(1), "name": "build", "head_sha": jobHead, "status": "completed", "conclusion": "success",
 			"app": map[string]any{"id": scnCIApp}}}}
@@ -248,6 +256,13 @@ func scnEnv(t *testing.T, every time.Duration, files ...string) (*coordEnv, *scn
 		t.Fatal(err)
 	}
 	e.srv.forgeIDs = k
+	if !withIdentity {
+		if got := e.call(t, e.lead.token, AttemptsPath+"/"+id+"/review", "review-1",
+			map[string]any{"result_seq": seq, "decision": "accept", "head": jobHead}); got.status != http.StatusOK {
+			t.Fatalf("accept: %d %s", got.status, got.raw)
+		}
+		return e, f, id
+	}
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -339,5 +354,30 @@ func TestMergeScenarioEscalates(t *testing.T) {
 	list, err := e.store.ListEscalations(context.Background(), e.op, e.team.ID, true)
 	if err != nil || len(list) != 1 || list[0].Category != "merge" || !strings.Contains(list[0].Question, "internal/store/x.go") {
 		t.Fatalf("escalations: %+v %v", list, err)
+	}
+}
+
+// A hub without a forge identity for the project (an upgrade before the
+// operator set one): the gate check's G1 answers person, no check is set
+// and no merge is called, and the one escalation tells the operator the
+// command that ends it and that a person merges until then.
+func TestMergeScenarioNoIdentity(t *testing.T) {
+	e, f, id := scnEnvIdentity(t, 0, false, "internal/agent/x.go")
+	e.srv.mergeTick(context.Background())
+	j := scnJob(t, e, id)
+	if j.State != store.MergeLeft || j.Code != "person" || j.EscalationID == "" {
+		t.Fatalf("the record: %+v", j)
+	}
+	if len(f.merges) != 0 || len(f.green()) != 0 {
+		t.Fatalf("calls %v, checks %v", f.merges, f.green())
+	}
+	list, err := e.store.ListEscalations(context.Background(), e.op, e.team.ID, true)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("escalations: %+v %v", list, err)
+	}
+	want := "the hub has no forge identity for project project-example: the operator sets it with " +
+		"aicrew forge-identity set, and a person merges until then"
+	if q := list[0].Question; list[0].Category != "merge" || !strings.Contains(q, "G1 identity: "+want) {
+		t.Fatalf("the escalation: %q", q)
 	}
 }

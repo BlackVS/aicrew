@@ -169,11 +169,10 @@ func (s *Store) MergeWork(ctx context.Context, c Caller) (MergeWork, error) {
 			if err != nil {
 				return err
 			}
-			p, err := pullSeen(ctx, q, id)
-			if err != nil {
-				return err
-			}
-			if latest == a.AcceptedResult && p != nil {
+			// An attempt accepted before its pull request was reported (an
+			// accept with no forge identity reads no head) is taken too: the
+			// job leaves it for a person rather than never seeing it.
+			if latest == a.AcceptedResult {
 				out.Accepted = append(out.Accepted, MergeCandidate{Attempt: a, ResultSeq: a.AcceptedResult})
 			}
 		}

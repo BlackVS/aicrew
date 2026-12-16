@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -547,5 +548,59 @@ func TestMergeJobWithdrawalIsKept(t *testing.T) {
 	e.b.mu.Unlock()
 	if j := e.tick(t); j.CheckState != "" || e.b.isGreen(jobHead) || j.State != store.MergeLeft {
 		t.Fatalf("withdrawn: %+v", j)
+	}
+}
+
+// An accept made before the worker's launcher reported the pull request (its
+// forge read failed once, or it restarted): with a forge identity the accept
+// is refused, since the head cannot be read; without one the accept stands,
+// and the job takes the attempt up and leaves it for a person with an
+// escalation, instead of never seeing it.
+func TestMergeJobAcceptBeforeThePullRow(t *testing.T) {
+	for _, identity := range []bool{true, false} {
+		t.Run(fmt.Sprintf("identity=%v", identity), func(t *testing.T) {
+			e := setupCoordinationWith(t, true, WithMergeEvery(0))
+			ctx := context.Background()
+			id := e.runningOffer(t)
+			seq := e.submit(t, id, "submit-1")
+			if identity {
+				e.setIdentity(t, "gitea", "git.example.test")
+			}
+			got := e.call(t, e.lead.token, AttemptsPath+"/"+id+"/review", "review-1",
+				map[string]any{"result_seq": seq, "decision": "accept", "head": jobHead})
+			if identity {
+				if got.status == 200 {
+					t.Fatalf("an accept with no pull row and an identity was taken: %s", got.raw)
+				}
+				return
+			}
+			if got.status != 200 {
+				t.Fatalf("accept: %d %s", got.status, got.raw)
+			}
+			// The attempt is on GitHub, where the product merges.
+			db, err := sql.Open("sqlite", e.storePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if _, err := db.ExecContext(ctx, `UPDATE attempts SET repository_kind = 'github' WHERE id = ?`, id); err != nil {
+				t.Fatal(err)
+			}
+			e.srv.mergeTick(ctx)
+			jobs, err := e.store.MergeJobs(ctx, store.ReconcilerCaller(), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(jobs) != 1 || jobs[0].State != store.MergeLeft || jobs[0].EscalationID == "" {
+				t.Fatalf("the accepted attempt with no pull row: %+v", jobs)
+			}
+			list, err := e.store.ListEscalations(ctx, e.op, e.team.ID, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(list) != 1 || list[0].Category != "merge" || list[0].AttemptID != id {
+				t.Fatalf("the escalations: %+v", list)
+			}
+		})
 	}
 }

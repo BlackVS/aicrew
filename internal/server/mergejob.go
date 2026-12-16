@@ -107,9 +107,9 @@ func (s *Server) mergeTick(ctx context.Context) {
 		cancel()
 	}
 	for _, j := range jobs {
-		a, err := s.store.GetAttempt(ctx, j.AttemptID)
-		if err != nil {
-			s.log.Warn("the merge job did not read an attempt it has a record of", "attempt", j.AttemptID, "error", err.Error())
+		a, ok := w.Attempts[j.AttemptID]
+		if !ok {
+			s.log.Warn("the merge job did not read an attempt it has a record of", "attempt", j.AttemptID)
 			continue
 		}
 		lctx, cancel := context.WithTimeout(ctx, mergeBudget)

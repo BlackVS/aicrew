@@ -93,12 +93,12 @@ var (
 		// token, read before the hub reads the forge for the accept's head
 		// (7386).
 		"AcceptSubject": true,
-		// The hub's merge job, as aicrewd's reconciler (3504): its records,
-		// the store's last check before a call, the escalation it raises, the
-		// attempt a record names, the gate check's subject and the clock of
+		// The hub's merge job, as aicrewd's reconciler (3504): its records
+		// with the attempts they name, the store's last check before a call,
+		// the escalation it raises, the gate check's subject and the clock of
 		// its day of waiting. The store refuses every other caller.
 		"MergeWork": true, "PutMergeJob": true, "BeginMergeCall": true, "LeaveMergeJob": true, "DeleteMergeJob": true,
-		"GetAttempt": true, "GateSubject": true, "Now": true,
+		"GateSubject": true, "Now": true,
 	}
 	// operatorOps are the *store.Store operations only the operator API's
 	// functions handed the operator's caller may call.

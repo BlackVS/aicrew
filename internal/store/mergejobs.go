@@ -120,6 +120,9 @@ type MergeCandidate struct {
 type MergeWork struct {
 	Accepted []MergeCandidate
 	Jobs     []MergeJob
+	// Attempts are the attempts the records name, by ID, read in the same
+	// snapshot, for a record whose attempt is no longer accepted.
+	Attempts map[string]Attempt
 }
 
 // Now is the store's clock, which the merge job's day of waiting reads.
@@ -175,7 +178,21 @@ func (s *Store) MergeWork(ctx context.Context, c Caller) (MergeWork, error) {
 			}
 		}
 		out.Jobs, err = mergeJobs(ctx, q, `WHERE NOT (state IN ('merged', 'closed') AND check_state != 'withdraw')`)
-		return err
+		if err != nil {
+			return err
+		}
+		out.Attempts = map[string]Attempt{}
+		for _, j := range out.Jobs {
+			if _, ok := out.Attempts[j.AttemptID]; ok {
+				continue
+			}
+			a, err := getAttempt(ctx, q, j.AttemptID)
+			if err != nil {
+				return err
+			}
+			out.Attempts[j.AttemptID] = a
+		}
+		return nil
 	})
 	return out, err
 }

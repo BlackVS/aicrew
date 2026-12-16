@@ -162,7 +162,7 @@ def check(step, d, case=""):
     # merge (MERGE-RULE.md, "The merge on the hub").
     holds = q("SELECT agent_id, kind FROM member_holds")
     expect(not holds, "aicrewd: member holds %s" % [tuple(h) for h in holds])
-    merges = q("SELECT id, answered_by FROM escalations WHERE task_id = ? AND category = 'merge'", task)
+    merges = q("SELECT id, answered_by FROM escalations WHERE task_id = ? AND %s = 'merge'" % CATEGORY, task)
     if not has_merge_jobs(db):
         expect(not merges, "aicrewd: %d merge escalations on the task, from a release without the merge job" % len(merges))
     elif after("merge"):
@@ -174,7 +174,7 @@ def check(step, d, case=""):
                "aicrewd: the merge job's records are %s" % [tuple(j) for j in jobs])
     else:
         expect(len(merges) <= 1, "aicrewd: %d merge escalations on the task" % len(merges))
-    escalations = q("SELECT id, answered_by FROM escalations WHERE task_id = ? AND category != 'merge'", task)
+    escalations = q("SELECT id, answered_by FROM escalations WHERE task_id = ? AND %s != 'merge'" % CATEGORY, task)
     if case in ("E1", "E2", "O1"):
         answerer = "architect:" if case == "E1" else "operator"
         expect(len(escalations) == 1 and escalations[0]["answered_by"].startswith(answerer),
@@ -186,7 +186,9 @@ def check(step, d, case=""):
                    "aimem: no [escalation.request %s] comment on the task" % escalations[0]["id"])
     else:
         expect(not escalations, "aicrewd: %d escalations on the task" % len(escalations))
-    unanswered = q("SELECT id FROM escalations WHERE answered_at = ''")
+    # The merge escalation is open from the accept until the operator's
+    # merge; every other escalation is answered at each step.
+    unanswered = q("SELECT id FROM escalations WHERE answered_at = '' AND %s != 'merge'" % CATEGORY)
     expect(not unanswered, "aicrewd: %d open escalations" % len(unanswered))
     # Each turn of a member reports its cost: the scripted client costs 0.
     for role in ("coordinator", "worker"):
@@ -517,6 +519,10 @@ def state(store, task):
     return "%s/%s %d" % rows[-1] if rows else "none"
 
 
+# An escalation's category is a field of its stored request.
+CATEGORY = "json_extract(request, '$.category')"
+
+
 def has_merge_jobs(db):
     return bool(db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'merge_jobs'").fetchall())
 
@@ -529,7 +535,8 @@ def merge_escalation(store, task):
     if not has_merge_jobs(db):
         return "- no_job"
     rows = db.execute("""SELECT e.id, j.code FROM escalations e JOIN merge_jobs j ON j.escalation_id = e.id
-                         WHERE e.task_id = ? AND e.category = 'merge' AND e.answered_at = '' AND j.state = 'left'
+                         WHERE e.task_id = ? AND json_extract(e.request, '$.category') = 'merge' AND e.answered_at = ''
+                           AND j.state = 'left'
                          ORDER BY e.created_at""", (task,)).fetchall()
     return "%s %s" % rows[-1] if rows else None
 

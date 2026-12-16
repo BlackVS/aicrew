@@ -174,7 +174,8 @@ E1_DECISION = "go on"
 
 def escalation_on(q, task):
     """The task's escalations but the merge job's (cycle.py checks those)."""
-    return q("SELECT * FROM escalations WHERE task_id = ? AND category != 'merge' ORDER BY created_at", task)
+    return q("SELECT * FROM escalations WHERE task_id = ? AND json_extract(request, '$.category') != 'merge' ORDER BY created_at",
+             task)
 
 
 def answer_messages(q, task):

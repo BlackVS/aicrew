@@ -40,6 +40,8 @@ jobs:
       # that exist (docs/DEVELOPMENT.md, "Examples in the documentation").
       - name: no stale names in the docs' examples
         run: sh scripts/check-doc-examples.sh
+      - name: The simulation's queries prepare against a store the product creates
+        run: python3 e2e/pilotsim/storequeries_test.py
 
   go-lint:
     runs-on: ubuntu-latest

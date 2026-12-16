@@ -1306,7 +1306,7 @@ merge() {
   [ "$MERGE_ESC" = "- no_job" ] || op aicrew escalations answer --id "${MERGE_ESC%% *}" --decision "merge it yourself" \
     --rationale "The operator merges the pull request on the forge." > "$CYC/merge-answer.json" 2> "$CYC/merge-mirror.txt" ||
     fail "aicrew escalations answer for the merge escalation of #$PULL ($CYC/merge-mirror.txt)"
-  [ "$MERGE_ESC" = "- no_job" ] || ev observation what="the merge job left #$PULL for a person: ${MERGE_ESC#* }"
+  [ "$MERGE_ESC" = "- no_job" ] || ev observation task="$TASK" what="the merge job left #$PULL for a person: ${MERGE_ESC#* }"
   forge POST "$PILOT/pulls/$PULL/merge" '{"Do":"merge"}' >/dev/null
   MERGE=$(pilot_field merge_commit_sha)
 }

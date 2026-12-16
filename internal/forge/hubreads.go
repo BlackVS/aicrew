@@ -410,6 +410,7 @@ func mapValue(v any, key string) any {
 
 // CheckRun is a GitHub check run at a commit.
 type CheckRun struct {
+	ID         int64  `json:"id,omitempty"`
 	Name       string `json:"name"`
 	AppID      int64  `json:"app_id"`
 	Status     string `json:"status"`
@@ -485,6 +486,9 @@ func (c *Client) CheckRunsAt(ctx context.Context, host, token, path, sha string)
 				return nil, errField{"app.id", "integer"}
 			}
 			r.AppID = id
+			if r.ID, ok = intOf(mapValue(raw, "id")); !ok {
+				return nil, errField{"id", "integer"}
+			}
 			runs = append(runs, r)
 		}
 		switch {

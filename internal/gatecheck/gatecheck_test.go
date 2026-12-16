@@ -81,7 +81,7 @@ func reqCheck(name string, app any) map[string]any {
 }
 
 func run(name string, app int64, status, conclusion string) map[string]any {
-	r := map[string]any{"name": name, "status": status, "head_sha": head, "app": map[string]any{"id": app}}
+	r := map[string]any{"name": name, "status": status, "head_sha": head, "app": map[string]any{"id": app}, "id": 7}
 	if conclusion != "" {
 		r["conclusion"] = conclusion
 	} else {

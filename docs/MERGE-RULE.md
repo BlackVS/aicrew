@@ -159,7 +159,10 @@ could be lost:
   anything else, in every state: a pull request a person merged or closed
   while the job waited is recorded as such, never asked about again. A
   record found in `requesting` after a restart gets no second call without
-  a read between them.
+  a read between them. A look that could not read the pull request counts
+  as waiting: the state stays, no call is made, and after a day the pull
+  request is left for a person (`waiting`), as one the hub can no longer
+  read would otherwise stay unnoticed.
 - `merged` is written only from a read-back. A pull request closed with
   its head in the base branch, a head merged through another pull request
   or pushed by a person, is merged too, never "not merged". A merge at

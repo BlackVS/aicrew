@@ -127,6 +127,8 @@ type merger struct {
 	t *mergeTarget
 	// called says this look's merge call answered with a merge.
 	called bool
+	// unread is why this look's read of the pull request failed, if it did.
+	unread string
 }
 
 // mergeTarget is the attempt's repository on GitHub with the project's
@@ -209,6 +211,7 @@ func (m *merger) step(ctx context.Context) {
 	// Every look reads first what the forge shows of a known pull request:
 	// a merge or a close by anyone, in any state (E3, E4, E6).
 	if m.j.PullNumber > 0 && !m.readBack(ctx) {
+		m.notRead(ctx)
 		return
 	}
 	if m.j.State == store.MergeLeft {
@@ -360,6 +363,7 @@ func (m *merger) readBack(ctx context.Context) bool {
 	if code != "" {
 		if m.j.State == store.MergeRequesting {
 			m.s.log.Warn("the merge job cannot read back a merge it asked for", "attempt", m.j.AttemptID, "reason", why)
+			m.unread = why
 			return false
 		}
 		return true
@@ -368,6 +372,7 @@ func (m *merger) readBack(ctx context.Context) bool {
 	if err != nil {
 		m.s.log.Warn("the merge job did not read the pull request back: read again later", "attempt", m.j.AttemptID,
 			"error", err.Error())
+		m.unread = forge.Shown(err.Error())
 		return false
 	}
 	switch p.State {
@@ -386,6 +391,7 @@ func (m *merger) readBack(ctx context.Context) bool {
 			if err != nil {
 				m.s.log.Warn("the merge job did not read whether the head is in the base", "attempt", m.j.AttemptID,
 					"error", err.Error())
+				m.unread = forge.Shown(err.Error())
 				return false
 			}
 			if in {
@@ -481,6 +487,26 @@ func (m *merger) wait(ctx context.Context, why string) {
 	m.j.State, m.j.Reason = store.MergeWaiting, why
 	if now.Sub(m.j.WaitSince) > mergeDay {
 		m.leave(ctx, "waiting", "still not mergeable after a day: "+why)
+		return
+	}
+	m.put(ctx)
+}
+
+// notRead counts a look that could not read the pull request as waiting:
+// after a day the record is left for a person (E5). The state is kept, so
+// signalled and requesting make no call without a read; a left record only
+// reads back.
+func (m *merger) notRead(ctx context.Context) {
+	if m.unread == "" || m.j.State == store.MergeLeft || m.j.Final() {
+		return
+	}
+	now := m.s.store.Now()
+	if m.j.WaitSince.IsZero() {
+		m.j.WaitSince = now
+	}
+	m.j.LastError = "the pull request was not read: " + m.unread
+	if now.Sub(m.j.WaitSince) > mergeDay {
+		m.leave(ctx, "waiting", "the pull request was not read for a day: "+m.unread)
 		return
 	}
 	m.put(ctx)

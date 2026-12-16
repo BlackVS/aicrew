@@ -70,6 +70,9 @@ const (
 const (
 	MergedThroughPull = "pull"
 	MergedOutside     = "outside"
+	// MergedOtherHead is a merge through the pull request at another head
+	// than the record's: Head then names the merged one, never the decided.
+	MergedOtherHead = "pull_other_head"
 )
 
 // ErrMergeNoLonger is a merge call the store refused at its last check: the

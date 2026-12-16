@@ -39,9 +39,12 @@ type jobForge struct {
 	head, state, mergedBy string
 	inBase                bool
 	// merge says how a merge call is answered: "" merges, "refuse" is 405,
-	// "lost" merges and answers 502.
+	// "lost" merges and answers 502, "check" merges only while green(head)
+	// says the hub's check is green, as a required check does.
 	merge  string
+	green  func(head string) bool
 	merges int
+	reads  int // reads of pull request 7 by the hub's identity
 	down   bool
 	after  func() // runs once, after the next merge call
 }
@@ -68,6 +71,7 @@ func (f *jobForge) serve(w http.ResponseWriter, r *http.Request) {
 	case p == "/api/v1/user":
 		answer(map[string]any{"login": "crew-hub"})
 	case p == root+"/pulls/7" && r.Method == http.MethodGet:
+		f.reads++
 		st, merged := "open", false
 		switch f.state {
 		case "closed":
@@ -88,7 +92,14 @@ func (f *jobForge) serve(w http.ResponseWriter, r *http.Request) {
 		if f.after != nil {
 			defer func() { a := f.after; f.after = nil; f.mu.Unlock(); a(); f.mu.Lock() }()
 		}
-		switch f.merge {
+		mode := f.merge
+		if mode == "check" {
+			mode = "refuse"
+			if f.green(f.head) {
+				mode = ""
+			}
+		}
+		switch mode {
 		case "refuse":
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			w.Write([]byte(`{"message":"Required status check is expected"}`))
@@ -190,6 +201,7 @@ func newJobEnv(t *testing.T, identity bool) *jobEnv {
 	client := &forge.Client{HTTP: &http.Client{Transport: &http.Transport{DialContext: dial,
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}}
 	b := &fakeBound{green: map[string]bool{}}
+	f.green = b.isGreen
 	je := &jobEnv{f: f, b: b}
 	gate := func(ctx context.Context, c store.Caller, id string) (gatecheck.Answer, store.Attempt, error) {
 		je.mu.Lock()
@@ -472,8 +484,24 @@ func TestMergeJobMovedHeadInTheBase(t *testing.T) {
 	e.f.head, e.f.inBase = jobHead2, true
 	e.f.mu.Unlock()
 	e.answer(gatecheck.Fail, jobHead2)
-	if j := e.tick(t); j.State != store.MergeMerged || j.MergedHow != store.MergedOutside || j.ByProduct || j.CheckState != "" {
+	// The withdrawal after the merge fails once: the pull request still
+	// reads open, so only the record's end keeps the next look from asking
+	// the gate check again and writing over the merge.
+	e.b.mu.Lock()
+	e.b.failDraw = true
+	e.b.mu.Unlock()
+	if j := e.tick(t); j.State != store.MergeMerged || j.MergedHow != store.MergedOutside || j.ByProduct || j.CheckState != store.CheckWithdraw {
 		t.Fatalf("%+v", j)
+	}
+	e.b.mu.Lock()
+	e.b.failDraw = false
+	e.b.mu.Unlock()
+	asked := false
+	e.mu.Lock()
+	e.onAsk = func() { asked = true }
+	e.mu.Unlock()
+	if j := e.tick(t); j.State != store.MergeMerged || j.MergedHow != store.MergedOutside || j.CheckState != "" || asked || e.b.isGreen(jobHead) {
+		t.Fatalf("after the withdrawal: %+v, gate asked %v", j, asked)
 	}
 }
 
@@ -602,5 +630,115 @@ func TestMergeJobAcceptBeforeThePullRow(t *testing.T) {
 				t.Fatalf("the escalations: %+v", list)
 			}
 		})
+	}
+}
+
+// F1: a set of the hub's check that failed once leaves the intent recorded
+// and the check not green; the next look reads it, sets it, and the merge
+// goes through instead of two refused calls.
+func TestMergeJobSetFailedOnce(t *testing.T) {
+	e := newJobEnv(t, true)
+	e.f.mu.Lock()
+	e.f.merge = "check"
+	e.f.mu.Unlock()
+	e.b.mu.Lock()
+	e.b.failSet = true
+	e.b.mu.Unlock()
+	e.answer(gatecheck.Merge, jobHead)
+	if j := e.tick(t); j.CheckState != store.CheckSet || e.merges() != 0 {
+		t.Fatalf("after the failed set: %+v, %d calls", j, e.merges())
+	}
+	e.b.mu.Lock()
+	e.b.failSet = false
+	e.b.mu.Unlock()
+	j := e.tick(t)
+	if j.State != store.MergeMerged || !j.ByProduct || e.merges() != 1 || len(e.b.sets) != 1 {
+		t.Fatalf("the next look: %+v, %d calls, sets %v", j, e.merges(), e.b.sets)
+	}
+}
+
+// F2: a refused call at H, then the head moves to H2 and a person merges
+// it: the record names H2 as merged, not the decided head, and the check at
+// H is withdrawn.
+func TestMergeJobMergedAtAnotherHead(t *testing.T) {
+	e := newJobEnv(t, true)
+	e.f.mu.Lock()
+	e.f.merge = "refuse"
+	e.f.mu.Unlock()
+	e.answer(gatecheck.Merge, jobHead)
+	if j := e.tick(t); j.State != store.MergeRequesting || j.Calls != 1 {
+		t.Fatalf("after the refused call: %+v", j)
+	}
+	e.f.mu.Lock()
+	e.f.head, e.f.state, e.f.mergedBy = jobHead2, "merged", "someone"
+	e.f.mu.Unlock()
+	j := e.tick(t)
+	if j.State != store.MergeMerged || j.MergedHow != store.MergedOtherHead || j.Head != jobHead2 || j.ByProduct ||
+		j.MergedBy != "someone" || j.CheckState != "" || e.b.isGreen(jobHead) {
+		t.Fatalf("the record: %+v, green at H %v", j, e.b.isGreen(jobHead))
+	}
+}
+
+// F3: a pull request a person merged, or closed, while the record waits, or
+// before the job's first look, is read back as such, not left waiting.
+func TestMergeJobReadsBackBeforeTheGate(t *testing.T) {
+	for _, c := range []struct{ name, state, want string }{
+		{"merged while waiting", "merged", store.MergeMerged},
+		{"closed while waiting", "closed", store.MergeClosed},
+		{"merged before the first look", "merged", store.MergeMerged},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newJobEnv(t, true)
+			e.answer(gatecheck.Fail, jobHead, gatecheck.Result{Gate: "G11 CI", Value: gatecheck.Fail, Text: "pending"})
+			if c.name != "merged before the first look" {
+				if j := e.tick(t); j.State != store.MergeWaiting || j.PullNumber != 7 {
+					t.Fatalf("the first look: %+v", j)
+				}
+			}
+			e.f.mu.Lock()
+			e.f.state, e.f.mergedBy = c.state, "someone"
+			e.f.mu.Unlock()
+			j := e.tick(t)
+			if j.State != c.want || j.ByProduct || e.merges() != 0 || len(e.escalations(t)) != 0 {
+				t.Fatalf("the record: %+v, %d escalations", j, len(e.escalations(t)))
+			}
+			if c.want == store.MergeMerged && (j.MergedHow != store.MergedThroughPull || j.MergedBy != "someone") {
+				t.Fatalf("merged how: %+v", j)
+			}
+		})
+	}
+}
+
+// F4: after the merge the hub's check is withdrawn too, since another pull
+// request may name the same commit; a withdrawal that fails stays recorded,
+// and the next look ends it without asking the gate check again.
+func TestMergeJobWithdrawsAfterMerge(t *testing.T) {
+	e := newJobEnv(t, true)
+	e.b.mu.Lock()
+	e.b.failDraw = true
+	e.b.mu.Unlock()
+	e.answer(gatecheck.Merge, jobHead)
+	j := e.tick(t)
+	if j.State != store.MergeMerged || !j.ByProduct || j.CheckState != store.CheckWithdraw || !e.b.isGreen(jobHead) {
+		t.Fatalf("after the merge with a failed withdrawal: %+v", j)
+	}
+	e.b.mu.Lock()
+	e.b.failDraw = false
+	e.b.mu.Unlock()
+	asked := false
+	e.mu.Lock()
+	e.onAsk = func() { asked = true }
+	e.mu.Unlock()
+	e.f.mu.Lock()
+	reads := e.f.reads
+	e.f.mu.Unlock()
+	j = e.tick(t)
+	// The look ends with the withdrawal: a read of the merge again would
+	// record it anew, without this look's knowledge of the call.
+	e.f.mu.Lock()
+	reads = e.f.reads - reads
+	e.f.mu.Unlock()
+	if j.State != store.MergeMerged || !j.ByProduct || j.CheckState != "" || e.b.isGreen(jobHead) || asked || e.merges() != 1 || reads != 0 {
+		t.Fatalf("the next look: %+v, gate asked %v, %d reads of the pull request", j, asked, reads)
 	}
 }

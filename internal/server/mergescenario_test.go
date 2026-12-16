@@ -50,13 +50,16 @@ const (
 // scnForge is a GitHub for repository crew/project-example and its pull
 // request 7, which the worker's account "dev" opened at jobHead.
 type scnForge struct {
-	mu      sync.Mutex
-	t       *testing.T
-	files   []string
-	state   string // "open" or "merged"
-	runs    []map[string]any
-	merges  []string // the head each merge call named
-	unknown []string
+	mu     sync.Mutex
+	t      *testing.T
+	files  []string
+	state  string // "open" or "merged"
+	runs   []map[string]any
+	merges []string // the head each merge call named
+	// greenAtCall says, for each merge call, whether the hub's check was
+	// green at its head then, as GitHub's required check needs.
+	greenAtCall []bool
+	unknown     []string
 }
 
 func (f *scnForge) serve(w http.ResponseWriter, r *http.Request) {
@@ -102,6 +105,11 @@ func (f *scnForge) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewDecoder(r.Body).Decode(&in)
 		f.merges = append(f.merges, in.SHA)
+		green := false
+		for _, run := range f.runs {
+			green = green || run["name"] == "hub-gate" && run["conclusion"] == "success" && run["head_sha"] == in.SHA
+		}
+		f.greenAtCall = append(f.greenAtCall, green)
 		if in.SHA != jobHead || in.Method != "squash" {
 			answer(409, map[string]any{"message": "Head branch was modified"})
 			return
@@ -271,8 +279,8 @@ func scnJob(t *testing.T, e *coordEnv, id string) store.MergeJob {
 }
 
 // An ordinary change: the gate check answers merge, the bound check is set
-// green at the head, one squash merge names it, and the record is the
-// product's merge; no escalation.
+// green at the head, one squash merge names it, the record is the product's
+// merge and the check is withdrawn after it; no escalation.
 func TestMergeScenarioMerges(t *testing.T) {
 	e, f, id := scnEnv(t, 0, "internal/agent/x.go")
 	gate, _, err := e.srv.gateAnswer(context.Background(), store.ReconcilerCaller(), id)
@@ -285,11 +293,13 @@ func TestMergeScenarioMerges(t *testing.T) {
 		j.MergedBy != scnBotName || j.Calls != 1 || j.CheckState != "" {
 		t.Fatalf("the record: %+v", j)
 	}
-	if green := f.green(); len(green) != 1 || green[0] != jobHead {
-		t.Fatalf("the hub's check: %v", green)
+	// Green at the head when the merge was asked, and withdrawn after it:
+	// the check belongs to the commit, which another pull request may name.
+	if len(f.merges) != 1 || f.merges[0] != jobHead || len(f.greenAtCall) != 1 || !f.greenAtCall[0] {
+		t.Fatalf("the merge calls: %v, green at the call %v", f.merges, f.greenAtCall)
 	}
-	if len(f.merges) != 1 || f.merges[0] != jobHead {
-		t.Fatalf("the merge calls: %v", f.merges)
+	if green := f.green(); len(green) != 0 {
+		t.Fatalf("the hub's check after the merge: %v", green)
 	}
 	list, err := e.store.ListEscalations(context.Background(), e.op, e.team.ID, true)
 	if err != nil || len(list) != 0 {

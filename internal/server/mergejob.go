@@ -202,11 +202,14 @@ func (m *merger) step(ctx context.Context) {
 	if m.j.CheckState == store.CheckWithdraw && !m.withdraw(ctx) {
 		return
 	}
-	switch m.j.State {
-	case store.MergeSignalled, store.MergeRequesting, store.MergeLeft:
-		if m.j.PullNumber > 0 && !m.readBack(ctx) {
-			return
-		}
+	if m.j.Final() {
+		// A merged or closed record whose withdrawal just ended.
+		return
+	}
+	// Every look reads first what the forge shows of a known pull request:
+	// a merge or a close by anyone, in any state (E3, E4, E6).
+	if m.j.PullNumber > 0 && !m.readBack(ctx) {
+		return
 	}
 	if m.j.State == store.MergeLeft {
 		if m.j.EscalationID == "" {
@@ -252,8 +255,14 @@ func (m *merger) step(ctx context.Context) {
 	} else if ans.Head != "" && ans.Head == m.j.Head {
 		m.j.Moves = 0
 	}
+	known := m.j.PullNumber > 0
 	if ans.Head != "" {
 		m.j.Head, m.j.PullNumber, m.j.Repository = ans.Head, ans.Number, ans.Repository
+	}
+	// A pull request first known from this answer is read back before a wait
+	// or a leave: it may be merged or closed already.
+	if !known && m.j.PullNumber > 0 && ans.Answer != gatecheck.Merge && !m.readBack(ctx) {
+		return
 	}
 	switch ans.Answer {
 	case gatecheck.Merge:
@@ -280,7 +289,19 @@ func (m *merger) merge(ctx context.Context, ans gatecheck.Answer) {
 	if !m.put(ctx) {
 		return
 	}
-	if m.j.CheckState != store.CheckSet {
+	// A recorded intent is not a set check: a set that failed, or a stop
+	// after the intent, leaves it not green, and the merge would be refused.
+	need := m.j.CheckState != store.CheckSet
+	if !need {
+		green, err := t.bound.Green(ctx, t.host, t.token, t.path, ans.Head)
+		if err != nil {
+			m.j.LastError = "the bound check was not read: " + forge.Shown(err.Error())
+			m.put(ctx)
+			return
+		}
+		need = !green
+	}
+	if need {
 		// The intent is written first: a set whose answer is lost is
 		// withdrawn by the record if the merge does not follow.
 		m.j.CheckHead, m.j.CheckState = ans.Head, store.CheckSet
@@ -351,7 +372,13 @@ func (m *merger) readBack(ctx context.Context) bool {
 	}
 	switch p.State {
 	case forge.PullMerged:
-		m.merged(ctx, p.MergeCommit, p.MergedBy, store.MergedThroughPull)
+		how := store.MergedThroughPull
+		if m.j.Head != "" && p.HeadCommit != m.j.Head {
+			// Merged at another head than the record's: the record names
+			// the merged head, and it was not the decided one.
+			how, m.j.Head = store.MergedOtherHead, p.HeadCommit
+		}
+		m.merged(ctx, p.MergeCommit, p.MergedBy, how)
 		return false
 	case forge.PullClosed:
 		if m.j.Head != "" {
@@ -399,12 +426,17 @@ func (m *merger) merged(ctx context.Context, commit, by, how string) {
 	m.j.ByProduct = how == store.MergedThroughPull && m.j.Calls > 0 &&
 		(m.called || m.t != nil && m.t.account != "" && strings.EqualFold(by, m.t.account))
 	if m.j.CheckState == store.CheckSet {
-		// The head is merged: a green check on it lets nothing else through.
-		m.j.CheckState = ""
+		// The check belongs to the commit: a second pull request with the
+		// head, into another branch or after a revert, would find it green.
+		// It is withdrawn after the merge too, the intent kept until a read
+		// shows it.
+		m.j.CheckState = store.CheckWithdraw
 	}
 	m.s.log.Info("the merge job read the pull request as merged", "attempt", m.j.AttemptID, "pull", m.j.PullNumber,
 		"by_product", m.j.ByProduct, "how", how)
-	m.put(ctx)
+	if m.put(ctx) && m.j.CheckState == store.CheckWithdraw {
+		m.withdraw(ctx)
+	}
 }
 
 // withdraw makes the bound check not green at CheckHead and says whether

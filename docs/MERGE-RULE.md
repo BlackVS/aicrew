@@ -155,17 +155,26 @@ The job keeps its records in aicrewd's store (`merge_jobs`), one per
 accepted result, and writes each one before a forge action whose answer
 could be lost:
 
-- A record found in `requesting` after a restart is read back before
-  anything else, and gets no second call without a read between them.
+- Every look at a known pull request reads it from the forge before
+  anything else, in every state: a pull request a person merged or closed
+  while the job waited is recorded as such, never asked about again. A
+  record found in `requesting` after a restart gets no second call without
+  a read between them.
 - `merged` is written only from a read-back. A pull request closed with
   its head in the base branch, a head merged through another pull request
-  or pushed by a person, is merged too, never "not merged". A merge is the
-  product's only when the job made the call and the hub's own account
-  merged it.
+  or pushed by a person, is merged too, never "not merged". A merge at
+  another head than the one the job decided on is recorded with the head
+  that was merged (`pull_other_head`). A merge is the product's only when
+  the job made the call and the hub's own account merged it.
+- Before a merge call the job reads the hub's check at the head and sets
+  it again when it is not green: a recorded intent is not a set check.
 - The hub's check is withdrawn when the decision no longer holds: a head
   that moved, a pull request left for a person or closed, and an attempt
-  sent back or stopped. The intent to withdraw stays in the record until a
-  read shows the check is not green.
+  sent back or stopped. It is withdrawn after a merge too, since the check
+  belongs to the commit and another pull request with that head would find
+  it green. The intent to withdraw stays in the record until a read shows
+  the check is not green, and a merged or closed record's look ends with
+  that withdrawal.
 - A left record keeps reading the pull request until it is merged or
   closed, and records who merged it. A record whose accept no longer
   stands is withdrawn and dropped.

@@ -202,7 +202,9 @@ def check(step, d, case=""):
                    "aicrewd: the %s's turn reports %s" % (role, [r["cost_usd"] for r in reports]))
     # The audit: the operator's calls are the runner's own, and a member
     # calls only member operations.
-    allowed = OPERATOR_OPS | (CASE_OPS if case else set()) | ({"escalation.answer"} if job_era else set())
+    # The audit is the whole store's: a later cycle's answer to its merge
+    # escalation is in it when an earlier cycle is read again.
+    allowed = OPERATOR_OPS | (CASE_OPS if case else set()) | ({"escalation.answer"} if has_merge_jobs(db) else set())
     offered = max(int(os.environ.get("PILOTSIM_OFFERED_NUDGES") or 0), 0)
     for r in q("SELECT caller_kind, caller_id, operation FROM audit"):
         if r["caller_kind"] == "operator" and r["operation"] == "control.nudge" and not case and offered > 0:

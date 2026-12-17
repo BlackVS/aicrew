@@ -231,8 +231,9 @@ func reviewCommand(c Caller, key, attemptID string, in ResultReview) command {
 					return nil, err
 				}
 				err = updateAttempt(ctx, tx, a.ID, now,
-					`phase = 'accepted', accepted_result = ?, accepted_by_session = ?, accepted_by_generation = ?, accepted_head = ?`,
-					in.ResultSeq, sess.ID, sess.Generation, in.Head)
+					`phase = 'accepted', accepted_result = ?, accepted_by_session = ?, accepted_by_generation = ?, accepted_head = ?, `+
+						`accepted_pull = ?`,
+					in.ResultSeq, sess.ID, sess.Generation, in.Head, in.Pull)
 				if err == nil {
 					err = journalAttemptChange(ctx, tx, a, PhaseAccepted, "", now)
 				}
@@ -415,6 +416,7 @@ func workable(a Attempt) error {
 // submitted.
 const (
 	acceptanceCleared = `accepted_result = 0, accepted_by_session = '', accepted_by_generation = 0, accepted_head = '', ` +
+		`accepted_pull = 0, ` +
 		deliveryCleared
 	acceptanceVoided = `phase = CASE phase WHEN 'accepted' THEN 'submitted' ELSE phase END, ` + acceptanceCleared
 )

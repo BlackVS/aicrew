@@ -50,6 +50,12 @@ type jobForge struct {
 	compareDown bool
 	after       func() // runs once, after the next merge call
 	requests    int    // every request the forge answered
+	// base is pull request 7's base branch, "main" when "". other is pull
+	// request 8, on another branch, merged by someone when "merged", absent
+	// when "".
+	base, other string
+	reads8      int // reads of pull request 8
+	inRelease   bool
 }
 
 func (f *jobForge) serve(w http.ResponseWriter, r *http.Request) {
@@ -85,12 +91,21 @@ func (f *jobForge) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		v := map[string]any{"number": 7, "html_url": "https://git.example.test/crew/project-example/pull/7",
 			"title": "the change", "state": st, "draft": false, "merged": merged, "user": map[string]any{"login": "dev"},
-			"head": map[string]any{"ref": "work/task-1", "sha": f.head}, "base": map[string]any{"ref": "main"}}
+			"head": map[string]any{"ref": "work/task-1", "sha": f.head, "repo": map[string]any{"full_name": "crew/project-example"}},
+			"base": map[string]any{"ref": first(f.base, "main")}}
 		if merged {
 			v["merged_by"] = map[string]any{"login": f.mergedBy}
 			v["merge_commit_sha"] = strings.Repeat("9", 40)
 		}
 		answer(v)
+	case p == root+"/pulls/8" && r.Method == http.MethodGet && f.other != "":
+		f.reads8++
+		answer(map[string]any{"number": 8, "html_url": "https://git.example.test/crew/project-example/pull/8",
+			"title": "another change", "state": "closed", "draft": false, "merged": f.other == "merged",
+			"user": map[string]any{"login": "dev"}, "merged_by": map[string]any{"login": "someone"},
+			"merge_commit_sha": strings.Repeat("8", 40),
+			"head":             map[string]any{"ref": "other-branch", "sha": jobHead2, "repo": map[string]any{"full_name": "crew/project-example"}},
+			"base":             map[string]any{"ref": "main"}})
 	case p == root+"/pulls/7/merge" && r.Method == http.MethodPut:
 		f.merges++
 		if f.after != nil {
@@ -117,8 +132,10 @@ func (f *jobForge) serve(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(p, root+"/compare/") && f.compareDown:
 		w.WriteHeader(http.StatusBadGateway)
 	case strings.HasPrefix(p, root+"/compare/"):
+		// inBase is the head's place in main; inRelease in branch release.
 		status := "ahead"
-		if f.inBase {
+		if f.inBase && strings.HasPrefix(p, root+"/compare/main...") ||
+			f.inRelease && strings.HasPrefix(p, root+"/compare/release...") {
 			status = "behind"
 		}
 		answer(map[string]any{"status": status})
@@ -440,7 +457,7 @@ func TestMergeJobReadsBackALostAnswer(t *testing.T) {
 	e2 := newJobEnv(t, true)
 	if _, err := e2.store.PutMergeJob(context.Background(), store.ReconcilerCaller(), store.MergeJob{AttemptID: e2.id,
 		ResultSeq: e2.seq, TeamID: e2.team.ID, PullNumber: 7, Head: jobHead, State: store.MergeRequesting, Calls: 1,
-		CheckHead: jobHead, CheckState: store.CheckSet}); err != nil {
+		CheckHead: jobHead, CheckState: store.CheckSet, HubAccount: "crew-hub"}); err != nil {
 		t.Fatal(err)
 	}
 	e2.f.down = true

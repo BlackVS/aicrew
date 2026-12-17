@@ -3,10 +3,12 @@ package server
 import (
 	"context"
 	"database/sql"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/BlackVS/aicrew/internal/forge"
 	"github.com/BlackVS/aicrew/internal/forgeident"
 	"github.com/BlackVS/aicrew/internal/gatecheck"
 	"github.com/BlackVS/aicrew/internal/store"
@@ -57,12 +59,9 @@ func (e *jobEnv) stillFinal(t *testing.T) {
 	}
 }
 
-// sameRow says the two records are the same row, its update time included.
-func sameRow(a, b store.MergeJob) bool {
-	return a.State == b.State && a.Calls == b.Calls && a.Head == b.Head && a.PullNumber == b.PullNumber &&
-		a.LastError == b.LastError && a.ByProduct == b.ByProduct && a.MergedBy == b.MergedBy && a.MergedHow == b.MergedHow &&
-		a.CheckState == b.CheckState && a.UpdatedAt.Equal(b.UpdatedAt) && a.EscalationID == b.EscalationID
-}
+// sameRow says the two records are the same row: every stored field, its
+// update time included.
+func sameRow(a, b store.MergeJob) bool { return reflect.DeepEqual(a, b) }
 
 // Finding 1: a final record is final: one more tick after a merge, and after
 // a close, leaves the whole row as it was and asks the forge nothing.
@@ -400,4 +399,188 @@ func TestMergeJobLeftClosedHeadInBase(t *testing.T) {
 		t.Fatalf("closed in the base after the identity: %+v", j)
 	}
 	e.stillFinal(t)
+}
+
+// report8 is one report of the worker's host for the attempt's repository
+// and branch that names pull request 8, merged on another branch.
+func (e *jobEnv) report8(t *testing.T) {
+	t.Helper()
+	e.setForge(func(f *jobForge) { f.other = "merged" })
+	if _, err := e.store.ObservePullWithToken(context.Background(), e.worker.token, store.PullObservation{
+		Host: "git.example.test", Repository: "crew/project-example", Number: 8,
+		URL: "https://git.example.test/crew/project-example/pull/8", State: "open", Head: "work/task-1",
+		HeadCommit: jobHead2, Checks: forge.ChecksNone, Baseline: true}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Return 2, B1: a report that names another pull request after the accept
+// read pull request 7 does not change the record's pull request: before the
+// first look, after a wait and on a left record, pull request 8's merge is
+// never read, and pull request 7 is merged and recorded as such.
+func TestMergeJobWrongReport(t *testing.T) {
+	notYet := gatecheck.Result{Gate: "G11 CI", Value: gatecheck.Fail, Text: "pending"}
+	for _, when := range []string{"before the first look", "after a wait", "on a left record"} {
+		t.Run(when, func(t *testing.T) {
+			e := newJobEnv(t, true)
+			switch when {
+			case "after a wait":
+				e.answer(gatecheck.Fail, jobHead, notYet)
+				if j := e.tick(t); j.State != store.MergeWaiting {
+					t.Fatalf("the wait: %+v", j)
+				}
+			case "on a left record":
+				e.answer(gatecheck.Person, jobHead, gatecheck.Result{Gate: "G9 architect review", Value: gatecheck.Person,
+					Text: "a person merges"})
+				if j := e.tick(t); j.State != store.MergeLeft {
+					t.Fatalf("left: %+v", j)
+				}
+			}
+			e.report8(t)
+			e.answer(gatecheck.Fail, jobHead, notYet)
+			j := e.tick(t)
+			if j.PullNumber != 7 || j.Final() || e.f.reads8 != 0 {
+				t.Fatalf("after the report of pull request 8: %+v, %d reads of it", j, e.f.reads8)
+			}
+			if when == "on a left record" {
+				e.setForge(func(f *jobForge) { f.state, f.mergedBy = "merged", "someone" })
+				if j := e.tick(t); j.State != store.MergeMerged || j.PullNumber != 7 || j.ByProduct || j.MergedBy != "someone" {
+					t.Fatalf("a person's merge of pull request 7: %+v", j)
+				}
+			} else {
+				e.answer(gatecheck.Merge, jobHead)
+				if j := e.tick(t); j.State != store.MergeMerged || j.PullNumber != 7 || !j.ByProduct || e.merges() != 1 {
+					t.Fatalf("the product's merge of pull request 7: %+v, %d calls", j, e.merges())
+				}
+			}
+			e.stillFinal(t)
+		})
+	}
+}
+
+// Return 2, B1: an accept that recorded no pull request (one from before
+// schema v43) takes the reported one, but a read-back makes the record final
+// only for a pull request from the attempt's own branch in its repository:
+// pull request 8 from another branch goes on to the gate check, and pull
+// request 7 merged from the attempt's branch is recorded.
+func TestMergeJobNoAcceptedPullOtherBranch(t *testing.T) {
+	e := newJobEnv(t, true)
+	db, err := sql.Open("sqlite", e.storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(context.Background(), `UPDATE attempts SET accepted_pull = 0 WHERE id = ?`, e.id); err != nil {
+		t.Fatal(err)
+	}
+	e.report8(t)
+	asked := false
+	e.mu.Lock()
+	e.onAsk = func() { asked = true }
+	e.mu.Unlock()
+	e.answer(gatecheck.Fail, "", gatecheck.Result{Gate: "G3 pull request", Value: gatecheck.Fail, Text: "not the branch"})
+	j := e.tick(t)
+	if j.PullNumber != 8 || j.Final() || e.f.reads8 != 1 || !asked {
+		t.Fatalf("pull request 8 from another branch: %+v, %d reads, gate asked %v", j, e.f.reads8, asked)
+	}
+	// The attempt's own pull request, reported again and merged by a person.
+	if _, err := e.store.ObservePullWithToken(context.Background(), e.worker.token, store.PullObservation{
+		Host: "git.example.test", Repository: "crew/project-example", Number: 7,
+		URL: "https://git.example.test/crew/project-example/pull/7", State: "open", Head: "work/task-1",
+		HeadCommit: jobHead, Checks: forge.ChecksNone, Baseline: true}); err != nil {
+		t.Fatal(err)
+	}
+	e.setForge(func(f *jobForge) { f.state, f.mergedBy = "merged", "someone" })
+	e.answer(gatecheck.Fail, jobHead, gatecheck.Result{Gate: "G4 state and head", Value: gatecheck.Fail, Text: "merged"})
+	e.tick(t)
+	if j := e.tick(t); j.State != store.MergeMerged || j.PullNumber != 7 || j.ByProduct {
+		t.Fatalf("pull request 7 merged: %+v", j)
+	}
+	e.stillFinal(t)
+}
+
+// Return 2, item 3: the accepted pull request targets another branch and is
+// merged there before the first look. That is not a merge into the default
+// branch: the record is not final, and the look goes on to the gate check.
+func TestMergeJobMergedIntoAnotherBranch(t *testing.T) {
+	e := newJobEnv(t, true)
+	e.setForge(func(f *jobForge) { f.base, f.state, f.mergedBy = "release", "merged", "someone" })
+	asked := false
+	e.mu.Lock()
+	e.onAsk = func() { asked = true }
+	e.mu.Unlock()
+	e.answer(gatecheck.Person, jobHead, gatecheck.Result{Gate: "G5 base branch", Value: gatecheck.Person,
+		Text: "the base is release, not main"})
+	j := e.tick(t)
+	if j.State != store.MergeLeft || j.Final() || !asked || len(e.escalations(t)) != 1 {
+		t.Fatalf("merged into another branch: %+v, gate asked %v", j, asked)
+	}
+	// A left record keeps reading it, and stays left.
+	if j := e.tick(t); j.State != store.MergeLeft {
+		t.Fatalf("the next look: %+v", j)
+	}
+}
+
+// Return 2, B2: the attempt is finalized between the call and the
+// read-back, while the hub's own account could not be read. The read-back
+// needs no account read: the orphaned record is recorded merged as the
+// product's, and its check is withdrawn.
+func TestMergeJobFinalizedBetweenCallAndReadBack(t *testing.T) {
+	e := newJobEnv(t, true)
+	ctx := context.Background()
+	e.b.green[jobHead] = true
+	if _, err := e.store.PutMergeJob(ctx, store.ReconcilerCaller(), store.MergeJob{AttemptID: e.id, ResultSeq: e.seq,
+		TeamID: e.team.ID, PullNumber: 7, Head: jobHead, State: store.MergeRequesting, Calls: 1, CheckHead: jobHead,
+		CheckState: store.CheckSet, HubAccount: "crew-hub"}); err != nil {
+		t.Fatal(err)
+	}
+	e.setForge(func(f *jobForge) { f.state, f.mergedBy = "merged", "crew-hub" })
+	db, err := sql.Open("sqlite", e.storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(ctx, `UPDATE attempts SET phase = 'finalized' WHERE id = ?`, e.id); err != nil {
+		t.Fatal(err)
+	}
+	asked := false
+	e.mu.Lock()
+	e.onAsk = func() { asked = true }
+	e.mu.Unlock()
+	j := e.tick(t)
+	if j.State != store.MergeMerged || !j.ByProduct || j.CheckState != "" || e.b.isGreen(jobHead) || asked || e.merges() != 0 {
+		t.Fatalf("the finalized attempt's record: %+v, green %v, gate asked %v", j, e.b.isGreen(jobHead), asked)
+	}
+	if j := e.tick(t); j.State != store.MergeMerged || j.CheckState != "" {
+		t.Fatalf("one more tick: %+v", j)
+	}
+}
+
+// Return 2, item 3: a closed pull request is merged only when its head is
+// in the default branch. One that targeted branch release, closed with its
+// head in release and not in main, is closed.
+func TestMergeJobClosedIntoAnotherBranch(t *testing.T) {
+	e := newJobEnv(t, true)
+	e.setForge(func(f *jobForge) { f.base, f.state, f.inRelease = "release", "closed", true })
+	e.answer(gatecheck.Fail, jobHead, gatecheck.Result{Gate: "G4 state and head", Value: gatecheck.Fail, Text: "closed"})
+	if j := e.tick(t); j.State != store.MergeClosed || j.MergedHow != "" {
+		t.Fatalf("closed in release only: %+v", j)
+	}
+	e.stillFinal(t)
+}
+
+// Return 2, B1: a record that names another pull request than the accept's
+// (written before the accept recorded one) takes the accept's at its next
+// look and never reads the other.
+func TestMergeJobRecordTakesTheAcceptedPull(t *testing.T) {
+	e := newJobEnv(t, true)
+	e.report8(t)
+	if _, err := e.store.PutMergeJob(context.Background(), store.ReconcilerCaller(), store.MergeJob{AttemptID: e.id,
+		ResultSeq: e.seq, TeamID: e.team.ID, PullNumber: 8, State: store.MergeWaiting}); err != nil {
+		t.Fatal(err)
+	}
+	e.answer(gatecheck.Fail, "", gatecheck.Result{Gate: "G11 CI", Value: gatecheck.Fail, Text: "pending"})
+	if j := e.tick(t); j.PullNumber != 7 || j.Final() || e.f.reads8 != 0 {
+		t.Fatalf("the record after one look: %+v, %d reads of pull request 8", j, e.f.reads8)
+	}
 }

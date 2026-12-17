@@ -130,6 +130,8 @@ type merger struct {
 	// out is why this look could not go on, when a forge action failed: the
 	// look then counts as waiting (stall).
 	out *outage
+	// def is the repository's default branch, once this look read it.
+	def string
 }
 
 // outage is a forge action that failed: last is recorded as the record's
@@ -221,9 +223,14 @@ func (m *merger) put(ctx context.Context) bool {
 // step is one look at an accepted attempt's record (the table's columns
 // S1 to S7).
 func (m *merger) step(ctx context.Context) {
-	// The pull request the attempt reported is the record's while it names
-	// none, in every state, a left one too (E1, E4).
-	if m.j.PullNumber == 0 && m.reported > 0 {
+	// The pull request the accept read is the record's, whatever was
+	// reported after it. An accept that read none leaves the one the attempt
+	// reported, while the record names none, in every state, a left one too
+	// (E1, E4).
+	switch {
+	case m.a.AcceptedPull > 0:
+		m.j.PullNumber = m.a.AcceptedPull
+	case m.j.PullNumber == 0 && m.reported > 0:
 		m.j.PullNumber = m.reported
 	}
 	// A pending withdrawal that fails ends the look, but for a left record,
@@ -363,13 +370,22 @@ func (m *merger) merge(ctx context.Context, ans gatecheck.Answer) {
 	if !m.put(ctx) {
 		return
 	}
-	base, err := t.client.DefaultBranch(ctx, t.host, forge.GitHub, t.token, t.path)
-	if err != nil {
-		why := forge.Shown(err.Error())
-		m.fail("the default branch was not read: "+why, "the default branch could not be read for a day: "+why)
+	base, ok := m.defaultBranch(ctx, t)
+	if !ok {
 		m.stall(ctx)
 		return
 	}
+	// The account the hub merges under is read before the call and written
+	// with it, so the read-back needs no other read to say whose merge it
+	// is. An account that cannot be read makes no call.
+	account, err := m.s.hubAccount(ctx, t.identity)
+	if err != nil {
+		why := forge.Shown(err.Error())
+		m.fail("the hub's own account was not read: "+why, "the hub's own account could not be read for a day: "+why)
+		m.stall(ctx)
+		return
+	}
+	m.j.HubAccount = account
 	j, err := m.s.store.BeginMergeCall(context.WithoutCancel(ctx), store.ReconcilerCaller(), m.j)
 	switch {
 	case errors.Is(err, store.ErrMergeNoLonger):
@@ -414,8 +430,28 @@ func (m *merger) readBack(ctx context.Context) bool {
 		m.unread(forge.Shown(err.Error()))
 		return false
 	}
+	// The pull request is the accept's. For an accept that read none, the
+	// reported one counts only from the attempt's own branch in its
+	// repository; any other goes on to the gate check, which leaves the
+	// attempt for a person.
+	if m.a.AcceptedPull == 0 && (p.Head != m.a.Branch || !strings.EqualFold(p.HeadRepository, t.path)) {
+		m.s.log.Warn("the merge job read a pull request that is not the attempt's branch", "attempt", m.j.AttemptID,
+			"pull", m.j.PullNumber)
+		return true
+	}
 	switch p.State {
 	case forge.PullMerged:
+		// Merged means merged into the default branch, the only base the gate
+		// check passes: a merge into another branch is not the attempt's.
+		def, ok := m.defaultBranch(ctx, t)
+		if !ok {
+			return false
+		}
+		if p.Base != def {
+			m.s.log.Warn("the merge job read a merge into another branch than the default", "attempt", m.j.AttemptID,
+				"pull", m.j.PullNumber)
+			return true
+		}
 		how := store.MergedThroughPull
 		switch {
 		case m.j.Head == "":
@@ -426,19 +462,10 @@ func (m *merger) readBack(ctx context.Context) bool {
 			// the merged head, and it was not the decided one.
 			how, m.j.Head = store.MergedOtherHead, p.HeadCommit
 		}
-		// The product's merge: a call was made, and the account that
-		// merged is the hub's own. Only then is the account read, so that a
-		// failed read never holds back a merge that cannot be the product's.
-		byProduct := false
-		if how == store.MergedThroughPull && m.j.Calls > 0 {
-			account, err := m.s.hubAccount(ctx, t.identity)
-			if err != nil {
-				why := forge.Shown(err.Error())
-				m.fail("the hub's own account was not read: "+why, "the hub's own account could not be read for a day: "+why)
-				return false
-			}
-			byProduct = account != "" && strings.EqualFold(p.MergedBy, account)
-		}
+		// The product's merge: a call was made, and the account written with
+		// it merged.
+		byProduct := how == store.MergedThroughPull && m.j.Calls > 0 && m.j.HubAccount != "" &&
+			strings.EqualFold(p.MergedBy, m.j.HubAccount)
 		m.merged(ctx, p.MergeCommit, p.MergedBy, how, byProduct)
 		return false
 	case forge.PullClosed:
@@ -449,7 +476,11 @@ func (m *merger) readBack(ctx context.Context) bool {
 			m.j.Head = p.HeadCommit
 		}
 		if m.j.Head != "" {
-			in, err := t.client.HeadInBase(ctx, t.host, t.token, t.path, p.Base, m.j.Head)
+			def, ok := m.defaultBranch(ctx, t)
+			if !ok {
+				return false
+			}
+			in, err := t.client.HeadInBase(ctx, t.host, t.token, t.path, def, m.j.Head)
 			if err != nil {
 				m.s.log.Warn("the merge job did not read whether the head is in the base", "attempt", m.j.AttemptID,
 					"error", err.Error())
@@ -478,7 +509,11 @@ func (m *merger) readBack(ctx context.Context) bool {
 		// but it may be in the base through another one. A comparison that
 		// could not be read ends the look with the head, its check and its
 		// calls as they are, so that it is read again (E1, E11).
-		in, err := t.client.HeadInBase(ctx, t.host, t.token, t.path, p.Base, m.j.Head)
+		def, ok := m.defaultBranch(ctx, t)
+		if !ok {
+			return false
+		}
+		in, err := t.client.HeadInBase(ctx, t.host, t.token, t.path, def, m.j.Head)
 		if err != nil {
 			m.s.log.Warn("the merge job did not read whether the head is in the base", "attempt", m.j.AttemptID,
 				"error", err.Error())
@@ -498,6 +533,22 @@ func (m *merger) readBack(ctx context.Context) bool {
 		}
 	}
 	return true
+}
+
+// defaultBranch is the repository's default branch, read once a look. A
+// read that fails ends the look as not read.
+func (m *merger) defaultBranch(ctx context.Context, t *mergeTarget) (string, bool) {
+	if m.def != "" {
+		return m.def, true
+	}
+	def, err := t.client.DefaultBranch(ctx, t.host, forge.GitHub, t.token, t.path)
+	if err != nil {
+		why := forge.Shown(err.Error())
+		m.fail("the default branch was not read: "+why, "the default branch could not be read for a day: "+why)
+		return "", false
+	}
+	m.def = def
+	return def, true
 }
 
 // merged records a merge read back: through the pull request, by whom, or

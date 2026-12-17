@@ -11,8 +11,9 @@ func (a Attempt) StepPending() bool { return a.PendingKey != "" }
 
 // GateSubject is what the hub's gate check (aicrew task 01a2607b-34f3)
 // reads of an attempt from aicrewd's own records: the attempt, its latest
-// result, the number of the pull request its worker's launcher reported
-// (only where the check looks; the forge's read of it is the check's own)
+// result, the number of the pull request the accept read, or for an accept
+// that read none the one its worker's launcher reported (only where the
+// check looks; the forge's read of it is the check's own)
 // and the authors no internal review may come from. Review is nil when no
 // pull request is known for the attempt. StepPending is the store's own
 // "a step is in flight" (Attempt.StepPending), which every work step refuses.
@@ -52,6 +53,9 @@ func (s *Store) GateSubject(ctx context.Context, c Caller, id string) (GateSubje
 			return err
 		}
 		out.PullNumber = p.Number
+		if a.AcceptedPull > 0 {
+			out.PullNumber = a.AcceptedPull
+		}
 		out.Review, err = reviewSubject(ctx, q, &MemberAttempt{ID: a.ID, Task: a.Task})
 		return err
 	})

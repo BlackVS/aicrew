@@ -30,8 +30,22 @@ func TestMergeJobs(t *testing.T) {
 		t.Fatal(err)
 	}
 	w, err := e.s.MergeWork(ctx, rc)
-	if err != nil || len(w.Accepted) != 1 || w.Accepted[0].Attempt.ID != a.ID || w.Accepted[0].ResultSeq != seq {
+	if err != nil || len(w.Accepted) != 1 || w.Accepted[0].Attempt.ID != a.ID || w.Accepted[0].ResultSeq != seq ||
+		w.Accepted[0].Attempt.AcceptedPull != 7 || w.Accepted[0].PullNumber != 7 {
 		t.Fatalf("work after the accept: %+v %v", w, err)
+	}
+	// A later report of another pull request on the attempt's branch changes
+	// neither the job's pull request nor the gate check's.
+	o8 := observed(a.Branch)
+	o8.Number, o8.URL = 8, "https://git.example.test/crew/project-a/pulls/8"
+	if _, err := e.s.ObservePullWithToken(ctx, e.indepTk, o8); err != nil {
+		t.Fatal(err)
+	}
+	if w, err := e.s.MergeWork(ctx, rc); err != nil || len(w.Accepted) != 1 || w.Accepted[0].PullNumber != 7 {
+		t.Fatalf("work after a report of pull request 8: %+v %v", w, err)
+	}
+	if g, err := e.s.GateSubject(ctx, rc, a.ID); err != nil || g.PullNumber != 7 {
+		t.Fatalf("the gate's subject after a report of pull request 8: %+v %v", g, err)
 	}
 
 	j := MergeJob{AttemptID: a.ID, ResultSeq: seq, TeamID: a.TeamID, PullNumber: 7, Head: head1, State: MergeSignalled,
@@ -45,17 +59,21 @@ func TestMergeJobs(t *testing.T) {
 		"another head":   {AttemptID: a.ID, ResultSeq: seq, TeamID: a.TeamID, Head: head2, State: MergeSignalled},
 		"another result": {AttemptID: a.ID, ResultSeq: seq + 1, TeamID: a.TeamID, Head: head1, State: MergeSignalled},
 		"no head":        {AttemptID: a.ID, ResultSeq: seq, TeamID: a.TeamID, State: MergeSignalled},
+		"another pull request": {AttemptID: a.ID, ResultSeq: seq, TeamID: a.TeamID, PullNumber: 8, Head: head1,
+			State: MergeSignalled},
 	} {
 		if _, err := e.s.BeginMergeCall(ctx, rc, bad); !errors.Is(err, ErrMergeNoLonger) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	j.HubAccount = "crew-hub"
 	got, err := e.s.BeginMergeCall(ctx, rc, j)
 	if err != nil || got.State != MergeRequesting || got.Calls != 1 {
 		t.Fatalf("begin: %+v %v", got, err)
 	}
 	jobs, err := e.s.MergeJobs(ctx, rc, a.ID)
-	if err != nil || len(jobs) != 1 || jobs[0].State != MergeRequesting || jobs[0].CheckState != CheckSet || jobs[0].Calls != 1 {
+	if err != nil || len(jobs) != 1 || jobs[0].State != MergeRequesting || jobs[0].CheckState != CheckSet || jobs[0].Calls != 1 ||
+		jobs[0].HubAccount != "crew-hub" {
 		t.Fatalf("the stored job: %+v %v", jobs, err)
 	}
 

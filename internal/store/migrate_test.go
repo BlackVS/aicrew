@@ -527,6 +527,9 @@ func dropMergeJobs(t *testing.T, raw *sql.DB) {
 	if _, err := raw.Exec(`DROP TABLE merge_jobs`); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := raw.Exec(`ALTER TABLE attempts DROP COLUMN accepted_pull`); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // dropAcceptedHead takes a store back to v41.
@@ -1499,9 +1502,11 @@ func TestMigrationV43AddsTheMergeJobs(t *testing.T) {
 		t.Fatalf("open the v42 store: %v", err)
 	}
 	defer s2.Close()
-	var after, jobs int
-	if err := s2.db.QueryRow(`SELECT (SELECT COUNT(*) FROM attempts), (SELECT COUNT(*) FROM merge_jobs)`).Scan(&after, &jobs); err != nil ||
-		after != before || jobs != 0 {
-		t.Fatalf("after v43: %d attempts (were %d), %d merge jobs, %v", after, before, jobs, err)
+	var after, jobs, pulls int
+	if err := s2.db.QueryRow(`SELECT (SELECT COUNT(*) FROM attempts), (SELECT COUNT(*) FROM merge_jobs),
+		(SELECT COUNT(*) FROM attempts WHERE accepted_pull != 0)`).Scan(&after, &jobs, &pulls); err != nil ||
+		after != before || jobs != 0 || pulls != 0 {
+		t.Fatalf("after v43: %d attempts (were %d), %d merge jobs, %d accepted pull requests, %v", after, before, jobs,
+			pulls, err)
 	}
 }

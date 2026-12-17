@@ -171,15 +171,22 @@ could be lost:
   kept on the record. The day counts from the first such look and is
   cleared when the record enters the decision from a wait, never by a gate
   check that passes again.
-- `merged` is written only from a read-back. A pull request closed with
-  its head in the base branch, a head merged through another pull request
-  or pushed by a person, is merged too, never "not merged". A merge at
-  another head than the one the job decided on is recorded with the head
-  that was merged (`pull_other_head`). A merge is the product's only when
-  the job made a call and the hub's own account merged it; for a GitHub
-  App that account is the login GitHub gives the App, read from GitHub
-  with the App's own key after a call, and a merge is not recorded until
-  it is read.
+- The facts a read-back rests on are recorded before the act, never
+  rebuilt after it. The accept records the pull request the hub read the
+  head on, and a later report of the worker's launcher does not change it
+  for that accept. The job reads the account the hub merges under before
+  its call and writes it with the call; for a GitHub App that is the login
+  GitHub gives the App, read with the App's own key. An account that
+  cannot be read makes no call, and the look counts as waiting.
+- `merged` is written only from a read-back, and merged means merged into
+  the repository's default branch, the only base the gate check passes. A
+  pull request closed with its head in the default branch, a head merged
+  through another pull request or pushed by a person, is merged too, never
+  "not merged"; a pull request merged into another branch is not, and the
+  look goes on to the gate check. A merge at another head than the one the
+  job decided on is recorded with the head that was merged
+  (`pull_other_head`). A merge is the product's only when the job made a
+  call and the account written with it merged it.
 - Before a merge call the job reads the hub's check at the head and sets
   it again when it is not green: a recorded intent is not a set check.
 - The hub's check is withdrawn when the decision no longer holds: a head
@@ -192,9 +199,12 @@ could be lost:
   withdrawal is tried again; that is not counted. Once it is final, a look
   reads nothing more for it.
 - A left record keeps reading the pull request until it is merged or
-  closed, and records who merged it, also while its withdrawal fails; a
-  record takes the number of the pull request the attempt reported
-  whenever it has none. A record whose accept no longer
+  closed, and records who merged it, also while its withdrawal fails. An
+  accept that read no pull request (one recorded before aicrewd kept the
+  accept's pull request, or without a forge identity) records none: its record takes the
+  number the attempt reported while it has none, and a read-back makes it
+  final only for a pull request from the attempt's own branch in its
+  repository. A record whose accept no longer
   stands is withdrawn and dropped.
 
 After the merge the delivery check runs as for a person's merge: aicrewd's

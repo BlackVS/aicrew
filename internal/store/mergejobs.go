@@ -16,8 +16,14 @@ import (
 // write-ahead: "requesting" is written before a merge call and "merged" only
 // after a read-back from the forge, so an interrupted job never records a
 // merged head as not merged, or a head that is not merged as merged.
+//
+// The step also records two facts before the act that rests on them, so
+// that no read-back rebuilds them afterwards: the pull request an accept
+// read (attempts.accepted_pull, beside accepted_head) and the account the
+// hub merges under (merge_jobs.hub_account, written with the request).
 
 var schemaV43 = []string{
+	`ALTER TABLE attempts ADD COLUMN accepted_pull INTEGER NOT NULL DEFAULT 0`,
 	`CREATE TABLE merge_jobs (
 		attempt_id    TEXT NOT NULL REFERENCES attempts (id),
 		result_seq    INTEGER NOT NULL,
@@ -39,6 +45,7 @@ var schemaV43 = []string{
 		merged_how    TEXT NOT NULL DEFAULT '',
 		by_product    INTEGER NOT NULL DEFAULT 0,
 		escalation_id TEXT NOT NULL DEFAULT '',
+		hub_account   TEXT NOT NULL DEFAULT '',
 		created_at    TEXT NOT NULL,
 		updated_at    TEXT NOT NULL,
 		PRIMARY KEY (attempt_id, result_seq)
@@ -102,8 +109,12 @@ type MergeJob struct {
 	MergedHow    string    `json:"merged_how,omitempty"`
 	ByProduct    bool      `json:"by_product,omitempty"`
 	EscalationID string    `json:"escalation_id,omitempty"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	// HubAccount is the account the hub merges under, read before the
+	// first call and written with it: a merge read back is the product's
+	// only when that account merged it.
+	HubAccount string    `json:"hub_account,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 // Final says the job does nothing more for its record.
@@ -116,7 +127,8 @@ func (j MergeJob) Final() bool {
 type MergeCandidate struct {
 	Attempt   Attempt
 	ResultSeq int64
-	// PullNumber is the pull request the attempt reported, 0 when none.
+	// PullNumber is the pull request the accept read, or, for an accept
+	// that read none, the one the attempt reported last; 0 when none.
 	PullNumber int64
 }
 
@@ -195,7 +207,10 @@ func (s *Store) MergeWork(ctx context.Context, c Caller) (MergeWork, error) {
 			if err != nil {
 				return err
 			}
-			if p != nil {
+			switch {
+			case a.AcceptedPull > 0:
+				cand.PullNumber = a.AcceptedPull
+			case p != nil:
 				cand.PullNumber = p.Number
 			}
 			out.Accepted = append(out.Accepted, cand)
@@ -235,7 +250,7 @@ func (s *Store) MergeJobs(ctx context.Context, c Caller, attemptID string) ([]Me
 
 const mergeJobColumns = `attempt_id, result_seq, team_id, repository, pull_number, head, state, calls, moves, wait_since,
 	check_head, check_state, code, reason, last_error, merge_commit, merged_by, merged_how, by_product, escalation_id,
-	created_at, updated_at`
+	hub_account, created_at, updated_at`
 
 func mergeJobs(ctx context.Context, q querier, where string, args ...any) ([]MergeJob, error) {
 	rows, err := q.QueryContext(ctx, `SELECT `+mergeJobColumns+` FROM merge_jobs `+where+` ORDER BY attempt_id, result_seq`, args...)
@@ -252,7 +267,7 @@ func mergeJobs(ctx context.Context, q querier, where string, args ...any) ([]Mer
 		)
 		if err := rows.Scan(&j.AttemptID, &j.ResultSeq, &j.TeamID, &j.Repository, &j.PullNumber, &j.Head, &j.State,
 			&j.Calls, &j.Moves, &wait, &j.CheckHead, &j.CheckState, &j.Code, &j.Reason, &j.LastError, &j.MergeCommit,
-			&j.MergedBy, &j.MergedHow, &byProduct, &j.EscalationID, &created, &upd); err != nil {
+			&j.MergedBy, &j.MergedHow, &byProduct, &j.EscalationID, &j.HubAccount, &created, &upd); err != nil {
 			return nil, err
 		}
 		j.ByProduct = byProduct != 0
@@ -298,7 +313,9 @@ func (s *Store) DeleteMergeJob(ctx context.Context, c Caller, attemptID string, 
 // BeginMergeCall writes j as requesting, with one more call, only while the
 // store's own rows still hold what the decision rested on: the attempt is
 // running and accepted, its accepted result is j's and is its latest one,
-// its accepted head is j's head, and no stop or step is in flight. Anything
+// its accepted head is j's head, the pull request the accept read (when it
+// recorded one: an accept from before schema v43 did not) is j's, and no
+// stop or step is in flight. Anything
 // else is ErrMergeNoLonger and nothing is written.
 func (s *Store) BeginMergeCall(ctx context.Context, c Caller, j MergeJob) (MergeJob, error) {
 	if err := requireMergeJob(c); err != nil {
@@ -314,7 +331,8 @@ func (s *Store) BeginMergeCall(ctx context.Context, c Caller, j MergeJob) (Merge
 			return MergeJob{}, err
 		}
 		if a.State != AttemptRunning || a.Phase != PhaseAccepted || a.AcceptedResult != j.ResultSeq ||
-			latest != j.ResultSeq || a.AcceptedHead == "" || a.AcceptedHead != j.Head || a.Stop != StopNone || a.StepPending() {
+			latest != j.ResultSeq || a.AcceptedHead == "" || a.AcceptedHead != j.Head || a.Stop != StopNone || a.StepPending() ||
+			(a.AcceptedPull > 0 && a.AcceptedPull != j.PullNumber) {
 			return MergeJob{}, ErrMergeNoLonger
 		}
 		j.State, j.Calls = MergeRequesting, j.Calls+1
@@ -395,18 +413,18 @@ func putMergeJob(ctx context.Context, tx *sql.Tx, j MergeJob, now time.Time) (Me
 		byProduct = 1
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO merge_jobs (`+mergeJobColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (attempt_id, result_seq) DO UPDATE SET team_id = excluded.team_id, repository = excluded.repository,
 			pull_number = excluded.pull_number, head = excluded.head, state = excluded.state, calls = excluded.calls,
 			moves = excluded.moves, wait_since = excluded.wait_since, check_head = excluded.check_head,
 			check_state = excluded.check_state, code = excluded.code, reason = excluded.reason,
 			last_error = excluded.last_error, merge_commit = excluded.merge_commit, merged_by = excluded.merged_by,
 			merged_how = excluded.merged_how, by_product = excluded.by_product, escalation_id = excluded.escalation_id,
-			updated_at = excluded.updated_at`,
+			hub_account = excluded.hub_account, updated_at = excluded.updated_at`,
 		j.AttemptID, j.ResultSeq, j.TeamID, j.Repository, j.PullNumber, j.Head, j.State, j.Calls, j.Moves, wait,
 		j.CheckHead, j.CheckState, truncateText(j.Code, 64), truncateText(j.Reason, maxEscalationReason),
 		truncateText(j.LastError, 1024), j.MergeCommit, j.MergedBy, j.MergedHow, byProduct, j.EscalationID,
-		formatTime(j.CreatedAt), formatTime(j.UpdatedAt))
+		j.HubAccount, formatTime(j.CreatedAt), formatTime(j.UpdatedAt))
 	if err != nil {
 		return MergeJob{}, fmt.Errorf("write merge job: %w", err)
 	}

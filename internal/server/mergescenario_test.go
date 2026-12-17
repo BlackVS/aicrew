@@ -422,20 +422,18 @@ func TestMergeScenarioNoIdentity(t *testing.T) {
 	}
 }
 
-// Finding 3: after a restart in requesting, the hub's own merge by its App
-// is read back as the product's, by the login the forge gives the App; a
-// person's merge of the same head is not; and a read of the App's login
-// that fails ends the look as not read, with nothing final.
+// Return 2, B2: the hub's App login is read before the call and written with
+// it. After a restart in requesting, with the check set, the App's merge is
+// the product's and a person's merge of the same head is not, and neither
+// reads the login again, so a login that cannot be read then changes
+// nothing: the merge is recorded and the check withdrawn.
 func TestMergeScenarioAppMergeAfterRestart(t *testing.T) {
 	for _, c := range []struct {
 		name, by string
-		appDown  bool
-		want     string
 		product  bool
 	}{
-		{"the app merged", "", false, store.MergeMerged, true},
-		{"a person merged", "someone", false, store.MergeMerged, false},
-		{"the app's login not read", "", true, store.MergeRequesting, false},
+		{"the app merged", "", true},
+		{"a person merged", "someone", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e, f, id := scnEnv(t, 0, "internal/agent/x.go")
@@ -444,35 +442,56 @@ func TestMergeScenarioAppMergeAfterRestart(t *testing.T) {
 			if err != nil || len(jobs.Accepted) != 1 {
 				t.Fatalf("the work: %+v %v", jobs, err)
 			}
-			// The hub stopped after its call: the record says requesting, and
-			// nothing in memory says that the call answered.
+			// The hub stopped after its call: the record says requesting, with
+			// the account written before the call and the check set.
 			if _, err := e.store.PutMergeJob(ctx, store.ReconcilerCaller(), store.MergeJob{AttemptID: id,
 				ResultSeq: jobs.Accepted[0].ResultSeq, TeamID: e.team.ID, PullNumber: 7, Head: jobHead,
-				State: store.MergeRequesting, Calls: 1}); err != nil {
+				State: store.MergeRequesting, Calls: 1, CheckHead: jobHead, CheckState: store.CheckSet,
+				HubAccount: scnBotName}); err != nil {
 				t.Fatal(err)
 			}
 			f.mu.Lock()
-			f.state, f.mergedBy, f.appDown = "merged", c.by, c.appDown
+			f.state, f.mergedBy, f.appDown = "merged", c.by, true
 			f.mu.Unlock()
 			e.srv.mergeTick(ctx)
 			j := scnJob(t, e, id)
-			if j.State != c.want || j.ByProduct != c.product || len(f.merges) != 0 {
-				t.Fatalf("the record: %+v, calls %v", j, f.merges)
-			}
 			f.mu.Lock()
 			reads := f.appReads
 			f.mu.Unlock()
-			if c.appDown && !strings.Contains(j.LastError, "account was not read") {
-				t.Fatalf("the reason: %q", j.LastError)
+			if j.State != store.MergeMerged || j.ByProduct != c.product || j.CheckState != "" || len(f.merges) != 0 ||
+				reads != 0 {
+				t.Fatalf("the record: %+v, calls %v, %d reads of the app's login", j, f.merges, reads)
 			}
-			if reads != 1 {
-				t.Fatalf("%d reads of the app's login", reads)
-			}
-			if !c.appDown {
-				scnStillFinal(t, e, f, id)
-			}
+			scnStillFinal(t, e, f, id)
 		})
 	}
+}
+
+// Return 2, B2: an App login that cannot be read makes no call. With the
+// hub's check already green, the look counts as waiting and nothing is
+// merged; the next look, with the login read, merges as the product and
+// withdraws the check.
+func TestMergeScenarioAppLoginBeforeTheCall(t *testing.T) {
+	e, f, id := scnEnv(t, 0, "internal/agent/x.go")
+	ctx := context.Background()
+	f.mu.Lock()
+	f.appDown = true
+	f.mu.Unlock()
+	e.srv.mergeTick(ctx)
+	j := scnJob(t, e, id)
+	if j.State != store.MergeSignalled || j.CheckState != store.CheckSet || j.Calls != 0 || len(f.merges) != 0 || j.WaitSince.IsZero() ||
+		!strings.Contains(j.LastError, "account was not read") {
+		t.Fatalf("the login not read: %+v, calls %v", j, f.merges)
+	}
+	f.mu.Lock()
+	f.appDown = false
+	f.mu.Unlock()
+	e.srv.mergeTick(ctx)
+	j = scnJob(t, e, id)
+	if j.State != store.MergeMerged || !j.ByProduct || j.HubAccount != scnBotName || len(f.merges) != 1 || j.CheckState != "" {
+		t.Fatalf("the next look: %+v, calls %v", j, f.merges)
+	}
+	scnStillFinal(t, e, f, id)
 }
 
 // A merge that cannot be the product's (no call was made) never reads the

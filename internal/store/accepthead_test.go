@@ -26,7 +26,7 @@ func TestAcceptedHeadWriters(t *testing.T) {
 	// Submitted to accepted, then a re-accept in phase accepted at another
 	// head replaces it.
 	got, err := review("accept-1", ResultReview{Decision: ReviewAccept, Head: head1, Pull: 7})
-	if err != nil || got.Phase != PhaseAccepted || got.AcceptedHead != head1 {
+	if err != nil || got.Phase != PhaseAccepted || got.AcceptedHead != head1 || got.AcceptedPull != 7 {
 		t.Fatalf("accept: %+v %v", got, err)
 	}
 	if got, err = review("accept-2", ResultReview{Decision: ReviewAccept, Head: head2, Pull: 7}); err != nil ||
@@ -35,7 +35,8 @@ func TestAcceptedHeadWriters(t *testing.T) {
 	}
 	// A re-accept with no head checked (no forge identity) replaces it with
 	// none: the gate check then answers person.
-	if got, err = review("accept-3", ResultReview{Decision: ReviewAccept}); err != nil || got.AcceptedHead != "" {
+	if got, err = review("accept-3", ResultReview{Decision: ReviewAccept}); err != nil || got.AcceptedHead != "" ||
+		got.AcceptedPull != 0 {
 		t.Fatalf("re-accept with no head: %+v %v", got, err)
 	}
 	if got, err = review("accept-4", ResultReview{Decision: ReviewAccept, Head: head1, Pull: 7}); err != nil || got.AcceptedHead != head1 {
@@ -44,12 +45,12 @@ func TestAcceptedHeadWriters(t *testing.T) {
 
 	// Rework forgets it with the accept.
 	if got, err = review("rework-1", ResultReview{Decision: ReviewRework}); err != nil ||
-		got.AcceptedResult != 0 || got.AcceptedHead != "" {
+		got.AcceptedResult != 0 || got.AcceptedHead != "" || got.AcceptedPull != 0 {
 		t.Fatalf("rework: %+v %v", got, err)
 	}
 	stored, err := e.s.GetAttempt(ctx, a.ID)
-	if err != nil || stored.AcceptedHead != "" {
-		t.Fatalf("the stored head after rework: %q %v", stored.AcceptedHead, err)
+	if err != nil || stored.AcceptedHead != "" || stored.AcceptedPull != 0 {
+		t.Fatalf("the stored head after rework: %q %d %v", stored.AcceptedHead, stored.AcceptedPull, err)
 	}
 }
 
@@ -66,7 +67,7 @@ func TestAcceptedHeadClearedByStop(t *testing.T) {
 		t.Fatalf("accept: %+v %v", got, err)
 	}
 	got, err := e.s.RequestStopWithToken(ctx, "stop-1", e.leadTok, a.ID, "priorities changed")
-	if err != nil || got.AcceptedResult != 0 || got.AcceptedHead != "" {
+	if err != nil || got.AcceptedResult != 0 || got.AcceptedHead != "" || got.AcceptedPull != 0 {
 		t.Fatalf("stop: %+v %v", got, err)
 	}
 }

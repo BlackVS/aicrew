@@ -746,14 +746,23 @@ head") is refused by an older aicrewd.
 
 From the release in which the hub merges (MERGE-RULE.md, "The merge on the
 hub"), a coordinator's launcher merges nothing. The product then merges
-nothing for a project until the operator has set the project's forge
-identity on the hub (`aicrew forge-identity set`) and moved the hub's
-binding to one peer credential (`aicrew hub add` with `aimem-peer.token`):
-both before the launchers are upgraded (MERGE-RULE.md, "Before the product
-merges for a project"). Every pull request on Gitea or GitLab goes to a
-person. Without the two steps, each accepted pull request is left for a
-person with an escalation that names the one that is missing. A home's
-`state/stops.json` is no longer read and may be deleted.
+nothing for a project until five things are in place, all before the
+launchers are upgraded (MERGE-RULE.md, "Before the product merges for a
+project"):
+- the project's forge identity on the hub (`aicrew forge-identity set`);
+- the hub's binding moved to one peer credential (`aicrew hub add` with
+  `aimem-peer.token`);
+- the required check `hub-gate` from the hub's App on the project's
+  default branch, for everyone;
+- a valid `.aicrew/sensitive-paths` on that branch;
+- the project's review gates record in aimem.
+
+Every pull request on Gitea or GitLab goes to a person. Without one of the
+five, each accepted pull request is left for a person, at once or after a
+day of waiting, with an escalation whose gate sentence names what is
+missing.
+
+A home's `state/stops.json` is no longer read and may be deleted.
 
 An upgrade is three steps on each member's host, in this order:
 1. Step 5's aicrew one-liner, at the new release's tag. It replaces the

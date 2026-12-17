@@ -192,25 +192,44 @@ launcher.
 
 ### Before the product merges for a project
 
-The product merges nothing for a project until the operator has done two
-things on the hub, and both come before the members' launchers are
-upgraded to the release that removed the launcher's merge:
+The product merges nothing for a project until five things are in place,
+and all of them come before the members' launchers are upgraded to the
+release that removed the launcher's merge. The first two are the
+operator's on the hub, the next two are on the project's repository, and
+the last is in aimem:
 
 1. The project's forge identity, the hub's GitHub App for the project:
    `aicrew forge-identity set --project PROJECT --forge github --host
    github.com --kind github-app --app-id N --installation-id N
    --secret-file KEY.pem` (DEVELOPMENT.md, "The hub's forge identities").
-2. The hub's binding with one peer credential, which the gate check's G10
-   reads through: `aicrew hub add NAME --config aicrewd.json --base-url URL
-   --tls-trust-mode MODE --tls-trust-value VALUE --cred-dir DIR` with a
-   directory that holds `aimem-peer.token`, then a restart of aicrewd
-   (DEVELOPMENT.md, "Binding a hub" and "Moving a hub to one peer
-   credential").
+2. The hub's binding with one peer credential, which the gate check's G7
+   to G10 read through: `aicrew hub add NAME --config aicrewd.json
+   --base-url URL --tls-trust-mode MODE --tls-trust-value VALUE --cred-dir
+   DIR` with a directory that holds `aimem-peer.token`, then a restart of
+   aicrewd (DEVELOPMENT.md, "Binding a hub" and "Moving a hub to one peer
+   credential"). The hub's aimem issues that file from its release with
+   credential lists, 0.24.0.
+3. The required check on the base branch: a rule on the project's default
+   branch that requires the check `hub-gate` from the hub's App, for
+   every account, the repository's owner too, with no bypass, which G6
+   reads.
+4. A valid declared list, `.aicrew/sensitive-paths`, on that branch, which
+   G12 reads ("The declared list", above).
+5. The project's review gates record in aimem (`aimem project gates set`),
+   which G7 reads from the team read; the hub's aimem carries it there
+   from 0.23.0.
 
-Without the first, every accepted pull request is left for a person
-(code `person`) with an escalation whose G1 sentence names `aicrew
-forge-identity set`; without the second,
-G10 answers unknown with the sentence that says to move the binding, and
-after a day the pull request is left for a person with that sentence. On
-Gitea and GitLab a person merges every pull request: the launcher's merge
-on Gitea is removed with the launcher's merge step.
+Without each, the gate check answers:
+
+| Missing | Gate | Answer | The pull request |
+| --- | --- | --- | --- |
+| 1, the forge identity | G1 | `person`, with the sentence that names `aicrew forge-identity set` | left for a person at once |
+| 2, the one peer credential | G10 | `unknown`, "the hub binding has no task.read credential: move it to one peer credential (aicrew hub add)"; G8 and G9 are `unknown` too when the binding cannot read reviews | waits, and after a day is left for a person with that sentence |
+| 3, the required check | G6 | `person`: no rule that applies to the branch requires `hub-gate` bound to the hub's App | left for a person at once |
+| 4, the declared list | G12 | `person`: "sensitive", because the base branch declares no `.aicrew/sensitive-paths` or the list is unreadable | left for a person at once |
+| 5, the review gates record | G7 | `unknown`: the record is not set, or not in a form the hub reads | waits, and after a day is left for a person |
+
+A gate that answers `person` decides over one that answers `unknown`, so
+a project that lacks the list and the binding is left at once on G12 and
+never waits on G10. On Gitea and GitLab a person merges every pull request:
+the launcher's merge on Gitea is removed with the launcher's merge step.

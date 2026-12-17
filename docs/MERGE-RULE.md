@@ -193,10 +193,13 @@ launcher.
 ### Before the product merges for a project
 
 The product merges nothing for a project until the things below are in
-place, and all of them come before the members' launchers are upgraded to
-the release that removed the launcher's merge. The gate check's G1 to G14
-need nothing else from the operator: G4, G5, G13 and G14 read the pull
+place. The first group is set once for each project, before the members'
+launchers are upgraded to the release that removed the launcher's merge.
+The second group is what each task and its pull request need. The gate
+check's G1 to G14 need nothing else: G4, G5, G13 and G14 read the pull
 request and the attempt as the product leaves them.
+
+Once for each project, before the launchers are upgraded:
 
 1. The project's forge identity, the hub's GitHub App for the project:
    `aicrew forge-identity set --project PROJECT --forge github --host
@@ -217,29 +220,47 @@ request and the attempt as the product leaves them.
    branch that requires the check `hub-gate` from the hub's App, for
    every account, the repository's owner too, with no bypass, which G6
    reads. Every other check the rule requires names its application.
-5. CI at the head: at least one check run other than `hub-gate` that
-   completes with success, which G11 reads.
-6. A valid declared list, `.aicrew/sensitive-paths`, on that branch, which
+5. A valid declared list, `.aicrew/sensitive-paths`, on that branch, which
    G12 reads ("The declared list", above).
-7. The project's review gates record in aimem (`aimem project gates set`),
-   which G7 reads from the team read; the hub's aimem carries it there
-   from 0.23.0.
+6. The project's review gates record in aimem, which G7 reads from the
+   team read; the hub's aimem carries it there from 0.23.0. It is one of
+   `aimem project gates set --project PROJECT --external required
+   --reviewer ACCOUNT`, which names the forge account of the external
+   reviewer, or `aimem project gates set --project PROJECT --external
+   none`. Which reviews each pull request needs follows from it (item 9).
+7. The team's review roles and its workers' identities. The hub's
+   administrator gives the roles with `aimem identity team role-set`: with
+   `none`, at least one member that holds the reviewer or architect role
+   and is not an author; from size M up, under either record, a member
+   that holds the architect role. The authors are the workers of the
+   task's attempts, each by the aimem user its join linked; a worker
+   without one makes G8 and G9 unknown under either record.
+
+For each task and its pull request:
+
 8. Each task's typed size, which G10 reads, and G9 from M up. The
    coordinator sets it in its team conversation with `aimem task size`
    (triage) before it offers the task: triage refuses a size while a team
    holds the task, so it cannot be set or changed during the attempt. The
-   hub's aimem and the coordinator's aimem client have it from 0.23.0. A
-   task of size M or larger also needs an architect review READY at the
-   head (G9).
-9. An internal review record at the head, which G8 reads: a team member
-   that holds the reviewer or architect role and is not an author of the
-   pull request writes `aimem task review add` (verdict
+   hub's aimem and the coordinator's aimem client have it from 0.23.0.
+9. The reviews at the head, by the review gates record:
+   - `required`: the named reviewer's review comment on the pull request,
+     READY_FOR_HUMAN_MERGE at the head named by its full SHA (G7). G8 is
+     then not a gate, so a task of size XS or S needs no internal review
+     record. From size M up, G9 needs an architect's review record READY
+     at the head.
+   - `none`: G7 is not a gate. G8 needs an internal review record READY at
+     the head from a member that holds the reviewer or architect role and
+     is not an author. From size M up, G9 needs an architect's review
+     record READY at the head and, besides it, a counted READY of another
+     user: one user holding both roles gives one review, not two.
+
+   A member writes a review record with `aimem task review add` (verdict
    READY_FOR_HUMAN_MERGE, the head's full SHA) in its team conversation,
-   before the coordinator's accept. The hub's administrator gives the role
-   (`aimem identity team role-set`); the hub and the member's aimem client
-   have review records from 0.21.0. The authors are the workers of the
-   task's attempts, each by the aimem user its join linked; a worker
-   without one makes G8 unknown.
+   before the coordinator's accept. The hub and the member's aimem client
+   have review records from 0.21.0.
+10. CI at the head: at least one check run other than `hub-gate` that
+    completes with success, which G11 reads.
 
 Without each, the gate check answers:
 
@@ -249,11 +270,15 @@ Without each, the gate check answers:
 | 2, the repository in aimem | (offer), G2 | the coordinator's offer is refused `repository_mismatch`; a binding removed or changed after the offer is `person` at G2 | no attempt is made, or left for a person at once |
 | 3, the one peer credential | G10 | `unknown`, "the hub binding has no task.read credential: move it to one peer credential (aicrew hub add)"; G8 and G9 are `unknown` too when the binding cannot read reviews | waits, and after a day is left for a person with that sentence |
 | 4, the required check | G6 | `person`: no rule that applies to the branch requires `hub-gate` bound to the hub's App | left for a person at once |
-| 5, CI | G11 | `fail`: "no CI result at H yet" | waits, and after a day is left for a person |
-| 6, the declared list | G12 | `person`: "sensitive", because the base branch declares no `.aicrew/sensitive-paths` or the list is unreadable | left for a person at once |
-| 7, the review gates record | G7 | `unknown`: the record is not set, or not in a form the hub reads | waits, and after a day is left for a person |
-| 8, the size | G10, G9 | `unknown`: "the task has no size set", and G9 "the task's size is not known" | waits, and after a day is left for a person |
-| 9, the review record | G8 | `fail`: "no internal review is counted at H"; `person` when no holder of the reviewer or architect role is outside the authors | waits and is left after a day, or left at once |
+| 5, the declared list | G12 | `person`: "sensitive", because the base branch declares no `.aicrew/sensitive-paths` or the list is unreadable | left for a person at once |
+| 6, the review gates record | G7 | `unknown`: "the project's review gates record is not set", or the record is not in a form the hub reads | waits, and after a day is left for a person |
+| 7, a reviewer outside the authors, with `none` | G8 | `person`: "no holder of the reviewer or architect role in the team is outside the authors: a person merges" | left for a person at once |
+| 7, a worker's linked aimem user | G8, G9 | `unknown`: "an author of the pull request has no verified aimem identity, so no internal review can be counted" | waits, and after a day is left for a person |
+| 8, the size | G10, G9 | `unknown`: "the task has no size set", and G9 "the task's size is not known, and no architect review is counted at H" | waits, and after a day is left for a person |
+| 9, the external review, with `required` | G7 | `fail`: no external review from the named account names the head, or the review's own sentence when it names an older head, an abbreviation or another verdict | waits, and after a day is left for a person |
+| 9, the internal review, with `none` | G8 | `fail`: "no internal review is counted at H" | waits, and after a day is left for a person |
+| 9, the architect review, from size M | G9 | `fail`: "the task is SIZE: an architect review at H is required", or, with `none`, that the only counted reviews are one user's | waits, and after a day is left for a person |
+| 10, CI | G11 | `fail`: "no CI result at H yet" | waits, and after a day is left for a person |
 
 A gate that answers `person` decides over one that answers `unknown` or
 `fail`, so a project that lacks the list and the binding is left at once

@@ -270,25 +270,35 @@ type ReviewSubject struct {
 const HeadFromPullObservation = "pull_observation"
 
 // reviewSubject reads the attempt's pull request and its authors.
+//
+// The pull request whose authors are read is the attempt's number
+// (attemptPull): the accept's, whatever was reported after it. Its authors
+// are the workers of every attempt accepted on it or that last reported it.
+// PullURL, Head and ObservedAt stay the launcher's last report, for the
+// team state, which names the head's source.
 func reviewSubject(ctx context.Context, q querier, a *MemberAttempt) (*ReviewSubject, error) {
 	p, err := pullSeen(ctx, q, a.ID)
 	if err != nil || p == nil {
 		return nil, err
 	}
+	at, err := getAttempt(ctx, q, a.ID)
+	if err != nil {
+		return nil, err
+	}
+	number, err := attemptPull(ctx, q, at)
+	if err != nil {
+		return nil, err
+	}
 	// The same pull request is the same repository and number, never the
 	// URL's text, which is the member's own report: a worker that reported
 	// its pull request's URL in another spelling stays its author.
-	var repoURL string
-	if err := q.QueryRowContext(ctx, `SELECT repository_url FROM attempts WHERE id = ?`, a.ID).Scan(&repoURL); err != nil {
-		return nil, fmt.Errorf("read the attempt's repository: %w", err)
-	}
-	pull := pullKey(repoURL, p.Number)
+	pull := pullKey(at.Repository.URL, number)
 	rows, err := q.QueryContext(ctx,
 		`SELECT a.worker_agent_id, a.task_hub_id = ? AND a.task_project_id = ? AND a.task_id = ?,
-		        a.repository_url, COALESCE(p.number, 0)
+		        a.repository_url, COALESCE(p.number, 0), a.accepted_pull
 		 FROM attempts a LEFT JOIN attempt_pulls p ON p.attempt_id = a.id
-		 WHERE (a.task_hub_id = ? AND a.task_project_id = ? AND a.task_id = ?) OR p.number = ?`,
-		a.Task.HubID, a.Task.ProjectID, a.Task.TaskID, a.Task.HubID, a.Task.ProjectID, a.Task.TaskID, p.Number)
+		 WHERE (a.task_hub_id = ? AND a.task_project_id = ? AND a.task_id = ?) OR p.number = ? OR a.accepted_pull = ?`,
+		a.Task.HubID, a.Task.ProjectID, a.Task.TaskID, a.Task.HubID, a.Task.ProjectID, a.Task.TaskID, number, number)
 	if err != nil {
 		return nil, fmt.Errorf("read the attempt's authors: %w", err)
 	}
@@ -296,15 +306,16 @@ func reviewSubject(ctx context.Context, q querier, a *MemberAttempt) (*ReviewSub
 	var workers []string
 	for rows.Next() {
 		var (
-			id, repo string
-			sameTask bool
-			number   int64
+			id, repo         string
+			sameTask         bool
+			number, accepted int64
 		)
-		if err := rows.Scan(&id, &sameTask, &repo, &number); err != nil {
+		if err := rows.Scan(&id, &sameTask, &repo, &number, &accepted); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		if (sameTask || (pull != "" && pullKey(repo, number) == pull)) && !seen[id] {
+		samePull := pull != "" && (pullKey(repo, number) == pull || pullKey(repo, accepted) == pull)
+		if (sameTask || samePull) && !seen[id] {
 			seen[id] = true
 			workers = append(workers, id)
 		}

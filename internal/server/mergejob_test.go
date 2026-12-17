@@ -46,16 +46,20 @@ type jobForge struct {
 	merges int
 	reads  int // reads of pull request 7 by the hub's identity
 	down   bool
-	// compareDown makes the read of the head's place in the base fail.
-	compareDown bool
-	after       func() // runs once, after the next merge call
-	requests    int    // every request the forge answered
+	// compareDown makes the read of the head's place in the base fail,
+	// repoDown the read of the repository's default branch.
+	compareDown, repoDown bool
+	after                 func() // runs once, after the next merge call
+	requests              int    // every request the forge answered
 	// base is pull request 7's base branch, "main" when "". other is pull
 	// request 8, on another branch, merged by someone when "merged", absent
 	// when "".
 	base, other string
 	reads8      int // reads of pull request 8
 	inRelease   bool
+	// outcomeReads counts the reads of the default branch and of the
+	// comparison, which decide a read-back's outcome.
+	outcomeReads int
 }
 
 func (f *jobForge) serve(w http.ResponseWriter, r *http.Request) {
@@ -68,9 +72,14 @@ func (f *jobForge) serve(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
 		return
 	}
+	if p := r.URL.Path; p == root || strings.HasPrefix(p, root+"/compare/") {
+		f.outcomeReads++
+	}
 	switch p := r.URL.Path; {
 	case p == "/api/v3/user":
 		answer(map[string]any{"login": "crew-hub"})
+	case p == root && f.repoDown:
+		w.WriteHeader(http.StatusBadGateway)
 	case p == root:
 		answer(map[string]any{"default_branch": "main"})
 	case p == "/api/v1/repos/crew/project-example/pulls/7":
@@ -155,6 +164,8 @@ type fakeBound struct {
 	failDraw  bool
 	// sticky is a withdrawal the forge answers without effect.
 	sticky bool
+	// onDraw runs at every withdrawal, before its answer.
+	onDraw func()
 }
 
 func (b *fakeBound) Set(_ context.Context, _, _, _, head string) error {
@@ -171,6 +182,9 @@ func (b *fakeBound) Set(_ context.Context, _, _, _, head string) error {
 func (b *fakeBound) Withdraw(_ context.Context, _, _, _, head string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.onDraw != nil {
+		b.onDraw()
+	}
 	if b.failDraw {
 		return errors.New("the forge did not answer")
 	}
@@ -213,7 +227,7 @@ func (e *jobEnv) answer(word, head string, results ...gatecheck.Result) {
 	e.ans = gatecheck.Answer{Repository: "crew/project-example", Number: 7, Head: head, Answer: word, Results: results}
 }
 
-func newJobEnv(t *testing.T, identity bool) *jobEnv {
+func newJobEnv(t *testing.T, identity bool, opts ...Option) *jobEnv {
 	t.Helper()
 	f := &jobForge{head: jobHead, state: "open"}
 	fs := httptest.NewTLSServer(http.HandlerFunc(f.serve))
@@ -236,9 +250,9 @@ func newJobEnv(t *testing.T, identity bool) *jobEnv {
 		}
 		return ans, store.Attempt{}, err
 	}
-	e := setupCoordinationWith(t, true, WithGateForge(client), WithMergeEvery(0),
+	e := setupCoordinationWith(t, true, append([]Option{WithGateForge(client), WithMergeEvery(0),
 		WithBoundCheck(func(*forge.Client, int64) forge.BoundCheck { return b }),
-		func(s *Server) { s.gateFn = gate })
+		func(s *Server) { s.gateFn = gate }}, opts...)...)
 	ctx := context.Background()
 	id := e.runningOffer(t)
 	if _, err := e.store.ObservePullWithToken(ctx, e.worker.token, store.PullObservation{Host: "git.example.test",

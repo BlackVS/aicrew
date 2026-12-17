@@ -66,6 +66,21 @@ func TestMergeJobs(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	// An accept that read no pull request makes no call, with a number on
+	// the record or without one (return 3, B2).
+	if _, err := e.s.db.ExecContext(ctx, `UPDATE attempts SET accepted_pull = 0 WHERE id = ?`, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int64{0, 7} {
+		nj := j
+		nj.PullNumber = n
+		if _, err := e.s.BeginMergeCall(ctx, rc, nj); !errors.Is(err, ErrMergeNoLonger) {
+			t.Errorf("an accept without a number, record %d: %v", n, err)
+		}
+	}
+	if _, err := e.s.db.ExecContext(ctx, `UPDATE attempts SET accepted_pull = 7 WHERE id = ?`, a.ID); err != nil {
+		t.Fatal(err)
+	}
 	j.HubAccount = "crew-hub"
 	got, err := e.s.BeginMergeCall(ctx, rc, j)
 	if err != nil || got.State != MergeRequesting || got.Calls != 1 {

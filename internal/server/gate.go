@@ -122,6 +122,9 @@ func (s *Server) gateAnswer(ctx context.Context, c store.Caller, id string) (gat
 // gateBoard is the team's hub's peer reads for the gate check, or nil when
 // the team's hub has no client.
 func (s *Server) gateBoard(ctx context.Context, teamID string) gatecheck.Board {
+	if s.boardFn != nil {
+		return s.boardFn(teamID)
+	}
 	t, err := s.store.GetTeam(ctx, teamID)
 	if err != nil {
 		return nil

@@ -203,15 +203,8 @@ func (s *Store) MergeWork(ctx context.Context, c Caller) (MergeWork, error) {
 				continue
 			}
 			cand := MergeCandidate{Attempt: a, ResultSeq: a.AcceptedResult}
-			p, err := pullSeen(ctx, q, id)
-			if err != nil {
+			if cand.PullNumber, err = attemptPull(ctx, q, a); err != nil {
 				return err
-			}
-			switch {
-			case a.AcceptedPull > 0:
-				cand.PullNumber = a.AcceptedPull
-			case p != nil:
-				cand.PullNumber = p.Number
 			}
 			out.Accepted = append(out.Accepted, cand)
 		}
@@ -332,7 +325,7 @@ func (s *Store) BeginMergeCall(ctx context.Context, c Caller, j MergeJob) (Merge
 		}
 		if a.State != AttemptRunning || a.Phase != PhaseAccepted || a.AcceptedResult != j.ResultSeq ||
 			latest != j.ResultSeq || a.AcceptedHead == "" || a.AcceptedHead != j.Head || a.Stop != StopNone || a.StepPending() ||
-			(a.AcceptedPull > 0 && a.AcceptedPull != j.PullNumber) {
+			a.AcceptedPull == 0 || a.AcceptedPull != j.PullNumber {
 			return MergeJob{}, ErrMergeNoLonger
 		}
 		j.State, j.Calls = MergeRequesting, j.Calls+1

@@ -93,6 +93,10 @@ type Server struct {
 	// gateFn, when set, replaces the gate check the merge job runs. Only
 	// the job's tests set it, to stand in for the gates' many sources.
 	gateFn func(ctx context.Context, c store.Caller, id string) (gatecheck.Answer, store.Attempt, error)
+	// boardFn, when set, replaces the hub's peer reads the gate check
+	// reads. Only tests set it, to run the real gate check on review records
+	// they write.
+	boardFn func(teamID string) gatecheck.Board
 }
 
 // Option adjusts a Server before it serves.

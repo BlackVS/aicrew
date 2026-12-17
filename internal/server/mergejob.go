@@ -223,16 +223,6 @@ func (m *merger) put(ctx context.Context) bool {
 // step is one look at an accepted attempt's record (the table's columns
 // S1 to S7).
 func (m *merger) step(ctx context.Context) {
-	// The pull request the accept read is the record's, whatever was
-	// reported after it. An accept that read none leaves the one the attempt
-	// reported, while the record names none, in every state, a left one too
-	// (E1, E4).
-	switch {
-	case m.a.AcceptedPull > 0:
-		m.j.PullNumber = m.a.AcceptedPull
-	case m.j.PullNumber == 0 && m.reported > 0:
-		m.j.PullNumber = m.reported
-	}
 	// A pending withdrawal that fails ends the look, but for a left record,
 	// whose read-back still records a person's merge or close (E4).
 	if m.j.CheckState == store.CheckWithdraw && !m.withdraw(ctx) && m.j.State != store.MergeLeft {
@@ -243,9 +233,17 @@ func (m *merger) step(ctx context.Context) {
 		// A merged or closed record whose withdrawal just ended.
 		return
 	}
+	if m.a.AcceptedPull == 0 {
+		m.noPull(ctx)
+		return
+	}
+	// The pull request the accept read is the record's, whatever was
+	// reported after it; a new accept of the result with a number puts it on
+	// a record that had none (E1, E4).
+	m.j.PullNumber = m.a.AcceptedPull
 	// Every look reads first what the forge shows of a known pull request:
 	// a merge or a close by anyone, in any state (E3, E4, E6).
-	if m.j.PullNumber > 0 && !m.readBack(ctx) {
+	if !m.readBack(ctx) {
 		m.stall(ctx)
 		return
 	}
@@ -266,11 +264,7 @@ func (m *merger) step(ctx context.Context) {
 		m.leave(ctx, "forge_kind", notGitHub(m.a))
 		return
 	}
-	gate := m.s.gateAnswer
-	if m.s.gateFn != nil {
-		gate = m.s.gateFn
-	}
-	ans, _, err := gate(ctx, store.ReconcilerCaller(), m.a.ID)
+	ans, _, err := m.gate()(ctx, store.ReconcilerCaller(), m.a.ID)
 	if err != nil {
 		var gr *gateRefusal
 		if errors.As(err, &gr) {
@@ -294,17 +288,8 @@ func (m *merger) step(ctx context.Context) {
 	} else if ans.Head != "" && ans.Head == m.j.Head {
 		m.j.Moves = 0
 	}
-	known := m.j.PullNumber > 0
 	if ans.Head != "" {
-		m.j.Head, m.j.PullNumber, m.j.Repository = ans.Head, ans.Number, ans.Repository
-	}
-	// A pull request first known from this answer is read back before a wait
-	// or a leave: it may be merged or closed already.
-	if !known && m.j.PullNumber > 0 && ans.Answer != gatecheck.Merge && !m.readBack(ctx) {
-		// Counted here too: the record is written with the pull request,
-		// so the next look reads it first.
-		m.stall(ctx)
-		return
+		m.j.Head, m.j.Repository = ans.Head, ans.Repository
 	}
 	switch ans.Answer {
 	case gatecheck.Merge:
@@ -316,6 +301,37 @@ func (m *merger) step(ctx context.Context) {
 	}
 }
 
+// noPull is the record of an accept that read no pull request: it is left
+// for a person at its first look, with one escalation. It names no number
+// and no head, takes none from a later report and reads no pull request
+// back; a person's merge is recorded by the delivery check. The reason is
+// the gate check's own where it answers person, for example a missing forge
+// identity, else that the accept names no pull request.
+func (m *merger) noPull(ctx context.Context) {
+	if m.j.State == store.MergeLeft {
+		if m.j.EscalationID == "" {
+			m.leave(ctx, m.j.Code, m.j.Reason)
+		}
+		return
+	}
+	m.j.PullNumber, m.j.Head = 0, ""
+	code, why := "no_pull", "the accept names no pull request the hub read"
+	if forge.Kind(m.a.Repository.Kind) != forge.GitHub {
+		code, why = "forge_kind", notGitHub(m.a)
+	} else if ans, _, err := m.gate()(ctx, store.ReconcilerCaller(), m.a.ID); err == nil && ans.Answer == gatecheck.Person {
+		code, why = "person", personText(ans)
+	}
+	m.leave(ctx, code, why)
+}
+
+// gate is the hub's gate check, or a test's.
+func (m *merger) gate() func(context.Context, store.Caller, string) (gatecheck.Answer, store.Attempt, error) {
+	if m.s.gateFn != nil {
+		return m.s.gateFn
+	}
+	return m.s.gateAnswer
+}
+
 // merge is S3 to S5 at the answer's head: the decision recorded, the bound
 // check set, the store's last check and the call.
 func (m *merger) merge(ctx context.Context, ans gatecheck.Answer) {
@@ -324,7 +340,11 @@ func (m *merger) merge(ctx context.Context, ans gatecheck.Answer) {
 		m.leave(ctx, code, why)
 		return
 	}
-	if m.j.CheckState == store.CheckSet && m.j.CheckHead != ans.Head && !m.withdraw(ctx) {
+	// A new check is never set over a pending withdrawal, or over a check
+	// at another head: that one is withdrawn first, and a withdrawal that
+	// fails ends the look.
+	if (m.j.CheckState == store.CheckWithdraw || m.j.CheckState == store.CheckSet && m.j.CheckHead != ans.Head) &&
+		!m.withdraw(ctx) {
 		m.stall(ctx)
 		return
 	}
@@ -413,9 +433,21 @@ func (m *merger) merge(ctx context.Context, ans gatecheck.Answer) {
 // readBack reads the record's pull request and the head's place in the
 // base. It says whether the look goes on: false when the record is final
 // now, or nothing could be read.
+//
+// The hub's check stays set only while the read shows the pull request open
+// at the decided head. Anything else withdraws it before any other read: a
+// pull request that could not be read, or that reads merged, closed or open
+// at another head. A withdrawal that fails keeps its intent on the record
+// and does not stop the read of the outcome.
 func (m *merger) readBack(ctx context.Context) bool {
+	notOpen := func() {
+		if m.j.CheckState == store.CheckSet {
+			m.withdraw(ctx)
+		}
+	}
 	t, code, why := m.target(ctx)
 	if code != "" {
+		notOpen()
 		if m.j.State == store.MergeRequesting {
 			m.s.log.Warn("the merge job cannot read back a merge it asked for", "attempt", m.j.AttemptID, "reason", why)
 			m.unread(why)
@@ -427,17 +459,12 @@ func (m *merger) readBack(ctx context.Context) bool {
 	if err != nil {
 		m.s.log.Warn("the merge job did not read the pull request back: read again later", "attempt", m.j.AttemptID,
 			"error", err.Error())
+		notOpen()
 		m.unread(forge.Shown(err.Error()))
 		return false
 	}
-	// The pull request is the accept's. For an accept that read none, the
-	// reported one counts only from the attempt's own branch in its
-	// repository; any other goes on to the gate check, which leaves the
-	// attempt for a person.
-	if m.a.AcceptedPull == 0 && (p.Head != m.a.Branch || !strings.EqualFold(p.HeadRepository, t.path)) {
-		m.s.log.Warn("the merge job read a pull request that is not the attempt's branch", "attempt", m.j.AttemptID,
-			"pull", m.j.PullNumber)
-		return true
+	if p.State != forge.PullOpen || p.HeadCommit != m.j.Head {
+		notOpen()
 	}
 	switch p.State {
 	case forge.PullMerged:
@@ -507,8 +534,9 @@ func (m *merger) readBack(ctx context.Context) bool {
 	if p.HeadCommit != m.j.Head && m.j.Head != "" {
 		// Moved: nothing of this head was merged through this pull request,
 		// but it may be in the base through another one. A comparison that
-		// could not be read ends the look with the head, its check and its
-		// calls as they are, so that it is read again (E1, E11).
+		// could not be read ends the look with the head and its calls as they
+		// are, so that it is read again; the check was withdrawn above (E1,
+		// E11).
 		def, ok := m.defaultBranch(ctx, t)
 		if !ok {
 			return false
@@ -522,9 +550,6 @@ func (m *merger) readBack(ctx context.Context) bool {
 		}
 		if in {
 			m.merged(ctx, "", "", store.MergedOutside, false)
-			return false
-		}
-		if m.j.CheckState == store.CheckSet && !m.withdraw(ctx) {
 			return false
 		}
 		if m.j.State != store.MergeLeft {
@@ -659,7 +684,10 @@ func (m *merger) leave(ctx context.Context, code, why string) {
 	}
 	m.j.Code, m.j.Reason = code, why
 	pull := fmt.Sprintf("%d", m.j.PullNumber)
-	if m.j.PullNumber == 0 {
+	switch {
+	case m.j.PullNumber == 0 && m.reported > 0:
+		pull = fmt.Sprintf("(not read; the worker's launcher reported %d)", m.reported)
+	case m.j.PullNumber == 0:
 		pull = "(not read)"
 	}
 	in := store.EscalationRequest{Task: m.a.Task, AttemptID: m.a.ID, Category: "merge", Urgency: "today",
@@ -688,9 +716,11 @@ func (m *merger) leave(ctx context.Context, code, why string) {
 // (E7): a merge asked or signalled is read back first, a check set is
 // withdrawn, and then the record is dropped.
 func (m *merger) orphan(ctx context.Context) {
-	if m.j.CheckState == store.CheckWithdraw && !m.withdraw(ctx) {
-		return
-	}
+	// The decision has ended: the withdrawal is written and tried before
+	// any read, so neither a pull request that cannot be read nor a missing
+	// identity holds its intent back. One that fails stays on the record and
+	// does not stop the read-back.
+	m.withdraw(ctx)
 	switch m.j.State {
 	case store.MergeMerged, store.MergeClosed:
 		return
@@ -698,11 +728,12 @@ func (m *merger) orphan(ctx context.Context) {
 		if m.j.PullNumber > 0 && !m.readBack(ctx) {
 			return
 		}
+		if m.j.State == store.MergeMerged || m.j.State == store.MergeClosed {
+			return
+		}
 	}
-	if m.j.State == store.MergeMerged || m.j.State == store.MergeClosed {
-		return
-	}
-	if !m.withdraw(ctx) {
+	if m.j.CheckState != "" {
+		// Its withdrawal is still pending: tried again at the next look.
 		m.j.State = store.MergeDropped
 		m.put(ctx)
 		return

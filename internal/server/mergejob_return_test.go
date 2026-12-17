@@ -98,8 +98,9 @@ func TestMergeJobFinalStaysFinal(t *testing.T) {
 }
 
 // Finding 2: the head moved after a refused call, and the comparison of the
-// old head with the base fails once: the head, its check and its calls stay,
-// and the next look finds the old head merged outside.
+// old head with the base fails once: the head and its calls stay, the check
+// is withdrawn before the comparison (return 3, B3), and the next look finds
+// the old head merged outside.
 func TestMergeJobMovedHeadCompareFails(t *testing.T) {
 	e := newJobEnv(t, true)
 	e.f.merge = "refuse"
@@ -110,7 +111,7 @@ func TestMergeJobMovedHeadCompareFails(t *testing.T) {
 	e.setForge(func(f *jobForge) { f.head, f.inBase, f.compareDown = jobHead2, true, true })
 	e.answer(gatecheck.Fail, jobHead2)
 	j := e.tick(t)
-	if j.Head != jobHead || j.Calls != 1 || j.State != store.MergeRequesting || j.CheckState != store.CheckSet ||
+	if j.Head != jobHead || j.Calls != 1 || j.State != store.MergeRequesting || j.CheckState != "" || e.b.isGreen(jobHead) ||
 		!strings.Contains(j.LastError, "not read") {
 		t.Fatalf("after the failed comparison: %+v", j)
 	}
@@ -148,9 +149,11 @@ func TestMergeJobLeftKeepsThePull(t *testing.T) {
 	e.stillFinal(t)
 }
 
-// Finding 5: a record left before the attempt's pull request was reported
-// takes its number from the report and reads the merge back.
-func TestMergeJobLeftTakesALaterReport(t *testing.T) {
+// Finding 5, narrowed by return 3: a record left with no number takes the
+// number of the accept (a new accept of the result that read one) and reads
+// the merge back. A later report alone never gives it one
+// (TestMergeJobNoAcceptedPullLeftOnce).
+func TestMergeJobLeftTakesTheAcceptedPull(t *testing.T) {
 	e := newJobEnv(t, true)
 	if _, err := e.store.PutMergeJob(context.Background(), store.ReconcilerCaller(), store.MergeJob{AttemptID: e.id,
 		ResultSeq: e.seq, TeamID: e.team.ID, State: store.MergeLeft, Code: "person", Reason: "no pull request",
@@ -456,47 +459,6 @@ func TestMergeJobWrongReport(t *testing.T) {
 			e.stillFinal(t)
 		})
 	}
-}
-
-// Return 2, B1: an accept that recorded no pull request (one from before
-// schema v43) takes the reported one, but a read-back makes the record final
-// only for a pull request from the attempt's own branch in its repository:
-// pull request 8 from another branch goes on to the gate check, and pull
-// request 7 merged from the attempt's branch is recorded.
-func TestMergeJobNoAcceptedPullOtherBranch(t *testing.T) {
-	e := newJobEnv(t, true)
-	db, err := sql.Open("sqlite", e.storePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if _, err := db.ExecContext(context.Background(), `UPDATE attempts SET accepted_pull = 0 WHERE id = ?`, e.id); err != nil {
-		t.Fatal(err)
-	}
-	e.report8(t)
-	asked := false
-	e.mu.Lock()
-	e.onAsk = func() { asked = true }
-	e.mu.Unlock()
-	e.answer(gatecheck.Fail, "", gatecheck.Result{Gate: "G3 pull request", Value: gatecheck.Fail, Text: "not the branch"})
-	j := e.tick(t)
-	if j.PullNumber != 8 || j.Final() || e.f.reads8 != 1 || !asked {
-		t.Fatalf("pull request 8 from another branch: %+v, %d reads, gate asked %v", j, e.f.reads8, asked)
-	}
-	// The attempt's own pull request, reported again and merged by a person.
-	if _, err := e.store.ObservePullWithToken(context.Background(), e.worker.token, store.PullObservation{
-		Host: "git.example.test", Repository: "crew/project-example", Number: 7,
-		URL: "https://git.example.test/crew/project-example/pull/7", State: "open", Head: "work/task-1",
-		HeadCommit: jobHead, Checks: forge.ChecksNone, Baseline: true}); err != nil {
-		t.Fatal(err)
-	}
-	e.setForge(func(f *jobForge) { f.state, f.mergedBy = "merged", "someone" })
-	e.answer(gatecheck.Fail, jobHead, gatecheck.Result{Gate: "G4 state and head", Value: gatecheck.Fail, Text: "merged"})
-	e.tick(t)
-	if j := e.tick(t); j.State != store.MergeMerged || j.PullNumber != 7 || j.ByProduct {
-		t.Fatalf("pull request 7 merged: %+v", j)
-	}
-	e.stillFinal(t)
 }
 
 // Return 2, item 3: the accepted pull request targets another branch and is

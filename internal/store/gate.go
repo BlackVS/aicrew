@@ -48,13 +48,8 @@ func (s *Store) GateSubject(ctx context.Context, c Caller, id string) (GateSubje
 		if out.LatestResult, err = latestResult(ctx, q, id); err != nil {
 			return err
 		}
-		p, err := pullSeen(ctx, q, id)
-		if err != nil || p == nil {
+		if out.PullNumber, err = attemptPull(ctx, q, a); err != nil || out.PullNumber == 0 {
 			return err
-		}
-		out.PullNumber = p.Number
-		if a.AcceptedPull > 0 {
-			out.PullNumber = a.AcceptedPull
 		}
 		out.Review, err = reviewSubject(ctx, q, &MemberAttempt{ID: a.ID, Task: a.Task})
 		return err

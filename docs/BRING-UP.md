@@ -746,21 +746,27 @@ head") is refused by an older aicrewd.
 
 From the release in which the hub merges (MERGE-RULE.md, "The merge on the
 hub"), a coordinator's launcher merges nothing. The product then merges
-nothing for a project until five things are in place, all before the
+nothing for a project until nine things are in place, all before the
 launchers are upgraded (MERGE-RULE.md, "Before the product merges for a
 project"):
 - the project's forge identity on the hub (`aicrew forge-identity set`);
+- the project's repository in aimem (`aimem project repo set`);
 - the hub's binding moved to one peer credential (`aicrew hub add` with
-  `aimem-peer.token`);
+  `aimem-peer.token`, from aimem 0.24.0);
 - the required check `hub-gate` from the hub's App on the project's
   default branch, for everyone;
+- CI at the head besides `hub-gate`;
 - a valid `.aicrew/sensitive-paths` on that branch;
-- the project's review gates record in aimem.
+- the project's review gates record in aimem;
+- each task's size, set by the coordinator before the offer;
+- an internal review record at the head by a member with the reviewer or
+  architect role who is not an author.
 
-Every pull request on Gitea or GitLab goes to a person. Without one of the
-five, each accepted pull request is left for a person, at once or after a
-day of waiting, with an escalation whose gate sentence names what is
-missing.
+Every pull request on Gitea or GitLab goes to a person. Without the
+repository in aimem, the coordinator's offer is refused
+(`repository_mismatch`); without any other of the nine, each accepted pull
+request is left for a person, at once or after a day of waiting, with an
+escalation whose gate sentence names what is missing.
 
 A home's `state/stops.json` is no longer read and may be deleted.
 

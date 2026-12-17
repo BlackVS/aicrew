@@ -192,44 +192,71 @@ launcher.
 
 ### Before the product merges for a project
 
-The product merges nothing for a project until five things are in place,
-and all of them come before the members' launchers are upgraded to the
-release that removed the launcher's merge. The first two are the
-operator's on the hub, the next two are on the project's repository, and
-the last is in aimem:
+The product merges nothing for a project until the things below are in
+place, and all of them come before the members' launchers are upgraded to
+the release that removed the launcher's merge. The gate check's G1 to G14
+need nothing else from the operator: G4, G5, G13 and G14 read the pull
+request and the attempt as the product leaves them.
 
 1. The project's forge identity, the hub's GitHub App for the project:
    `aicrew forge-identity set --project PROJECT --forge github --host
    github.com --kind github-app --app-id N --installation-id N
    --secret-file KEY.pem` (DEVELOPMENT.md, "The hub's forge identities").
-2. The hub's binding with one peer credential, which the gate check's G7
-   to G10 read through: `aicrew hub add NAME --config aicrewd.json
-   --base-url URL --tls-trust-mode MODE --tls-trust-value VALUE --cred-dir
-   DIR` with a directory that holds `aimem-peer.token`, then a restart of
-   aicrewd (DEVELOPMENT.md, "Binding a hub" and "Moving a hub to one peer
+   G1 reads it.
+2. The project's repository in aimem, the GitHub repository the work
+   happens in (`aimem project repo set`). The coordinator's offer names it,
+   and G2 and G3 compare the attempt's repository with it.
+3. The hub's binding with one peer credential, which G7 to G10 read
+   through: `aicrew hub add NAME --config aicrewd.json --base-url URL
+   --tls-trust-mode MODE --tls-trust-value VALUE --cred-dir DIR` with a
+   directory that holds `aimem-peer.token`, then a restart of aicrewd
+   (DEVELOPMENT.md, "Binding a hub" and "Moving a hub to one peer
    credential"). The hub's aimem issues that file from its release with
    credential lists, 0.24.0.
-3. The required check on the base branch: a rule on the project's default
+4. The required check on the base branch: a rule on the project's default
    branch that requires the check `hub-gate` from the hub's App, for
    every account, the repository's owner too, with no bypass, which G6
-   reads.
-4. A valid declared list, `.aicrew/sensitive-paths`, on that branch, which
+   reads. Every other check the rule requires names its application.
+5. CI at the head: at least one check run other than `hub-gate` that
+   completes with success, which G11 reads.
+6. A valid declared list, `.aicrew/sensitive-paths`, on that branch, which
    G12 reads ("The declared list", above).
-5. The project's review gates record in aimem (`aimem project gates set`),
+7. The project's review gates record in aimem (`aimem project gates set`),
    which G7 reads from the team read; the hub's aimem carries it there
    from 0.23.0.
+8. Each task's typed size, which G10 reads, and G9 from M up. The
+   coordinator sets it in its team conversation with `aimem task size`
+   (triage) before it offers the task: triage refuses a size while a team
+   holds the task, so it cannot be set or changed during the attempt. The
+   hub's aimem and the coordinator's aimem client have it from 0.23.0. A
+   task of size M or larger also needs an architect review READY at the
+   head (G9).
+9. An internal review record at the head, which G8 reads: a team member
+   that holds the reviewer or architect role and is not an author of the
+   pull request writes `aimem task review add` (verdict
+   READY_FOR_HUMAN_MERGE, the head's full SHA) in its team conversation,
+   before the coordinator's accept. The hub's administrator gives the role
+   (`aimem identity team role-set`); the hub and the member's aimem client
+   have review records from 0.21.0. The authors are the workers of the
+   task's attempts, each by the aimem user its join linked; a worker
+   without one makes G8 unknown.
 
 Without each, the gate check answers:
 
 | Missing | Gate | Answer | The pull request |
 | --- | --- | --- | --- |
 | 1, the forge identity | G1 | `person`, with the sentence that names `aicrew forge-identity set` | left for a person at once |
-| 2, the one peer credential | G10 | `unknown`, "the hub binding has no task.read credential: move it to one peer credential (aicrew hub add)"; G8 and G9 are `unknown` too when the binding cannot read reviews | waits, and after a day is left for a person with that sentence |
-| 3, the required check | G6 | `person`: no rule that applies to the branch requires `hub-gate` bound to the hub's App | left for a person at once |
-| 4, the declared list | G12 | `person`: "sensitive", because the base branch declares no `.aicrew/sensitive-paths` or the list is unreadable | left for a person at once |
-| 5, the review gates record | G7 | `unknown`: the record is not set, or not in a form the hub reads | waits, and after a day is left for a person |
+| 2, the repository in aimem | (offer), G2 | the coordinator's offer is refused `repository_mismatch`; a binding removed or changed after the offer is `person` at G2 | no attempt is made, or left for a person at once |
+| 3, the one peer credential | G10 | `unknown`, "the hub binding has no task.read credential: move it to one peer credential (aicrew hub add)"; G8 and G9 are `unknown` too when the binding cannot read reviews | waits, and after a day is left for a person with that sentence |
+| 4, the required check | G6 | `person`: no rule that applies to the branch requires `hub-gate` bound to the hub's App | left for a person at once |
+| 5, CI | G11 | `fail`: "no CI result at H yet" | waits, and after a day is left for a person |
+| 6, the declared list | G12 | `person`: "sensitive", because the base branch declares no `.aicrew/sensitive-paths` or the list is unreadable | left for a person at once |
+| 7, the review gates record | G7 | `unknown`: the record is not set, or not in a form the hub reads | waits, and after a day is left for a person |
+| 8, the size | G10, G9 | `unknown`: "the task has no size set", and G9 "the task's size is not known" | waits, and after a day is left for a person |
+| 9, the review record | G8 | `fail`: "no internal review is counted at H"; `person` when no holder of the reviewer or architect role is outside the authors | waits and is left after a day, or left at once |
 
-A gate that answers `person` decides over one that answers `unknown`, so
-a project that lacks the list and the binding is left at once on G12 and
-never waits on G10. On Gitea and GitLab a person merges every pull request:
-the launcher's merge on Gitea is removed with the launcher's merge step.
+A gate that answers `person` decides over one that answers `unknown` or
+`fail`, so a project that lacks the list and the binding is left at once
+on G12 and never waits on G10. On Gitea and GitLab a person merges every
+pull request: the launcher's merge on Gitea is removed with the launcher's
+merge step.

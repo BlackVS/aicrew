@@ -442,6 +442,12 @@ func (m *merger) readBack(ctx context.Context) bool {
 		m.merged(ctx, p.MergeCommit, p.MergedBy, how, byProduct)
 		return false
 	case forge.PullClosed:
+		// A record that never read a head compares the closed one, as the
+		// merged branch names it: a closed pull request whose head is in the
+		// base is merged, also at a record's first look.
+		if m.j.Head == "" {
+			m.j.Head = p.HeadCommit
+		}
 		if m.j.Head != "" {
 			in, err := t.client.HeadInBase(ctx, t.host, t.token, t.path, p.Base, m.j.Head)
 			if err != nil {

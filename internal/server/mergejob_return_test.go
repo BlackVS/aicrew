@@ -357,3 +357,47 @@ func TestMergeJobClosedWithdrawFails(t *testing.T) {
 	}
 	e.stillFinal(t)
 }
+
+// F6: at a record's first look, before the gate check names a head, a
+// closed pull request is compared with the base at the head the read shows:
+// in the base it is merged outside, with that head; otherwise closed, with
+// that head.
+func TestMergeJobFirstLookClosed(t *testing.T) {
+	for _, inBase := range []bool{true, false} {
+		e := newJobEnv(t, true)
+		e.setForge(func(f *jobForge) { f.state, f.inBase = "closed", inBase })
+		e.answer(gatecheck.Fail, jobHead)
+		j := e.tick(t)
+		switch {
+		case j.Head != jobHead:
+			t.Fatalf("in the base %v, the head: %+v", inBase, j)
+		case inBase && (j.State != store.MergeMerged || j.MergedHow != store.MergedOutside || j.ByProduct):
+			t.Fatalf("in the base: %+v", j)
+		case !inBase && j.State != store.MergeClosed:
+			t.Fatalf("closed: %+v", j)
+		}
+		e.stillFinal(t)
+	}
+}
+
+// F6: a record left without an identity, so with no head, whose pull
+// request is closed with its head in the base after the identity is set,
+// is merged outside.
+func TestMergeJobLeftClosedHeadInBase(t *testing.T) {
+	e := newJobEnv(t, false)
+	e.answer(gatecheck.Person, "", gatecheck.Result{Gate: "G1 identity", Value: gatecheck.Person, Text: "no identity"})
+	if j := e.tick(t); j.State != store.MergeLeft || j.Head != "" {
+		t.Fatalf("left without an identity: %+v", j)
+	}
+	if _, err := e.srv.ForgeIdentities().Set(context.Background(), e.op, "set-again", forgeident.SetInput{
+		ProjectID: "project-example", Forge: "github", Host: "git.example.test", Kind: store.IdentityToken,
+		Account: "crew-hub", Secret: []byte("hub-token-0002")}); err != nil {
+		t.Fatal(err)
+	}
+	e.setForge(func(f *jobForge) { f.state, f.inBase = "closed", true })
+	j := e.tick(t)
+	if j.State != store.MergeMerged || j.MergedHow != store.MergedOutside || j.Head != jobHead || j.ByProduct {
+		t.Fatalf("closed in the base after the identity: %+v", j)
+	}
+	e.stillFinal(t)
+}

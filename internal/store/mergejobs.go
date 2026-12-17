@@ -116,6 +116,8 @@ func (j MergeJob) Final() bool {
 type MergeCandidate struct {
 	Attempt   Attempt
 	ResultSeq int64
+	// PullNumber is the pull request the attempt reported, 0 when none.
+	PullNumber int64
 }
 
 // MergeWork is what one tick of the job reads: the accepted attempts and
@@ -175,9 +177,28 @@ func (s *Store) MergeWork(ctx context.Context, c Caller) (MergeWork, error) {
 			// An attempt accepted before its pull request was reported (an
 			// accept with no forge identity reads no head) is taken too: the
 			// job leaves it for a person rather than never seeing it.
-			if latest == a.AcceptedResult {
-				out.Accepted = append(out.Accepted, MergeCandidate{Attempt: a, ResultSeq: a.AcceptedResult})
+			if latest != a.AcceptedResult {
+				continue
 			}
+			// A result whose record is final needs no look: a look would
+			// write a fresh record over it.
+			var final int
+			if err := q.QueryRowContext(ctx, `SELECT count(*) FROM merge_jobs WHERE attempt_id = ? AND result_seq = ?
+				AND state IN ('merged', 'closed') AND check_state != 'withdraw'`, id, a.AcceptedResult).Scan(&final); err != nil {
+				return fmt.Errorf("read the merge job of attempt %s: %w", id, err)
+			}
+			if final > 0 {
+				continue
+			}
+			cand := MergeCandidate{Attempt: a, ResultSeq: a.AcceptedResult}
+			p, err := pullSeen(ctx, q, id)
+			if err != nil {
+				return err
+			}
+			if p != nil {
+				cand.PullNumber = p.Number
+			}
+			out.Accepted = append(out.Accepted, cand)
 		}
 		out.Jobs, err = mergeJobs(ctx, q, `WHERE NOT (state IN ('merged', 'closed') AND check_state != 'withdraw')`)
 		if err != nil {

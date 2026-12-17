@@ -302,6 +302,38 @@ func (k *Keeper) Use(ctx context.Context, projectID, host string) (Use, error) {
 		projectID, id.Kind)
 }
 
+// Account is the account name under which the forge shows what id did: a
+// token identity's account as the operator set it, and for an app the
+// login the forge gives the app, read from the forge with the app's own
+// key every time (an app may be renamed). Every failure is ErrUnknown.
+func (k *Keeper) Account(ctx context.Context, id store.ForgeIdentity) (string, error) {
+	switch id.Kind {
+	case store.IdentityToken:
+		return id.Account, nil
+	case store.IdentityApp:
+		b, err := k.readFile(id, MaxKey)
+		if err != nil {
+			return "", err
+		}
+		key, err := forge.ParseAppKey(b)
+		if err != nil {
+			return "", fmt.Errorf("%w: the forge identity of project %s: its key is not an RSA private key of %d bits or more",
+				ErrUnknown, id.ProjectID, forge.MinAppKeyBits)
+		}
+		jwt, err := forge.AppJWT(id.AppID, key, k.now())
+		if err != nil {
+			return "", fmt.Errorf("%w: the forge identity of project %s: %v", ErrUnknown, id.ProjectID, err)
+		}
+		login, err := k.client.AppLogin(ctx, id.Host, jwt)
+		if err != nil {
+			return "", fmt.Errorf("%w: the hub's app %d's account was not read: %s", ErrUnknown, id.AppID, refusalText(err, jwt))
+		}
+		return login, nil
+	}
+	return "", fmt.Errorf("%w: the forge identity of project %s: its kind %q is not known to this aicrewd", ErrUnknown,
+		id.ProjectID, id.Kind)
+}
+
 // exchangeRefusal words a failed exchange by the case the forge's answer
 // is, as observed on GitHub on 2026-12-14 (aicrew task 01a2607b-34f3,
 // observations O1 to O9). The forge's own message is never quoted: the

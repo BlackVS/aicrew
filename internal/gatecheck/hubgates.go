@@ -137,6 +137,10 @@ func (k *check) stored() {
 	}
 }
 
+// acceptNoHead is G2 for an accept that named no head the hub checked.
+const acceptNoHead = "the accept of attempt %s names no head the hub checked: it was recorded before " +
+	"the hub read accepted heads, or without a forge identity for project %s"
+
 // branch is the rest of G2: the pull request is on the attempt's branch.
 func (k *check) branch() {
 	a := k.r.Attempt
@@ -150,8 +154,7 @@ func (k *check) branch() {
 	}
 	switch {
 	case a.AcceptedHead == "":
-		k.a.set(GateAttempt, Person, "the accept of attempt %s names no head the hub checked: it was recorded before "+
-			"the hub read accepted heads, or without a forge identity for project %s", a.ID, k.r.ProjectID)
+		k.a.set(GateAttempt, Person, acceptNoHead, a.ID, k.r.ProjectID)
 	case k.pull.HeadCommit != a.AcceptedHead:
 		k.a.set(GateAttempt, Fail, "pull request %d is at %s, not at the head the coordinator accepted (%s): "+
 			"the coordinator reviews it again", k.r.Number, k.pull.HeadCommit, a.AcceptedHead)

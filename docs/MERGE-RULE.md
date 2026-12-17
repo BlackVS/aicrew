@@ -163,16 +163,23 @@ could be lost:
   anything else, in every state: a pull request a person merged or closed
   while the job waited is recorded as such, never asked about again. A
   record found in `requesting` after a restart gets no second call without
-  a read between them. A look that could not read the pull request counts
-  as waiting: the state stays, no call is made, and after a day the pull
-  request is left for a person (`waiting`), as one the hub can no longer
-  read would otherwise stay unnoticed.
+  a read between them. A look that ends on a forge action that failed
+  counts as waiting: a read of the pull request or of the head's place in
+  the base, a read, set or withdrawal of the hub's check, or a read of the
+  default branch. The state stays, no call is made, and after a day the
+  pull request is left for a person (`waiting`) with a pending withdrawal
+  kept on the record. The day counts from the first such look and is
+  cleared when the record enters the decision from a wait, never by a gate
+  check that passes again.
 - `merged` is written only from a read-back. A pull request closed with
   its head in the base branch, a head merged through another pull request
   or pushed by a person, is merged too, never "not merged". A merge at
   another head than the one the job decided on is recorded with the head
   that was merged (`pull_other_head`). A merge is the product's only when
-  the job made the call and the hub's own account merged it.
+  the job made a call and the hub's own account merged it; for a GitHub
+  App that account is the login GitHub gives the App, read from GitHub
+  with the App's own key after a call, and a merge is not recorded until
+  it is read.
 - Before a merge call the job reads the hub's check at the head and sets
   it again when it is not green: a recorded intent is not a set check.
 - The hub's check is withdrawn when the decision no longer holds: a head
@@ -181,9 +188,13 @@ could be lost:
   belongs to the commit and another pull request with that head would find
   it green. The intent to withdraw stays in the record until a read shows
   the check is not green, and a merged or closed record's look ends with
-  that withdrawal.
+  that withdrawal. A merged or closed record keeps its state while its
+  withdrawal is tried again; that is not counted. Once it is final, a look
+  reads nothing more for it.
 - A left record keeps reading the pull request until it is merged or
-  closed, and records who merged it. A record whose accept no longer
+  closed, and records who merged it, also while its withdrawal fails; a
+  record takes the number of the pull request the attempt reported
+  whenever it has none. A record whose accept no longer
   stands is withdrawn and dropped.
 
 After the merge the delivery check runs as for a person's merge: aicrewd's

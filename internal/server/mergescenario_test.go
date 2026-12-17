@@ -60,23 +60,41 @@ type scnForge struct {
 	// green at its head then, as GitHub's required check needs.
 	greenAtCall []bool
 	unknown     []string
+	// mergedBy is who the forge says merged, the hub's app unless set;
+	// appDown fails the read of the app's own account.
+	mergedBy string
+	appDown  bool
+	appReads int
+	requests int
 }
 
 func (f *scnForge) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	root := "/api/v3/repos/crew/project-example"
+	f.requests++
 	answer := func(code int, v any) {
 		w.WriteHeader(code)
 		_ = json.NewEncoder(w).Encode(v)
 	}
-	if r.URL.Path != "/api/v3/app/installations/9/access_tokens" && r.Header.Get("Authorization") != "Bearer "+scnHubTok {
+	byApp := r.URL.Path == "/api/v3/app/installations/9/access_tokens" || r.URL.Path == "/api/v3/app"
+	if byApp && !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ey") {
+		f.t.Errorf("%s %s without the app's JWT", r.Method, r.URL.Path)
+	}
+	if !byApp && r.Header.Get("Authorization") != "Bearer "+scnHubTok {
 		f.t.Errorf("%s %s without the installation token", r.Method, r.URL.Path)
 	}
 	p := r.URL.Path
 	switch {
 	case p == "/api/v3/app/installations/9/access_tokens" && r.Method == http.MethodPost:
 		answer(201, map[string]any{"token": scnHubTok, "expires_at": time.Now().Add(time.Hour).UTC().Format(time.RFC3339)})
+	case p == "/api/v3/app" && r.Method == http.MethodGet:
+		f.appReads++
+		if f.appDown {
+			answer(502, map[string]any{"message": "Bad Gateway"})
+			return
+		}
+		answer(200, map[string]any{"id": scnApp, "slug": strings.TrimSuffix(scnBotName, "[bot]")})
 	case p == root && r.Method == http.MethodGet:
 		answer(200, map[string]any{"default_branch": "main", "owner": map[string]any{"type": "User"}})
 	case p == root+"/pulls/7" && r.Method == http.MethodGet:
@@ -87,7 +105,7 @@ func (f *scnForge) serve(w http.ResponseWriter, r *http.Request) {
 			"base": map[string]any{"ref": "main"}}
 		if f.state == "merged" {
 			v["state"], v["merged"], v["merge_commit_sha"] = "closed", true, scnMerge
-			v["merged_by"] = map[string]any{"login": scnBotName}
+			v["merged_by"] = map[string]any{"login": first(f.mergedBy, scnBotName)}
 		}
 		answer(200, v)
 	case p == root+"/pulls/7/files":
@@ -284,6 +302,27 @@ func scnEnvIdentity(t *testing.T, every time.Duration, withIdentity bool, files 
 	return e, f, id
 }
 
+// scnStillFinal is one more tick on a final record: the row stays as it
+// was, and the forge is asked nothing.
+func scnStillFinal(t *testing.T, e *coordEnv, f *scnForge, id string) {
+	t.Helper()
+	before := scnJob(t, e, id)
+	if !before.Final() {
+		t.Fatalf("not final: %+v", before)
+	}
+	f.mu.Lock()
+	seen := f.requests
+	f.mu.Unlock()
+	e.srv.mergeTick(context.Background())
+	after := scnJob(t, e, id)
+	f.mu.Lock()
+	seen = f.requests - seen
+	f.mu.Unlock()
+	if !sameRow(before, after) || seen != 0 {
+		t.Fatalf("one more tick on a final record: %+v\nnow %+v\n%d forge requests", before, after, seen)
+	}
+}
+
 func scnJob(t *testing.T, e *coordEnv, id string) store.MergeJob {
 	t.Helper()
 	jobs, err := e.store.MergeJobs(context.Background(), store.ReconcilerCaller(), id)
@@ -323,6 +362,7 @@ func TestMergeScenarioMerges(t *testing.T) {
 	if len(f.unknown) != 0 {
 		t.Errorf("paths the scenario's forge does not serve: %v", f.unknown)
 	}
+	scnStillFinal(t, e, f, id)
 }
 
 // A change of a sensitive path: G12 answers person, nothing is set or
@@ -380,4 +420,80 @@ func TestMergeScenarioNoIdentity(t *testing.T) {
 	if q := list[0].Question; list[0].Category != "merge" || !strings.Contains(q, "G1 identity: "+want) {
 		t.Fatalf("the escalation: %q", q)
 	}
+}
+
+// Finding 3: after a restart in requesting, the hub's own merge by its App
+// is read back as the product's, by the login the forge gives the App; a
+// person's merge of the same head is not; and a read of the App's login
+// that fails ends the look as not read, with nothing final.
+func TestMergeScenarioAppMergeAfterRestart(t *testing.T) {
+	for _, c := range []struct {
+		name, by string
+		appDown  bool
+		want     string
+		product  bool
+	}{
+		{"the app merged", "", false, store.MergeMerged, true},
+		{"a person merged", "someone", false, store.MergeMerged, false},
+		{"the app's login not read", "", true, store.MergeRequesting, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e, f, id := scnEnv(t, 0, "internal/agent/x.go")
+			ctx := context.Background()
+			jobs, err := e.store.MergeWork(ctx, store.ReconcilerCaller())
+			if err != nil || len(jobs.Accepted) != 1 {
+				t.Fatalf("the work: %+v %v", jobs, err)
+			}
+			// The hub stopped after its call: the record says requesting, and
+			// nothing in memory says that the call answered.
+			if _, err := e.store.PutMergeJob(ctx, store.ReconcilerCaller(), store.MergeJob{AttemptID: id,
+				ResultSeq: jobs.Accepted[0].ResultSeq, TeamID: e.team.ID, PullNumber: 7, Head: jobHead,
+				State: store.MergeRequesting, Calls: 1}); err != nil {
+				t.Fatal(err)
+			}
+			f.mu.Lock()
+			f.state, f.mergedBy, f.appDown = "merged", c.by, c.appDown
+			f.mu.Unlock()
+			e.srv.mergeTick(ctx)
+			j := scnJob(t, e, id)
+			if j.State != c.want || j.ByProduct != c.product || len(f.merges) != 0 {
+				t.Fatalf("the record: %+v, calls %v", j, f.merges)
+			}
+			f.mu.Lock()
+			reads := f.appReads
+			f.mu.Unlock()
+			if c.appDown && !strings.Contains(j.LastError, "account was not read") {
+				t.Fatalf("the reason: %q", j.LastError)
+			}
+			if reads != 1 {
+				t.Fatalf("%d reads of the app's login", reads)
+			}
+			if !c.appDown {
+				scnStillFinal(t, e, f, id)
+			}
+		})
+	}
+}
+
+// A merge that cannot be the product's (no call was made) never reads the
+// App's login: its read failing does not hold the record back.
+func TestMergeScenarioNoCallNoAppRead(t *testing.T) {
+	e, f, id := scnEnv(t, 0, "internal/store/x.go")
+	ctx := context.Background()
+	e.srv.mergeTick(ctx)
+	if j := scnJob(t, e, id); j.State != store.MergeLeft {
+		t.Fatalf("left: %+v", j)
+	}
+	f.mu.Lock()
+	f.state, f.mergedBy, f.appDown = "merged", "someone", true
+	f.mu.Unlock()
+	e.srv.mergeTick(ctx)
+	j := scnJob(t, e, id)
+	f.mu.Lock()
+	reads := f.appReads
+	f.mu.Unlock()
+	if j.State != store.MergeMerged || j.ByProduct || reads != 0 {
+		t.Fatalf("the record: %+v, %d reads of the app's login", j, reads)
+	}
+	scnStillFinal(t, e, f, id)
 }

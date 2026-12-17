@@ -46,7 +46,10 @@ type jobForge struct {
 	merges int
 	reads  int // reads of pull request 7 by the hub's identity
 	down   bool
-	after  func() // runs once, after the next merge call
+	// compareDown makes the read of the head's place in the base fail.
+	compareDown bool
+	after       func() // runs once, after the next merge call
+	requests    int    // every request the forge answered
 }
 
 func (f *jobForge) serve(w http.ResponseWriter, r *http.Request) {
@@ -54,6 +57,7 @@ func (f *jobForge) serve(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	answer := func(v any) { _ = json.NewEncoder(w).Encode(v) }
 	root := "/api/v3/repos/crew/project-example"
+	f.requests++
 	if f.down {
 		w.WriteHeader(http.StatusBadGateway)
 		return
@@ -110,6 +114,8 @@ func (f *jobForge) serve(w http.ResponseWriter, r *http.Request) {
 			f.state, f.mergedBy = "merged", "crew-hub"
 			answer(map[string]any{"merged": true})
 		}
+	case strings.HasPrefix(p, root+"/compare/") && f.compareDown:
+		w.WriteHeader(http.StatusBadGateway)
 	case strings.HasPrefix(p, root+"/compare/"):
 		status := "ahead"
 		if f.inBase {
@@ -296,10 +302,10 @@ func TestMergeJobMerges(t *testing.T) {
 		j.CheckState != "" || e.merges() != 1 || len(e.b.sets) != 1 || e.b.sets[0] != jobHead {
 		t.Fatalf("%+v, %d merge calls, sets %v", j, e.merges(), e.b.sets)
 	}
-	// Final: another tick asks nothing.
-	e.tick(t)
-	if e.merges() != 1 || len(e.escalations(t)) != 0 {
-		t.Fatalf("after the merge: %d calls, %v", e.merges(), e.escalations(t))
+	// Final: another tick asks nothing and changes nothing.
+	e.stillFinal(t)
+	if len(e.escalations(t)) != 0 {
+		t.Fatalf("after the merge: %v", e.escalations(t))
 	}
 }
 
@@ -337,6 +343,7 @@ func TestMergeJobLeavesForAPerson(t *testing.T) {
 	if j := e.tick(t); j.State != store.MergeMerged || j.ByProduct || j.MergedBy != "crew-hub" {
 		t.Fatalf("a merge outside the job: %+v", j)
 	}
+	e.stillFinal(t)
 }
 
 // No forge identity: the gate's own G2 answers person in the product, and
@@ -428,6 +435,7 @@ func TestMergeJobReadsBackALostAnswer(t *testing.T) {
 	if j := e.tick(t); j.State != store.MergeMerged || !j.ByProduct || e.merges() != 1 {
 		t.Fatalf("%+v, %d calls", j, e.merges())
 	}
+	e.stillFinal(t)
 	// A restart in requesting with the forge down: nothing, and no call.
 	e2 := newJobEnv(t, true)
 	if _, err := e2.store.PutMergeJob(context.Background(), store.ReconcilerCaller(), store.MergeJob{AttemptID: e2.id,
@@ -446,6 +454,7 @@ func TestMergeJobReadsBackALostAnswer(t *testing.T) {
 	if j := e2.tick(t); j.State != store.MergeMerged || !j.ByProduct || e2.merges() != 0 {
 		t.Fatalf("restart, merged: %+v", j)
 	}
+	e2.stillFinal(t)
 }
 
 // E1: the head moved after the check was set: the check is withdrawn at
@@ -503,6 +512,7 @@ func TestMergeJobMovedHeadInTheBase(t *testing.T) {
 	if j := e.tick(t); j.State != store.MergeMerged || j.MergedHow != store.MergedOutside || j.CheckState != "" || asked || e.b.isGreen(jobHead) {
 		t.Fatalf("after the withdrawal: %+v, gate asked %v", j, asked)
 	}
+	e.stillFinal(t)
 }
 
 // E3 and E11: closed with the head not in the base is closed, with the
@@ -523,6 +533,7 @@ func TestMergeJobClosed(t *testing.T) {
 		case !inBase && (j.State != store.MergeClosed || e.b.isGreen(jobHead)):
 			t.Fatalf("closed: %+v", j)
 		}
+		e.stillFinal(t)
 	}
 }
 
@@ -655,6 +666,7 @@ func TestMergeJobSetFailedOnce(t *testing.T) {
 	if j.State != store.MergeMerged || !j.ByProduct || e.merges() != 1 || len(e.b.sets) != 1 {
 		t.Fatalf("the next look: %+v, %d calls, sets %v", j, e.merges(), e.b.sets)
 	}
+	e.stillFinal(t)
 }
 
 // F2: a refused call at H, then the head moves to H2 and a person merges
@@ -677,6 +689,7 @@ func TestMergeJobMergedAtAnotherHead(t *testing.T) {
 		j.MergedBy != "someone" || j.CheckState != "" || e.b.isGreen(jobHead) {
 		t.Fatalf("the record: %+v, green at H %v", j, e.b.isGreen(jobHead))
 	}
+	e.stillFinal(t)
 }
 
 // F3: a pull request a person merged, or closed, while the record waits, or
@@ -705,6 +718,7 @@ func TestMergeJobReadsBackBeforeTheGate(t *testing.T) {
 			if c.want == store.MergeMerged && (j.MergedHow != store.MergedThroughPull || j.MergedBy != "someone") {
 				t.Fatalf("merged how: %+v", j)
 			}
+			e.stillFinal(t)
 		})
 	}
 }
@@ -741,6 +755,7 @@ func TestMergeJobWithdrawsAfterMerge(t *testing.T) {
 	if j.State != store.MergeMerged || !j.ByProduct || j.CheckState != "" || e.b.isGreen(jobHead) || asked || e.merges() != 1 || reads != 0 {
 		t.Fatalf("the next look: %+v, gate asked %v, %d reads of the pull request", j, asked, reads)
 	}
+	e.stillFinal(t)
 }
 
 // E5, a pull request the hub can no longer read: a look that could not read

@@ -102,7 +102,7 @@ func (s *Server) mergeTick(ctx context.Context) {
 			continue
 		}
 		lctx, cancel := context.WithTimeout(ctx, mergeBudget)
-		m := &merger{s: s, a: c.Attempt, j: j}
+		m := &merger{s: s, a: c.Attempt, j: j, reported: c.PullNumber}
 		m.step(lctx)
 		cancel()
 	}
@@ -125,10 +125,21 @@ type merger struct {
 	a store.Attempt
 	j store.MergeJob
 	t *mergeTarget
-	// called says this look's merge call answered with a merge.
-	called bool
-	// unread is why this look's read of the pull request failed, if it did.
-	unread string
+	// reported is the pull request the attempt reported, 0 when none.
+	reported int64
+	// out is why this look could not go on, when a forge action failed: the
+	// look then counts as waiting (stall).
+	out *outage
+}
+
+// outage is a forge action that failed: last is recorded as the record's
+// last error, day is the reason it is left with after a day.
+type outage struct{ last, day string }
+
+func (m *merger) fail(last, day string) { m.out = &outage{last: last, day: day} }
+
+func (m *merger) unread(why string) {
+	m.fail("the pull request was not read: "+why, "the pull request was not read for a day: "+why)
 }
 
 // mergeTarget is the attempt's repository on GitHub with the project's
@@ -136,8 +147,8 @@ type merger struct {
 type mergeTarget struct {
 	host, path string
 	token      string
-	account    string
 	app        int64
+	identity   store.ForgeIdentity
 	client     *forge.Client
 	bound      forge.BoundCheck
 }
@@ -170,14 +181,23 @@ func (m *merger) target(ctx context.Context) (t *mergeTarget, code, why string) 
 		return nil, "identity", fmt.Sprintf("the hub's forge identity for project %s is not a GitHub identity", m.a.Task.ProjectID)
 	}
 	c := forge.HubClient(m.s.gateForge)
-	m.t = &mergeTarget{host: host, path: path, token: u.Token, account: u.Identity.Account, app: u.Identity.AppID,
-		client: c, bound: m.s.boundCheck(c, u.Identity.AppID)}
+	m.t = &mergeTarget{host: host, path: path, token: u.Token, app: u.Identity.AppID,
+		identity: u.Identity, client: c, bound: m.s.boundCheck(c, u.Identity.AppID)}
 	return m.t, "", ""
 }
 
 func notGitHub(a store.Attempt) string {
 	return fmt.Sprintf("the product merges only on GitHub, and %s is a %s repository: a person merges", a.Repository.URL,
 		a.Repository.Kind)
+}
+
+// hubAccount is the account under which the forge shows what the hub's
+// identity id did; an app's login is read from the forge.
+func (s *Server) hubAccount(ctx context.Context, id store.ForgeIdentity) (string, error) {
+	if s.forgeIDs == nil {
+		return "", errors.New("the hub's forge identities are not open")
+	}
+	return s.forgeIDs.Account(ctx, id)
 }
 
 // boundCheck is the hub's bound check through c.
@@ -201,7 +221,15 @@ func (m *merger) put(ctx context.Context) bool {
 // step is one look at an accepted attempt's record (the table's columns
 // S1 to S7).
 func (m *merger) step(ctx context.Context) {
-	if m.j.CheckState == store.CheckWithdraw && !m.withdraw(ctx) {
+	// The pull request the attempt reported is the record's while it names
+	// none, in every state, a left one too (E1, E4).
+	if m.j.PullNumber == 0 && m.reported > 0 {
+		m.j.PullNumber = m.reported
+	}
+	// A pending withdrawal that fails ends the look, but for a left record,
+	// whose read-back still records a person's merge or close (E4).
+	if m.j.CheckState == store.CheckWithdraw && !m.withdraw(ctx) && m.j.State != store.MergeLeft {
+		m.stall(ctx)
 		return
 	}
 	if m.j.Final() {
@@ -211,7 +239,7 @@ func (m *merger) step(ctx context.Context) {
 	// Every look reads first what the forge shows of a known pull request:
 	// a merge or a close by anyone, in any state (E3, E4, E6).
 	if m.j.PullNumber > 0 && !m.readBack(ctx) {
-		m.notRead(ctx)
+		m.stall(ctx)
 		return
 	}
 	if m.j.State == store.MergeLeft {
@@ -248,6 +276,7 @@ func (m *merger) step(ctx context.Context) {
 	if ans.Head != "" && m.j.Head != "" && ans.Head != m.j.Head {
 		m.j.Moves++
 		if m.j.CheckState == store.CheckSet && !m.withdraw(ctx) {
+			m.stall(ctx)
 			return
 		}
 		if m.j.Moves >= maxHeadMoves {
@@ -267,7 +296,7 @@ func (m *merger) step(ctx context.Context) {
 	if !known && m.j.PullNumber > 0 && ans.Answer != gatecheck.Merge && !m.readBack(ctx) {
 		// Counted here too: the record is written with the pull request,
 		// so the next look reads it first.
-		m.notRead(ctx)
+		m.stall(ctx)
 		return
 	}
 	switch ans.Answer {
@@ -289,9 +318,17 @@ func (m *merger) merge(ctx context.Context, ans gatecheck.Answer) {
 		return
 	}
 	if m.j.CheckState == store.CheckSet && m.j.CheckHead != ans.Head && !m.withdraw(ctx) {
+		m.stall(ctx)
 		return
 	}
-	m.j.State, m.j.WaitSince, m.j.Code, m.j.Reason = store.MergeDecided, time.Time{}, "", ""
+	// The wait ends when the record enters decided from a gate's wait; a
+	// look that finds it decided, signalled or requesting already keeps the
+	// count, so an outage of the steps after the decision counts from its
+	// first look, and a gate that passes again does not reset it.
+	if m.j.State == store.MergeChecking || m.j.State == store.MergeWaiting {
+		m.j.WaitSince = time.Time{}
+	}
+	m.j.State, m.j.Code, m.j.Reason = store.MergeDecided, "", ""
 	if !m.put(ctx) {
 		return
 	}
@@ -301,8 +338,9 @@ func (m *merger) merge(ctx context.Context, ans gatecheck.Answer) {
 	if !need {
 		green, err := t.bound.Green(ctx, t.host, t.token, t.path, ans.Head)
 		if err != nil {
-			m.j.LastError = "the bound check was not read: " + forge.Shown(err.Error())
-			m.put(ctx)
+			why := forge.Shown(err.Error())
+			m.fail("the bound check was not read: "+why, "the hub's check could not be read for a day: "+why)
+			m.stall(ctx)
 			return
 		}
 		need = !green
@@ -315,8 +353,9 @@ func (m *merger) merge(ctx context.Context, ans gatecheck.Answer) {
 			return
 		}
 		if err := t.bound.Set(ctx, t.host, t.token, t.path, ans.Head); err != nil {
-			m.j.LastError = "the bound check was not set: " + forge.Shown(err.Error())
-			m.put(ctx)
+			why := forge.Shown(err.Error())
+			m.fail("the bound check was not set: "+why, "the hub's check could not be set for a day: "+why)
+			m.stall(ctx)
 			return
 		}
 	}
@@ -326,8 +365,9 @@ func (m *merger) merge(ctx context.Context, ans gatecheck.Answer) {
 	}
 	base, err := t.client.DefaultBranch(ctx, t.host, forge.GitHub, t.token, t.path)
 	if err != nil {
-		m.j.LastError = "the default branch was not read: " + forge.Shown(err.Error())
-		m.put(ctx)
+		why := forge.Shown(err.Error())
+		m.fail("the default branch was not read: "+why, "the default branch could not be read for a day: "+why)
+		m.stall(ctx)
 		return
 	}
 	j, err := m.s.store.BeginMergeCall(context.WithoutCancel(ctx), store.ReconcilerCaller(), m.j)
@@ -348,13 +388,9 @@ func (m *merger) merge(ctx context.Context, ans gatecheck.Answer) {
 	if _, err := t.client.MergePull(ctx, t.host, forge.GitHub, t.token, t.path, m.j.PullNumber, base, m.j.Head); err != nil {
 		m.j.LastError = forge.Shown(err.Error())
 		m.put(ctx)
-	} else {
-		// The call answered and the forge read the pull request as merged
-		// after it: the product's merge, also for an app identity, whose
-		// account name the hub does not hold.
-		m.called = true
 	}
-	// Whatever the call answered, the record says only what a read shows.
+	// Whatever the call answered, the record says only what a read shows; a
+	// read that fails is counted at the next look, which reads first.
 	m.readBack(ctx)
 }
 
@@ -366,7 +402,7 @@ func (m *merger) readBack(ctx context.Context) bool {
 	if code != "" {
 		if m.j.State == store.MergeRequesting {
 			m.s.log.Warn("the merge job cannot read back a merge it asked for", "attempt", m.j.AttemptID, "reason", why)
-			m.unread = why
+			m.unread(why)
 			return false
 		}
 		return true
@@ -375,18 +411,35 @@ func (m *merger) readBack(ctx context.Context) bool {
 	if err != nil {
 		m.s.log.Warn("the merge job did not read the pull request back: read again later", "attempt", m.j.AttemptID,
 			"error", err.Error())
-		m.unread = forge.Shown(err.Error())
+		m.unread(forge.Shown(err.Error()))
 		return false
 	}
 	switch p.State {
 	case forge.PullMerged:
 		how := store.MergedThroughPull
-		if m.j.Head != "" && p.HeadCommit != m.j.Head {
+		switch {
+		case m.j.Head == "":
+			// A record that never read a head names the merged one.
+			m.j.Head = p.HeadCommit
+		case p.HeadCommit != m.j.Head:
 			// Merged at another head than the record's: the record names
 			// the merged head, and it was not the decided one.
 			how, m.j.Head = store.MergedOtherHead, p.HeadCommit
 		}
-		m.merged(ctx, p.MergeCommit, p.MergedBy, how)
+		// The product's merge: a call was made, and the account that
+		// merged is the hub's own. Only then is the account read, so that a
+		// failed read never holds back a merge that cannot be the product's.
+		byProduct := false
+		if how == store.MergedThroughPull && m.j.Calls > 0 {
+			account, err := m.s.hubAccount(ctx, t.identity)
+			if err != nil {
+				why := forge.Shown(err.Error())
+				m.fail("the hub's own account was not read: "+why, "the hub's own account could not be read for a day: "+why)
+				return false
+			}
+			byProduct = account != "" && strings.EqualFold(p.MergedBy, account)
+		}
+		m.merged(ctx, p.MergeCommit, p.MergedBy, how, byProduct)
 		return false
 	case forge.PullClosed:
 		if m.j.Head != "" {
@@ -394,26 +447,40 @@ func (m *merger) readBack(ctx context.Context) bool {
 			if err != nil {
 				m.s.log.Warn("the merge job did not read whether the head is in the base", "attempt", m.j.AttemptID,
 					"error", err.Error())
-				m.unread = forge.Shown(err.Error())
+				m.unread(forge.Shown(err.Error()))
 				return false
 			}
 			if in {
-				m.merged(ctx, "", "", store.MergedOutside)
+				m.merged(ctx, "", "", store.MergedOutside, false)
 				return false
 			}
 		}
-		if m.j.CheckState == store.CheckSet && !m.withdraw(ctx) {
-			return false
+		// Closed is recorded whatever the withdrawal answers: a withdrawal
+		// that failed stays pending on the closed record and is tried again
+		// at every look, which is not counted (a closed record is never left).
+		if m.j.CheckState == store.CheckSet {
+			m.j.CheckState = store.CheckWithdraw
 		}
 		m.j.State = store.MergeClosed
-		m.put(ctx)
+		if m.put(ctx) && m.j.CheckState == store.CheckWithdraw {
+			m.withdraw(ctx)
+		}
 		return false
 	}
 	if p.HeadCommit != m.j.Head && m.j.Head != "" {
 		// Moved: nothing of this head was merged through this pull request,
-		// but it may be in the base through another one.
-		if in, err := t.client.HeadInBase(ctx, t.host, t.token, t.path, p.Base, m.j.Head); err == nil && in {
-			m.merged(ctx, "", "", store.MergedOutside)
+		// but it may be in the base through another one. A comparison that
+		// could not be read ends the look with the head, its check and its
+		// calls as they are, so that it is read again (E1, E11).
+		in, err := t.client.HeadInBase(ctx, t.host, t.token, t.path, p.Base, m.j.Head)
+		if err != nil {
+			m.s.log.Warn("the merge job did not read whether the head is in the base", "attempt", m.j.AttemptID,
+				"error", err.Error())
+			m.unread(forge.Shown(err.Error()))
+			return false
+		}
+		if in {
+			m.merged(ctx, "", "", store.MergedOutside, false)
 			return false
 		}
 		if m.j.CheckState == store.CheckSet && !m.withdraw(ctx) {
@@ -428,12 +495,10 @@ func (m *merger) readBack(ctx context.Context) bool {
 }
 
 // merged records a merge read back: through the pull request, by whom, or
-// outside it. A merge by the hub's own account after a call is the
-// product's.
-func (m *merger) merged(ctx context.Context, commit, by, how string) {
+// outside it, and whether it is the product's.
+func (m *merger) merged(ctx context.Context, commit, by, how string, byProduct bool) {
 	m.j.State, m.j.MergeCommit, m.j.MergedBy, m.j.MergedHow = store.MergeMerged, commit, by, how
-	m.j.ByProduct = how == store.MergedThroughPull && m.j.Calls > 0 &&
-		(m.called || m.t != nil && m.t.account != "" && strings.EqualFold(by, m.t.account))
+	m.j.ByProduct = byProduct
 	if m.j.CheckState == store.CheckSet {
 		// The check belongs to the commit: a second pull request with the
 		// head, into another branch or after a revert, would find it green.
@@ -461,6 +526,7 @@ func (m *merger) withdraw(ctx context.Context) bool {
 	t, code, why := m.target(ctx)
 	if code != "" {
 		m.s.log.Warn("the merge job cannot withdraw its check", "attempt", m.j.AttemptID, "reason", why)
+		m.fail("the hub's check was not withdrawn: "+why, "the hub's check could not be withdrawn for a day: "+why)
 		return false
 	}
 	err := t.bound.Withdraw(ctx, t.host, t.token, t.path, m.j.CheckHead)
@@ -471,6 +537,11 @@ func (m *merger) withdraw(ctx context.Context) bool {
 	if err != nil || green {
 		m.s.log.Warn("the merge job's check is not withdrawn yet: tried again later", "attempt", m.j.AttemptID,
 			"head", m.j.CheckHead, "error", fmt.Sprint(err))
+		why := "it still reads green"
+		if err != nil {
+			why = forge.Shown(err.Error())
+		}
+		m.fail("the hub's check was not withdrawn: "+why, "the hub's check could not be withdrawn for a day: "+why)
 		return false
 	}
 	m.j.CheckHead, m.j.CheckState = "", ""
@@ -480,8 +551,10 @@ func (m *merger) withdraw(ctx context.Context) bool {
 // wait is S2: a gate that can hold later. After a day the record is left
 // for a person with what it waited on.
 func (m *merger) wait(ctx context.Context, why string) {
-	if m.j.CheckState == store.CheckSet && !m.withdraw(ctx) {
-		return
+	if m.j.CheckState == store.CheckSet {
+		// A withdrawal that fails stays pending; the wait is counted all the
+		// same.
+		m.withdraw(ctx)
 	}
 	now := m.s.store.Now()
 	if m.j.WaitSince.IsZero() {
@@ -495,21 +568,27 @@ func (m *merger) wait(ctx context.Context, why string) {
 	m.put(ctx)
 }
 
-// notRead counts a look that could not read the pull request as waiting:
-// after a day the record is left for a person (E5). The state is kept, so
-// signalled and requesting make no call without a read; a left record only
-// reads back.
-func (m *merger) notRead(ctx context.Context) {
-	if m.unread == "" || m.j.State == store.MergeLeft || m.j.Final() {
+// stall counts a look that ended on a failed forge action as waiting:
+// after a day the record is left for a person, with a pending withdrawal
+// kept on it (E5). The state is kept, so signalled and requesting make no
+// call without a read. A left, merged, closed or dropped record is never
+// counted: a left one only reads back, and a merged or closed one keeps its
+// state while its withdrawal is tried again.
+func (m *merger) stall(ctx context.Context) {
+	switch m.j.State {
+	case store.MergeLeft, store.MergeMerged, store.MergeClosed, store.MergeDropped:
+		return
+	}
+	if m.out == nil {
 		return
 	}
 	now := m.s.store.Now()
 	if m.j.WaitSince.IsZero() {
 		m.j.WaitSince = now
 	}
-	m.j.LastError = "the pull request was not read: " + m.unread
+	m.j.LastError = m.out.last
 	if now.Sub(m.j.WaitSince) > mergeDay {
-		m.leave(ctx, "waiting", "the pull request was not read for a day: "+m.unread)
+		m.leave(ctx, "waiting", m.out.day)
 		return
 	}
 	m.put(ctx)

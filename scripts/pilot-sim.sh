@@ -142,7 +142,9 @@ if [ -n "$UPGRADE" ]; then
 fi
 # The operator's nudges outside a case that the second cycle's audit check
 # allows (cycle.py): only the below-minimum run sets it, after its nudge.
-export PILOTSIM_OFFERED_NUDGES=0
+# PILOTSIM_BINDING_MOVED: the upgrade runs' move of the binding allows its
+# own operator calls there (move_binding).
+export PILOTSIM_OFFERED_NUDGES=0 PILOTSIM_BINDING_MOVED=0
 # The commit this tree's members are built from: a worker home that runs
 # it follows this tree's guidance, which leaves the submit to gates-green
 # (cycle.py).
@@ -670,22 +672,23 @@ standin_binding() {
   hub sh -c 'umask 077 && printf "%s\n" "$1" > /home/aimem/peer/aimem-hub-id' sh "$hid" ||
     fail "the stand-in binding: aimem-hub-id"
 }
-# gate_binding WHEN: aicrew gate --json for the first cycle's attempt into
+# gate_binding WHEN: aicrew gate --json for the cycle's attempt into
 # $OUT/upgrade-gate-WHEN.json, and its board gates as they are before or
-# after the binding's move (bringup.py gatebinding). The attempt is
-# accepted and its pull request merged, so the answer is not merge; the
-# board's gates are read all the same.
+# after the binding's move (bringup.py gatebinding). The pull request is
+# open at the accepted head, so the board's gates are read; the answer is
+# not merge, since the hub merges on GitHub only.
 gate_binding() {
   local rc=0 attempt
   store_copy "$OUT/upgrade-gate-store" || fail "a copy of aicrewd's store for the gate"
-  attempt=$(python3 "$SIM/cycle.py" attempt "$OUT/upgrade-gate-store" "$C1_TASK") ||
-    fail "the first cycle's task $C1_TASK has no attempt in aicrewd's store"
+  attempt=$(python3 "$SIM/cycle.py" attempt "$OUT/upgrade-gate-store" "$TASK") ||
+    fail "cycle $CYCLE's task $TASK has no attempt in aicrewd's store"
   op aicrew gate --json "$attempt" > "$OUT/upgrade-gate-$1.json" 2> "$OUT/upgrade-gate-$1.txt" || rc=$?
   case $rc in 0 | 3 | 4) ;; *) fail "aicrew gate $attempt exited $rc ($OUT/upgrade-gate-$1.txt)" ;; esac
   python3 "$SIM/bringup.py" gatebinding "$OUT/upgrade-gate-$1.json" "$1" ||
     fail "aicrew gate $attempt $1 the binding's move ($OUT/upgrade-gate-$1.json)"
 }
-# move_binding: after the upgrade, the hub's binding moves to one peer
+# move_binding (the second cycle's review hold, AT_REVIEW): after the
+# upgrade, the hub's binding moves to one peer
 # credential as docs/DEVELOPMENT.md ("Moving a hub to one peer credential")
 # and docs/MERGE-RULE.md tell the operator: the rerun of `aimem identity
 # peer provision` with the same arguments, which writes aimem-peer.token
@@ -696,8 +699,9 @@ gate_binding() {
 # identities"). On Gitea the merge job leaves every pull request for a
 # person all the same (forge_kind).
 move_binding() {
-  begin move-binding 600
   local since
+  # cycle.py's audit check allows the move's operator calls from here on.
+  export PILOTSIM_BINDING_MOVED=1
   step "the binding's move: the forge identity, the gate before, provision again, hub add, the restart, the gate after"
   op aicrew forge-identity set --project "$PROJECT" --forge gitea --host sim-gitea:3000 --kind token \
     --account operator --secret-file $OPS_HOME/forge-operator.token > "$OUT/upgrade-forge-identity.txt" 2>&1 ||
@@ -731,7 +735,7 @@ move_binding() {
     fail "aicrewd still warns that the binding has no task.read credential after the move ($OUT/upgrade-aicrewd-moved.log)"
   fi
   gate_binding after
-  ev observation task="$C1_TASK" what="the hub's binding moved from the per-operation files to one peer credential (provision again, hub add, restart); aicrew gate reads the board's gates without the binding's sentences"
+  ev observation task="$TASK" what="the hub's binding moved from the per-operation files to one peer credential (provision again, hub add, restart); aicrew gate reads the board's gates without the binding's sentences"
 }
 # upgraded_delivery: after the upgrade, the cycle's delivery is the
 # coordinator's launcher's, on the guidance and settings the rerun wrote:
@@ -1464,6 +1468,10 @@ cycle() {
   waitfor "the coordinator's review" 300 at 'running/accepted 1'
   hold coordinator "the operator's merge"
   snapshot review
+  # The upgrade scenario's move of the hub's binding (move_binding), while
+  # the pull request is open at the accepted head and the coordinator is
+  # held: the gate reads the board's gates only then.
+  [ -z "${AT_REVIEW:-}" ] || "$AT_REVIEW"
   # The operator merges as a person once the gates are green, and sim-ci
   # reports on the merge commit before the coordinator's next turn.
   merge
@@ -1730,8 +1738,9 @@ elif [ -n "$UPGRADE" ]; then
   cycle 1
   C1_TASK=$TASK C1_PULL=$PULL C1_MERGE=$MERGE C1_FIRST=$FIRST
   upgrade
-  move_binding
+  AT_REVIEW=move_binding
   cycle 2
+  AT_REVIEW=
   upgraded_delivery
   kept
   docsteps_verify "pilot-sim-upgrade${BELOW:+-below-minimum}"

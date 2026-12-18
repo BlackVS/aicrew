@@ -1098,18 +1098,20 @@ ended:
 4. After the upgrade the runner reads the first cycle again
    (`cycle-1/upgrade-after`), and resumes the members.
 
-**The binding's move** (scenario `move-binding`). The previous release
-was bound by the per-operation files, which have no `task.read`, so after
-the upgrade the hub's binding moves to one peer credential, as
-DEVELOPMENT.md ("Moving a hub to one peer credential") and MERGE-RULE.md
-tell the operator, before the second cycle:
+**The binding's move.** The previous release was bound by the
+per-operation files, which have no `task.read`, so after the upgrade the
+hub's binding moves to one peer credential, as DEVELOPMENT.md ("Moving a
+hub to one peer credential") and MERGE-RULE.md tell the operator. The
+gate check reads the board's gates only for a pull request open at its
+head, so the move runs in the second cycle, after the coordinator's
+accept and before the operator's merge, with the coordinator held:
 1. The operator sets the project's forge identity, a token of the Gitea
    account `operator` (`aicrew forge-identity set --forge gitea --kind
    token`): the gate check reads the board's gates only after G1 and G3.
    On Gitea the merge job leaves every pull request for a person all the
    same (`forge_kind`).
 2. Before the move, aicrewd's log has the warning `no task.read
-   credential`, and `aicrew gate --json` for the first cycle's attempt
+   credential`, and `aicrew gate --json` for the cycle's attempt
    (`DIR/upgrade-gate-before.json`) reads G7, G8 and G10, with G10's
    sentence that the binding has no task.read credential and G8's
    `no_review_read_credential`: the previous release's entry names no
@@ -1229,8 +1231,7 @@ job 14 minutes 49 seconds):
   the export. The first cycle's records read the same, and the second
   cycle and the kept-records check passed.
 
-The scenario `upgrade` is bounded to 15 minutes, `move-binding` to 10 and
-`upgrade-kept` to 5;
+The scenario `upgrade` is bounded to 15 minutes and `upgrade-kept` to 5;
 the others keep their bounds above. A green run on a 6-vCPU host took 15
 minutes: the setup 2.2, a cycle 5 to 6, the upgrade itself half a minute.
 

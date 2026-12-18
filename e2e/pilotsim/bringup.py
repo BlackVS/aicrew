@@ -46,8 +46,9 @@ value the run knows, not only its form.
                                     managed deny rules are missing
                                     (rerun-after-upgrade)
   bringup.py gatebinding JSON before|after
-                                    aicrew gate --json for an attempt read the
-                                    board's gates G7, G8 and G10; before the
+                                    aicrew gate --json for an attempt whose
+                                    pull request is open read the board's
+                                    gates G7, G8 and G10; before the
                                     binding's move G10 says the binding has no
                                     task.read credential and G8 that it has no
                                     review.read one, after it no gate says
@@ -313,7 +314,8 @@ def gatebinding(js, when):
         return ["the moment is %r, not before or after" % when]
     res = {}
     errs = []
-    for r in load(js).get("results") or []:
+    # opapi.GateAnswer, as aicrew gate --json prints it.
+    for r in load(js).get("gates") or []:
         if r.get("gate") in res:
             errs.append("gate %s is answered twice" % r.get("gate"))
         res[r.get("gate")] = r.get("text") or ""

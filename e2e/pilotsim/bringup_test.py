@@ -471,7 +471,8 @@ class GateBinding(Files):
                 "G8 internal review": "no internal review at the head",
                 "G10 size": "the task has no size set"}
         base.update({k.replace("_", " "): v for k, v in texts.items()})
-        return {"answer": "fail", "results": [{"gate": g, "value": "unknown", "text": t} for g, t in base.items()]}
+        return {"attempt_id": "a1", "repository": "operator/pilot", "number": 1, "head": "a" * 40, "answer": "unknown",
+                "gates": [{"gate": g, "value": "unknown", "text": t} for g, t in base.items()]}
 
     def before(self):
         return self.answer(G8_internal_review="the task's review records could not be read: " + bringup.NO_REVIEW_READ,
@@ -494,16 +495,27 @@ class GateBinding(Files):
     def test_the_board_must_be_read(self):
         # A check that stopped at G1 or G3 reads no board gate, so it shows
         # neither state.
-        for t in ("not read: the hub's forge identity is not usable", "the hub's peer reads are not configured"):
+        for t in ("not read: the hub's forge identity is not usable", "the hub's peer reads are not configured",
+                  "not read: the pull request is not open at the requested head"):
             d = self.answer(G7_external_review=t, G8_internal_review=t, G10_size=t)
             self.assertTrue(bringup.gatebinding(self.write("a", d), "after"))
         d = self.answer()
-        d["results"] = [r for r in d["results"] if r["gate"] != "G10 size"]
+        d["gates"] = [r for r in d["gates"] if r["gate"] != "G10 size"]
         self.assertTrue(bringup.gatebinding(self.write("b", d), "after"))
         d = self.answer()
-        d["results"].append({"gate": "G10 size", "value": "pass", "text": "size S"})
+        d["gates"].append({"gate": "G10 size", "value": "pass", "text": "size S"})
         self.assertTrue(bringup.gatebinding(self.write("c", d), "after"))
         self.assertTrue(bringup.gatebinding(self.write("d", self.answer()), "later"))
+
+    def test_the_document_is_the_products(self):
+        # The key the gates are under, as the product's type names it.
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+        with open(os.path.join(root, "internal", "opapi", "opapi.go")) as f:
+            self.assertIn('Gates      []GateResult `json:"gates"`', f.read())
+        # A document under another key holds no gate.
+        d = self.answer()
+        d["results"] = d.pop("gates")
+        self.assertTrue(bringup.gatebinding(self.write("a", d), "after"))
 
     def test_the_words_are_the_products(self):
         root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")

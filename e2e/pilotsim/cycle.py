@@ -34,6 +34,10 @@ PILOTSIM_OFFERED_NUDGES is the number of the operator's nudges the run made
 outside a case: the below-minimum upgrade run's offered turn, one, before
 the second cycle. The audit may hold that many control.nudge calls.
 
+PILOTSIM_BINDING_MOVED=1 says the upgrade scenario moved the hub's binding
+(scripts/pilot-sim.sh, move_binding): the audit may then hold the
+operator's forge_identity.set and gate.check calls of that move.
+
 PILOTSIM_BUILD_COMMIT is the commit this tree's members are built from: a
 worker home whose aicrew-agent is that build waits on its gates with the
 body files in its worktree. Who submits is the home's release's: a worker
@@ -73,6 +77,9 @@ OPERATOR_OPS = {"control.pause", "control.resume", "introspection.credential.iss
 # Case E1 issues the architect's credentials and revokes the throwaway one
 # (docs/BRING-UP.md step 8) before its raise.
 CASE_OPS = {"control.nudge", "architect.credential.issue", "architect.credential.revoke", "escalation.answer"}
+# The upgrade scenario's move of the hub's binding sets the project's forge
+# identity and reads the gate before and after (PILOTSIM_BINDING_MOVED).
+MOVE_OPS = {"forge_identity.set", "gate.check"}
 # The cases whose cycle cycle.py checks at the step done.
 CASES = ("P1", "P2", "P4", "E1", "E2", "O1", "P5", "F1", "F2", "F3")
 REVIEW_HEAD = re.compile(r"^\[(oh-code-review \(high\) review|hands-bot review)\] reviewed at head ([0-9a-f]{40})$", re.M)
@@ -206,6 +213,8 @@ def check(step, d, case=""):
     # The audit is the whole store's: a later cycle's answer to its merge
     # escalation is in it when an earlier cycle is read again.
     allowed = OPERATOR_OPS | (CASE_OPS if case else set()) | ({"escalation.answer"} if has_merge_jobs(db) else set())
+    if os.environ.get("PILOTSIM_BINDING_MOVED") == "1":
+        allowed |= MOVE_OPS
     offered = max(int(os.environ.get("PILOTSIM_OFFERED_NUDGES") or 0), 0)
     for r in q("SELECT caller_kind, caller_id, operation FROM audit"):
         if r["caller_kind"] == "operator" and r["operation"] == "control.nudge" and not case and offered > 0:

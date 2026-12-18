@@ -704,8 +704,9 @@ move_binding() {
     fail "aicrew forge-identity set ($OUT/upgrade-forge-identity.txt)"
   # The warning comes from this tree's aicrewd alone: the release the run
   # started from has no such line, so any in the log is the upgraded one's.
-  dc logs --no-color sim-aicrewd 2>&1 | grep -qF 'no task.read credential' ||
-    fail "the upgraded aicrewd did not warn that the per-operation binding has no task.read credential"
+  dc logs --no-color sim-aicrewd > "$OUT/upgrade-aicrewd-unmoved.log" 2>&1 || fail "aicrewd's log before the move"
+  grep -qF 'no task.read credential' "$OUT/upgrade-aicrewd-unmoved.log" ||
+    fail "the upgraded aicrewd did not warn that the per-operation binding has no task.read credential ($OUT/upgrade-aicrewd-unmoved.log)"
   gate_binding before
   identity peer provision aicrew-service --endpoint https://sim-px-peer:9443/v1/crew/introspect \
     --peer-trust-pin "$PIN_SIM_AICREWD" --output-dir /home/aimem/peer --expires 30d > "$OUT/upgrade-provision.txt" 2>&1 ||

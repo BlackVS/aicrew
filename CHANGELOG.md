@@ -38,10 +38,15 @@ beside themselves as `<file>.backup-<UTC time>`, and it keeps the previous
 binaries as `aicrewd.prev` and `aicrew.prev`. When the new release does
 not come up, the installer puts the previous binaries, the configuration
 and the store copies back by itself. Going back later, by hand, means
-stopping aicrewd, restoring those `.prev` binaries and the store copy the
-upgrade made: everything aicrewd wrote after the upgrade is then lost
-(attempts and their steps, accepts, merge records, forge identities and
-escalations).
+stopping aicrewd, restoring those `.prev` binaries, the store copy and
+the configuration copy the upgrade made: everything aicrewd wrote after
+the upgrade is then lost (attempts and their steps, accepts, merge records,
+forge identities and escalations). The configuration copy is needed: the
+hub entry that step 4 rewrites carries a field an aicrewd of 0.11.9 does
+not know, and that aicrewd refuses to start on it. The configuration copy
+names the per-operation credential files of the first provisioning, so
+keep those files, and do not revoke their credentials on the hub, for as
+long as the way back may be wanted.
 
 In this order:
 
@@ -57,7 +62,10 @@ In this order:
    An aicrewd of this release refuses an accept that names no head ("an
    accept names the head it reviewed"), and a coordinator of 0.11.9 names
    none, so a coordinator left running between this step and its own
-   upgrade in step 5 has each accept refused.
+   upgrade in step 5 has each accept refused. A pause stops the member's
+   next turn, not the one it may be running: before going on, wait on each
+   member host until the home's `state/turns.json` has no `running` key
+   (the simulation's upgrade reads that file the same way).
 3. **aicrewd, on the hub host.** As root, rerun the installer at the new
    tag:
 
@@ -80,13 +88,16 @@ In this order:
       provisioning, and the hub's admin flags, for example:
 
       ```sh
-      aimem identity peer provision aicrew-service --endpoint https://HUB_HOST:PORT/v1/crew/introspect \
+      aimem identity peer provision aicrew-service --endpoint https://AICREWD_HOST:AICREWD_PORT/v1/crew/introspect \
         --peer-trust-pin PIN --output-dir DIR --expires 30d \
-        --hub https://HUB_HOST:PORT --admin-token-file ADMIN_TOKEN_FILE
+        --hub https://AIMEM_HOST:AIMEM_PORT --admin-token-file ADMIN_TOKEN_FILE
       ```
 
+      `--endpoint` is aicrewd's address, `--hub` aimem's admin address.
       It writes `aimem-peer.token` beside the old files and names the
       old credentials that are still active, with their revoke commands.
+      Leave those commands for later: the way back by hand needs the old
+      credentials (the paragraph on the store above).
       Carry `aimem-peer.token` into the credential directory on aicrewd's
       host, owner-only, if aicrewd runs elsewhere.
    2. Rewrite the hub's entry with the entry's own flags and that

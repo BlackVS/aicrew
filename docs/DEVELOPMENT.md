@@ -495,15 +495,25 @@ side, then carried to this machine. Its files have fixed names:
   refused by name, as the others are.
 - Without `aimem-peer.token`, a directory provisioned before aimem 0.10.0
   has no `aimem-board-read.token`, and is refused with what to do: run
-  `aimem identity peer provision` again with the same arguments. That
-  rerun issues only the missing `board.read` credential and keeps every
-  other file. Then run `aicrew hub add` again with the directory: it
-  updates the entry in place, and aicrewd reads the board after a restart.
+  `aimem identity peer provision` again with the same arguments. What that
+  rerun writes depends on the hub's aimem. From 0.10.0 to 0.23.x it issues
+  each missing per-operation file, `aimem-board-read.token` among them,
+  and keeps every file that exists.
+  From 0.24.0 it issues no per-operation file: it writes
+  `aimem-peer.token` beside the files, names the per-operation files it
+  finds as no longer read once the team service uses `aimem-peer.token`,
+  and names the old credentials with their revoke commands. That is the
+  move to one peer credential (below). Either way, run `aicrew hub add`
+  again with the directory: it updates the entry in place, with
+  `aimem-peer.token` alone where the directory holds it, and aicrewd reads
+  the board after a restart.
 - A directory provisioned before aimem 0.21.0 has no
   `aimem-review-read.token`. It is bound without it, and the command says
   that aicrewd then reads no internal review from the hub. After the hub's
-  upgrade, the same rerun of `aimem identity peer provision` issues it;
-  then run `aicrew hub add` again and restart aicrewd.
+  upgrade, the same rerun of `aimem identity peer provision` gives the
+  review read: before aimem 0.24.0 it issues `aimem-review-read.token`,
+  and from 0.24.0 it writes `aimem-peer.token`, as above. Then run
+  `aicrew hub add` again and restart aicrewd.
 
 Before writing anything, it checks the hub live. It reads this service's
 teams with the team.read credential, under the given trust binding and the

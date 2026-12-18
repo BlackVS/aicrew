@@ -160,8 +160,14 @@ func TestMergeJobLeftTakesTheAcceptedPull(t *testing.T) {
 		EscalationID: "x"}); err != nil {
 		t.Fatal(err)
 	}
-	e.setForge(func(f *jobForge) { f.state, f.mergedBy = "merged", "someone" })
+	// Return 4, C1: while pull request 7 is open, the record keeps the
+	// accept's number in the store, not only for one look.
 	j := e.tick(t)
+	if j.State != store.MergeLeft || j.PullNumber != 7 || j.EscalationID != "x" {
+		t.Fatalf("the left record at an open tick: %+v", j)
+	}
+	e.setForge(func(f *jobForge) { f.state, f.mergedBy = "merged", "someone" })
+	j = e.tick(t)
 	if j.State != store.MergeMerged || j.PullNumber != 7 || j.Head != jobHead || j.MergedBy != "someone" {
 		t.Fatalf("the left record after the report: %+v", j)
 	}

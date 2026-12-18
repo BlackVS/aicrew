@@ -183,6 +183,11 @@ func TestMergeJobNoAcceptedPullLeftOnce(t *testing.T) {
 		!strings.Contains(esc[0].Context, "the worker's launcher reported 8") {
 		t.Fatalf("after the wrong report: %+v, %d reads, %+v", j, reads(), esc)
 	}
+	// Return 4, C2: a person's merge of a record with no number is recorded
+	// by the delivery check, never read back.
+	if c := esc[0].Options[0].Consequence; !strings.Contains(c, "the delivery check records the merge") || strings.Contains(c, "reads the merge back") {
+		t.Fatalf("the consequence of a person's merge: %q", c)
+	}
 	// The corrected report, and a person's merge of 7.
 	if _, err := e.store.ObservePullWithToken(context.Background(), e.worker.token, store.PullObservation{
 		Host: "git.example.test", Repository: "crew/project-example", Number: 7,

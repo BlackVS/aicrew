@@ -177,7 +177,12 @@ could be lost:
   for that accept. That number is the one the gate check, the authors its
   internal reviews may not come from and the job read: the authors of a
   pull request are the workers of its task and of every attempt accepted
-  on it or that last reported it. The job reads the account the hub merges under before
+  on it or that last reported it. Being an author takes a READY away and
+  nothing else: an author's `RETURN_TO_IMPLEMENTATION`,
+  `REVIEW_COULD_NOT_RUN` or other verdict at the head counts as any other
+  writer's, and an owner-risk mark on an author's READY leaves the pull
+  request for a person. A launcher's report can add an author, so it can
+  only make G8 and G9 stricter (docs/DESIGN-HOST-BOUNDARY.md, 12.2). The job reads the account the hub merges under before
   its call and writes it with the call; for a GitHub App that is the login
   GitHub gives the App, read with the App's own key. An account that
   cannot be read makes no call, and the look counts as waiting.
@@ -267,8 +272,11 @@ Once for each project, before the launchers are upgraded:
    `none`, at least one member that holds the reviewer or architect role
    and is not an author; from size M up, under either record, a member
    that holds the architect role. The authors are the workers of the
-   task's attempts, each by the aimem user its join linked; a worker
-   without one makes G8 and G9 unknown under either record.
+   task's attempts and of every attempt accepted on the pull request or
+   that last reported it, each by the aimem user its join linked; a
+   worker without one makes G8 and G9 unknown under either record. An
+   author's READY is never counted; its other records at the head count
+   as any other member's.
 
 For each task and its pull request:
 

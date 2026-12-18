@@ -429,7 +429,7 @@ func (k *check) internal(ctx context.Context, a *Attempt, external gatesState, s
 		return
 	}
 	if sum.OwnerRisk {
-		both(Person, "a counted internal review at %s carries an owner-risk mark: a person merges", k.r.Head)
+		both(Person, "an internal review at %s carries an owner-risk mark: a person merges", k.r.Head)
 		return
 	}
 	ready := append(slices.Clone(sum.ReadyReviewer), sum.ReadyArchitect...)

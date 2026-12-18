@@ -240,6 +240,7 @@ func (m *merger) step(ctx context.Context) {
 	// The pull request the accept read is the record's, whatever was
 	// reported after it; a new accept of the result with a number puts it on
 	// a record that had none (E1, E4).
+	numbered := m.j.PullNumber != m.a.AcceptedPull
 	m.j.PullNumber = m.a.AcceptedPull
 	// Every look reads first what the forge shows of a known pull request:
 	// a merge or a close by anyone, in any state (E3, E4, E6).
@@ -248,8 +249,11 @@ func (m *merger) step(ctx context.Context) {
 		return
 	}
 	if m.j.State == store.MergeLeft {
-		if m.j.EscalationID == "" {
+		switch {
+		case m.j.EscalationID == "":
 			m.leave(ctx, m.j.Code, m.j.Reason)
+		case numbered:
+			m.put(ctx)
 		}
 		return
 	}
@@ -697,7 +701,7 @@ func (m *merger) leave(ctx context.Context, code, why string) {
 			"pull request for a person (docs/MERGE-RULE.md).", first(m.j.Repository, m.a.Repository.URL), pull,
 			first(m.j.Head, "unknown"), code), 8000),
 		Options: []store.EscalationOption{
-			{Option: "merge it yourself", Consequence: "a person merges it on the forge; the hub's record reads the merge back"},
+			{Option: "merge it yourself", Consequence: mergeYourself(m.j.PullNumber)},
 			{Option: "send it back", Consequence: "the coordinator returns the attempt for rework"},
 		},
 		Recommendation: "merge it yourself"}
@@ -710,6 +714,16 @@ func (m *merger) leave(ctx context.Context, code, why string) {
 	m.j = j
 	m.s.log.Info("the merge job left the pull request for a person", "attempt", m.j.AttemptID, "reason", code,
 		"escalation", m.j.EscalationID)
+}
+
+// mergeYourself is the consequence of a person's merge: a record with a
+// pull request reads the merge back; one with none never reads a pull
+// request, so the delivery check records the merge.
+func mergeYourself(pull int64) string {
+	if pull == 0 {
+		return "a person merges it on the forge; the delivery check records the merge, since the hub's record names no pull request to read back"
+	}
+	return "a person merges it on the forge; the hub's record reads the merge back"
 }
 
 // orphan is a record whose attempt is no longer accepted with its result

@@ -67,7 +67,7 @@ func TestRows(t *testing.T) {
 		{"1: a reviewer, not the author", rec(1, rev, reviewer, nil), Counted},
 		{"2: the architect", rec(1, arch, []string{"architect"}, nil), Counted},
 		{"3: the author holding reviewer", rec(1, author, reviewer, nil), Author},
-		{"4: the author without a role", rec(1, author, []string{}, nil), Author},
+		{"4: the author without a role", rec(1, author, []string{}, nil), NoRole},
 		{"5: a member without a role", rec(1, other, []string{}, nil), NoRole},
 		{"7: a record written for another team", rec(1, rev, reviewer, func(r *hubteams.Review) { r.Team.TeamID = "team-2" }), OtherTeam},
 		{"7: another service's team", rec(1, rev, reviewer, func(r *hubteams.Review) { r.Team.ServiceID = "other" }), OtherTeam},
@@ -255,5 +255,57 @@ func TestUnknown(t *testing.T) {
 	}
 	if res := Count(input(), read()); res.Summary.State != stateNone {
 		t.Errorf("no records: %+v", res)
+	}
+}
+
+// The rule of return 4 (docs/DESIGN-HOST-BOUNDARY.md, 12.2): being an
+// author takes only a READY away. Every other record of an author counts as
+// any other writer's, and so does the owner-risk mark of an author's READY.
+func TestAuthorTakesOnlyReady(t *testing.T) {
+	ret := func(r *hubteams.Review) { r.Record.Verdict = "RETURN_TO_IMPLEMENTATION" }
+	cnr := func(r *hubteams.Review) { r.Record.Verdict = "REVIEW_COULD_NOT_RUN" }
+	risk := func(r *hubteams.Review) { r.Record.OwnerRisk = &hubteams.ReviewOwnerRisk{Line: "OWNER-RISK: x"} }
+	changedRisk := func(r *hubteams.Review) { risk(r); r.Changed = json.RawMessage(`{"form":"edited"}`) }
+	cases := []struct {
+		name    string
+		recs    []hubteams.Review
+		state   string
+		reasons []string
+		risk    bool
+	}{
+		{"an author's READY", []hubteams.Review{rec(1, author, reviewer, nil)}, stateNone, []string{Author}, false},
+		{"an author's RETURN", []hubteams.Review{rec(1, author, reviewer, ret)}, stateBlocked, []string{Counted}, false},
+		{"an author's REVIEW_COULD_NOT_RUN", []hubteams.Review{rec(1, author, reviewer, cnr)}, stateBlocked, []string{Counted}, false},
+		{"an author's READY with an owner-risk mark", []hubteams.Review{rec(1, author, reviewer, risk)}, stateNone, []string{Author}, true},
+		{"an author's RETURN beside another's READY", []hubteams.Review{rec(1, author, reviewer, ret), rec(2, rev, reviewer, nil)},
+			stateBlocked, []string{Counted, Counted}, false},
+		{"an author's marked READY beside another's READY", []hubteams.Review{rec(1, author, reviewer, risk), rec(2, rev, reviewer, nil)},
+			stateReady, []string{Author, Counted}, true},
+		{"an author's RETURN, then its own READY", []hubteams.Review{rec(1, author, reviewer, ret), rec(2, author, reviewer, nil)},
+			stateNone, []string{Superseded, Author}, false},
+		{"an author's READY, then its own RETURN", []hubteams.Review{rec(1, author, reviewer, nil), rec(2, author, reviewer, ret)},
+			stateBlocked, []string{Superseded, Counted}, false},
+		{"an author's marked READY, then its own READY", []hubteams.Review{rec(1, author, reviewer, risk), rec(2, author, reviewer, nil)},
+			stateNone, []string{Superseded, Author}, false},
+		{"an author's marked READY changed by the administrator", []hubteams.Review{rec(1, author, reviewer, changedRisk)},
+			stateNone, []string{Changed}, false},
+		{"an author's RETURN without a role", []hubteams.Review{rec(1, author, []string{}, ret)}, stateNone, []string{NoRole}, false},
+		{"an author's RETURN for another pull request", []hubteams.Review{rec(1, author, reviewer, func(r *hubteams.Review) {
+			ret(r)
+			r.Record.PullRequest = pull + "0"
+		})}, stateNone, []string{OtherPull}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			res := Count(input(), read(c.recs...))
+			if res.Summary.State != c.state || res.Summary.OwnerRisk != c.risk || len(res.Records) != len(c.reasons) {
+				t.Fatalf("got %+v", res)
+			}
+			for i, want := range c.reasons {
+				if res.Records[i].Reason != want {
+					t.Fatalf("record %d: got %+v, want %s", i, res.Records[i], want)
+				}
+			}
+		})
 	}
 }

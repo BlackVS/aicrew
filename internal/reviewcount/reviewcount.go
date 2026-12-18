@@ -7,14 +7,21 @@
 // decides what follows from the answer.
 //
 // A record counts only when every one of these holds: it was written for
-// this team; its writer is a hub user who is not an author; the hub
-// administrator has not changed it; it names this pull request and this
-// head by its full SHA; it names this attempt or none; its writer holds the
-// architect or reviewer role in this team as of the read; and it is the
-// writer's latest record for this team and head, whatever pull request
+// this team; its writer is a hub user; the hub administrator has not
+// changed it; it names this pull request and this head by its full SHA; it
+// names this attempt or none; its writer holds the architect or reviewer
+// role in this team as of the read; it is not an author's READY; and it is
+// the writer's latest record for this team and head, whatever pull request
 // text or attempt that latest record names and whatever its own outcome.
 // So a later RETURN_TO_IMPLEMENTATION is never hidden by an earlier READY,
 // not even when the return itself stops counting.
+//
+// Being an author only ever takes a READY away: an author's return,
+// REVIEW_COULD_NOT_RUN or other verdict counts as any other writer's, and
+// so does the owner-risk mark of an author's READY, which is not counted
+// itself. The authors include workers named only by their launcher's
+// report, which the hub does not control, so a larger author set can make
+// the answer stricter and never let it pass.
 package reviewcount
 
 import (
@@ -81,7 +88,8 @@ type Record struct {
 // writer could withdraw it with a later return). ReadyReviewer and
 // ReadyArchitect name the writers of counted READY records holding each
 // role; one user holding both appears in both, and is still one review.
-// OwnerRisk is set when a counted READY carries an owner-risk line.
+// OwnerRisk is set when a counted READY, or an author's READY that is its
+// writer's latest record at the head, carries an owner-risk line.
 type Summary struct {
 	State          string   `json:"state"`
 	Reason         string   `json:"reason,omitempty"`
@@ -143,18 +151,22 @@ func Count(in Input, read hubteams.TaskReviews) Result {
 	}
 	// latest is each writer's counted record, by index.
 	latest := map[string]int{}
+	authorRisk := false
 	for i, r := range read.Reviews {
 		rec := Record{ID: r.ID, Sequence: r.TaskSequence, Writer: r.Writer.UserID, Verdict: r.Record.Verdict}
 		rec.Reason = eligibility(in, authors, r)
-		if rec.Reason == Counted && last[r.Writer.UserID] != i {
+		if (rec.Reason == Counted || rec.Reason == Author) && last[r.Writer.UserID] != i {
 			rec.Reason = Superseded
+		}
+		if rec.Reason == Author && r.Record.OwnerRisk != nil {
+			authorRisk = true
 		}
 		if rec.Reason == Counted {
 			latest[r.Writer.UserID] = i
 		}
 		out.Records = append(out.Records, rec)
 	}
-	s := Summary{Full: len(read.Reviews) >= hubteams.MaxTaskReviews}
+	s := Summary{Full: len(read.Reviews) >= hubteams.MaxTaskReviews, OwnerRisk: authorRisk}
 	for _, i := range sortedValues(latest) {
 		r := read.Reviews[i]
 		w := r.Writer.UserID
@@ -217,14 +229,14 @@ func eligibility(in Input, authors map[string]bool, r hubteams.Review) string {
 		return reason
 	}
 	switch {
-	case authors[r.Writer.UserID]:
-		return Author
 	case r.IsChanged():
 		return Changed
 	case r.Record.AttemptID != "" && r.Record.AttemptID != in.AttemptID:
 		return OtherAttempt
 	case !slices.Contains(r.WriterRoles, roleReviewer) && !slices.Contains(r.WriterRoles, roleArchitect):
 		return NoRole
+	case authors[r.Writer.UserID] && r.Record.Verdict == verdictReady:
+		return Author
 	}
 	return Counted
 }

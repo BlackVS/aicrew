@@ -494,7 +494,7 @@ func TestInternalReviews(t *testing.T) {
 		r.Record.OwnerRisk = &hubteams.ReviewOwnerRisk{Line: "OWNER-RISK: x"}
 		b.reviews = []hubteams.Review{r, rev(2, uArch, verdictReady, head, "architect")}
 		a := e.check(t)
-		want(t, a, GateInternal, Person, "a counted internal review at "+head+" carries an owner-risk mark: a person merges")
+		want(t, a, GateInternal, Person, "an internal review at "+head+" carries an owner-risk mark: a person merges")
 		wantAnswer(t, a, Person)
 	})
 	t.Run("the records refused", func(t *testing.T) {

@@ -692,11 +692,11 @@ Three things, none of which a member's credential can satisfy on its own:
    - it was written for this team, by a hub user;
    - its writer holds the reviewer or architect role in the team as of the
      read;
-   - its writer is no author: not the worker of any attempt aicrewd holds,
-     in any team and any state, on the same task or the same pull request
-     (its repository and number, never the URL's spelling), mapped through
-     that worker's verified hub identity. One worker that
-     cannot be mapped makes the whole answer unknown;
+   - it is not an author's READY. The authors are the workers of every
+     attempt aicrewd holds, in any team and any state, on the same task or
+     the same pull request (its repository and number, never the URL's
+     spelling), mapped through each worker's verified hub identity. One
+     worker that cannot be mapped makes the whole answer unknown;
    - the hub administrator has not changed it;
    - it names the pull request and its head by the full SHA, and no
      attempt or the current one;
@@ -706,6 +706,30 @@ Three things, none of which a member's credential can satisfy on its own:
      `RETURN_TO_IMPLEMENTATION` is never hidden by an earlier READY, not
      even when the return itself stops counting (changed by the
      administrator, or naming another attempt).
+
+   Being an author takes a READY away and nothing else. A worker's report
+   may only make the gate stricter, and the authors include workers named
+   only by their launcher's report of a pull request, which the hub does
+   not control. So, for a record at the head that meets every other
+   condition above:
+
+   | Written by an author | Counted |
+   | --- | --- |
+   | a READY | no |
+   | a `RETURN_TO_IMPLEMENTATION` | yes: the gate does not pass |
+   | a `REVIEW_COULD_NOT_RUN`, or any other verdict that is not READY | yes, as for any other writer |
+   | an owner-risk mark on a READY | yes: a person merges |
+
+   A writer's later record at the same head replaces its earlier one, as
+   for any other writer: an author's own later READY replaces its return
+   and is not counted itself. That is the writer's own act through the
+   hub, not a report. With this table a larger author set can only take
+   READY records away, so no report can turn a gate that does not pass
+   into one that passes. A report that is later overwritten can remove an
+   author it named, and that writer's READY then counts again; this stays
+   outside the bound, since an author who comes from the hub's own records
+   (the same task, or an accept on the pull request) is never removed by a
+   report.
 
    A failed read, or an answer outside the contract, counts nothing: the
    answer is unknown, never a partial count. A task that holds the 200

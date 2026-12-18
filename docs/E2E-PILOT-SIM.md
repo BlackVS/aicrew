@@ -1098,6 +1098,37 @@ ended:
 4. After the upgrade the runner reads the first cycle again
    (`cycle-1/upgrade-after`), and resumes the members.
 
+**The binding's move** (scenario `move-binding`). The previous release
+was bound by the per-operation files, which have no `task.read`, so after
+the upgrade the hub's binding moves to one peer credential, as
+DEVELOPMENT.md ("Moving a hub to one peer credential") and MERGE-RULE.md
+tell the operator, before the second cycle:
+1. The operator sets the project's forge identity, a token of the Gitea
+   account `operator` (`aicrew forge-identity set --forge gitea --kind
+   token`): the gate check reads the board's gates only after G1 and G3.
+   On Gitea the merge job leaves every pull request for a person all the
+   same (`forge_kind`).
+2. Before the move, aicrewd's log has the warning `no task.read
+   credential`, and `aicrew gate --json` for the first cycle's attempt
+   (`DIR/upgrade-gate-before.json`) reads G7, G8 and G10, with G10's
+   sentence that the binding has no task.read credential and G8's
+   `no_review_read_credential`: the previous release's entry names no
+   review.read file either.
+3. The hub's administrator runs `aimem identity peer provision` again
+   with the same service, endpoint, trust and directory. It writes
+   `aimem-peer.token` beside the per-operation files and names them
+   (`DIR/upgrade-provision.txt`). The new file goes to aicrewd's host,
+   into the directory the hub was bound from.
+4. `aicrew hub add` with the entry's flags and that directory says that
+   the per-operation files are not used (`DIR/upgrade-hub-add.txt`), and
+   aicrewd is restarted.
+5. After the restart aicrewd's log has no `no task.read credential`
+   warning, and `aicrew gate --json` (`DIR/upgrade-gate-after.json`)
+   reads G7, G8 and G10 with neither sentence on any gate.
+
+`bringup.py gatebinding` holds the two answers; its tests read both
+sentences from the product's source, so a rewording there fails them.
+
 **The first cycle reads unchanged.** Both snapshots go through the cycle's
 checks of the step done, and `simupgrade same` compares them, failing on
 any difference. Its output is `DIR/upgrade-same-*.txt`, and its last line
@@ -1126,6 +1157,16 @@ container where an installed member's service restarts. The copy of this
 tree's files into the containers stands for the download of the new
 release. The installers' command lines are the documented ones,
 unchanged, and nothing in a store, a home or a unit is edited by hand.
+The hub runs the tested aimem from the start, and its `peer provision`
+writes only `aimem-peer.token`, which the release the run starts from does
+not read. So in the upgrade runs the setup makes the directory a hub
+provisioned before aimem 0.24.0 left: `aimem identity peer register`, then
+`aimem identity cred issue --operation OP` once for each of the six
+operations into the file DEVELOPMENT.md names for it ("Binding a hub"),
+and `aimem-hub-id` from `aimem identity peer list`. That stands for an
+older hub's provisioning and is no operator step. The hub keeps its copy
+of the directory for the move's rerun of provision; the other scenarios
+remove it once it is carried to aicrewd's host.
 
 **From aimem below the minimum** (`scripts/pilot-sim.sh -upgrade
 -below-minimum`, CI job `pilot-sim-upgrade-below-minimum`). The same
@@ -1152,7 +1193,7 @@ differs from the upgrade above in three places:
    this exact instruction (`smoke.py below`):
 
    ```text
-   aimem 0.11.0 or later is required. Install aimem v0.19.0 (the release this aicrew is tested with) with its verifying installer, from the aiforge export /opt/aicrew-export: `cd "$(mktemp -d)" && AIMEM_BASE='/opt/aicrew-export' AIMEM_VERSION=v0.19.0 bash '/opt/aicrew-export/aimem/v0.19.0/boot.sh'`; then rerun `aicrew-agent check`
+   aimem 0.11.0 or later is required. Install aimem v0.26.0 (the release this aicrew is tested with) with its verifying installer, from the aiforge export /opt/aicrew-export: `cd "$(mktemp -d)" && AIMEM_BASE='/opt/aicrew-export' AIMEM_VERSION=v0.26.0 bash '/opt/aicrew-export/aimem/v0.26.0/boot.sh'`; then rerun `aicrew-agent check`
    ```
 
 2. After the first cycle reads unchanged (`upgrade-after`), the
@@ -1188,7 +1229,8 @@ job 14 minutes 49 seconds):
   the export. The first cycle's records read the same, and the second
   cycle and the kept-records check passed.
 
-The scenario `upgrade` is bounded to 15 minutes and `upgrade-kept` to 5;
+The scenario `upgrade` is bounded to 15 minutes, `move-binding` to 10 and
+`upgrade-kept` to 5;
 the others keep their bounds above. A green run on a 6-vCPU host took 15
 minutes: the setup 2.2, a cycle 5 to 6, the upgrade itself half a minute.
 
@@ -1289,8 +1331,9 @@ point answered:
    comments and the reservation still naming the worker as its holder. The
    runner takes it once `aicrew escalations list --open` lists the
    escalation and the comment is there. aimem takes the comment from the
-   coordinator of the team that holds the task from v0.19.0, the `tested`
-   aimem of `internal/agent/supported.json`.
+   coordinator of the team that holds the task from v0.19.0; the
+   simulation runs v0.26.0, the `tested` aimem of
+   `internal/agent/supported.json`.
 3. The operator's login ran the three lines of DEVELOPMENT.md (`list
    --open`, `show`, `answer`) under the operator credential. The record's
    `answered_by` is `operator:aicrew-operator`, the audit has the answer

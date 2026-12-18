@@ -3,6 +3,7 @@
     cycle.py check STEP DIR [CASE]
     cycle.py state STORE_DIR TASK   (the attempt's STATE/PHASE and pull requests)
     cycle.py pull STORE_DIR TASK    (the number of the attempt's pull request)
+    cycle.py attempt STORE_DIR TASK (the ID of the task's latest attempt)
     cycle.py settled STORE_DIR TASK (exit 0 once every message to a member about the task is acked)
     cycle.py merge_escalation STORE_DIR TASK (the open merge escalation aicrewd's merge job raised for
                                     the task's attempt, with its reason code; exit 1 when there is none)
@@ -568,6 +569,14 @@ def pull(store, task):
     return rows[-1][0] if rows else None
 
 
+def attempt(store, task):
+    """The ID of the task's latest attempt."""
+    db = sqlite3.connect(os.path.join(store, "aicrew.db"))
+    row = db.execute("SELECT id FROM attempts WHERE task_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
+                     (task,)).fetchone()
+    return row[0] if row else None
+
+
 def unacked(db, agent, attempt, task):
     """The messages to agent about the attempt or the task that a turn read and has not acked yet,
     as (seq, kind): what the check fails on, and what quiet waits for."""
@@ -634,6 +643,10 @@ def main(argv):
         e = merge_escalation(argv[1], argv[2])
         print(e or "")
         return 0 if e else 1
+    if len(argv) == 3 and argv[0] == "attempt":
+        a = latest_attempt(argv[1], argv[2])
+        print(a or "")
+        return 0 if a else 1
     if len(argv) == 3 and argv[0] == "pull":
         n = pull(argv[1], argv[2])
         print(n or "")

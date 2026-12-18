@@ -254,7 +254,8 @@ Once for each project, before the launchers are upgraded:
    directory that holds `aimem-peer.token`, then a restart of aicrewd
    (DEVELOPMENT.md, "Binding a hub" and "Moving a hub to one peer
    credential"). The hub's aimem issues that file from its release with
-   credential lists, 0.24.0.
+   credential lists, 0.24.0, by a rerun of `aimem identity peer
+   provision` with the first provisioning's arguments.
 4. The required check on the base branch: a rule on the project's default
    branch that requires the check `hub-gate` from the hub's App, for
    every account, the repository's owner too, with no bypass, which G6

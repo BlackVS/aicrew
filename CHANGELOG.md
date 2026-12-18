@@ -47,8 +47,18 @@ In this order:
 
 1. **The hub's aimem, to 0.24.0 or later** (tested with 0.26.0), as
    aimem's own release notes say. aimem 0.24.0 is the first release that
-   issues one peer credential for aicrewd, which step 3 needs.
-2. **aicrewd, on the hub host.** As root, rerun the installer at the new
+   issues one peer credential for aicrewd, which step 4 needs.
+2. **Pause the team's members**, every one, before aicrewd's upgrade:
+
+   ```sh
+   aicrew member pause --team TEAM_ID --agent AGENT_ID --reason "the upgrade"
+   ```
+
+   An aicrewd of this release refuses an accept that names no head ("an
+   accept names the head it reviewed"), and a coordinator of 0.11.9 names
+   none, so a coordinator left running between this step and its own
+   upgrade in step 5 has each accept refused.
+3. **aicrewd, on the hub host.** As root, rerun the installer at the new
    tag:
 
    ```sh
@@ -60,18 +70,19 @@ In this order:
    upgrading on a hub host"). Upgrade aicrewd before the members: a
    coordinator of this release names the head in its accept, and an older
    aicrewd refuses that accept.
-3. **The hub's binding, moved to one peer credential**
+4. **The hub's binding, moved to one peer credential**
    (docs/DEVELOPMENT.md, "Moving a hub to one peer credential"). Until it
    moves, aicrewd's log warns at each start `no task.read credential`, and
    the gate check cannot read the board's gates G8 and G10, so no pull
    request is merged by the hub.
    1. On the hub, rerun `aimem identity peer provision` with the same
       service, `--endpoint`, trust flag and `--output-dir` as the first
-      provisioning, for example:
+      provisioning, and the hub's admin flags, for example:
 
       ```sh
       aimem identity peer provision aicrew-service --endpoint https://HUB_HOST:PORT/v1/crew/introspect \
-        --peer-trust-pin PIN --output-dir DIR --expires 30d
+        --peer-trust-pin PIN --output-dir DIR --expires 30d \
+        --hub https://HUB_HOST:PORT --admin-token-file ADMIN_TOKEN_FILE
       ```
 
       It writes `aimem-peer.token` beside the old files and names the
@@ -88,8 +99,8 @@ In this order:
 
       It says that the per-operation files in the directory are not used.
    3. Restart aicrewd. Its log no longer warns `no task.read credential`.
-4. **Each member's host**, once aicrewd is upgraded: the member's aimem at
-   the tested 0.26.0 (docs/BRING-UP.md, step 5's aimem line), then the
+5. **Each member's host**, once aicrewd is upgraded: the member's aimem at
+   the tested 0.26.0 (the aimem line of docs/BRING-UP.md, "5. The tools"), then the
    three steps of docs/BRING-UP.md, "Upgrading a member", in their order:
    1. As that user, rerun the member one-liner. It stops the account's
       registered member services that run, swaps the binaries and starts
@@ -120,6 +131,8 @@ In this order:
       report is `restart_required`, with `update` in its `changes`.
    3. Restart the service: `aicrew-agent service restart --home HOME`.
       Skip it for a member a person stopped.
+6. **Resume the members** paused in step 2, once each runs this release:
+   `aicrew member resume --team TEAM_ID --agent AGENT_ID`.
 
 ### When the hub merges, and when it does not
 

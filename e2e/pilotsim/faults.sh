@@ -722,16 +722,15 @@ case_f7() {
   { hub cat /home/aimem/admin.token; echo; } >> "$known"
   # aicrewd's credentials, as b4 knows them: the operator's token, and every
   # peer credential the hub provisioned (moved to aicrewd's host by archive,
-  # not through into), at least the five b4 names.
+  # not through into), at least the one peer credential the tested aimem's
+  # provision writes (aimem 0.24.0 and later), aimem-peer.token.
   peers=$(op sh -c 'cd "$1/peer" && ls *.token' sh "$OPS_HOME") || fail "case F7: the peer credentials on aicrewd's host"
   for f in aicrew/etc/operator.token $peers; do
     case $f in aicrew/*) ;; *) f=peer/$f ;; esac
     op sh -c 'test -s "$1" && cat "$1"' sh "$OPS_HOME/$f" >> "$known" || fail "case F7: no $OPS_HOME/$f to know"
     echo >> "$known"
   done
-  for f in redeem read team-register team-read board-read; do
-    op test -s "$OPS_HOME/peer/aimem-$f.token" || fail "case F7: no peer credential aimem-$f.token to know"
-  done
+  op test -s "$OPS_HOME/peer/aimem-peer.token" || fail "case F7: no peer credential aimem-peer.token to know"
   dc exec -T sim-px-crew sh -c 'cat /var/lib/simproxy/proofs 2>/dev/null || true' >> "$known"
   for role in coordinator worker indep; do
     dc exec -T -u member "sim-$role" sh -c 'cat "$1"/aimem/aicrew-sessions/*.json 2>/dev/null || true' sh "$(mhome "$role")" |

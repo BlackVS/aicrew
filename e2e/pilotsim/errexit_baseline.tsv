@@ -267,7 +267,7 @@ H2	e2e/pilotsim/faults.sh	wait "$pid" || true
 H7	e2e/pilotsim/faults.sh	hubapi PUT "/v1/tasks/$TASK" "$(python3 "$SIM/cases.py" cancel_body "$CYC/task-cancel.json")" >/dev/null
 H2	e2e/pilotsim/faults.sh	python3 "$SIM/cases.py" recovered "$D" release || fail "case F6-unreachable: the attempt is not closed as recovered"
 H2	e2e/pilotsim/faults.sh	op sh -c 'test -s "$1" && cat "$1"' sh "$OPS_HOME/$f" >> "$known" || fail "case F7: no $OPS_HOME/$f to know"
-H2	e2e/pilotsim/faults.sh	op test -s "$OPS_HOME/peer/aimem-$f.token" || fail "case F7: no peer credential aimem-$f.token to know"
+H2	e2e/pilotsim/faults.sh	op test -s "$OPS_HOME/peer/aimem-peer.token" || fail "case F7: no peer credential aimem-peer.token to know"
 H2	e2e/pilotsim/faults.sh	store_copy "$CYC/store" || fail "no stable copy of aicrewd's store for F7"
 H2	e2e/pilotsim/faults.sh	python3 "$SIM/cases.py" scan "$known" "$OUT" "$CYC/store" "$STAGE" "$KNOWN_DIR" > "$KNOWN_DIR/scan.out" 2> "$KNOWN_DIR/scan.err" || code=$?
 H2	e2e/pilotsim/queue.sh	qstate() { store_copy "$QD/peek" && python3 "$SIM/queuerecord.py" state "$QD/peek" "$1"; }

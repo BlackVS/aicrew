@@ -307,6 +307,13 @@ NO_REVIEW_READ = "no_review_read_credential"
 # The board's gates, which the check reads only after G1 and G3 (the
 # forge identity and the pull request's read).
 BOARD_GATES = ("G7 external review", "G8 internal review", "G10 size")
+# The texts of a board gate that was not read (internal/gatecheck/gatecheck.go
+# and hubgates.go): the check stopped before it ("not read", "not read: ..."),
+# the hub's peer reads are absent, or the read was refused or failed. Before
+# the move G8 is such a failed read, with NO_REVIEW_READ as its reason.
+NOT_READ = ("not read", "the hub's peer reads are not configured",
+            "the hub's board read gives no typed size for the task")
+READ_FAILED = ("could not be read", "cannot be read")
 
 
 def gatebinding(js, when):
@@ -323,8 +330,10 @@ def gatebinding(js, when):
         t = res.get(g)
         if t is None:
             errs.append("no answer for %s" % g)
-        elif t.startswith("not read:") or t == "the hub's peer reads are not configured":
-            errs.append("%s was not read: %s" % (g, t))
+        elif not t or t in NOT_READ or t.startswith("not read:"):
+            errs.append("%s was not read: %r" % (g, t))
+        elif when == "after" and any(w in t for w in READ_FAILED):
+            errs.append("%s was not read after the move: %s" % (g, t))
     if when == "before":
         if res.get("G10 size") != NO_TASK_READ:
             errs.append("G10 does not say that the binding has no task.read credential: %r" % res.get("G10 size"))

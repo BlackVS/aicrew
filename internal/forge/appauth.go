@@ -12,6 +12,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -143,3 +144,23 @@ func usableToken(t string) bool {
 
 // ErrNoToken is an exchange the forge answered without a usable token.
 var ErrNoToken = errors.New("the forge's answer carried no usable token")
+
+// AppLogin is the account name under which the forge shows what the App
+// did, a merge included: its slug with "[bot]", from GET /app read with
+// the App's own jwt. Every App may read it; it needs no permission of an
+// installation. An answer without a usable slug is an error.
+func (c *Client) AppLogin(ctx context.Context, host, jwt string) (string, error) {
+	var out struct {
+		Slug string `json:"slug"`
+	}
+	if err := c.do(ctx, http.MethodGet, host, GitHub, jwt, "/app", nil, &out); err != nil {
+		return "", err
+	}
+	if !appSlug.MatchString(out.Slug) {
+		return "", errors.New("the forge's answer names no usable slug of the hub's app")
+	}
+	return out.Slug + "[bot]", nil
+}
+
+// appSlug is the form of a GitHub App's slug.
+var appSlug = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,99}$`)

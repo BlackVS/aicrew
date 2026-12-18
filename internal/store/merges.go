@@ -106,6 +106,23 @@ func (s *Store) PendingMerges(ctx context.Context, c Caller, teamID string) ([]P
 	return out, err
 }
 
+// attemptPull is the number of attempt a's pull request for every
+// reader that decides something about it (the gate check's subject, its
+// authors and the merge job's work): the number the accept read, and
+// before an accept, or for an accept that read none, the one its worker's
+// launcher reported last; 0 when none. The lists for people show the
+// launcher's last report instead (pullSeen), and say so.
+func attemptPull(ctx context.Context, q querier, a Attempt) (int64, error) {
+	if a.AcceptedPull > 0 {
+		return a.AcceptedPull, nil
+	}
+	p, err := pullSeen(ctx, q, a.ID)
+	if err != nil || p == nil {
+		return 0, err
+	}
+	return p.Number, nil
+}
+
 // pullSeen is the attempt's last observed pull request, or nil.
 func pullSeen(ctx context.Context, q querier, attemptID string) (*PullSeen, error) {
 	var (

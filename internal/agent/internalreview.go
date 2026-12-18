@@ -20,9 +20,8 @@ const internalReviewRule = "A review of a pull request by a holder of the archit
 // forgePostInterim is the one departure from the task's outcome the
 // architect allowed until the owner's word (2026-12-12): the author and the
 // coordinator still post their own review on the forge, because the
-// launcher's merge under rule A reads it there. It goes with the
-// launcher's gates when the merge moves to the hub.
+// coordinator's launcher's delivery check (delivery.go, the verify-delivery
+// run with its local review) reads it there.
 const forgePostInterim = " The attempt's worker and the coordinator record their own high review on the task the " +
-	"same way, and still post it on the forge as the pull-request rule says: the forge post stays only while the " +
-	"launcher's merge reads it, and is removed when the merge moves to the hub. The worker's own record never counts " +
-	"as an internal review."
+	"same way, and still post it on the forge as the pull-request rule says: the forge post stays while the " +
+	"launcher's delivery check reads it there. The worker's own record never counts as an internal review."

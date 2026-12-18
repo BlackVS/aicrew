@@ -4,6 +4,8 @@
     cycle.py state STORE_DIR TASK   (the attempt's STATE/PHASE and pull requests)
     cycle.py pull STORE_DIR TASK    (the number of the attempt's pull request)
     cycle.py settled STORE_DIR TASK (exit 0 once every message to a member about the task is acked)
+    cycle.py merge_escalation STORE_DIR TASK (the open merge escalation aicrewd's merge job raised for
+                                    the task's attempt, with its reason code; exit 1 when there is none)
     cycle.py quiet DIR              (exit 0 when no message the check below reads is delivered and not acked)
 
 DIR is the step's snapshot, which scripts/pilot-sim.sh takes read-only:
@@ -154,10 +156,29 @@ def check(step, d, case=""):
                "aicrewd: result finalized %d, delivered %d" % (a["finalized_result"], a["delivery_result"]))
     # No hold, and no escalation but case E1's one, answered by the
     # architect, and case E2's and O1's, answered by the operator: the other
-    # cycles have no question to raise.
+    # cycles have no question to raise. aicrewd's merge job leaves every
+    # accepted pull request on the simulation's Gitea for a person, with one
+    # escalation of category merge, which the operator answers before the
+    # merge (MERGE-RULE.md, "The merge on the hub").
+    # A cycle merged before the merge job existed (the upgrade scenario's
+    # first cycle, read again after the upgrade) has no merge escalation:
+    # the store at the cycle's merge step decides, not the store read now.
+    job_era = merge_job_era(d, db)
     holds = q("SELECT agent_id, kind FROM member_holds")
     expect(not holds, "aicrewd: member holds %s" % [tuple(h) for h in holds])
-    escalations = q("SELECT id, answered_by FROM escalations WHERE task_id = ?", task)
+    merges = q("SELECT id, answered_by FROM escalations WHERE task_id = ? AND %s = 'merge'" % CATEGORY, task)
+    if not job_era:
+        expect(not merges, "aicrewd: %d merge escalations on the task, from a release without the merge job" % len(merges))
+    elif after("merge"):
+        expect(len(merges) == 1 and merges[0]["answered_by"].startswith("operator"),
+               "aicrewd: the merge escalations on the task are %s" % [tuple(e) for e in merges])
+        jobs = q("SELECT state, code, escalation_id FROM merge_jobs WHERE attempt_id = ?", a["id"])
+        expect(not jobs or (jobs[0]["escalation_id"] == (merges[0]["id"] if merges else "") and
+                            jobs[0]["state"] in ("left", "merged")),
+               "aicrewd: the merge job's records are %s" % [tuple(j) for j in jobs])
+    else:
+        expect(len(merges) <= 1, "aicrewd: %d merge escalations on the task" % len(merges))
+    escalations = q("SELECT id, answered_by FROM escalations WHERE task_id = ? AND %s != 'merge'" % CATEGORY, task)
     if case in ("E1", "E2", "O1"):
         answerer = "architect:" if case == "E1" else "operator"
         expect(len(escalations) == 1 and escalations[0]["answered_by"].startswith(answerer),
@@ -169,7 +190,9 @@ def check(step, d, case=""):
                    "aimem: no [escalation.request %s] comment on the task" % escalations[0]["id"])
     else:
         expect(not escalations, "aicrewd: %d escalations on the task" % len(escalations))
-    unanswered = q("SELECT id FROM escalations WHERE answered_at = ''")
+    # The merge escalation is open from the accept until the operator's
+    # merge; every other escalation is answered at each step.
+    unanswered = q("SELECT id FROM escalations WHERE answered_at = '' AND %s != 'merge'" % CATEGORY)
     expect(not unanswered, "aicrewd: %d open escalations" % len(unanswered))
     # Each turn of a member reports its cost: the scripted client costs 0.
     for role in ("coordinator", "worker"):
@@ -179,7 +202,9 @@ def check(step, d, case=""):
                    "aicrewd: the %s's turn reports %s" % (role, [r["cost_usd"] for r in reports]))
     # The audit: the operator's calls are the runner's own, and a member
     # calls only member operations.
-    allowed = OPERATOR_OPS | (CASE_OPS if case else set())
+    # The audit is the whole store's: a later cycle's answer to its merge
+    # escalation is in it when an earlier cycle is read again.
+    allowed = OPERATOR_OPS | (CASE_OPS if case else set()) | ({"escalation.answer"} if has_merge_jobs(db) else set())
     offered = max(int(os.environ.get("PILOTSIM_OFFERED_NUDGES") or 0), 0)
     for r in q("SELECT caller_kind, caller_id, operation FROM audit"):
         if r["caller_kind"] == "operator" and r["operation"] == "control.nudge" and not case and offered > 0:
@@ -500,6 +525,41 @@ def state(store, task):
     return "%s/%s %d" % rows[-1] if rows else "none"
 
 
+# An escalation's category is a field of its stored request.
+CATEGORY = "json_extract(request, '$.category')"
+
+
+def has_merge_jobs(db):
+    return bool(db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'merge_jobs'").fetchall())
+
+
+def merge_job_era(d, db):
+    """Whether the store had the merge job at the cycle's merge step: the
+    cycle's merge snapshot beside D when there is one, else D's own store."""
+    at_merge = os.path.join(os.path.dirname(os.path.abspath(d)), "merge", "store", "aicrew.db")
+    if os.path.abspath(d) != os.path.dirname(os.path.dirname(at_merge)) and os.path.exists(at_merge):
+        m = sqlite3.connect(at_merge)
+        try:
+            return has_merge_jobs(m)
+        finally:
+            m.close()
+    return has_merge_jobs(db)
+
+
+def merge_escalation(store, task):
+    """The open escalation of category merge on the task, and the merge
+    job's record that left it, as "ID CODE", or None. A store without the
+    merge job (a release before it) answers "- no_job": nothing to answer."""
+    db = sqlite3.connect(os.path.join(store, "aicrew.db"))
+    if not has_merge_jobs(db):
+        return "- no_job"
+    rows = db.execute("""SELECT e.id, j.code FROM escalations e JOIN merge_jobs j ON j.escalation_id = e.id
+                         WHERE e.task_id = ? AND json_extract(e.request, '$.category') = 'merge' AND e.answered_at = ''
+                           AND j.state = 'left'
+                         ORDER BY e.created_at""", (task,)).fetchall()
+    return "%s %s" % rows[-1] if rows else None
+
+
 def pull(store, task):
     """The number of the pull request of the task's latest attempt."""
     db = sqlite3.connect(os.path.join(store, "aicrew.db"))
@@ -570,6 +630,10 @@ def main(argv):
         if left:
             print("not acked: seq %s" % ", ".join(str(r[0]) for r in left))
         return 1 if left else 0
+    if len(argv) == 3 and argv[0] == "merge_escalation":
+        e = merge_escalation(argv[1], argv[2])
+        print(e or "")
+        return 0 if e else 1
     if len(argv) == 3 and argv[0] == "pull":
         n = pull(argv[1], argv[2])
         print(n or "")

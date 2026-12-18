@@ -225,8 +225,15 @@ type check struct {
 func (k *check) run(ctx context.Context) {
 	k.stored()
 	if k.r.Number == 0 {
-		// A G2 the store's read already decided keeps its value and reason.
-		if !k.a.has(GateAttempt) {
+		// A G2 the store's read already decided keeps its value and reason:
+		// an attempt that is not accepted keeps its own. An accept that named
+		// no head the hub checked is left for a person whether or not a pull
+		// request is known yet (branch).
+		switch {
+		case k.a.has(GateAttempt):
+		case k.r.Attempt != nil && k.r.Attempt.AcceptedHead == "":
+			k.a.set(GateAttempt, Person, acceptNoHead, k.r.Attempt.ID, k.r.ProjectID)
+		default:
 			k.a.set(GateAttempt, Fail, "no pull request is known for attempt %s yet", k.r.Attempt.ID)
 		}
 		k.a.rest(notReadNoPull)
@@ -255,7 +262,8 @@ func (k *check) identity(ctx context.Context) bool {
 	u, err := k.IDs.Use(ctx, r.ProjectID, r.Host)
 	switch {
 	case errors.Is(err, forgeident.ErrNoIdentity):
-		k.a.set(GateIdentity, Person, "no forge identity is set for project %s: the product merges nothing there", r.ProjectID)
+		k.a.set(GateIdentity, Person, "the hub has no forge identity for project %s: the operator sets it with aicrew forge-identity set, "+
+			"and a person merges until then", r.ProjectID)
 		return false
 	case err != nil:
 		k.a.set(GateIdentity, Unknown, "%s", strings.TrimPrefix(err.Error(), forgeident.ErrUnknown.Error()+": "))

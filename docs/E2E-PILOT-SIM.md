@@ -19,6 +19,14 @@ the run's report, its bounds and the CI workflow. **I6** (task
 `01a17d9b-5c3b`) adds the upgrade scenario ([below](#the-upgrade-scenario)).
 b4's other faults come in I4b-2.
 
+The merge on the hub (task `01a2607b-3504`, MERGE-RULE.md): the
+simulation's forge is Gitea, on which aicrewd's merge job merges nothing.
+After each accept it leaves the pull request for a person with one
+escalation of category `merge`, and the operator's merge first answers it
+(`merge it yourself`); the cycle's checks expect exactly that one, answered
+by the operator. The GitHub merge and its escalation run in process, as
+`TestMergeScenario` in `internal/server`, a step of the `pilot-sim` job.
+
 ## Running it
 
 On Linux with Docker, best on a host of its own (see "A dedicated host"

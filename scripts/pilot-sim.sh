@@ -1294,7 +1294,19 @@ file_task() {
 }
 # merge: the operator merges the pull request as a person once its gates
 # are green; MERGE is its merge commit.
+# merge: the operator's merge as a person. aicrewd's merge job merges
+# nothing on Gitea: once the coordinator accepted, it leaves the pull request
+# for a person with one escalation of category merge (MERGE-RULE.md, "The
+# merge on the hub"), which the operator answers before merging.
+merge_left() {
+  store_copy "$CYC/peek" && MERGE_ESC=$(python3 "$SIM/cycle.py" merge_escalation "$CYC/peek" "$TASK")
+}
 merge() {
+  waitfor "aicrewd's merge escalation for #$PULL" 120 merge_left
+  [ "$MERGE_ESC" = "- no_job" ] || op aicrew escalations answer --id "${MERGE_ESC%% *}" --decision "merge it yourself" \
+    --rationale "The operator merges the pull request on the forge." > "$CYC/merge-answer.json" 2> "$CYC/merge-mirror.txt" ||
+    fail "aicrew escalations answer for the merge escalation of #$PULL ($CYC/merge-mirror.txt)"
+  [ "$MERGE_ESC" = "- no_job" ] || ev observation task="$TASK" what="the merge job left #$PULL for a person: ${MERGE_ESC#* }"
   forge POST "$PILOT/pulls/$PULL/merge" '{"Do":"merge"}' >/dev/null
   MERGE=$(pilot_field merge_commit_sha)
 }

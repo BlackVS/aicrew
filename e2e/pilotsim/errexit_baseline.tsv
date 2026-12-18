@@ -129,6 +129,8 @@ H2	scripts/pilot-sim.sh	px "$p" log > "$1/proxy/$p.jsonl" || fail "sim-px-$p's r
 H2	scripts/pilot-sim.sh	dc exec -T -u member "sim-$role" sh -c '[ -f "$1" ] || exit 3; cat "$1"' sh "$(mhome "$role")/$f" > "$d/homes/$role/${f##*/}" || rc=$?
 H2	scripts/pilot-sim.sh	mcheck worker > "$d/homes/worker/check.json" || true
 H2	scripts/pilot-sim.sh	if python3 "$SIM/cycle.py" check "$1" "$D" ${2:+"$2"}; then
+H2	scripts/pilot-sim.sh	store_copy "$CYC/peek" && MERGE_ESC=$(python3 "$SIM/cycle.py" merge_escalation "$CYC/peek" "$TASK")
+H2	scripts/pilot-sim.sh	[ "$MERGE_ESC" = "- no_job" ] || op aicrew escalations answer --id "${MERGE_ESC%% *}" --decision "merge it yourself" --rationale "The operator merges the pull request on the forge." > "$CYC/merge-answer.json" 2> "$CYC/merge-mirror.txt" || fail "aicrew escalations answer for the merge escalation of #$PULL ($CYC/merge-mirror.txt)"
 H2	scripts/pilot-sim.sh	settled() { store_copy "$CYC/peek" && python3 "$SIM/cycle.py" settled "$CYC/peek" "$TASK"; }
 H2	scripts/pilot-sim.sh	coord sh -c "$VERIFY_DELIVERY"' \ --pr "https://sim-gitea:3000/operator/pilot/pulls/$1" --api-base https://sim-gitea:3000/api/v1 \ --review-author local=sim-coordinator --review-author external=sim-hands' sh "$PULL" > "$CYC/verify.json" || fail "cycle $CYCLE: verify-delivery did not confirm #$PULL ($CYC/verify.json)"
 H7	scripts/pilot-sim.sh	into_container() { docker cp "$2/." "$(dc ps -aq "$1")":/opt/aicrew-upgrade; }

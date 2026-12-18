@@ -744,6 +744,40 @@ Upgrade the hub's aicrewd first, then the members: a release whose
 coordinator's accept names the reviewed head (DEVELOPMENT.md, "The accept's
 head") is refused by an older aicrewd.
 
+From the release in which the hub merges (MERGE-RULE.md, "The merge on the
+hub"), a coordinator's launcher merges nothing. The product then merges
+nothing for a project until the things MERGE-RULE.md lists under "Before
+the product merges for a project" are in place. Set once for each project,
+before the launchers are upgraded:
+- the project's forge identity on the hub (`aicrew forge-identity set`);
+- the project's repository in aimem (`aimem project repo set`);
+- the hub's binding moved to one peer credential (`aicrew hub add` with
+  `aimem-peer.token`, from aimem 0.24.0);
+- the required check `hub-gate` from the hub's App on the project's
+  default branch, for everyone;
+- a valid `.aicrew/sensitive-paths` on that branch;
+- the project's review gates record in aimem (`aimem project gates set`,
+  external review required with the reviewer's account, or none);
+- the team's review roles (`aimem identity team role-set`), and each
+  worker's join linked to an aimem user.
+
+Each task and its pull request then need:
+- the task's size, set by the coordinator before the offer;
+- the reviews at the head that the review gates record asks for: with
+  `required`, the named external reviewer's READY comment; with `none`,
+  an internal review record by a member with the reviewer or architect
+  role who is not an author; from size M up, an architect's review record
+  as well;
+- CI at the head besides `hub-gate`.
+
+Every pull request on Gitea or GitLab goes to a person. Without the
+repository in aimem, the coordinator's offer is refused
+(`repository_mismatch`); without anything else on the list, each accepted
+pull request is left for a person, at once or after a day of waiting, with
+an escalation whose gate sentence names what is missing.
+
+A home's `state/stops.json` is no longer read and may be deleted.
+
 An upgrade is three steps on each member's host, in this order:
 1. Step 5's aicrew one-liner, at the new release's tag. It replaces the
    binaries. A home's service that runs is stopped before the swap and
@@ -840,8 +874,8 @@ is edited by hand. In this order:
 ## The operator during a cycle
 
 Once the team is resumed, the coordinator offers a task, the worker works
-on it and opens its pull request, and the reviews and CI decide when a
-person merges it. The operator watches and answers with these commands,
+on it and opens its pull request, and the reviews and CI decide when the
+hub merges it or leaves it to a person (MERGE-RULE.md). The operator watches and answers with these commands,
 on the host where the operator's commands run ("Before step 1"). Each
 prints JSON.
 
@@ -940,8 +974,10 @@ resume.
 **On the forge.** The worker's pull request carries the worker's review,
 the external reviewer's and the coordinator's, each naming the head it
 read, and CI's checks. When all three are `READY_FOR_HUMAN_MERGE` at the
-same head and CI is green, the pull request is marked ready, and a person
-merges it: neither the members nor the operator's commands merge. Until
+same head and CI is green, the pull request is marked ready. The hub
+merges an ordinary one on GitHub after the coordinator's accept, and leaves
+every other one, every one on Gitea or GitLab included, to a person with an
+escalation: neither the members nor the operator's commands merge. Until
 task 01a1fa07-5db2 is done, the readiness check does not read the
 worker's and the coordinator's reviews, whose headers are not yet in the
 form it reads, so the pull request waits for the person's own look at

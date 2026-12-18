@@ -16,6 +16,7 @@ import (
 	"github.com/BlackVS/aicrew/internal/aimemread"
 	"github.com/BlackVS/aicrew/internal/forge"
 	"github.com/BlackVS/aicrew/internal/forgeident"
+	"github.com/BlackVS/aicrew/internal/gatecheck"
 	"github.com/BlackVS/aicrew/internal/hubteams"
 	"github.com/BlackVS/aicrew/internal/reconcile"
 	"github.com/BlackVS/aicrew/internal/store"
@@ -81,6 +82,21 @@ type Server struct {
 	// accepthead.go), each through forge.HubClient; nil, as aicrewd builds
 	// the server, is a new client.
 	gateForge *forge.Client
+	// mergeEvery is how often the merge job looks (MergeEvery; tests
+	// shorten it), and bound, when set, replaces the hub's bound check
+	// (mergejob.go; tests stand in for it).
+	mergeEvery time.Duration
+	// mergeKick wakes the merge job after an accept, so it looks at once
+	// rather than at its next tick.
+	mergeKick chan struct{}
+	bound     func(c *forge.Client, app int64) forge.BoundCheck
+	// gateFn, when set, replaces the gate check the merge job runs. Only
+	// the job's tests set it, to stand in for the gates' many sources.
+	gateFn func(ctx context.Context, c store.Caller, id string) (gatecheck.Answer, store.Attempt, error)
+	// boardFn, when set, replaces the hub's peer reads the gate check
+	// reads. Only tests set it, to run the real gate check on review records
+	// they write.
+	boardFn func(teamID string) gatecheck.Board
 }
 
 // Option adjusts a Server before it serves.
@@ -93,6 +109,16 @@ func WithVerifier(v store.Verifier) Option { return func(s *Server) { s.verifier
 // WithGateForge replaces the gate check's forge client. It exists for
 // tests, which stand in for a forge.
 func WithGateForge(c *forge.Client) Option { return func(s *Server) { s.gateForge = c } }
+
+// WithBoundCheck replaces the hub's bound check on GitHub. It exists for
+// tests, which stand in for the forge's form of it.
+func WithBoundCheck(b func(c *forge.Client, app int64) forge.BoundCheck) Option {
+	return func(s *Server) { s.bound = b }
+}
+
+// WithMergeEvery replaces how often the merge job looks. It exists for
+// tests.
+func WithMergeEvery(d time.Duration) Option { return func(s *Server) { s.mergeEvery = d } }
 
 // WithReader replaces the read scope the configuration would build. It
 // exists for tests, which stand in for aimem.
@@ -197,6 +223,12 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		read := make(chan struct{})
 		go func() { s.runBoard(boardCtx); close(read) }()
 		defer func() { stopBoard(); <-read }()
+	}
+	if s.mergeEvery > 0 {
+		mergeCtx, stopMerges := context.WithCancel(ctx)
+		merged := make(chan struct{})
+		go func() { s.runMerges(mergeCtx); close(merged) }()
+		defer func() { stopMerges(); <-merged }()
 	}
 	eventsCtx, stopEvents := context.WithCancel(ctx)
 	delivered := make(chan struct{})
@@ -425,6 +457,8 @@ func (s *Server) bindHubs() error {
 	s.hubs = map[string]hubBinding{}
 	s.grantsEvery = GrantsRefresh
 	s.boardEvery = BoardTick
+	s.mergeEvery = MergeEvery
+	s.mergeKick = make(chan struct{}, 1)
 	s.eventsEvery = EventTick
 	if len(hubs) == 0 {
 		return nil

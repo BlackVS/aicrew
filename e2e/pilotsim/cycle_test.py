@@ -225,5 +225,47 @@ class QuietSnapshot(unittest.TestCase):
         self.assertEqual(cycle.quiet(self.d), [])
 
 
+class MergeJobEra(unittest.TestCase):
+    """The merge job's checks apply to a cycle whose merge step's store had
+    the job (task 01a2607b-3504): a first cycle read again after the upgrade
+    predates it."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def store(self, step, with_job):
+        path = os.path.join(self.tmp, "cycle-1", step, "store")
+        os.makedirs(path)
+        db = sqlite3.connect(os.path.join(path, "aicrew.db"))
+        db.execute("CREATE TABLE attempts (id TEXT)")
+        if with_job:
+            db.execute("CREATE TABLE merge_jobs (attempt_id TEXT)")
+        db.commit()
+        return os.path.join(self.tmp, "cycle-1", step), db
+
+    def test_upgrade_after_reads_the_merge_step(self):
+        self.store("merge", False)
+        d, db = self.store("upgrade-after", True)
+        self.addCleanup(db.close)
+        self.assertFalse(cycle.merge_job_era(d, db))
+
+    def test_job_at_the_merge_step(self):
+        self.store("merge", True)
+        d, db = self.store("done", True)
+        self.addCleanup(db.close)
+        self.assertTrue(cycle.merge_job_era(d, db))
+
+    def test_before_the_merge_step_reads_its_own_store(self):
+        d, db = self.store("accept", True)
+        self.addCleanup(db.close)
+        self.assertTrue(cycle.merge_job_era(d, db))
+
+    def test_the_merge_step_itself(self):
+        d, db = self.store("merge", False)
+        self.addCleanup(db.close)
+        self.assertFalse(cycle.merge_job_era(d, db))
+
+
 if __name__ == "__main__":
     unittest.main()

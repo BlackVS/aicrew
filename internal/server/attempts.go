@@ -537,6 +537,9 @@ func (s *Server) review(w http.ResponseWriter, r *http.Request) {
 		s.refuseSessionSaying(w, r, "accept_refused", false, 0, acceptPullMoved)
 		return
 	}
+	if err == nil && in.Decision == store.ReviewAccept {
+		s.kickMerges()
+	}
 	if err != nil || c.note == "" {
 		s.writeAttempt(w, r, a, err)
 		return

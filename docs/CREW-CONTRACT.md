@@ -1123,7 +1123,7 @@ coordinators are not told, and the hold stays its own.
 
 #### A coordinator's delivery check
 
-After a person merged an accepted result, the coordinator's launcher
+After the hub or a person merged an accepted result, the coordinator's launcher
 checks the delivery and takes the confirm-delivery step itself (task
 01a1fa19-19a4); a turn cannot, since its settings deny any command that
 names the home's credentials. Nothing of aicrewd's routes changes.

@@ -109,7 +109,7 @@ func downgradeToV10(t *testing.T, path string) {
 	}
 	stmts = append(stmts,
 		// Tables added after v10 that reference attempts go first.
-		`DROP TABLE member_hold_announcements`, `DROP TABLE member_holds`, `DROP TABLE turn_reports`, `DROP TABLE attempt_handoffs`, `DROP TABLE attempt_automation_runs`, `DROP TABLE attempt_pull_facts`, `DROP TABLE attempt_blocks`, `DROP TABLE timers`, `DROP TABLE event_runs`, `DROP TABLE event_deliveries`, `DROP TABLE events`,
+		`DROP TABLE merge_jobs`, `DROP TABLE member_hold_announcements`, `DROP TABLE member_holds`, `DROP TABLE turn_reports`, `DROP TABLE attempt_handoffs`, `DROP TABLE attempt_automation_runs`, `DROP TABLE attempt_pull_facts`, `DROP TABLE attempt_blocks`, `DROP TABLE timers`, `DROP TABLE event_runs`, `DROP TABLE event_deliveries`, `DROP TABLE events`,
 		`DROP TABLE scan_finals`, `DROP TABLE coordination_proofs`, `DROP TABLE superseded_updates`,
 		`DROP TABLE attempt_pulls`, `ALTER TABLE messages DROP COLUMN forge`,
 		`INSERT INTO attempts_v10 (`+attemptsV10Columns+`) SELECT `+attemptsV10Columns+` FROM attempts`,
@@ -521,9 +521,21 @@ func dropForgeIdentities(t *testing.T, raw *sql.DB) {
 	}
 }
 
+// dropMergeJobs takes a store back to v42.
+func dropMergeJobs(t *testing.T, raw *sql.DB) {
+	t.Helper()
+	if _, err := raw.Exec(`DROP TABLE merge_jobs`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`ALTER TABLE attempts DROP COLUMN accepted_pull`); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // dropAcceptedHead takes a store back to v41.
 func dropAcceptedHead(t *testing.T, raw *sql.DB) {
 	t.Helper()
+	dropMergeJobs(t, raw)
 	if _, err := raw.Exec(`ALTER TABLE attempts DROP COLUMN accepted_head`); err != nil {
 		t.Fatal(err)
 	}
@@ -1464,5 +1476,37 @@ func TestMigrationV42AddsTheAcceptedHead(t *testing.T) {
 	if err := s2.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(accepted_result > 0), 0), COALESCE(SUM(accepted_head != ''), 0) FROM attempts`).Scan(
 		&after, &acceptedAfter, &heads); err != nil || after != before || acceptedAfter != accepted || heads != 0 {
 		t.Fatalf("after v42: %d attempts (were %d), %d accepted (were %d), %d heads, %v", after, before, acceptedAfter, accepted, heads, err)
+	}
+}
+
+// Schema v43 adds the hub's merge jobs (aicrew task 01a2607b-3504) and
+// keeps every attempt: a store of v42 opens with no record, and the job
+// starts every accepted attempt at its first look.
+func TestMigrationV43AddsTheMergeJobs(t *testing.T) {
+	ctx := context.Background()
+	s, path := populatedStore(t)
+	var before int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM attempts`).Scan(&before); err != nil || before == 0 {
+		t.Fatalf("the populated store's attempts: %d, %v", before, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw := rawDB(t, path)
+	dropMergeJobs(t, raw)
+	if _, err := raw.Exec(`UPDATE schema_version SET version = 42`); err != nil {
+		t.Fatal(err)
+	}
+	s2, err := Open(ctx, path)
+	if err != nil {
+		t.Fatalf("open the v42 store: %v", err)
+	}
+	defer s2.Close()
+	var after, jobs, pulls int
+	if err := s2.db.QueryRow(`SELECT (SELECT COUNT(*) FROM attempts), (SELECT COUNT(*) FROM merge_jobs),
+		(SELECT COUNT(*) FROM attempts WHERE accepted_pull != 0)`).Scan(&after, &jobs, &pulls); err != nil ||
+		after != before || jobs != 0 || pulls != 0 {
+		t.Fatalf("after v43: %d attempts (were %d), %d merge jobs, %d accepted pull requests, %v", after, before, jobs,
+			pulls, err)
 	}
 }

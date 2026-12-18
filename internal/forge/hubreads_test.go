@@ -68,7 +68,7 @@ func TestCheckRunsAt(t *testing.T) {
 	page := func(total, n int, head string) string {
 		var runs []string
 		for i := 0; i < n; i++ {
-			runs = append(runs, fmt.Sprintf(`{"name":"r%d","status":"completed","conclusion":"success","head_sha":%q,"app":{"id":5}}`, i, head))
+			runs = append(runs, fmt.Sprintf(`{"name":"r%d","status":"completed","conclusion":"success","head_sha":%q,"app":{"id":5},"id":%d}`, i, head, i+1))
 		}
 		return fmt.Sprintf(`{"total_count":%d,"check_runs":[%s]}`, total, strings.Join(runs, ","))
 	}
@@ -97,7 +97,7 @@ func TestCheckRunsAt(t *testing.T) {
 		t.Fatal("a list past the pages read was taken")
 	}
 	c, host = ruleForge(t, GitHub, routes{q(1): ok(`{"total_count":1,"check_runs":[{"name":"r","status":"completed","head_sha":"` +
-		sha + `","app":{"id":"5"}}]}`)})
+		sha + `","app":{"id":"5"},"id":1}]}`)})
 	if _, err := c.CheckRunsAt(context.Background(), host, "tok", "team/app", sha); err == nil {
 		t.Fatal("an application ID that is not a number was taken")
 	}
@@ -165,7 +165,7 @@ func TestCIListCountIsPageOnes(t *testing.T) {
 	runs := func(total, n int) string {
 		var rs []string
 		for i := 0; i < n; i++ {
-			rs = append(rs, fmt.Sprintf(`{"name":"r%d","status":"completed","conclusion":"success","head_sha":%q,"app":{"id":5}}`, i, sha))
+			rs = append(rs, fmt.Sprintf(`{"name":"r%d","status":"completed","conclusion":"success","head_sha":%q,"app":{"id":5},"id":%d}`, i, sha, i+1))
 		}
 		return fmt.Sprintf(`{"total_count":%d,"check_runs":[%s]}`, total, strings.Join(rs, ","))
 	}

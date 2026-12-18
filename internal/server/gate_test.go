@@ -22,8 +22,9 @@ import (
 // GET /v1/admin/gate answers the operator and an architect credential;
 // the credential is checked before the attempt is looked up, so an unknown
 // attempt is 404 only to a caller that may read it. An accepted attempt
-// with no pull request observed answers every gate, G2 failing and the
-// forge's gates not read, and never merge.
+// with no pull request observed answers every gate and never merge: the
+// accept could name no head without a pull request the hub read, so G2
+// answers person, and the forge's gates are not read.
 func TestGateRoute(t *testing.T) {
 	e := setupCoordination(t)
 	ctx := context.Background()
@@ -57,10 +58,12 @@ func TestGateRoute(t *testing.T) {
 	}
 	var a opapi.GateAnswer
 	got := e.adminCall(t, http.MethodGet, opapi.GatePath, e.opToken, q, nil, &a)
-	if got.status != http.StatusOK || a.AttemptID != id || a.Answer != opapi.GateUnknown || len(a.Gates) != 14 || a.Head != "" {
+	if got.status != http.StatusOK || a.AttemptID != id || a.Answer != opapi.GatePerson || len(a.Gates) != 14 || a.Head != "" {
 		t.Fatalf("the operator: %d %s", got.status, got.raw)
 	}
-	if g := a.Gates[1]; g.Gate != "G2 accepted result" || g.Value != "fail" || g.Text != "no pull request is known for attempt "+id+" yet" {
+	if g := a.Gates[1]; g.Gate != "G2 accepted result" || g.Value != "person" || g.Text != "the accept of attempt "+id+
+		" names no head the hub checked: it was recorded before the hub read accepted heads, or without a forge identity "+
+		"for project project-example" {
 		t.Fatalf("G2 %+v", g)
 	}
 	var cred opapi.ArchitectCredential

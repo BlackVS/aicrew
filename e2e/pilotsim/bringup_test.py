@@ -483,6 +483,8 @@ class GateBinding(Files):
         # A binding that already reads is not the state before the move.
         self.assertTrue(bringup.gatebinding(self.write("b", self.answer()), "before"))
         self.assertTrue(bringup.gatebinding(self.write("c", self.answer(G10_size=bringup.NO_TASK_READ)), "before"))
+        d = self.answer(G8_internal_review=self.before()["gates"][1]["text"])
+        self.assertTrue(bringup.gatebinding(self.write("d", d), "before"))
 
     def test_after_the_move(self):
         self.assertEqual(bringup.gatebinding(self.write("a", self.answer()), "after"), [])

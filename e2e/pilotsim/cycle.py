@@ -3,6 +3,7 @@
     cycle.py check STEP DIR [CASE]
     cycle.py state STORE_DIR TASK   (the attempt's STATE/PHASE and pull requests)
     cycle.py pull STORE_DIR TASK    (the number of the attempt's pull request)
+    cycle.py attempt STORE_DIR TASK (the ID of the task's latest attempt)
     cycle.py settled STORE_DIR TASK (exit 0 once every message to a member about the task is acked)
     cycle.py merge_escalation STORE_DIR TASK (the open merge escalation aicrewd's merge job raised for
                                     the task's attempt, with its reason code; exit 1 when there is none)
@@ -32,6 +33,10 @@ expectation and exits 1 when there is one; the snapshot stays for the report.
 PILOTSIM_OFFERED_NUDGES is the number of the operator's nudges the run made
 outside a case: the below-minimum upgrade run's offered turn, one, before
 the second cycle. The audit may hold that many control.nudge calls.
+
+PILOTSIM_BINDING_MOVED=1 says the upgrade scenario moved the hub's binding
+(scripts/pilot-sim.sh, move_binding): the audit may then hold the
+operator's forge_identity.set and gate.check calls of that move.
 
 PILOTSIM_BUILD_COMMIT is the commit this tree's members are built from: a
 worker home whose aicrew-agent is that build waits on its gates with the
@@ -72,6 +77,9 @@ OPERATOR_OPS = {"control.pause", "control.resume", "introspection.credential.iss
 # Case E1 issues the architect's credentials and revokes the throwaway one
 # (docs/BRING-UP.md step 8) before its raise.
 CASE_OPS = {"control.nudge", "architect.credential.issue", "architect.credential.revoke", "escalation.answer"}
+# The upgrade scenario's move of the hub's binding sets the project's forge
+# identity and reads the gate before and after (PILOTSIM_BINDING_MOVED).
+MOVE_OPS = {"forge_identity.set", "gate.check"}
 # The cases whose cycle cycle.py checks at the step done.
 CASES = ("P1", "P2", "P4", "E1", "E2", "O1", "P5", "F1", "F2", "F3")
 REVIEW_HEAD = re.compile(r"^\[(oh-code-review \(high\) review|hands-bot review)\] reviewed at head ([0-9a-f]{40})$", re.M)
@@ -205,6 +213,8 @@ def check(step, d, case=""):
     # The audit is the whole store's: a later cycle's answer to its merge
     # escalation is in it when an earlier cycle is read again.
     allowed = OPERATOR_OPS | (CASE_OPS if case else set()) | ({"escalation.answer"} if has_merge_jobs(db) else set())
+    if os.environ.get("PILOTSIM_BINDING_MOVED") == "1":
+        allowed |= MOVE_OPS
     offered = max(int(os.environ.get("PILOTSIM_OFFERED_NUDGES") or 0), 0)
     for r in q("SELECT caller_kind, caller_id, operation FROM audit"):
         if r["caller_kind"] == "operator" and r["operation"] == "control.nudge" and not case and offered > 0:
@@ -568,6 +578,17 @@ def pull(store, task):
     return rows[-1][0] if rows else None
 
 
+def latest_attempt(store, task):
+    """The ID of the task's latest attempt."""
+    db = sqlite3.connect(os.path.join(store, "aicrew.db"))
+    try:
+        row = db.execute("SELECT id FROM attempts WHERE task_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
+                         (task,)).fetchone()
+    finally:
+        db.close()
+    return row[0] if row else None
+
+
 def unacked(db, agent, attempt, task):
     """The messages to agent about the attempt or the task that a turn read and has not acked yet,
     as (seq, kind): what the check fails on, and what quiet waits for."""
@@ -634,6 +655,10 @@ def main(argv):
         e = merge_escalation(argv[1], argv[2])
         print(e or "")
         return 0 if e else 1
+    if len(argv) == 3 and argv[0] == "attempt":
+        a = latest_attempt(argv[1], argv[2])
+        print(a or "")
+        return 0 if a else 1
     if len(argv) == 3 and argv[0] == "pull":
         n = pull(argv[1], argv[2])
         print(n or "")

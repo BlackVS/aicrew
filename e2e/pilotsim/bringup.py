@@ -45,6 +45,14 @@ value the run knows, not only its form.
                                     rerun and restart has no notice that the
                                     managed deny rules are missing
                                     (rerun-after-upgrade)
+  bringup.py gatebinding JSON before|after
+                                    aicrew gate --json for an attempt whose
+                                    pull request is open read the board's
+                                    gates G7, G8 and G10; before the
+                                    binding's move G10 says the binding has no
+                                    task.read credential and G8 that it has no
+                                    review.read one, after it no gate says
+                                    either (the upgrade scenario's move)
   bringup.py same TEXT JSON PROJECT REPOSITORY HOST ACCOUNT REQUIRED
                                     aicrew-agent check's text is, line by line,
                                     the report its --json gives, as check prints
@@ -289,6 +297,55 @@ def denyrules(js):
             if n.startswith(DENY_NOTICE[0]) and DENY_NOTICE[1] in n]
 
 
+# The gate check's words for a binding of the per-operation files: G10's
+# sentence (internal/gatecheck/hubgates.go, ErrNoTaskRead) and the reason
+# G8 and G9 give when the binding cannot read reviews
+# (internal/server/reviews.go, reviewNoReviewRead).
+GATE_SOURCE = ("internal/gatecheck/hubgates.go", "internal/server/reviews.go")
+NO_TASK_READ = "the hub binding has no task.read credential: move it to one peer credential (aicrew hub add)"
+NO_REVIEW_READ = "no_review_read_credential"
+# The board's gates, which the check reads only after G1 and G3 (the
+# forge identity and the pull request's read).
+BOARD_GATES = ("G7 external review", "G8 internal review", "G10 size")
+# The texts of a board gate that was not read (internal/gatecheck/gatecheck.go
+# and hubgates.go): the check stopped before it ("not read", "not read: ..."),
+# the hub's peer reads are absent, or the read was refused or failed. Before
+# the move G8 is such a failed read, with NO_REVIEW_READ as its reason.
+NOT_READ = ("not read", "the hub's peer reads are not configured",
+            "the hub's board read gives no typed size for the task")
+READ_FAILED = ("could not be read", "cannot be read")
+
+
+def gatebinding(js, when):
+    if when not in ("before", "after"):
+        return ["the moment is %r, not before or after" % when]
+    res = {}
+    errs = []
+    # opapi.GateAnswer, as aicrew gate --json prints it.
+    for r in load(js).get("gates") or []:
+        if r.get("gate") in res:
+            errs.append("gate %s is answered twice" % r.get("gate"))
+        res[r.get("gate")] = r.get("text") or ""
+    for g in BOARD_GATES:
+        t = res.get(g)
+        if t is None:
+            errs.append("no answer for %s" % g)
+        elif not t or t in NOT_READ or t.startswith("not read:"):
+            errs.append("%s was not read: %r" % (g, t))
+        elif when == "after" and any(w in t for w in READ_FAILED):
+            errs.append("%s was not read after the move: %s" % (g, t))
+    if when == "before":
+        if res.get("G10 size") != NO_TASK_READ:
+            errs.append("G10 does not say that the binding has no task.read credential: %r" % res.get("G10 size"))
+        if NO_REVIEW_READ not in (res.get("G8 internal review") or ""):
+            errs.append("G8 does not say that the binding has no review.read credential: %r" % res.get("G8 internal review"))
+    else:
+        for g, t in sorted(res.items()):
+            if NO_TASK_READ in t or NO_REVIEW_READ in t:
+                errs.append("%s still says the binding lacks a credential: %s" % (g, t))
+    return errs
+
+
 def render(d):
     """The text aicrew-agent check prints for its JSON report d, line by
     line, as cmd/aicrew-agent/check.go prints it: the status, printWarnings,
@@ -390,9 +447,10 @@ COMMANDS = {
     "escalations": (2, lambda a: escalations(a[0], a[1])),
     "team": (3, lambda a: team(a[0], a[1], a[2:])),
     "denyrules": (1, lambda a: denyrules(a[0])),
+    "gatebinding": (2, lambda a: gatebinding(a[0], a[1])),
     "same": (7, lambda a: same(*a[:7])),
 }
-EXACT = {"granted", "versions", "join", "archinit", "merges", "escalations", "denyrules", "same"}
+EXACT = {"granted", "versions", "join", "archinit", "merges", "escalations", "denyrules", "gatebinding", "same"}
 
 
 def main(argv):

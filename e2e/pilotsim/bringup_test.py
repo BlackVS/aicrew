@@ -465,6 +465,96 @@ class Team(Files):
         self.assertTrue(self.check(self.team(members=self.team()["members"] + [{"agent_id": "a-1", "role": "independent"}])))
 
 
+class GateBinding(Files):
+    def answer(self, **texts):
+        base = {"G7 external review": "not a gate: the project requires no external review",
+                "G8 internal review": "no internal review at the head",
+                "G10 size": "the task has no size set"}
+        base.update({k.replace("_", " "): v for k, v in texts.items()})
+        return {"attempt_id": "a1", "repository": "operator/pilot", "number": 1, "head": "a" * 40, "answer": "unknown",
+                "gates": [{"gate": g, "value": "unknown", "text": t} for g, t in base.items()]}
+
+    def before(self):
+        return self.answer(G8_internal_review="the task's review records could not be read: " + bringup.NO_REVIEW_READ,
+                           G10_size=bringup.NO_TASK_READ)
+
+    def test_before_the_move(self):
+        self.assertEqual(bringup.gatebinding(self.write("a", self.before()), "before"), [])
+        # A binding that already reads is not the state before the move.
+        self.assertTrue(bringup.gatebinding(self.write("b", self.answer()), "before"))
+        self.assertTrue(bringup.gatebinding(self.write("c", self.answer(G10_size=bringup.NO_TASK_READ)), "before"))
+        d = self.answer(G8_internal_review=self.before()["gates"][1]["text"])
+        self.assertTrue(bringup.gatebinding(self.write("d", d), "before"))
+
+    def test_after_the_move(self):
+        self.assertEqual(bringup.gatebinding(self.write("a", self.answer()), "after"), [])
+        self.assertTrue(bringup.gatebinding(self.write("b", self.before()), "after"))
+        # Either sentence alone, on any gate, is still the old binding.
+        self.assertTrue(bringup.gatebinding(self.write("c", self.answer(G10_size=bringup.NO_TASK_READ)), "after"))
+        self.assertTrue(bringup.gatebinding(self.write("d", self.answer(
+            G9_architect_review="the task's review records could not be read: " + bringup.NO_REVIEW_READ)), "after"))
+
+    def test_the_board_must_be_read(self):
+        # A check that stopped at G1 or G3 reads no board gate, so it shows
+        # neither state.
+        for t in ("not read: the hub's forge identity is not usable", "the hub's peer reads are not configured",
+                  "not read: the pull request is not open at the requested head"):
+            d = self.answer(G7_external_review=t, G8_internal_review=t, G10_size=t)
+            self.assertTrue(bringup.gatebinding(self.write("a", d), "after"))
+        d = self.answer()
+        d["gates"] = [r for r in d["gates"] if r["gate"] != "G10 size"]
+        self.assertTrue(bringup.gatebinding(self.write("b", d), "after"))
+        d = self.answer()
+        d["gates"].append({"gate": "G10 size", "value": "pass", "text": "size S"})
+        self.assertTrue(bringup.gatebinding(self.write("c", d), "after"))
+        self.assertTrue(bringup.gatebinding(self.write("d", self.answer()), "later"))
+        # A gate the check did not reach, or whose read the hub refused or
+        # failed, shows no read: the bare "not read", an empty or absent text,
+        # the absent typed size, and after the move a failed read.
+        for t in ("not read", "", None, "the hub's board read gives no typed size for the task"):
+            for when in ("before", "after"):
+                d = self.before() if when == "before" else self.answer()
+                d["gates"][0]["text"] = t
+                self.assertTrue(bringup.gatebinding(self.write("e", d), when), (t, when))
+        for g, t in (("G7_external_review", "the project's review gates record could not be read: 403"),
+                     ("G7_external_review", "the project's review gates record cannot be read through the hub's peer read"),
+                     ("G8_internal_review", "the task's review records could not be read: forbidden"),
+                     ("G10_size", "the task's size could not be read: 403")):
+            self.assertTrue(bringup.gatebinding(self.write("f", self.answer(**{g: t})), "after"), t)
+        d = self.answer(G7_external_review="the project's review gates record could not be read: 403",
+                        G8_internal_review="the task's review records could not be read: forbidden",
+                        G10_size="the task's size could not be read: 403")
+        self.assertTrue(bringup.gatebinding(self.write("g", d), "after"))
+
+    def test_the_document_is_the_products(self):
+        # The key the gates are under, as the product's type names it.
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+        with open(os.path.join(root, "internal", "opapi", "opapi.go")) as f:
+            self.assertIn('Gates      []GateResult `json:"gates"`', f.read())
+        # A document under another key holds no gate.
+        d = self.answer()
+        d["results"] = d.pop("gates")
+        self.assertTrue(bringup.gatebinding(self.write("a", d), "after"))
+
+    def test_the_words_are_the_products(self):
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+        with open(os.path.join(root, bringup.GATE_SOURCE[0])) as f:
+            self.assertIn('errors.New("' + bringup.NO_TASK_READ + '")', f.read())
+        with open(os.path.join(root, bringup.GATE_SOURCE[1])) as f:
+            self.assertIn('reviewNoReviewRead = "' + bringup.NO_REVIEW_READ + '"', f.read())
+        # The texts of a gate that was not read, as the check writes them.
+        with open(os.path.join(root, "internal", "gatecheck", "gatecheck.go")) as f:
+            self.assertIn('Text: "' + bringup.NOT_READ[0] + '"}', f.read())
+        with open(os.path.join(root, bringup.GATE_SOURCE[0])) as f:
+            src = f.read()
+        self.assertIn('"' + bringup.NOT_READ[1] + '"', src)
+        self.assertIn('sizeNotCarried  = "' + bringup.NOT_READ[2] + '"', src)
+        self.assertIn('the project\'s review gates record ' + bringup.READ_FAILED[0] + ': %s', src)
+        self.assertIn('the task\'s size ' + bringup.READ_FAILED[0] + ': %s', src)
+        self.assertIn('the task\'s review records ' + bringup.READ_FAILED[0] + ': %s', src)
+        self.assertIn('the project\'s review gates record ' + bringup.READ_FAILED[1] + ' through', src)
+
+
 class DenyRules(Files):
     def test_the_notice(self):
         self.assertEqual(bringup.denyrules(self.write("a", {"notices": ["this home runs under an OS user"]})), [])

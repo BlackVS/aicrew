@@ -56,6 +56,23 @@ H2	scripts/pilot-sim.sh	home_files "$1" > "$OUT/upgrade-join-$1.before" || fail 
 H2	scripts/pilot-sim.sh	dc exec -T -u member -e AICREW_NO_SERVICE=1 "sim-$1" sh -c "$line" > "$OUT/upgrade-join-$1.json" 2> "$OUT/upgrade-join-$1.txt" || fail "the upgrade's rerun of join on sim-$1 ($OUT/upgrade-join-$1.json, $OUT/upgrade-join-$1.txt)"
 H2	scripts/pilot-sim.sh	home_files "$1" > "$OUT/upgrade-join-$1.after" || fail "sim-$1: the home's files after the rerun of join"
 H2	scripts/pilot-sim.sh	python3 "$SIM/rerun.py" "$OUT/upgrade-join-$1.json" "$OUT/upgrade-join-$1.before" "$OUT/upgrade-join-$1.after" || fail "sim-$1: the upgrade's rerun of join reported other changes than the home's files show ($OUT/upgrade-join-$1.json)"
+H2	scripts/pilot-sim.sh	identity peer register aicrew-service --endpoint https://sim-px-peer:9443/v1/crew/introspect --peer-trust-pin "$PIN_SIM_AICREWD" >/dev/null || fail "the stand-in binding: aimem identity peer register"
+H2	scripts/pilot-sim.sh	hub sh -c 'umask 077 && mkdir -p /home/aimem/peer' || fail "the stand-in binding: the directory"
+H2	scripts/pilot-sim.sh	identity cred issue aicrew-service --operation "${pair%%:*}" --expires 30d --output "/home/aimem/peer/${pair#*:}" >/dev/null || fail "the stand-in binding: aimem identity cred issue --operation ${pair%%:*}"
+H2	scripts/pilot-sim.sh	hub sh -c 'umask 077 && printf "%s\n" "$1" > /home/aimem/peer/aimem-hub-id' sh "$hid" || fail "the stand-in binding: aimem-hub-id"
+H2	scripts/pilot-sim.sh	store_copy "$OUT/upgrade-gate-store" || fail "a copy of aicrewd's store for the gate"
+H2	scripts/pilot-sim.sh	op aicrew gate --json "$attempt" > "$OUT/upgrade-gate-$1.json" 2> "$OUT/upgrade-gate-$1.txt" || rc=$?
+H2	scripts/pilot-sim.sh	python3 "$SIM/bringup.py" gatebinding "$OUT/upgrade-gate-$1.json" "$1" || fail "aicrew gate $attempt $1 the binding's move ($OUT/upgrade-gate-$1.json)"
+H2	scripts/pilot-sim.sh	op aicrew forge-identity set --project "$PROJECT" --forge gitea --host sim-gitea:3000 --kind token --account operator --secret-file $OPS_HOME/forge-operator.token > "$OUT/upgrade-forge-identity.txt" 2>&1 || fail "aicrew forge-identity set ($OUT/upgrade-forge-identity.txt)"
+H2	scripts/pilot-sim.sh	dc logs --no-color sim-aicrewd > "$OUT/upgrade-aicrewd-unmoved.log" 2>&1 || fail "aicrewd's log before the move"
+H2	scripts/pilot-sim.sh	grep -qF 'no task.read credential' "$OUT/upgrade-aicrewd-unmoved.log" || fail "the upgraded aicrewd did not warn that the per-operation binding has no task.read credential ($OUT/upgrade-aicrewd-unmoved.log)"
+H2	scripts/pilot-sim.sh	identity peer provision aicrew-service --endpoint https://sim-px-peer:9443/v1/crew/introspect --peer-trust-pin "$PIN_SIM_AICREWD" --output-dir /home/aimem/peer --expires 30d > "$OUT/upgrade-provision.txt" 2>&1 || fail "the rerun of aimem identity peer provision ($OUT/upgrade-provision.txt)"
+H2	scripts/pilot-sim.sh	grep -qF 'are not read once the team service uses aimem-peer.token' "$OUT/upgrade-provision.txt" || fail "the rerun of provision did not name the per-operation files ($OUT/upgrade-provision.txt)"
+H2	scripts/pilot-sim.sh	hub tar -C /home/aimem/peer -cf - aimem-peer.token | dc exec -T -u root sim-aicrewd sh -c 'umask 077 && tar -C /home/sessiond/peer -xf - && chown sessiond:sessiond /home/sessiond/peer/aimem-peer.token' || fail "aimem-peer.token to aicrewd's host"
+H2	scripts/pilot-sim.sh	op aicrew hub add main --config $OPS_HOME/aicrew/etc/aicrewd.json --base-url https://sim-px-hub:8440 --tls-trust-mode spki_sha256 --tls-trust-value "$PIN_SIM_AIMEM" --cred-dir $OPS_HOME/peer > "$OUT/upgrade-hub-add.txt" 2>&1 || fail "aicrew hub add with aimem-peer.token ($OUT/upgrade-hub-add.txt)"
+H2	scripts/pilot-sim.sh	grep -qF 'per-operation files in the directory are not used' "$OUT/upgrade-hub-add.txt" || fail "aicrew hub add did not say that the per-operation files are not used ($OUT/upgrade-hub-add.txt)"
+H2	scripts/pilot-sim.sh	dc logs --no-color --since "$since" sim-aicrewd > "$OUT/upgrade-aicrewd-moved.log" 2>&1 || fail "aicrewd's log after the move"
+H2	scripts/pilot-sim.sh	if grep -qF 'no task.read credential' "$OUT/upgrade-aicrewd-moved.log"; then
 H2	scripts/pilot-sim.sh	dc logs --no-color sim-coordinator 2>&1 | grep -F 'msg="the delivery is confirmed"' | grep -qF "pull=https://sim-gitea:3000/operator/pilot/pulls/$PULL" || fail "cycle $CYCLE: the coordinator's launcher logged no confirmed delivery of #$PULL after the upgrade"
 H2	scripts/pilot-sim.sh	dc exec -T -u member sim-coordinator grep -qF "Your launcher takes this step itself" "$h/docs/ROLES.md" || fail "cycle $CYCLE: the upgraded coordinator's docs/ROLES.md is not this tree's guidance"
 H2	scripts/pilot-sim.sh	dc exec -T -u member sim-coordinator grep -qF 'Edit(./.claude/skills/**)' "$h/.claude/turn-settings-coordinator.json" || fail "cycle $CYCLE: the upgraded coordinator's turn settings do not deny edits of the skills"
@@ -250,7 +267,7 @@ H2	e2e/pilotsim/faults.sh	wait "$pid" || true
 H7	e2e/pilotsim/faults.sh	hubapi PUT "/v1/tasks/$TASK" "$(python3 "$SIM/cases.py" cancel_body "$CYC/task-cancel.json")" >/dev/null
 H2	e2e/pilotsim/faults.sh	python3 "$SIM/cases.py" recovered "$D" release || fail "case F6-unreachable: the attempt is not closed as recovered"
 H2	e2e/pilotsim/faults.sh	op sh -c 'test -s "$1" && cat "$1"' sh "$OPS_HOME/$f" >> "$known" || fail "case F7: no $OPS_HOME/$f to know"
-H2	e2e/pilotsim/faults.sh	op test -s "$OPS_HOME/peer/aimem-$f.token" || fail "case F7: no peer credential aimem-$f.token to know"
+H2	e2e/pilotsim/faults.sh	op test -s "$OPS_HOME/peer/aimem-peer.token" || fail "case F7: no peer credential aimem-peer.token to know"
 H2	e2e/pilotsim/faults.sh	store_copy "$CYC/store" || fail "no stable copy of aicrewd's store for F7"
 H2	e2e/pilotsim/faults.sh	python3 "$SIM/cases.py" scan "$known" "$OUT" "$CYC/store" "$STAGE" "$KNOWN_DIR" > "$KNOWN_DIR/scan.out" 2> "$KNOWN_DIR/scan.err" || code=$?
 H2	e2e/pilotsim/queue.sh	qstate() { store_copy "$QD/peek" && python3 "$SIM/queuerecord.py" state "$QD/peek" "$1"; }

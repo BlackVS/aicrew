@@ -142,7 +142,9 @@ if [ -n "$UPGRADE" ]; then
 fi
 # The operator's nudges outside a case that the second cycle's audit check
 # allows (cycle.py): only the below-minimum run sets it, after its nudge.
-export PILOTSIM_OFFERED_NUDGES=0
+# PILOTSIM_BINDING_MOVED: the upgrade runs' move of the binding allows its
+# own operator calls there (move_binding).
+export PILOTSIM_OFFERED_NUDGES=0 PILOTSIM_BINDING_MOVED=0
 # The commit this tree's members are built from: a worker home that runs
 # it follows this tree's guidance, which leaves the submit to gates-green
 # (cycle.py).
@@ -645,6 +647,96 @@ mupgrade_join() {
 home_files() {
   dc exec -T -u member "sim-$1" sh -c 'cd "$1" && find . \( -path ./repos -o -path ./worktrees -o -path ./creds -o -path ./logs -o -path ./state \) -prune -o -type f -print0 | sort -z | xargs -0 sha256sum' sh "$(mhome "$1")"
 }
+# The per-operation files, by operation, as aimem 0.21.0 to 0.23.0's
+# `peer provision` wrote them (docs/DEVELOPMENT.md, "Binding a hub").
+PEROP_FILES="identity.redeem:aimem-redeem.token reservation.read:aimem-read.token team.register:aimem-team-register.token
+team.read:aimem-team-read.token board.read:aimem-board-read.token review.read:aimem-review-read.token"
+# standin_binding (the upgrade runs): the directory a hub provisioned
+# before aimem 0.24.0 left, which the release the run starts from reads.
+# The tested aimem's provision writes one peer credential only, so the run
+# registers the peer and issues one credential for each operation into its
+# file, then writes aimem-hub-id. A stand-in for an older hub's
+# provisioning, not an operator step (docs/E2E-PILOT-SIM.md, "Where the
+# simulation differs from the document").
+standin_binding() {
+  local pair hid
+  identity peer register aicrew-service --endpoint https://sim-px-peer:9443/v1/crew/introspect \
+    --peer-trust-pin "$PIN_SIM_AICREWD" >/dev/null || fail "the stand-in binding: aimem identity peer register"
+  hub sh -c 'umask 077 && mkdir -p /home/aimem/peer' || fail "the stand-in binding: the directory"
+  for pair in $PEROP_FILES; do
+    identity cred issue aicrew-service --operation "${pair%%:*}" --expires 30d --output "/home/aimem/peer/${pair#*:}" \
+      >/dev/null || fail "the stand-in binding: aimem identity cred issue --operation ${pair%%:*}"
+  done
+  hid=$(identity peer list | sed -n 's/^aicrew-service  enabled  hub \([0-9a-f-]*\)$/\1/p')
+  [ -n "$hid" ] || fail "the stand-in binding: aimem identity peer list names no hub ID for aicrew-service"
+  hub sh -c 'umask 077 && printf "%s\n" "$1" > /home/aimem/peer/aimem-hub-id' sh "$hid" ||
+    fail "the stand-in binding: aimem-hub-id"
+}
+# gate_binding WHEN: aicrew gate --json for the cycle's attempt into
+# $OUT/upgrade-gate-WHEN.json, and its board gates as they are before or
+# after the binding's move (bringup.py gatebinding). The pull request is
+# open at the accepted head, so the board's gates are read; the answer is
+# not merge, since the hub merges on GitHub only.
+gate_binding() {
+  local rc=0 attempt
+  store_copy "$OUT/upgrade-gate-store" || fail "a copy of aicrewd's store for the gate"
+  attempt=$(python3 "$SIM/cycle.py" attempt "$OUT/upgrade-gate-store" "$TASK") ||
+    fail "cycle $CYCLE's task $TASK has no attempt in aicrewd's store"
+  op aicrew gate --json "$attempt" > "$OUT/upgrade-gate-$1.json" 2> "$OUT/upgrade-gate-$1.txt" || rc=$?
+  case $rc in 0 | 3 | 4) ;; *) fail "aicrew gate $attempt exited $rc ($OUT/upgrade-gate-$1.txt)" ;; esac
+  python3 "$SIM/bringup.py" gatebinding "$OUT/upgrade-gate-$1.json" "$1" ||
+    fail "aicrew gate $attempt $1 the binding's move ($OUT/upgrade-gate-$1.json)"
+}
+# move_binding (the second cycle's review hold, AT_REVIEW): after the
+# upgrade, the hub's binding moves to one peer
+# credential as docs/DEVELOPMENT.md ("Moving a hub to one peer credential")
+# and docs/MERGE-RULE.md tell the operator: the rerun of `aimem identity
+# peer provision` with the same arguments, which writes aimem-peer.token
+# beside the per-operation files, that file carried to aicrewd's host,
+# `aicrew hub add` with the entry's flags, and a restart of aicrewd. The
+# gate is read before and after; it reads the board only with a forge
+# identity, which the operator sets first (DEVELOPMENT.md, "The hub's forge
+# identities"). On Gitea the merge job leaves every pull request for a
+# person all the same (forge_kind).
+move_binding() {
+  local since
+  # cycle.py's audit check allows the move's operator calls from here on.
+  export PILOTSIM_BINDING_MOVED=1
+  step "the binding's move: the forge identity, the gate before, provision again, hub add, the restart, the gate after"
+  op aicrew forge-identity set --project "$PROJECT" --forge gitea --host sim-gitea:3000 --kind token \
+    --account operator --secret-file $OPS_HOME/forge-operator.token > "$OUT/upgrade-forge-identity.txt" 2>&1 ||
+    fail "aicrew forge-identity set ($OUT/upgrade-forge-identity.txt)"
+  # The warning comes from this tree's aicrewd alone: the release the run
+  # started from has no such line, so any in the log is the upgraded one's.
+  dc logs --no-color sim-aicrewd > "$OUT/upgrade-aicrewd-unmoved.log" 2>&1 || fail "aicrewd's log before the move"
+  grep -qF 'no task.read credential' "$OUT/upgrade-aicrewd-unmoved.log" ||
+    fail "the upgraded aicrewd did not warn that the per-operation binding has no task.read credential ($OUT/upgrade-aicrewd-unmoved.log)"
+  gate_binding before
+  identity peer provision aicrew-service --endpoint https://sim-px-peer:9443/v1/crew/introspect \
+    --peer-trust-pin "$PIN_SIM_AICREWD" --output-dir /home/aimem/peer --expires 30d > "$OUT/upgrade-provision.txt" 2>&1 ||
+    fail "the rerun of aimem identity peer provision ($OUT/upgrade-provision.txt)"
+  grep -qF 'are not read once the team service uses aimem-peer.token' "$OUT/upgrade-provision.txt" ||
+    fail "the rerun of provision did not name the per-operation files ($OUT/upgrade-provision.txt)"
+  hub tar -C /home/aimem/peer -cf - aimem-peer.token |
+    dc exec -T -u root sim-aicrewd sh -c 'umask 077 && tar -C /home/sessiond/peer -xf - && chown sessiond:sessiond /home/sessiond/peer/aimem-peer.token' ||
+    fail "aimem-peer.token to aicrewd's host"
+  hub rm -rf /home/aimem/peer
+  op aicrew hub add main --config $OPS_HOME/aicrew/etc/aicrewd.json --base-url https://sim-px-hub:8440 \
+    --tls-trust-mode spki_sha256 --tls-trust-value "$PIN_SIM_AIMEM" --cred-dir $OPS_HOME/peer > "$OUT/upgrade-hub-add.txt" 2>&1 ||
+    fail "aicrew hub add with aimem-peer.token ($OUT/upgrade-hub-add.txt)"
+  grep -qF 'per-operation files in the directory are not used' "$OUT/upgrade-hub-add.txt" ||
+    fail "aicrew hub add did not say that the per-operation files are not used ($OUT/upgrade-hub-add.txt)"
+  since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  dc restart sim-aicrewd >/dev/null
+  waitfor "aicrewd's restart after the move" 120 op curl -fs --cacert /sim/tls/ca.pem https://sim-aicrewd:9443/healthz
+  dc logs --no-color --since "$since" sim-aicrewd > "$OUT/upgrade-aicrewd-moved.log" 2>&1 ||
+    fail "aicrewd's log after the move"
+  if grep -qF 'no task.read credential' "$OUT/upgrade-aicrewd-moved.log"; then
+    fail "aicrewd still warns that the binding has no task.read credential after the move ($OUT/upgrade-aicrewd-moved.log)"
+  fi
+  gate_binding after
+  ev observation task="$TASK" what="the hub's binding moved from the per-operation files to one peer credential (provision again, hub add, restart); aicrew gate reads the board's gates without the binding's sentences"
+}
 # upgraded_delivery: after the upgrade, the cycle's delivery is the
 # coordinator's launcher's, on the guidance and settings the rerun wrote:
 # the launcher logged the confirmed delivery of #PULL, the stand-in ran no
@@ -776,12 +868,18 @@ asserted skills-listed
 # --commit (aimem 0.10.17 takes a bare commit only with it).
 hub aimem process select "$PROCESS_URL" "$PROCESS_COMMIT" process/manifest.json --commit -p "$PROJECT" >/dev/null
 hub aimem project repo set --project "$PROJECT" --kind gitea --url "$REPO_URL" --access write >/dev/null
-identity peer provision aicrew-service --endpoint https://sim-px-peer:9443/v1/crew/introspect \
-  --peer-trust-pin "$PIN_SIM_AICREWD" --output-dir /home/aimem/peer --expires 30d >/dev/null
+if [ -n "$UPGRADE" ]; then
+  standin_binding
+else
+  identity peer provision aicrew-service --endpoint https://sim-px-peer:9443/v1/crew/introspect \
+    --peer-trust-pin "$PIN_SIM_AICREWD" --output-dir /home/aimem/peer --expires 30d >/dev/null
+fi
 # The peer's credentials move to aicrewd's host as the operator moves them.
 hub tar -C /home/aimem -cf - peer |
   dc exec -T -u root sim-aicrewd sh -c 'umask 077 && tar -C /home/sessiond -xf - && chown -R sessiond:sessiond /home/sessiond/peer'
-hub rm -rf /home/aimem/peer
+# The upgrade runs keep the hub's copy for the move's rerun of provision
+# (move_binding), which takes the directory the hub was provisioned into.
+[ -n "$UPGRADE" ] || hub rm -rf /home/aimem/peer
 HUB_ID=$(op cat $OPS_HOME/peer/aimem-hub-id)
 
 # ---- aicrewd: the hub, the team, the introspection credential ----------------------
@@ -1370,6 +1468,10 @@ cycle() {
   waitfor "the coordinator's review" 300 at 'running/accepted 1'
   hold coordinator "the operator's merge"
   snapshot review
+  # The upgrade scenario's move of the hub's binding (move_binding), while
+  # the pull request is open at the accepted head and the coordinator is
+  # held: the gate reads the board's gates only then.
+  [ -z "${AT_REVIEW:-}" ] || "$AT_REVIEW"
   # The operator merges as a person once the gates are green, and sim-ci
   # reports on the merge commit before the coordinator's next turn.
   merge
@@ -1636,7 +1738,9 @@ elif [ -n "$UPGRADE" ]; then
   cycle 1
   C1_TASK=$TASK C1_PULL=$PULL C1_MERGE=$MERGE C1_FIRST=$FIRST
   upgrade
+  AT_REVIEW=move_binding
   cycle 2
+  AT_REVIEW=
   upgraded_delivery
   kept
   docsteps_verify "pilot-sim-upgrade${BELOW:+-below-minimum}"

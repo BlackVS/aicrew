@@ -531,13 +531,18 @@ hub and exits 3, as migrate does: do not restart aicrewd yet.
 ### Moving a hub to one peer credential
 
 A hub bound by the per-operation files moves to one peer credential in
-these steps, on the machine that runs aicrewd, with an aimem release that
-issues credential lists:
-1. Issue the one credential into the directory the hub was provisioned
-   into, beside `aimem-hub-id`:
-   `aimem identity cred issue SERVICE --operation identity.redeem,reservation.read,team.register,team.read,board.read,review.read,task.read --expires 90d --output DIR/aimem-peer.token`,
-   with the hub's admin flags as `aimem identity peer provision` takes
-   them.
+these steps, with an aimem release that issues credential lists (0.24.0
+and later), after the hub's aimem is upgraded to it:
+1. Run `aimem identity peer provision` again, with the same service,
+   `--endpoint`, trust flag and `--output-dir` as the first provisioning,
+   and the hub's admin flags. It writes `aimem-peer.token` beside the
+   per-operation files and `aimem-hub-id`, leaves those files and their
+   credentials as they are, and names the old credentials with their
+   revoke commands. Where the directory was provisioned on another
+   machine, carry the new file into the directory on the machine that
+   runs aicrewd, owner-only, as the first provisioning's files were. The
+   simulation's upgrade scenario runs these steps (E2E-PILOT-SIM.md, "The
+   binding's move").
 2. Rewrite the hub's entry: `aicrew hub add NAME` with the entry's flags
    and `--cred-dir DIR`, or `aicrewd config migrate -config aicrewd.json
    -cred-dir DIR`. On an upgrade, the installer with `AICREW_CRED_DIR=DIR`

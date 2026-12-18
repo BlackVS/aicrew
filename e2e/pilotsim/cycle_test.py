@@ -5,6 +5,8 @@ and the quiet snapshot (01a1fe21-02d9).
 """
 import json
 import os
+import contextlib
+import io
 import shutil
 import sqlite3
 import sys
@@ -223,6 +225,36 @@ class QuietSnapshot(unittest.TestCase):
         self.send(self.C, "t1", None, task=self.T, attempt=None)
         self.db.commit()
         self.assertEqual(cycle.quiet(self.d), [])
+
+
+class LatestAttempt(unittest.TestCase):
+    """cycle.py attempt STORE_DIR TASK: the task's latest attempt, through the command line."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d)
+        db = sqlite3.connect(os.path.join(self.d, "aicrew.db"))
+        db.executescript("""
+            CREATE TABLE attempts (id TEXT, task_id TEXT, created_at TEXT);
+            INSERT INTO attempts VALUES ('a1', 't1', '2026-12-18T07:00:00Z');
+            INSERT INTO attempts VALUES ('a2', 't1', '2026-12-18T07:05:00Z');
+            INSERT INTO attempts VALUES ('b1', 't2', '2026-12-18T07:10:00Z');
+        """)
+        db.commit()
+        db.close()
+
+    def run_cli(self, task):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = cycle.main(["attempt", self.d, task])
+        return rc, out.getvalue().strip()
+
+    def test_the_latest(self):
+        self.assertEqual(self.run_cli("t1"), (0, "a2"))
+        self.assertEqual(self.run_cli("t2"), (0, "b1"))
+
+    def test_none(self):
+        self.assertEqual(self.run_cli("t3"), (1, ""))
 
 
 class MergeJobEra(unittest.TestCase):

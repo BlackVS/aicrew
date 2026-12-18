@@ -569,11 +569,14 @@ def pull(store, task):
     return rows[-1][0] if rows else None
 
 
-def attempt(store, task):
+def latest_attempt(store, task):
     """The ID of the task's latest attempt."""
     db = sqlite3.connect(os.path.join(store, "aicrew.db"))
-    row = db.execute("SELECT id FROM attempts WHERE task_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
-                     (task,)).fetchone()
+    try:
+        row = db.execute("SELECT id FROM attempts WHERE task_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
+                         (task,)).fetchone()
+    finally:
+        db.close()
     return row[0] if row else None
 
 

@@ -46,7 +46,17 @@ hub entry that step 4 rewrites carries a field an aicrewd of 0.11.9 does
 not know, and that aicrewd refuses to start on it. The configuration copy
 names the per-operation credential files of the first provisioning, so
 keep those files, and do not revoke their credentials on the hub, for as
-long as the way back may be wanted.
+long as the way back may be wanted. Once members run this release (step 5),
+going back by hand also means the members: a coordinator of this release
+names the head in its accept, and an aicrewd of 0.11.9 refuses that
+accept. So pause every member first, as in step 2, and wait for its running
+turn to end, then restore aicrewd. The store copy was made after step 2,
+so the restored store still holds the members paused. Then, on each
+member's host, rerun the member one-liner at the v0.11.9 tag
+(`https://raw.githubusercontent.com/BlackVS/aicrew/v0.11.9/boot.sh`, or
+`boot.ps1` on Windows), which replaces binaries of another release, rerun
+join for each home, and restart its service, as in step 5. Resume each
+member only when it runs 0.11.9 again.
 
 In this order:
 

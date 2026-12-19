@@ -786,7 +786,12 @@ older than the release that reports the pause it obeys answers
 one that needs the member host itself: there, `state/turns.json` in the
 home has no `running` field (the launcher writes it when a turn starts
 and removes it when the turn ends), and the turn log `logs/turns.jsonl`
-gains no line over a few seconds.
+gains no line over a few seconds. That shows only that no turn runs at
+that moment: a launcher of that release that read an unpaused state just
+before the pause can still start a turn after it, once the reads it makes
+before a turn have ended, and no fixed time bounds those reads. Repeat
+the check after waiting. Only the member's service being stopped
+establishes that no turn can start.
 
 An upgrade is three steps on each member's host, in this order:
 1. Step 5's aicrew one-liner, at the new release's tag. It replaces the

@@ -264,6 +264,11 @@ type ReviewSubject struct {
 	ObservedAt string
 	Authors    []string
 	Unmapped   []string
+	// AcceptedPull is the number the attempt's accept named when it is
+	// not the reported one, 0 otherwise. aicrewd records no URL or forge
+	// head of that pull request, so the team state counts nothing for it
+	// (the gate check reads it from the forge).
+	AcceptedPull int64
 }
 
 // HeadFromPullObservation names where ReviewSubject.Head comes from.
@@ -326,6 +331,9 @@ func reviewSubject(ctx context.Context, q querier, a *MemberAttempt) (*ReviewSub
 	slices.Sort(workers)
 	out := &ReviewSubject{PullURL: p.URL, Head: p.HeadCommit, HeadSource: HeadFromPullObservation, ObservedAt: p.ObservedAt,
 		Authors: []string{}, Unmapped: []string{}}
+	if number != p.Number {
+		out.AcceptedPull = number
+	}
 	if pull == "" {
 		// No pull request to compare: the attempt's repository is no clone URL.
 		out.Unmapped = append(out.Unmapped, a.ID)

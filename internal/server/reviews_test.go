@@ -97,6 +97,30 @@ func TestInternalReviewState(t *testing.T) {
 			}
 		})
 	}
+	// An accept of another pull request than the reported one (task
+	// 01a2876a-a849): unknown, naming the accepted number and the gate
+	// command, before any read, with none of the report's values shown.
+	// The reason comes before every other way to unknown.
+	for name, rc := range map[string]hubReviews{
+		"readable":       &fakeReviews{read: true, reviews: true, holders: reviewer, records: ready},
+		"no hub client":  nil,
+		"no review.read": &fakeReviews{read: true, holders: reviewer},
+	} {
+		t.Run("an accept of another pull request, "+name, func(t *testing.T) {
+			at := *a
+			at.Review = &store.ReviewSubject{PullURL: pull, Head: head, HeadSource: store.HeadFromPullObservation,
+				ObservedAt: "2026-12-19T00:00:00Z", Authors: []string{"u-author"}, Unmapped: []string{"agent-x"}, AcceptedPull: 12}
+			got := s.attemptReviewOf(context.Background(), rc, team, &at, teamReviewOf(context.Background(), rc, team))
+			want := "accepted_pull_differs: pull request 12 was accepted, not the last reported one; aicrew gate att-1 counts its reviews"
+			if got.State != "unknown" || got.Reason != want || got.PullURL != "" || got.Head != "" || got.HeadSource != "" ||
+				got.HeadObservedAt != "" || got.Records != nil || got.ReadyReviewer != nil || got.Unmapped != nil {
+				t.Fatalf("%+v", got)
+			}
+			if f, ok := rc.(*fakeReviews); ok && f.calls != 0 {
+				t.Fatalf("read %d times", f.calls)
+			}
+		})
+	}
 	// An unmapped author is decided before any read.
 	f = &fakeReviews{read: true, reviews: true, holders: reviewer, records: ready}
 	at := *a

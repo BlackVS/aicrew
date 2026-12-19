@@ -431,24 +431,23 @@ func TestMergeJobLeavesAnotherForge(t *testing.T) {
 // Which component records a person's merge, for each forge and record.
 func TestMergeYourselfPerForge(t *testing.T) {
 	for _, c := range []struct {
-		pull       int64
-		kind, code string
-		readsBack  bool
+		pull      int64
+		kind      string
+		readsBack bool
 	}{
-		{7, "github", "person", true},
-		{7, "github", "identity", true},
-		{7, "gitea", "forge_kind", false},
-		{7, "gitlab", "forge_kind", false},
-		{0, "github", "person", false},
-		{0, "gitea", "forge_kind", false},
+		{7, "github", true},
+		{7, "gitea", false},
+		{7, "gitlab", false},
+		{0, "github", false},
+		{0, "gitea", false},
 	} {
-		got := mergeYourself(c.pull, c.kind, c.code)
+		got := mergeYourself(c.pull, c.kind)
 		back := strings.Contains(got, "reads the merge back")
 		if back != c.readsBack || back == strings.Contains(got, "the delivery check records the merge") {
-			t.Fatalf("%d %s %s: %q", c.pull, c.kind, c.code, got)
+			t.Fatalf("%d %s: %q", c.pull, c.kind, got)
 		}
-		if c.code == "identity" && !strings.Contains(got, "aicrew forge-identity set") {
-			t.Fatalf("the identity case names no remedy: %q", got)
+		if back && !strings.Contains(got, "once the hub can use the project's GitHub identity (aicrew forge-identity set)") {
+			t.Fatalf("the read-back is not conditional on the identity: %q", got)
 		}
 	}
 }

@@ -701,7 +701,7 @@ func (m *merger) leave(ctx context.Context, code, why string) {
 			"pull request for a person (docs/MERGE-RULE.md).", first(m.j.Repository, m.a.Repository.URL), pull,
 			first(m.j.Head, "unknown"), code), 8000),
 		Options: []store.EscalationOption{
-			{Option: "merge it yourself", Consequence: mergeYourself(m.j.PullNumber, m.a.Repository.Kind, code)},
+			{Option: "merge it yourself", Consequence: mergeYourself(m.j.PullNumber, m.a.Repository.Kind)},
 			{Option: "send it back", Consequence: "the coordinator returns the attempt for rework"},
 		},
 		Recommendation: "merge it yourself"}
@@ -717,21 +717,20 @@ func (m *merger) leave(ctx context.Context, code, why string) {
 }
 
 // mergeYourself is the consequence of a person's merge. The record reads a
-// pull request back only on GitHub, with the project's GitHub identity;
-// on Gitea and GitLab, and for a record with no number, it reads nothing
-// back, and the delivery check records the merge. It is decided from what
-// the record already holds, without a read.
-func mergeYourself(pull int64, kind, code string) string {
+// pull request back only on GitHub, at a look that can use the project's
+// GitHub identity; on Gitea and GitLab, and for a record with no number, it
+// reads nothing back, and the delivery check records the merge. It is
+// decided from what the record already holds, without a read, and is true
+// whatever made the record leave.
+func mergeYourself(pull int64, kind string) string {
 	const by = "a person merges it on the forge; the delivery check records the merge, since "
 	switch {
 	case pull == 0:
 		return by + "the hub's record names no pull request to read back"
 	case forge.Kind(kind) != forge.GitHub:
 		return by + "the hub reads a pull request back only on GitHub, and this is a " + kind + " repository"
-	case code == "identity":
-		return "a person merges it on the forge; the hub's record reads the merge back once the hub can use the project's GitHub identity (aicrew forge-identity set)"
 	}
-	return "a person merges it on the forge; the hub's record reads the merge back"
+	return "a person merges it on the forge; the hub's record reads the merge back once the hub can use the project's GitHub identity (aicrew forge-identity set)"
 }
 
 // orphan is a record whose attempt is no longer accepted with its result

@@ -135,6 +135,12 @@ func TestMergeJobLeftKeepsThePull(t *testing.T) {
 	if j.State != store.MergeLeft || j.PullNumber != 7 || j.Head != "" {
 		t.Fatalf("left without an identity: %+v", j)
 	}
+	// The consequence holds while no identity can be used: the read-back
+	// waits for it (aicrew task 01a287ca-a316, return 1).
+	if esc := e.escalations(t); len(esc) != 1 || esc[0].Options[0].Consequence != "a person merges it on the forge; the hub's "+
+		"record reads the merge back once the hub can use the project's GitHub identity (aicrew forge-identity set)" {
+		t.Fatalf("the consequence of a person's merge: %+v", esc)
+	}
 	if _, err := e.srv.ForgeIdentities().Set(context.Background(), e.op, "set-again", forgeident.SetInput{
 		ProjectID: "project-example", Forge: "github", Host: "git.example.test", Kind: store.IdentityToken,
 		Account: "crew-hub", Secret: []byte("hub-token-0002")}); err != nil {

@@ -214,8 +214,9 @@ could be lost:
   reads nothing more for it.
 - A left record keeps reading the pull request until it is merged or
   closed, and records who merged it, also while its withdrawal fails. That
-  holds on GitHub, with the project's forge identity; a record left because
-  that identity is missing reads the merge back once the operator sets it.
+  holds on GitHub, at a look that can use the project's GitHub identity:
+  while none can be used, whatever the record was left for, it reads the
+  merge back once the operator sets one with `aicrew forge-identity set`.
   On Gitea and GitLab the record reads no pull request back: it stays
   `left`, and the delivery check records a person's merge. The
   escalation's option "merge it yourself" says which of the two records it.

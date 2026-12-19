@@ -89,6 +89,15 @@ func waitStates(ctx context.Context, read func(context.Context) (opapi.TeamState
 	last := map[string]memberWait{}
 	var order []string
 	readErr := ""
+	// end answers from the last read: when it failed, nothing read before it
+	// still holds (a resume or a closed session may have come between), so
+	// every member is unknown.
+	end := func() int {
+		if readErr != "" && len(order) > 0 {
+			return waitUnread(order, last, stderr)
+		}
+		return waitEnd(order, last, stderr)
+	}
 	for {
 		st, err := read(ctx)
 		switch {
@@ -122,15 +131,32 @@ func waitStates(ctx context.Context, read func(context.Context) (opapi.TeamState
 				return waitEnd(order, last, stderr)
 			}
 		}
-		if !time.Now().Before(deadline) {
-			return waitEnd(order, last, stderr)
+		left := time.Until(deadline)
+		if left <= 0 {
+			return end()
 		}
+		// The next read starts before the bound or not at all: an answer
+		// read after the bound is not accepted.
 		select {
 		case <-ctx.Done():
-			return waitEnd(order, last, stderr)
-		case <-time.After(pauseWaitEvery):
+			return end()
+		case <-time.After(min(pauseWaitEvery, left)):
+		}
+		if !time.Now().Before(deadline) {
+			return end()
 		}
 	}
+}
+
+// waitUnread writes one unknown line per member when the last read of the
+// team state failed, and returns 3.
+func waitUnread(order []string, last map[string]memberWait, stderr io.Writer) int {
+	for _, id := range order {
+		w := last[id]
+		fmt.Fprintf(stderr, "aicrew: %s: unknown: the team state could not be read at the bound, so no earlier "+
+			"answer holds (%s). Run the command again to wait longer.\n", w.who(), seenText(w.lastSeen))
+	}
+	return 3
 }
 
 // waitEnd writes one line per member and returns the exit code: 0 only when

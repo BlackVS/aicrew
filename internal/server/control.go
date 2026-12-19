@@ -164,7 +164,9 @@ func (s *Server) teamStateOf(st store.TeamState, now time.Time) opapi.TeamState 
 			}
 			changed, phase = a.UpdatedAt, a.Phase
 		}
-		if p := firstPause(st.Paused, m.Paused); p != nil {
+		// A report is shown only while the member's session is open: a
+		// member without one is unknown, whatever it reported before.
+		if p := firstPause(st.Paused, m.Paused); p != nil && m.Session != nil {
 			v.PauseObeyedAt = s.live.obeyedSince(st.TeamID, m.AgentID, p.PausedAt)
 		}
 		v.State = store.DeriveState(st.Paused != nil || m.Paused != nil, m.Session != nil, seen.seen, seen.waited, now)

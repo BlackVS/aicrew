@@ -154,6 +154,19 @@ func TestPauseObeyed(t *testing.T) {
 	if got := e.call(t, "", PauseObeyedPath, "", map[string]any{"paused_at": p3.PausedAt}); got.status != http.StatusUnauthorized {
 		t.Fatalf("without a token: %d %s", got.status, got.raw)
 	}
+
+	// Row 17: the member reported, then left. Its session is closed, so the
+	// report is not shown, though the pause in force is the same.
+	if at := obeyed(); at.IsZero() {
+		t.Fatal("the report before the leave is not shown")
+	}
+	if got := e.call(t, w.token, LeavePath, "leave-after-report", map[string]any{}); got.status != http.StatusOK {
+		t.Fatalf("leave: %d %s", got.status, got.raw)
+	}
+	m := e.teamState(t)[w.agent.ID]
+	if m.Session != nil || !m.PauseObeyedAt.IsZero() {
+		t.Fatalf("after the leave: session %+v, pause obeyed at %v", m.Session, m.PauseObeyedAt)
+	}
 }
 
 // The launcher's side of the contract against this aicrewd: the same

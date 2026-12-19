@@ -1284,8 +1284,10 @@ the loop's backoff as well, tells aicrewd the pause it obeys:
   it stale with no clearing call, since it is read only against the pause
   in force.
 - The team state (`GET /v1/admin/team/state`) shows the receipt time as
-  the member's `pause_obeyed_at` while the pause it names is in force, and
-  nothing otherwise. The pause's time is never echoed back. A report that
+  the member's `pause_obeyed_at` while the pause it names is in force and
+  the member's session is open, and nothing otherwise: a member that left
+  shows none, whatever it reported before. The pause's time is never
+  echoed back. A report that
   names no pause in force leaves no trace.
 - The launcher bounds each report to 2 seconds, and a report that fails
   changes nothing but its log, each kind once in a row: an aicrewd without
@@ -1296,7 +1298,8 @@ the loop's backoff as well, tells aicrewd the pause it obeys:
 `aicrew member pause --wait` and `aicrew team pause --wait` read the
 field (BRING-UP.md, "Pause and resume"): idle when every member it names
 shows `pause_obeyed_at`, unknown at the bound otherwise, never idle by
-default.
+default. It answers only from its last read: when that read failed, every
+member is unknown. A read starts only before the bound.
 
 ## Ordering across the two stores
 

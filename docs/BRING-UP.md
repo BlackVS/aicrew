@@ -999,7 +999,9 @@ default, a turn's default timeout and a margin; from 1s to 6h) `unknown`,
 with when aicrewd last heard from the member (exit 3). An unknown member
 may still run a turn longer than the wait, its host may not answer, or its
 launcher may be older than the release that reports the pause; run the
-command again to wait longer. A pause lifted while the command waits ends
+command again to wait longer. A member without an open session is
+unknown, and when aicrewd does not answer the last read before the bound,
+every member is unknown. A pause lifted while the command waits ends
 it with `not paused` (exit 3). The team's state shows the same fact as
 the member's `pause_obeyed_at`. Check: <!-- check: pause-wait-idle --> the
 command exits 0 and its last line says the member is idle.

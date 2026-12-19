@@ -106,6 +106,85 @@ func TestWaitStates(t *testing.T) {
 	}
 }
 
+// The answer when the check cannot be made at the end (return 1 of the
+// external review): an idle read followed by reads that fail to the bound
+// leaves no member idle, and a bound shorter than the time between two
+// reads ends at the bound without a read after it.
+func TestWaitStatesAtTheBound(t *testing.T) {
+	old := pauseWaitEvery
+	t.Cleanup(func() { pauseWaitEvery = old })
+	pausedAt := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	member := func(id string, obeyed time.Time) opapi.MemberState {
+		return opapi.MemberState{AgentID: id, Label: "l-" + id, PauseObeyedAt: obeyed,
+			Session: &opapi.MemberSession{ID: "s-" + id, LastSeenAt: pausedAt}}
+	}
+	team := opapi.TeamState{TeamID: "t", Paused: &opapi.Pause{TeamID: "t", PausedAt: pausedAt},
+		Members: []opapi.MemberState{member("a", pausedAt.Add(time.Second)), member("b", time.Time{})}}
+
+	// Rows 9 and 14: a is idle and b waiting; then aicrewd stops answering
+	// (a resume may come meanwhile) until the bound, here the context's end
+	// after the third read.
+	pauseWaitEvery = 0
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	n := 0
+	read := func(context.Context) (opapi.TeamState, error) {
+		n++
+		if n == 1 {
+			return team, nil
+		}
+		if n == 3 {
+			cancel()
+		}
+		return opapi.TeamState{}, errors.New("connection refused")
+	}
+	var stderr bytes.Buffer
+	code := waitStates(ctx, read, "", time.Hour, &stderr)
+	out := stderr.String()
+	if code != 3 || n < 3 || strings.Contains(out, "idle since") || strings.Contains(out, "no turn runs") ||
+		!strings.Contains(out, "l-a (a): unknown: the team state could not be read at the bound") ||
+		!strings.Contains(out, "l-b (b): unknown: the team state could not be read at the bound") {
+		t.Fatalf("exit %d after %d reads:\n%s", code, n, out)
+	}
+	// The same reads ending in one that succeeds answer from that read.
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	n = 0
+	read = func(context.Context) (opapi.TeamState, error) {
+		n++
+		switch {
+		case n == 2:
+			return opapi.TeamState{}, errors.New("connection refused")
+		case n >= 3:
+			cancel2()
+		}
+		return team, nil
+	}
+	stderr.Reset()
+	if code := waitStates(ctx2, read, "", time.Hour, &stderr); code != 3 || n < 3 ||
+		!strings.Contains(stderr.String(), "l-a (a): idle since") || !strings.Contains(stderr.String(), "l-b (b): unknown: its launcher") {
+		t.Fatalf("exit %d after %d reads:\n%s", code, n, stderr.String())
+	}
+
+	// Row 20: the bound is shorter than the time between two reads. The
+	// wait ends at the bound after one read, waiting; the report that the
+	// next read would see is not accepted.
+	pauseWaitEvery = time.Hour
+	n = 0
+	read = func(context.Context) (opapi.TeamState, error) {
+		n++
+		if n == 1 {
+			return opapi.TeamState{TeamID: "t", Paused: team.Paused, Members: []opapi.MemberState{member("a", time.Time{})}}, nil
+		}
+		return opapi.TeamState{TeamID: "t", Paused: team.Paused, Members: []opapi.MemberState{member("a", pausedAt)}}, nil
+	}
+	stderr.Reset()
+	if code := waitStates(context.Background(), read, "", 10*time.Millisecond, &stderr); code != 3 || n != 1 ||
+		!strings.Contains(stderr.String(), "l-a (a): unknown: its launcher has not reported") {
+		t.Fatalf("exit %d after %d reads:\n%s", code, n, stderr.String())
+	}
+}
+
 // The flags through the real aicrewd: --wait on a pause, its bound, and
 // the refusals. The members have no session, so the wait ends unknown at
 // the bound (rows 15 and 17): an already paused member keeps its pause.

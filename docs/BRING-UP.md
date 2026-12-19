@@ -784,8 +784,9 @@ host, and none starts until the resume after the upgrade. A launcher
 older than the release that reports the pause it obeys answers
 `unknown`. For such a member, the upgrade to that release is the last
 one that needs the member host itself: there, `state/turns.json` in the
-home shows `"running": false` and the turn log `logs/turns.jsonl` gains
-no line over a few seconds.
+home has no `running` field (the launcher writes it when a turn starts
+and removes it when the turn ends), and the turn log `logs/turns.jsonl`
+gains no line over a few seconds.
 
 An upgrade is three steps on each member's host, in this order:
 1. Step 5's aicrew one-liner, at the new release's tag. It replaces the

@@ -51,6 +51,11 @@ section() {
     on {print}
   ' CHANGELOG.md
 }
+# has_text TEXT: whether TEXT holds a character other than white space.
+# A test on a value, not a pipe into grep -q: under pipefail a writer that
+# outlives grep's first match dies of SIGPIPE and fails the pipeline, by
+# chance (the v0.12.0 run).
+has_text() { [[ $1 == *[![:space:]]* ]]; }
 
 if [ "$cmd" = resolve ]; then
   out() { for f in "${GITHUB_ENV:-/dev/null}" "${GITHUB_OUTPUT:-/dev/null}"; do printf '%s\n' "$@" >> "$f"; done; }
@@ -100,7 +105,7 @@ check)
     fail "tag $TAG does not exist: push the tag to release; this workflow never creates one"
   fi
   git checkout -q --detach "$commit"
-  if ! section | grep -q '[^[:space:]]'; then
+  if ! has_text "$(section)"; then
     $dry || fail "CHANGELOG.md has no [${TAG#v}] section at $(git rev-parse --short HEAD): the release-preparation PR writes it"
     echo "::warning::CHANGELOG.md has no [${TAG#v}] section (a dry run goes on)"
   fi
@@ -110,7 +115,7 @@ check)
   for f in $installers; do
     [ -f "$f" ] || continue
     case "$f" in
-      *.ps1) tr -d '\r' < "$f" | grep -qx "\$release = '$TAG'" && continue ;;
+      *.ps1) grep -qx -e "\$release = '$TAG'" -e "\$release = '$TAG'"$'\r' "$f" && continue ;;
       *) grep -qx "RELEASE=$TAG" "$f" && continue ;;
     esac
     $dry || fail "$f at $(git rev-parse --short HEAD) does not pin $TAG: the release-preparation PR bumps its pin"
@@ -153,7 +158,7 @@ build)
   ;;
 notes)
   body=$(section)
-  if ! printf '%s' "$body" | grep -q '[^[:space:]]'; then
+  if ! has_text "$body"; then
     $dry || fail "CHANGELOG.md has no [${TAG#v}] section"
     body="(dry run: no CHANGELOG section for ${TAG#v})"
   fi

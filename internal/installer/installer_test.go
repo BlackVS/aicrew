@@ -135,7 +135,7 @@ func TestReleasePublishesAndChecksTheInstallers(t *testing.T) {
 	for _, check := range []string{
 		"\ninstallers=\"install-aicrewd.sh boot.sh boot.ps1\"\n",
 		"for f in $installers; do\n    [ -f \"$f\" ] || continue",
-		`grep -qx "RELEASE=$TAG" "$f"`, `grep -qx "\$release = '$TAG'"`,
+		`grep -qx "RELEASE=$TAG" "$f"`, `grep -qx -e "\$release = '$TAG'" -e "\$release = '$TAG'"$'\r' "$f"`,
 	} {
 		if !strings.Contains(rel, check) {
 			t.Errorf("scripts/release.sh does not check the installers' pins (%s)", check)

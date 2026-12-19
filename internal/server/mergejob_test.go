@@ -413,8 +413,43 @@ func TestMergeJobLeavesAnotherForge(t *testing.T) {
 	if j.State != store.MergeLeft || j.Code != "forge_kind" || asked || e.merges() != 0 || len(e.b.sets) != 0 {
 		t.Fatalf("%+v, gate asked %v", j, asked)
 	}
-	if list := e.escalations(t); len(list) != 1 || !strings.Contains(list[0].Question, "merges only on GitHub") {
+	list := e.escalations(t)
+	if len(list) != 1 || !strings.Contains(list[0].Question, "merges only on GitHub") {
 		t.Fatalf("the escalation: %+v", list)
+	}
+	// A numbered accept on Gitea is never read back: the delivery check
+	// records a person's merge (aicrew task 01a287ca-a316).
+	if j.PullNumber == 0 {
+		t.Fatalf("the fixture's accept has no number: %+v", j)
+	}
+	if c := list[0].Options[0].Consequence; !strings.Contains(c, "the delivery check records the merge") ||
+		!strings.Contains(c, "gitea repository") || strings.Contains(c, "reads the merge back") {
+		t.Fatalf("the consequence of a person's merge: %q", c)
+	}
+}
+
+// Which component records a person's merge, for each forge and record.
+func TestMergeYourselfPerForge(t *testing.T) {
+	for _, c := range []struct {
+		pull       int64
+		kind, code string
+		readsBack  bool
+	}{
+		{7, "github", "person", true},
+		{7, "github", "identity", true},
+		{7, "gitea", "forge_kind", false},
+		{7, "gitlab", "forge_kind", false},
+		{0, "github", "person", false},
+		{0, "gitea", "forge_kind", false},
+	} {
+		got := mergeYourself(c.pull, c.kind, c.code)
+		back := strings.Contains(got, "reads the merge back")
+		if back != c.readsBack || back == strings.Contains(got, "the delivery check records the merge") {
+			t.Fatalf("%d %s %s: %q", c.pull, c.kind, c.code, got)
+		}
+		if c.code == "identity" && !strings.Contains(got, "aicrew forge-identity set") {
+			t.Fatalf("the identity case names no remedy: %q", got)
+		}
 	}
 }
 

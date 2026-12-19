@@ -213,7 +213,12 @@ could be lost:
   withdrawal is tried again; that is not counted. Once it is final, a look
   reads nothing more for it.
 - A left record keeps reading the pull request until it is merged or
-  closed, and records who merged it, also while its withdrawal fails.
+  closed, and records who merged it, also while its withdrawal fails. That
+  holds on GitHub, with the project's forge identity; a record left because
+  that identity is missing reads the merge back once the operator sets it.
+  On Gitea and GitLab the record reads no pull request back: it stays
+  `left`, and the delivery check records a person's merge. The
+  escalation's option "merge it yourself" says which of the two records it.
 - An accept that read no pull request (one without a forge identity) is
   left for a person at the record's first look, with one escalation, which
   may give the number the worker's launcher reported, named as its report.

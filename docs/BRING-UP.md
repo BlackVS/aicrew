@@ -778,6 +778,21 @@ an escalation whose gate sentence names what is missing.
 
 A home's `state/stops.json` is no longer read and may be deleted.
 
+Before the upgrade, pause each member with `--wait` ("Pause and resume" in
+"The operator during a cycle") and go on when it answers `idle`: no turn then runs on the
+host, and none starts until the resume after the upgrade. A launcher
+older than the release that reports the pause it obeys answers
+`unknown`. For such a member, the upgrade to that release is the last
+one that needs the member host itself: there, `state/turns.json` in the
+home has no `running` field (the launcher writes it when a turn starts
+and removes it when the turn ends), and the turn log `logs/turns.jsonl`
+gains no line over a few seconds. That shows only that no turn runs at
+that moment: a launcher of that release that read an unpaused state just
+before the pause can still start a turn after it, once the reads it makes
+before a turn have ended, and no fixed time bounds those reads. Repeat
+the check after waiting. Only the member's service being stopped
+establishes that no turn can start.
+
 An upgrade is three steps on each member's host, in this order:
 1. Step 5's aicrew one-liner, at the new release's tag. It replaces the
    binaries. A home's service that runs is stopped before the swap and
@@ -970,6 +985,32 @@ aicrew team pause --team-name crew --reason "REASON"
 and `aicrew team resume --team-name crew` lets them go on. Check: <!-- check: pause-resume --> the
 team's state shows `paused` with the reason, and no longer after the
 resume.
+
+A pause stops a member's next turn, not the one it runs. To know when no
+turn runs any more, for example before copying a member's home or
+upgrading it, pause with `--wait`:
+
+<!-- run: member-pause-wait -->
+```sh
+aicrew member pause --team-name crew --agent MEMBER --reason "REASON" --wait
+```
+
+`aicrew team pause` takes `--wait` too, for every member. The command
+pauses, prints the pause as without `--wait`, and then reads the team's
+state until the member's launcher has said that it obeys the pause: a
+launcher says so only between turns, and starts no turn from then on
+until the resume. The answer is on standard error, one line per member:
+`idle since TIME` (exit 0), or after `--wait-timeout` (35 minutes by
+default, a turn's default timeout and a margin; from 1s to 6h) `unknown`,
+with when aicrewd last heard from the member (exit 3). An unknown member
+may still run a turn longer than the wait, its host may not answer, or its
+launcher may be older than the release that reports the pause; run the
+command again to wait longer. A member without an open session is
+unknown, and when aicrewd does not answer the last read before the bound,
+every member is unknown. A pause lifted while the command waits ends
+it with `not paused` (exit 3). The team's state shows the same fact as
+the member's `pause_obeyed_at`. Check: <!-- check: pause-wait-idle --> the
+command exits 0 and its last line says the member is idle.
 
 **On the forge.** The worker's pull request carries the worker's review,
 the external reviewer's and the coordinator's, each naming the head it

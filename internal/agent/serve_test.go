@@ -82,6 +82,12 @@ type fakeHost struct {
 	// The holds reported to aicrewd, and the error a report gets.
 	holds   []holdReport
 	holdErr error
+	// The pauses the loop reported it obeys, and the error a report gets;
+	// statusPaused is the pause the session status names, which may come
+	// after a pending read that named none.
+	obeyed       []time.Time
+	obeyErr      error
+	statusPaused *PauseNote
 	// refuse is the refusal a step op gets, and members the members op's
 	// answer.
 	refuse  map[string]*StepError
@@ -214,6 +220,7 @@ func (h *fakeHost) Status(context.Context) (memberStatus, error) {
 		a := *h.attempt
 		st.Attempt = &a
 	}
+	st.Paused = h.statusPaused
 	return st, nil
 }
 
@@ -1514,4 +1521,14 @@ func TestTurnLoopRefusedWriteIsNoFailure(t *testing.T) {
 	if len(e.specs) != 2 {
 		t.Errorf("%d turns; the next message got none", len(e.specs))
 	}
+}
+
+func (h *fakeHost) ReportPauseObeyed(_ context.Context, pausedAt time.Time) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.obeyErr != nil {
+		return h.obeyErr
+	}
+	h.obeyed = append(h.obeyed, pausedAt)
+	return nil
 }

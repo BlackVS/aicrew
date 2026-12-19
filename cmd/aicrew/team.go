@@ -27,7 +27,7 @@ const teamUsage = `usage:
   aicrew team register (--team TEAM | --team-name NAME) [--hub ALIAS]
   aicrew team setup    TEAM --hub ALIAS --project PROJECT [--project PROJECT ...]
   aicrew team state    (--team TEAM | --team-name NAME)
-  aicrew team pause    (--team TEAM | --team-name NAME) [--reason TEXT]
+  aicrew team pause    (--team TEAM | --team-name NAME) [--reason TEXT] [--wait [--wait-timeout 35m]]
   aicrew team resume   (--team TEAM | --team-name NAME)
   aicrew team toolchain (--team TEAM | --team-name NAME) --project PROJECT (--toolchain NAME | --clear)
 ` + connUsage
@@ -73,6 +73,8 @@ func runTeam(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	expect := fs.Int64("expect-revision", 0, "the team revision the change applies to, as show or list printed it")
 	hub := fs.String("hub", "", "the alias of the team's aimem block (aicrewd.json aimem_hubs[].name)")
 	reason := fs.String("reason", "", "why the team is paused, kept with the pause")
+	wait := fs.Bool("wait", false, "after the pause, wait until every member's turn has ended (exit 3 when one is not confirmed)")
+	waitFor := fs.Duration("wait-timeout", pauseWaitDefault, "how long --wait waits, 1s to 6h")
 	chain := fs.String("toolchain", "", "the toolchain a worker's turn runs for the project: "+
 		strings.Join(toolchain.Names(), ", "))
 	unset := fs.Bool("clear", false, "clear the project's toolchain")
@@ -123,7 +125,8 @@ func runTeam(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return usage()
 		}
 	case "pause":
-		if !allowedFlags(set, "team", "team-name", "reason") || !teamGiven {
+		if !allowedFlags(set, "team", "team-name", "reason", "wait", "wait-timeout") || !teamGiven ||
+			(set["wait-timeout"] && (!*wait || !waitTimeoutOK(*waitFor))) {
 			return usage()
 		}
 	case "toolchain":
@@ -200,6 +203,9 @@ func runTeam(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		_ = out.Encode(res)
 		pauseNote(stderr, "team", verb, res)
+		if *wait && verb == "pause" {
+			return waitPaused(ctx, cl, team, "", *waitFor, stderr)
+		}
 	case "toolchain":
 		var t opapi.Team
 		if err := cl.Post(ctx, opapi.TeamToolchainPath, opapi.TeamToolchainRequest{TeamID: team, ProjectID: project,

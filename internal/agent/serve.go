@@ -121,6 +121,9 @@ type turnHost interface {
 	// ReportHold reports the member's hold to aicrewd, or clears it
 	// (holds.go).
 	ReportHold(ctx context.Context, r holdReport) error
+	// ReportPauseObeyed tells aicrewd that the loop obeys the pause of
+	// pausedAt, between turns (pauseobeyed.go).
+	ReportPauseObeyed(ctx context.Context, pausedAt time.Time) error
 	// OpenAttempts reads the team's open attempts, for a coordinator's
 	// brief (turnkinds.go).
 	OpenAttempts(ctx context.Context) (OpenAttempts, error)
@@ -149,6 +152,9 @@ type TurnLoop struct {
 	// holdsUnsupported records that aicrewd answered the holds' route
 	// not_found, so the launcher says it once.
 	holdsUnsupported bool
+	// obeyedSaid is the kind of failure of the pause report last logged,
+	// so each kind is said once in a row (pauseobeyed.go).
+	obeyedSaid string
 	// limitsUnread records a stretch of ticks whose turn limits could not
 	// be read, so the launcher says it once.
 	limitsUnread bool
@@ -216,8 +222,10 @@ func (l *TurnLoop) Tick(ctx context.Context) {
 		// leaves no trace to read later.
 		// So does a read that no longer lists a message the count
 		// began with. The backoff stands either way.
-		if st.Unacked != nil || len(st.Stuck) > 0 {
-			if pending, paused, err := l.Host.PendingNow(ctx); err == nil {
+		// Every tick of a backoff reads the pause, so a held member reports
+		// the pause it obeys as one between turns does.
+		if pending, paused, err := l.Host.PendingNow(ctx); err == nil {
+			if st.Unacked != nil || len(st.Stuck) > 0 {
 				if paused != nil {
 					l.clearUnacked(&st, "the member or its team was paused")
 					l.clearStuck(&st)
@@ -226,6 +234,7 @@ func (l *TurnLoop) Tick(ctx context.Context) {
 				}
 				l.syncHold(ctx, &st)
 			}
+			l.obeyPause(ctx, paused)
 		}
 		return
 	}
@@ -237,6 +246,7 @@ func (l *TurnLoop) Tick(ctx context.Context) {
 		l.clearUnacked(&st, "the member or its team was paused")
 		l.clearStuck(&st)
 		l.syncHold(ctx, &st)
+		l.obeyPause(ctx, paused)
 		return
 	}
 	l.noteGone(&st, pending)
@@ -248,6 +258,7 @@ func (l *TurnLoop) Tick(ctx context.Context) {
 		l.clearUnacked(&st, "the member or its team was paused")
 		l.clearStuck(&st)
 		l.syncHold(ctx, &st)
+		l.obeyPause(ctx, status.Paused)
 		return
 	}
 	attempt := status.Attempt

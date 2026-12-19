@@ -495,6 +495,13 @@ type MemberState struct {
 	// window (store.StallWindow) and does not wait for the human merge or
 	// an escalation's answer (store.LooksStalled).
 	Stalled bool `json:"stalled,omitempty"`
+	// PauseObeyedAt is when aicrewd received the member's turn loop's
+	// report that it obeys the pause in force, which it sends only between
+	// turns: from then on no turn runs and none starts until a resume.
+	// Absent while no pause is in force, before such a report, after an
+	// aicrewd restart until the next one, and for a launcher too old to
+	// send it (aicrew task 01a28a37-d681).
+	PauseObeyedAt time.Time `json:"pause_obeyed_at,omitzero"`
 	// Hold is the hold the member's launcher last reported: no turn
 	// before NextCheck, because a budget is spent (with the amount spent
 	// and the limit), the provider's limit is reached, the client's

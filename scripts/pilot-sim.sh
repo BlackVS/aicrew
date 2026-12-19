@@ -1246,9 +1246,24 @@ idle() {
   a=$(turn_mark "$1") && sleep 2 && b=$(turn_mark "$1") && [ "$a" = "$b" ] && [ "${a%% *}" = idle ]
 }
 # hold ROLE REASON: pauses the member and waits until its turn has ended.
+# With REPORTS (the members' launchers report the pause they obey), the
+# document's pause --wait waits, and the home's own turn record must then
+# agree that no turn runs; without it (the previous release's members, in
+# the upgrade scenario before the upgrade) the home's record alone.
+REPORTS=1
 hold() {
-  member pause "$1" "$2"
-  waitfor "sim-$1's turn to end" 300 idle "$1"
+  if [ -z "$REPORTS" ]; then
+    member pause "$1" "$2"
+    waitfor "sim-$1's turn to end" 300 idle "$1"
+    return
+  fi
+  local label=$1 out
+  [ "$label" != indep ] || label=independent
+  out=$(doc op $OPS_HOME member-pause-wait -set "MEMBER=$label" -set "REASON=$2" 2>&1 >/dev/null) ||
+    fail "aicrew member pause --wait for sim-$1: $out"
+  case "${out##*$'\n'}" in *": idle since "*) ;; *) fail "pause --wait for sim-$1 did not end idle: $out" ;; esac
+  asserted pause-wait-idle
+  idle "$1" || fail "sim-$1 ran a turn after pause --wait said it was idle"
 }
 # store_copy DIR: a copy of aicrewd's store in DIR. aicrewd keeps writing
 # while a member is paused, and tar exits 1 when a file changed as it read
@@ -1744,9 +1759,12 @@ if [ -n "$QUEUE" ]; then
   # The queue scenario in place of the cycles and the cases (e2e/pilotsim/queue.sh).
   . "$SIM/queue.sh"
 elif [ -n "$UPGRADE" ]; then
+  # The previous release's launchers do not report the pause they obey.
+  REPORTS=
   cycle 1
   C1_TASK=$TASK C1_PULL=$PULL C1_MERGE=$MERGE C1_FIRST=$FIRST
   upgrade
+  REPORTS=1
   AT_REVIEW=move_binding
   cycle 2
   AT_REVIEW=

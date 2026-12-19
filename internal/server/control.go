@@ -33,6 +33,9 @@ func (s *Server) registerControl() {
 type liveness struct {
 	mu   sync.Mutex
 	seen map[string]sessionSeen
+	// obeyed is, per member, the last pause its turn loop reported it
+	// obeys and when aicrewd received that (pauseobeyed.go).
+	obeyed map[memberKey]pauseObeyed
 }
 
 type sessionSeen struct{ seen, waited time.Time }
@@ -161,6 +164,9 @@ func (s *Server) teamStateOf(st store.TeamState, now time.Time) opapi.TeamState 
 			}
 			changed, phase = a.UpdatedAt, a.Phase
 		}
+		if p := firstPause(st.Paused, m.Paused); p != nil {
+			v.PauseObeyedAt = s.live.obeyedSince(st.TeamID, m.AgentID, p.PausedAt)
+		}
 		v.State = store.DeriveState(st.Paused != nil || m.Paused != nil, m.Session != nil, seen.seen, seen.waited, now)
 		v.Stalled = store.LooksStalled(v.State, phase, changed, now)
 		if h := m.Hold; h != nil {
@@ -218,6 +224,15 @@ func (s *Server) nudge(w http.ResponseWriter, r *http.Request, op store.Caller) 
 	}
 	writeJSON(w, http.StatusOK, opapi.Nudge{MessageID: m.ID, Seq: m.Seq, TeamID: m.TeamID, AgentID: m.To, CreatedAt: m.CreatedAt})
 	return "sent", m.ID
+}
+
+// firstPause is the pause in force for a member: the team's, else its own,
+// as store.PauseFor reads it.
+func firstPause(team, member *store.Pause) *store.Pause {
+	if team != nil {
+		return team
+	}
+	return member
 }
 
 func pauseOf(p *store.Pause) *opapi.Pause {

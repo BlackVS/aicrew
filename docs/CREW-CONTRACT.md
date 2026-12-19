@@ -380,6 +380,7 @@ trusts a caller it is given, and a test enforces that.
 | `GET /v1/crew/projects` | `Authorization: Bearer` session token | Every project granted to the team (`hub_id`, `project_id`, `repository {kind, url, access}` or `null` when the hub binds none, and `toolchain`, the name of the development toolchain the operator selected for the project with `aicrew team toolchain`, absent when none), read from the hub first, else from the grants snapshot: what a member learns of its team's projects; its launcher records them in the home at each session start. Members read their team's projects, never edit them. Reply: `projects`. |
 | `GET /v1/crew/requirements` | `Authorization: Bearer` session token | The team's granted projects with the repository the hub binds to each (`hub_id`, `project_id`, `repository {kind, url, access}`), from the grants snapshot: what a member's home verifies ("Capabilities"). Reply: `projects`. |
 | `POST /v1/crew/capabilities`, JSON `{"capabilities"}` | `Authorization: Bearer` session token | Record the member's capabilities, replacing its earlier report ("Capabilities"). Reply: `reported_at`. |
+| `POST /v1/crew/pause-obeyed`, JSON `{"paused_at"}` | `Authorization: Bearer` session token | The launcher, between turns, obeys the pause of `paused_at` ("The pause a member obeys"). aicrewd keeps it in memory only when it names the pause in force for the member, and the team state shows its receipt time as `pause_obeyed_at`. Reply: `{}`, whether recorded or not. |
 | `GET /v1/crew/capabilities` | `Authorization: Bearer` session token | The team's current members with their last reports (`agent_id`, `label`, `role`, `reported_at`, `capabilities`), for planning who can take a task. Reply: `members`. |
 | `GET /v1/crew/escalations[?after=ID]` | `Authorization: Bearer` session token | The open (unanswered) escalations the member sees, oldest first. The team's coordinator sees every one in its team; any other member sees only those it raised. The list is paged, 20 to a page. `next`, when present, is the `after` of the following page; an `after` that names no escalation of the team is refused `invalid_request`. Each item carries `id`, `task`, `attempt_id`, `category`, `urgency`, `question`, `coordinator_agent_id` and `created_at`, without the context, options or answer, so a page stays within the launcher's reply bound. The coordinator reads every page before raising another escalation. Reply: `escalations`, `next`. |
 | `POST /v1/crew/escalations`, with `Idempotency-Key` | `Authorization: Bearer` session token | Raise an escalation, as the team's current coordinator ("Escalations"). Reply: the escalation. |
@@ -1262,6 +1263,40 @@ names the home's credentials. Nothing of aicrewd's routes changes.
   its settings lack the rule that keeps a turn from editing the skills:
   the product does not detect this yet, beyond `check`'s notice on the
   deny rules of `.claude/settings.json`.
+
+### The pause a member obeys
+
+A pause stops a member's next turn, not the one it runs (aicrew task
+01a28a37-d681). The launcher's turn loop is one goroutine, and a turn runs
+inside a tick, so a tick that reads a pause runs between turns, and every
+later tick reads the pause again before it starts a turn. Such a tick, in
+the loop's backoff as well, tells aicrewd the pause it obeys:
+- `POST /v1/crew/pause-obeyed` with the member's session token and
+  `{paused_at}`, the pause's own `paused_at` as the pending read and the
+  session status name it (RFC 3339, at most 1 KiB of body, no other
+  field). A missing, null or zero time, or one that does not parse, is
+  refused `invalid_request`. aicrewd answers `{}` whether or not the time
+  names the pause in force for the member (the team's first, else its
+  own), compared as an instant; it records the report only when it does.
+- aicrewd keeps, in memory only, one report per member: the pause's time
+  and its own receipt time, the first for that pause. A restart forgets
+  it until the next tick reports again, and a resume or a new pause makes
+  it stale with no clearing call, since it is read only against the pause
+  in force.
+- The team state (`GET /v1/admin/team/state`) shows the receipt time as
+  the member's `pause_obeyed_at` while the pause it names is in force, and
+  nothing otherwise. The pause's time is never echoed back. A report that
+  names no pause in force leaves no trace.
+- The launcher bounds each report to 2 seconds, and a report that fails
+  changes nothing but its log, each kind once in a row: an aicrewd without
+  the route (`not_found`, "upgrade aicrewd"), a refusal, or no answer in
+  time. It never admits a turn. Only the tick's pause branches report;
+  nothing a turn's steps reach calls the route.
+
+`aicrew member pause --wait` and `aicrew team pause --wait` read the
+field (BRING-UP.md, "Pause and resume"): idle when every member it names
+shows `pause_obeyed_at`, unknown at the bound otherwise, never idle by
+default.
 
 ## Ordering across the two stores
 

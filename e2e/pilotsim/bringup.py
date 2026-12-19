@@ -45,13 +45,17 @@ value the run knows, not only its form.
                                     rerun and restart has no notice that the
                                     managed deny rules are missing
                                     (rerun-after-upgrade)
-  bringup.py gatebinding JSON before|after
+  bringup.py gatebinding JSON before CONFIG | JSON after
                                     aicrew gate --json for an attempt whose
                                     pull request is open read the board's
                                     gates G7, G8 and G10; before the
                                     binding's move G10 says the binding has no
-                                    task.read credential and G8 that it has no
-                                    review.read one, after it no gate says
+                                    task.read credential, and G8 that it has
+                                    no review.read one when aicrewd.json
+                                    CONFIG's hub entry main names no
+                                    review.read file, else G8 is the read's
+                                    answer that a person merges;
+                                    after it no gate says
                                     either (the upgrade scenario's move)
   bringup.py same TEXT JSON PROJECT REPOSITORY HOST ACCOUNT REQUIRED
                                     aicrew-agent check's text is, line by line,
@@ -304,21 +308,50 @@ def denyrules(js):
 GATE_SOURCE = ("internal/gatecheck/hubgates.go", "internal/server/reviews.go")
 NO_TASK_READ = "the hub binding has no task.read credential: move it to one peer credential (aicrew hub add)"
 NO_REVIEW_READ = "no_review_read_credential"
+# G8 after a read in the scenario's state before the move: the attempt is
+# held, its authors are mapped and no review is counted (hubgates.go,
+# internalNone).
+READ_NONE_PERSON = "no holder of the reviewer or architect role in the team is outside the authors: a person merges"
 # The board's gates, which the check reads only after G1 and G3 (the
 # forge identity and the pull request's read).
 BOARD_GATES = ("G7 external review", "G8 internal review", "G10 size")
 # The texts of a board gate that was not read (internal/gatecheck/gatecheck.go
 # and hubgates.go): the check stopped before it ("not read", "not read: ..."),
 # the hub's peer reads are absent, or the read was refused or failed. Before
-# the move G8 is such a failed read, with NO_REVIEW_READ as its reason.
+# the move G8 is such a failed read, with NO_REVIEW_READ as its reason, when
+# the start release's hub entry names no review.read file (a start before
+# v0.12.0, whose `aicrew hub add` did not know the file); a start whose entry
+# names it reads the reviews before the move, and G8 is then READ_NONE_PERSON.
 NOT_READ = ("not read", "the hub's peer reads are not configured",
             "the hub's board read gives no typed size for the task")
 READ_FAILED = ("could not be read", "cannot be read")
+# The hub entry the scenario's `aicrew hub add main` writes.
+HUB_ENTRY = "main"
 
 
-def gatebinding(js, when):
+def review_read_of(config):
+    """Whether aicrewd.json's hub entry HUB_ENTRY names a review.read file,
+    and why not when that cannot be told: (True|False, "") or (None, why).
+    The entry is what the start release's `aicrew hub add` wrote; before
+    the move it holds the per-operation files only."""
+    try:
+        hubs = load(config).get("aimem_hubs") or []
+    except (OSError, ValueError) as e:
+        return None, "the config could not be read: %s" % e
+    entries = [h for h in hubs if isinstance(h, dict) and h.get("name") == HUB_ENTRY]
+    if len(entries) != 1:
+        return None, "the config names it %d times, not once" % len(entries)
+    if entries[0].get("peer_token_file"):
+        return None, "it names peer_token_file already"
+    return bool(entries[0].get("review_read_token_file")), ""
+
+
+def gatebinding(js, when, config=None):
     if when not in ("before", "after"):
         return ["the moment is %r, not before or after" % when]
+    if (when == "before") != (config is not None):
+        return ["the hub's config is given before the move only"]
+    review_read, entry_err = review_read_of(config) if config is not None else (None, "")
     res = {}
     errs = []
     # opapi.GateAnswer, as aicrew gate --json prints it.
@@ -337,8 +370,13 @@ def gatebinding(js, when):
     if when == "before":
         if res.get("G10 size") != NO_TASK_READ:
             errs.append("G10 does not say that the binding has no task.read credential: %r" % res.get("G10 size"))
-        if NO_REVIEW_READ not in (res.get("G8 internal review") or ""):
-            errs.append("G8 does not say that the binding has no review.read credential: %r" % res.get("G8 internal review"))
+        g8 = res.get("G8 internal review") or ""
+        if review_read is None:
+            errs.append("the hub entry %r before the move: %s" % (HUB_ENTRY, entry_err))
+        elif not review_read and NO_REVIEW_READ not in g8:
+            errs.append("G8 does not say that the binding has no review.read credential: %r" % g8)
+        elif review_read and g8 != READ_NONE_PERSON:
+            errs.append("G8 is not the answer of a read, though the hub entry names a review.read file: %r" % g8)
     else:
         for g, t in sorted(res.items()):
             if NO_TASK_READ in t or NO_REVIEW_READ in t:
@@ -447,15 +485,18 @@ COMMANDS = {
     "escalations": (2, lambda a: escalations(a[0], a[1])),
     "team": (3, lambda a: team(a[0], a[1], a[2:])),
     "denyrules": (1, lambda a: denyrules(a[0])),
-    "gatebinding": (2, lambda a: gatebinding(a[0], a[1])),
+    "gatebinding": (2, lambda a: gatebinding(*a)),
     "same": (7, lambda a: same(*a[:7])),
 }
-EXACT = {"granted", "versions", "join", "archinit", "merges", "escalations", "denyrules", "gatebinding", "same"}
+EXACT = {"granted", "versions", "join", "archinit", "merges", "escalations", "denyrules", "same"}
+# The commands with an optional argument, by their most arguments.
+MOST = {"gatebinding": 3}
 
 
 def main(argv):
     cmd = COMMANDS.get(argv[0] if argv else "")
-    if cmd is None or len(argv) - 1 < cmd[0] or (argv[0] in EXACT and len(argv) - 1 != cmd[0]):
+    if (cmd is None or len(argv) - 1 < cmd[0] or (argv[0] in EXACT and len(argv) - 1 != cmd[0])
+            or len(argv) - 1 > MOST.get(argv[0], len(argv))):
         print(__doc__, file=sys.stderr)
         return 2
     errs = cmd[1](argv[1:])

@@ -53,6 +53,11 @@ func r4Gate(t *testing.T, e *jobEnv, board *reviewBoard, recs ...hubteams.Review
 	t.Helper()
 	for i := range recs {
 		recs[i].Team.TeamID = e.team.ID
+		// The production reader (hubteams.TaskReviews.valid) refuses a read
+		// whose task sequences do not increase.
+		if i > 0 && recs[i].TaskSequence <= recs[i-1].TaskSequence {
+			t.Fatalf("record %d: task sequence %d after %d", i, recs[i].TaskSequence, recs[i-1].TaskSequence)
+		}
 	}
 	board.records = hubteams.TaskReviews{ServiceID: coordService, TeamID: e.team.ID, Project: "project-example",
 		TaskID: "task-1", Reviews: recs}
@@ -80,7 +85,7 @@ const (
 // reviewer's READY, and the gate does not pass.
 func TestGateReportedAuthorsReturnBlocks(t *testing.T) {
 	e, board := r4Env(t)
-	g8, answer := r4Gate(t, e, board, r4Record("u-rev", 1, r4Ready, nil), r4Record("user-indep", 1, r4Return, nil))
+	g8, answer := r4Gate(t, e, board, r4Record("u-rev", 1, r4Ready, nil), r4Record("user-indep", 2, r4Return, nil))
 	if g8.Value != gatecheck.Fail || !strings.Contains(g8.Text, "user-indep") || !strings.Contains(g8.Text, r4Return) ||
 		answer == gatecheck.Merge {
 		t.Fatalf("G8 %s %q, answer %s", g8.Value, g8.Text, answer)
@@ -99,22 +104,22 @@ func TestGateAuthorRows(t *testing.T) {
 		absent string
 	}{
 		{"an author's READY is not counted", []hubteams.Review{r4Record("u-rev", 1, r4Ready, nil),
-			r4Record("user-indep", 1, r4Ready, nil)}, gatecheck.Pass, "READY at " + jobHead + " from u-rev", "user-indep"},
+			r4Record("user-indep", 2, r4Ready, nil)}, gatecheck.Pass, "READY at " + jobHead + " from u-rev", "user-indep"},
 		{"an author's READY alone counts nothing", []hubteams.Review{r4Record("user-indep", 1, r4Ready, nil)},
 			gatecheck.Fail, "no internal review is counted", ""},
 		{"an author's RETURN blocks", []hubteams.Review{r4Record("u-rev", 1, r4Ready, nil),
-			r4Record("user-indep", 1, r4Return, nil)}, gatecheck.Fail, "user-indep", ""},
+			r4Record("user-indep", 2, r4Return, nil)}, gatecheck.Fail, "user-indep", ""},
 		{"an author's REVIEW_COULD_NOT_RUN blocks", []hubteams.Review{r4Record("u-rev", 1, r4Ready, nil),
-			r4Record("user-indep", 1, r4NoRun, nil)}, gatecheck.Fail, r4NoRun, ""},
+			r4Record("user-indep", 2, r4NoRun, nil)}, gatecheck.Fail, r4NoRun, ""},
 		{"an author's owner-risk mark goes to a person", []hubteams.Review{r4Record("u-rev", 1, r4Ready, nil),
-			r4Record("user-indep", 1, r4Ready, risk)}, gatecheck.Person, "an internal review at " + jobHead + " carries an owner-risk mark", ""},
+			r4Record("user-indep", 2, r4Ready, risk)}, gatecheck.Person, "an internal review at " + jobHead + " carries an owner-risk mark", ""},
 		// The writer's own act through the hub, not a report: its later
 		// READY replaces its RETURN, and is not counted itself.
 		{"an author's RETURN, then its own READY", []hubteams.Review{r4Record("u-rev", 1, r4Ready, nil),
-			r4Record("user-indep", 1, r4Return, nil), r4Record("user-indep", 2, r4Ready, nil)},
+			r4Record("user-indep", 2, r4Return, nil), r4Record("user-indep", 3, r4Ready, nil)},
 			gatecheck.Pass, "READY at " + jobHead + " from u-rev", "user-indep"},
 		{"an author's READY, then its own RETURN", []hubteams.Review{r4Record("u-rev", 1, r4Ready, nil),
-			r4Record("user-indep", 1, r4Ready, nil), r4Record("user-indep", 2, r4Return, nil)}, gatecheck.Fail, "user-indep", ""},
+			r4Record("user-indep", 2, r4Ready, nil), r4Record("user-indep", 3, r4Return, nil)}, gatecheck.Fail, "user-indep", ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

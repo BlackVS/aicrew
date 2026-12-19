@@ -676,15 +676,24 @@ standin_binding() {
 # $OUT/upgrade-gate-WHEN.json, and its board gates as they are before or
 # after the binding's move (bringup.py gatebinding). The pull request is
 # open at the accepted head, so the board's gates are read; the answer is
-# not merge, since the hub merges on GitHub only.
+# not merge, since the hub merges on GitHub only. Before the move the check
+# also reads the hub entry the start release's `aicrew hub add` wrote
+# ($OUT/upgrade-aicrewd-before.json, file names only): G8 says that the
+# binding has no review.read credential only when that entry names no
+# review.read file, as before v0.12.0.
 gate_binding() {
-  local rc=0 attempt
+  local rc=0 attempt config=()
   store_copy "$OUT/upgrade-gate-store" || fail "a copy of aicrewd's store for the gate"
   attempt=$(python3 "$SIM/cycle.py" attempt "$OUT/upgrade-gate-store" "$TASK") ||
     fail "cycle $CYCLE's task $TASK has no attempt in aicrewd's store"
+  if [ "$1" = before ]; then
+    op cat $OPS_HOME/aicrew/etc/aicrewd.json > "$OUT/upgrade-aicrewd-before.json" ||
+      fail "aicrewd.json before the binding's move"
+    config=("$OUT/upgrade-aicrewd-before.json")
+  fi
   op aicrew gate --json "$attempt" > "$OUT/upgrade-gate-$1.json" 2> "$OUT/upgrade-gate-$1.txt" || rc=$?
   case $rc in 0 | 3 | 4) ;; *) fail "aicrew gate $attempt exited $rc ($OUT/upgrade-gate-$1.txt)" ;; esac
-  python3 "$SIM/bringup.py" gatebinding "$OUT/upgrade-gate-$1.json" "$1" ||
+  python3 "$SIM/bringup.py" gatebinding "$OUT/upgrade-gate-$1.json" "$1" "${config[@]}" ||
     fail "aicrew gate $attempt $1 the binding's move ($OUT/upgrade-gate-$1.json)"
 }
 # move_binding (the second cycle's review hold, AT_REVIEW): after the

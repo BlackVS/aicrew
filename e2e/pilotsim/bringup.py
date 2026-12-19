@@ -53,7 +53,8 @@ value the run knows, not only its form.
                                     task.read credential, and G8 that it has
                                     no review.read one when aicrewd.json
                                     CONFIG's hub entry main names no
-                                    review.read file, else G8 was read;
+                                    review.read file, else G8 is the read's
+                                    answer that a person merges;
                                     after it no gate says
                                     either (the upgrade scenario's move)
   bringup.py same TEXT JSON PROJECT REPOSITORY HOST ACCOUNT REQUIRED
@@ -307,6 +308,10 @@ def denyrules(js):
 GATE_SOURCE = ("internal/gatecheck/hubgates.go", "internal/server/reviews.go")
 NO_TASK_READ = "the hub binding has no task.read credential: move it to one peer credential (aicrew hub add)"
 NO_REVIEW_READ = "no_review_read_credential"
+# G8 after a read in the scenario's state before the move: the attempt is
+# held, its authors are mapped and no review is counted (hubgates.go,
+# internalNone).
+READ_NONE_PERSON = "no holder of the reviewer or architect role in the team is outside the authors: a person merges"
 # The board's gates, which the check reads only after G1 and G3 (the
 # forge identity and the pull request's read).
 BOARD_GATES = ("G7 external review", "G8 internal review", "G10 size")
@@ -316,7 +321,7 @@ BOARD_GATES = ("G7 external review", "G8 internal review", "G10 size")
 # the move G8 is such a failed read, with NO_REVIEW_READ as its reason, when
 # the start release's hub entry names no review.read file (a start before
 # v0.12.0, whose `aicrew hub add` did not know the file); a start whose entry
-# names it reads the reviews before the move.
+# names it reads the reviews before the move, and G8 is then READ_NONE_PERSON.
 NOT_READ = ("not read", "the hub's peer reads are not configured",
             "the hub's board read gives no typed size for the task")
 READ_FAILED = ("could not be read", "cannot be read")
@@ -370,8 +375,8 @@ def gatebinding(js, when, config=None):
             errs.append("the hub entry %r before the move: %s" % (HUB_ENTRY, entry_err))
         elif not review_read and NO_REVIEW_READ not in g8:
             errs.append("G8 does not say that the binding has no review.read credential: %r" % g8)
-        elif review_read and (NO_REVIEW_READ in g8 or any(w in g8 for w in READ_FAILED)):
-            errs.append("G8 was not read, though the hub entry names a review.read file: %r" % g8)
+        elif review_read and g8 != READ_NONE_PERSON:
+            errs.append("G8 is not the answer of a read, though the hub entry names a review.read file: %r" % g8)
     else:
         for g, t in sorted(res.items()):
             if NO_TASK_READ in t or NO_REVIEW_READ in t:

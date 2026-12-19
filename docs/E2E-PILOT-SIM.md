@@ -1118,8 +1118,11 @@ accept and before the operator's merge, with the coordinator held:
    (`DIR/upgrade-aicrewd-before.json`). A start before v0.12.0 knew no
    review.read file, so its entry names none and G8 says
    `no_review_read_credential`. From v0.12.0 the entry names the
-   per-operation review.read file, and G8 is the answer of a read:
-   neither that sentence nor a failed read.
+   per-operation review.read file, and G8 is the answer of a read in the
+   scenario's state (the attempt is held, its authors are mapped and no
+   review is counted): no holder of the reviewer or architect role in
+   the team is outside the authors, so a person merges. Any other G8
+   fails the step.
 3. The hub's administrator runs `aimem identity peer provision` again
    with the same service, endpoint, trust and directory. It writes
    `aimem-peer.token` beside the per-operation files and names them

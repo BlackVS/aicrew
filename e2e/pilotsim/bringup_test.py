@@ -506,18 +506,25 @@ class GateBinding(Files):
 
     def test_before_the_move_from_an_entry_with_review_read(self):
         # v0.12.0's hub add names the review.read file: G8 reads the task's
-        # reviews before the move, and only task.read is missing.
+        # reviews before the move, and only task.read is missing. In the
+        # scenario's state (held attempt, mapped authors, nothing counted)
+        # the read has one answer.
         rr = self.config(review_read=True)
-        for g8 in ("no holder of the reviewer or architect role in the team is outside the authors: a person merges",
+        self.assertEqual(self.gate_before(self.answer(G8_internal_review=bringup.READ_NONE_PERSON,
+                                                      G10_size=bringup.NO_TASK_READ), rr), [])
+        # Any other G8 fails and names what it said: the answer given without
+        # a read (an author without a verified identity), the sentence of a
+        # missing review.read credential, a failed read, no read at all, and
+        # the other answers of a read, which the scenario's state does not give.
+        for g8 in ("an author of the pull request has no verified aimem identity, so no internal review can be counted",
+                   self.before()["gates"][1]["text"], "the task's review records could not be read: forbidden",
+                   "the internal reviews could not be counted: " + bringup.NO_REVIEW_READ, "not read", "",
                    "no internal review is counted at " + "a" * 40,
-                   "internal review READY at %s from u1" % ("a" * 40)):
-            self.assertEqual(self.gate_before(self.answer(G8_internal_review=g8, G10_size=bringup.NO_TASK_READ), rr),
-                             [], g8)
-        # The sentence of a missing review.read credential, a failed read
-        # or no read at all is not the answer of that entry.
-        for g8 in (self.before()["gates"][1]["text"], "the task's review records could not be read: forbidden",
-                   "the internal reviews could not be counted: " + bringup.NO_REVIEW_READ, "not read", ""):
-            self.assertTrue(self.gate_before(self.answer(G8_internal_review=g8, G10_size=bringup.NO_TASK_READ), rr), g8)
+                   "internal review READY at %s from u1" % ("a" * 40),
+                   bringup.READ_NONE_PERSON + " "):
+            errs = self.gate_before(self.answer(G8_internal_review=g8, G10_size=bringup.NO_TASK_READ), rr)
+            self.assertTrue(errs, g8)
+            self.assertTrue(any(repr(g8) in e for e in errs), (g8, errs))
         # G10 is the same for both entries.
         self.assertTrue(self.gate_before(self.answer(), rr))
 
@@ -617,6 +624,11 @@ class GateBinding(Files):
         self.assertIn('the task\'s size ' + bringup.READ_FAILED[0] + ': %s', src)
         self.assertIn('the task\'s review records ' + bringup.READ_FAILED[0] + ': %s', src)
         self.assertIn('the project\'s review gates record ' + bringup.READ_FAILED[1] + ' through', src)
+        # G8 after a read that counted nothing, and the answer the check
+        # gives without a read when an author is not mapped.
+        self.assertIn('k.a.set(GateInternal, Person, "' + bringup.READ_NONE_PERSON + '")', src)
+        self.assertIn('"an author of the pull request has no verified aimem identity, so no internal review can be counted"',
+                      src)
 
 
 class DenyRules(Files):

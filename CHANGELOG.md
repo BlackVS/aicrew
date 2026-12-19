@@ -12,6 +12,239 @@ of the pull requests merged since the last tag. A release's notes are that
 section, and the release workflow refuses a tag that has none
 (DEVELOPMENT.md, "Releasing").
 
+## [0.12.0] - 2026-12-18
+
+Thirty-three pull requests since 0.11.9: #320 to #351, and #284. This
+release is about the merge. The hub now checks an accepted pull request's
+gates itself and merges it on GitHub with its own GitHub App, so no
+member's launcher merges and no member holds a merging credential
+(docs/MERGE-RULE.md, "The merge on the hub"). Everything the hub cannot
+merge it leaves to a person, as before, with one escalation. The hub's
+store moves to schema 43, and the hub's binding to aimem moves to one peer
+credential, so this is a minor release.
+
+It is tested with aimem 0.26.0, on the hub and on each member's host,
+ai-skills 1.43.0 and Claude Code 2.1.286.
+
+### Upgrade steps
+
+**First, the store: the upgrade is one-way.** aicrewd's store moves from
+schema 40 to 43 at its first start on this release: schema 41 holds the
+projects' forge identities, 42 the head a coordinator's accept names, 43
+the merge jobs. An aicrewd of 0.11.9 or earlier refuses the migrated store
+("store schema is newer than this build"). Before it swaps anything, the
+installer stops aicrewd and copies the store and the configuration
+beside themselves as `<file>.backup-<UTC time>`, and it keeps the previous
+binaries as `aicrewd.prev` and `aicrew.prev`. When the new release does
+not come up, the installer puts the previous binaries, the configuration
+and the store copies back by itself. Going back later, by hand, means
+stopping aicrewd, restoring those `.prev` binaries, the store copy and
+the configuration copy the upgrade made: everything aicrewd wrote after
+the upgrade is then lost (attempts and their steps, accepts, merge records,
+forge identities and escalations). The configuration copy is needed: the
+hub entry that step 4 rewrites carries a field an aicrewd of 0.11.9 does
+not know, and that aicrewd refuses to start on it. The configuration copy
+names the per-operation credential files of the first provisioning, so
+keep those files, and do not revoke their credentials on the hub, for as
+long as the way back may be wanted. Once members run this release (step 5),
+going back by hand also means the members: a coordinator of this release
+names the head in its accept, and an aicrewd of 0.11.9 refuses that
+accept. So pause every member first, as in step 2, and wait for its running
+turn to end, then restore aicrewd. The store copy was made after step 2,
+so the restored store still holds the members paused. Then, on each
+member's host, rerun the member one-liner at the v0.11.9 tag
+(`https://raw.githubusercontent.com/BlackVS/aicrew/v0.11.9/boot.sh`, or
+`boot.ps1` on Windows), which replaces binaries of another release, rerun
+join for each home, and restart its service, as in step 5. Resume each
+member only when it runs 0.11.9 again.
+
+In this order:
+
+1. **The hub's aimem, to 0.24.0 or later** (tested with 0.26.0), as
+   aimem's own release notes say. aimem 0.24.0 is the first release that
+   issues one peer credential for aicrewd, which step 4 needs.
+2. **Pause the team's members**, every one, before aicrewd's upgrade:
+
+   ```sh
+   aicrew member pause --team TEAM_ID --agent AGENT_ID --reason "the upgrade"
+   ```
+
+   An aicrewd of this release refuses an accept that names no head ("an
+   accept names the head it reviewed"), and a coordinator of 0.11.9 names
+   none, so a coordinator left running between this step and its own
+   upgrade in step 5 has each accept refused. A pause stops the member's
+   next turn, not the one it may be running: before going on, wait on each
+   member host until the home's `state/turns.json` has no `running` key
+   (the simulation's upgrade reads that file the same way).
+3. **aicrewd, on the hub host.** As root, rerun the installer at the new
+   tag:
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/BlackVS/aicrew/v0.12.0/install-aicrewd.sh | bash
+   ```
+
+   It migrates the store as said above, and also installs the operator's
+   `aicrew` of this release (docs/DEVELOPMENT.md, "Installing and
+   upgrading on a hub host"). Upgrade aicrewd before the members: a
+   coordinator of this release names the head in its accept, and an older
+   aicrewd refuses that accept.
+4. **The hub's binding, moved to one peer credential**
+   (docs/DEVELOPMENT.md, "Moving a hub to one peer credential"). Until it
+   moves, aicrewd's log warns at each start `no task.read credential`, and
+   the gate check cannot read the board's gates G8 and G10, so no pull
+   request is merged by the hub.
+   1. On the hub, rerun `aimem identity peer provision` with the same
+      service, `--endpoint`, trust flag and `--output-dir` as the first
+      provisioning, and the hub's admin flags, for example:
+
+      ```sh
+      aimem identity peer provision aicrew-service --endpoint https://AICREWD_HOST:AICREWD_PORT/v1/crew/introspect \
+        --peer-trust-pin PIN --output-dir DIR --expires 30d \
+        --hub https://AIMEM_HOST:AIMEM_PORT --admin-token-file ADMIN_TOKEN_FILE
+      ```
+
+      `--endpoint` is aicrewd's address, `--hub` aimem's admin address.
+      It writes `aimem-peer.token` beside the old files and names the
+      old credentials that are still active, with their revoke commands.
+      Leave those commands for later: the way back by hand needs the old
+      credentials (the paragraph on the store above).
+      Carry `aimem-peer.token` into the credential directory on aicrewd's
+      host, owner-only, if aicrewd runs elsewhere.
+   2. Rewrite the hub's entry with the entry's own flags and that
+      directory:
+
+      ```sh
+      aicrew hub add NAME --config aicrewd.json --base-url URL \
+        --tls-trust-mode MODE --tls-trust-value VALUE --cred-dir DIR
+      ```
+
+      It says that the per-operation files in the directory are not used.
+   3. Restart aicrewd. Its log no longer warns `no task.read credential`.
+5. **Each member's host**, once aicrewd is upgraded: the member's aimem at
+   the tested 0.26.0 (the aimem line of docs/BRING-UP.md, "5. The tools"), then the
+   three steps of docs/BRING-UP.md, "Upgrading a member", in their order:
+   1. As that user, rerun the member one-liner. It stops the account's
+      registered member services that run, swaps the binaries and starts
+      them again:
+      - Linux and macOS:
+
+        ```sh
+        curl -fsSL https://raw.githubusercontent.com/BlackVS/aicrew/v0.12.0/boot.sh | bash
+        ```
+
+      - Windows, in a PowerShell window that is already open:
+
+        ```powershell
+        irm https://raw.githubusercontent.com/BlackVS/aicrew/v0.12.0/boot.ps1 | iex
+        ```
+
+      - Windows, from cmd or the Run dialog:
+
+        ```powershell
+        powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/BlackVS/aicrew/v0.12.0/boot.ps1 | iex"
+        ```
+
+      In a closed network, install from the aiforge export instead, as
+      README's closed-network forms show (`AICREW_BASE`).
+   2. Rerun join for each home: `aicrew-agent join --home HOME --json`.
+      This release changes the managed guidance (`docs/ROLES.md`: the
+      coordinator's accept names the head, and the hub merges), so the
+      report is `restart_required`, with `update` in its `changes`.
+   3. Restart the service: `aicrew-agent service restart --home HOME`.
+      Skip it for a member a person stopped.
+6. **Resume the members** paused in step 2, once each runs this release:
+   `aicrew member resume --team TEAM_ID --agent AGENT_ID`.
+
+### When the hub merges, and when it does not
+
+After the upgrade, a coordinator's accept of a pull request leads to a
+merge by the hub only when everything below is in place
+(docs/MERGE-RULE.md, "Before the product merges for a project"). Without
+it, nothing is merged by the product, and each accepted pull request is
+left for a person with an escalation of category `merge` whose sentence
+names what is missing (`aicrew escalations list --open`). That is the
+same outcome as before this release, where a person merged every pull
+request.
+
+- **GitHub only.** On Gitea and GitLab every pull request goes to a
+  person.
+- **The project's forge identity is the hub's GitHub App**, set by the
+  operator on the hub, with the App's key read from a file or from
+  standard input:
+
+  ```sh
+  aicrew forge-identity set --project PROJECT --forge github --host github.com --kind github-app \
+    --app-id N --installation-id N --secret-file KEY.pem
+  ```
+
+  With a token identity the hub reads the gates, but G6 never passes, so a
+  person merges.
+- **A rule on the project's default branch that requires the check
+  `hub-gate` from that App**, for every account, the repository's owner
+  too, with no bypass. The hub sets `hub-gate` green only on a head it
+  decided to merge, and withdraws it afterwards.
+- **The project's repository in aimem** (`aimem project repo set`), and
+  **its review gates record** (`aimem project gates set --project PROJECT
+  --external required --reviewer ACCOUNT`, or `--external none`).
+- **A valid `.aicrew/sensitive-paths`** on the default branch. A pull
+  request that touches a declared path, and a release preparation, is
+  always left for a person.
+- **The team's review roles** (`aimem identity team role-set`), and, for
+  each task, **its size set by the coordinator before the offer** (`aimem
+  task size`), and the reviews at the head that the review gates record
+  asks for.
+
+`aicrew gate ATTEMPT_ID` prints the hub's answer for an attempt, G1 to
+G14, with the sentence of each gate, before anything is merged.
+
+### What changes
+
+- **The hub merges** (merge on the hub, #347, #349). aicrewd's merge job
+  asks the gate check about every accepted result; on `merge` it sets
+  `hub-gate`, asks GitHub for a squash merge at the accepted head, and
+  records the outcome only from a read-back. It reads the App's own
+  account before its call. A head gets at most two calls. A coordinator's
+  launcher merges nothing (#349), and the launcher's merge of #327 and
+  #328 never shipped in a release.
+- **The coordinator's accept names the head it reviewed** (#347). The hub
+  reads the pull request with its own identity and refuses an accept of
+  another head; G2 fails a pull request that moved past it.
+- **The gate check** (#345, #346, #348): G1 to G14 on an admin route and
+  in `aicrew gate`, read with the hub's own forge identity and, for the
+  board's gates, through the hub's binding.
+- **Forge identities per project** (#344): `aicrew forge-identity set`,
+  `show` and `remove`, the operator's only. The key or token is kept in
+  aicrewd's own directory, never printed.
+- **Internal reviews on the board** (#337, #338): review records at the
+  recorded head are counted, and the team state shows them.
+- **The base branch's rule** (#336): `aicrew-agent forge base-rule`
+  reports whether a head can reach the default branch without the hub's
+  decision.
+- **One peer credential per hub binding** (#348, #350, #351): `aicrew hub
+  add` and `aicrewd config migrate` take `aimem-peer.token`; the
+  per-operation files are read only when it is absent.
+- **The operator answers an escalation from the command line** (#331,
+  #332): `aicrew escalations answer`, which the printed mirror names.
+- **Printed commands** (#320, #321): every command with a home is quoted
+  for the shell of the host that prints it.
+- **Fail-closed reads** (#322 to #325): the escalation wait's seen set on
+  Windows, `agent.json` during a replace, and the redaction of a home's
+  forge tokens, which passes on no text it could not clean.
+- **Turn limits** (#326): a Claude Code turn counts as the provider's limit
+  only on a rejected event or a 429.
+- **Deny patterns and invitation codes** (#329, #330): a plain shell write
+  to the home's skill files is denied, and every single mistyped
+  character of an invitation code is caught.
+- **The hub's read budgets** (#339) start at the request's entry, before
+  its authentication.
+- **Tests** (#333, #340 to #343): waits on the event they mean, one named
+  hang guard per package, and no assertion on elapsed time.
+- **Design** (#334, #335): the boundary on a member's host, and variant C,
+  the merge decided on the hub.
+- **CI** (#284): actions/setup-go bumped.
+- The simulation tests against aimem 0.26.0, and its upgrade scenario
+  moves the hub's binding (#350).
+
 ## [0.11.9] - 2026-12-08
 
 **v0.11.8 has a tag and no release.** Its tag is on c358059, the merge of

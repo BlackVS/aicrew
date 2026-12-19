@@ -3,6 +3,8 @@
 Each check's clauses have a test here that gives it a well-formed wrong
 output; the pull request's table names them (task 01a22d8d-fe1d).
 """
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -478,13 +480,81 @@ class GateBinding(Files):
         return self.answer(G8_internal_review="the task's review records could not be read: " + bringup.NO_REVIEW_READ,
                            G10_size=bringup.NO_TASK_READ)
 
+    # The hub entry `aicrew hub add main` writes from the per-operation
+    # files: a start before v0.12.0 names no review.read file, v0.12.0's
+    # names one.
+    def config(self, review_read=False, name="main", **more):
+        entry = {"name": name, "hub_id": "h1", "base_url": "https://sim-px-hub:8440",
+                 "redemption_token_file": "/p/aimem-redeem.token", "read_token_file": "/p/aimem-read.token",
+                 "team_register_token_file": "/p/aimem-team-register.token",
+                 "team_read_token_file": "/p/aimem-team-read.token", "board_read_token_file": "/p/aimem-board-read.token"}
+        if review_read:
+            entry["review_read_token_file"] = "/p/aimem-review-read.token"
+        entry.update(more)
+        return self.write("config-%s-%s" % (name, review_read), {"service_id": "s1", "aimem_hubs": [entry]})
+
+    def gate_before(self, doc, config=None):
+        return bringup.gatebinding(self.write("gate", doc), "before", config or self.config())
+
     def test_before_the_move(self):
-        self.assertEqual(bringup.gatebinding(self.write("a", self.before()), "before"), [])
+        self.assertEqual(self.gate_before(self.before()), [])
         # A binding that already reads is not the state before the move.
-        self.assertTrue(bringup.gatebinding(self.write("b", self.answer()), "before"))
-        self.assertTrue(bringup.gatebinding(self.write("c", self.answer(G10_size=bringup.NO_TASK_READ)), "before"))
+        self.assertTrue(self.gate_before(self.answer()))
+        self.assertTrue(self.gate_before(self.answer(G10_size=bringup.NO_TASK_READ)))
         d = self.answer(G8_internal_review=self.before()["gates"][1]["text"])
-        self.assertTrue(bringup.gatebinding(self.write("d", d), "before"))
+        self.assertTrue(self.gate_before(d))
+
+    def test_before_the_move_from_an_entry_with_review_read(self):
+        # v0.12.0's hub add names the review.read file: G8 reads the task's
+        # reviews before the move, and only task.read is missing. In the
+        # scenario's state (held attempt, mapped authors, nothing counted)
+        # the read has one answer.
+        rr = self.config(review_read=True)
+        self.assertEqual(self.gate_before(self.answer(G8_internal_review=bringup.READ_NONE_PERSON,
+                                                      G10_size=bringup.NO_TASK_READ), rr), [])
+        # Any other G8 fails and names what it said: the answer given without
+        # a read (an author without a verified identity), the sentence of a
+        # missing review.read credential, a failed read, no read at all, and
+        # the other answers of a read, which the scenario's state does not give.
+        for g8 in ("an author of the pull request has no verified aimem identity, so no internal review can be counted",
+                   self.before()["gates"][1]["text"], "the task's review records could not be read: forbidden",
+                   "the internal reviews could not be counted: " + bringup.NO_REVIEW_READ, "not read", "",
+                   "no internal review is counted at " + "a" * 40,
+                   "internal review READY at %s from u1" % ("a" * 40),
+                   bringup.READ_NONE_PERSON + " "):
+            errs = self.gate_before(self.answer(G8_internal_review=g8, G10_size=bringup.NO_TASK_READ), rr)
+            self.assertTrue(errs, g8)
+            self.assertTrue(any(repr(g8) in e for e in errs), (g8, errs))
+        # G10 is the same for both entries.
+        self.assertTrue(self.gate_before(self.answer(), rr))
+
+    def test_the_entry_before_the_move(self):
+        d = self.before()
+        # No entry main, two of them, a moved one, or no readable config:
+        # nothing tells which G8 is right.
+        self.assertTrue(self.gate_before(d, self.config(name="other")))
+        two = self.write("two", {"aimem_hubs": [{"name": "main"}, {"name": "main"}]})
+        self.assertTrue(self.gate_before(d, two))
+        self.assertTrue(self.gate_before(d, self.config(peer_token_file="/p/aimem-peer.token")))
+        self.assertTrue(self.gate_before(d, os.path.join(self.dir, "absent.json")))
+        self.assertTrue(self.gate_before(d, self.write("bad", "{")))
+        # The config is given before the move and only then.
+        self.assertTrue(bringup.gatebinding(self.write("a", d), "before"))
+        self.assertTrue(bringup.gatebinding(self.write("b", self.answer()), "after", self.config()))
+        # The command takes it as its third argument, and no more.
+        g = self.write("g", d)
+        self.assertEqual(bringup.main(["gatebinding", g, "before", self.config()]), 0)
+        self.assertEqual(bringup.main(["gatebinding", self.write("h", self.answer()), "after"]), 0)
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(bringup.main(["gatebinding", g, "before", self.config(), "x"]), 2)
+            self.assertEqual(bringup.main(["gatebinding", g]), 2)
+
+    def test_the_entry_keys_are_the_products(self):
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+        with open(os.path.join(root, "internal", "svcconfig", "config.go")) as f:
+            src = f.read()
+        for key in ("aimem_hubs", "review_read_token_file", "peer_token_file"):
+            self.assertIn('json:"%s,omitempty"' % key, src)
 
     def test_after_the_move(self):
         self.assertEqual(bringup.gatebinding(self.write("a", self.answer()), "after"), [])
@@ -515,7 +585,8 @@ class GateBinding(Files):
             for when in ("before", "after"):
                 d = self.before() if when == "before" else self.answer()
                 d["gates"][0]["text"] = t
-                self.assertTrue(bringup.gatebinding(self.write("e", d), when), (t, when))
+                self.assertTrue(bringup.gatebinding(self.write("e", d), when, *([self.config()] if when == "before" else [])),
+                                (t, when))
         for g, t in (("G7_external_review", "the project's review gates record could not be read: 403"),
                      ("G7_external_review", "the project's review gates record cannot be read through the hub's peer read"),
                      ("G8_internal_review", "the task's review records could not be read: forbidden"),
@@ -553,6 +624,11 @@ class GateBinding(Files):
         self.assertIn('the task\'s size ' + bringup.READ_FAILED[0] + ': %s', src)
         self.assertIn('the task\'s review records ' + bringup.READ_FAILED[0] + ': %s', src)
         self.assertIn('the project\'s review gates record ' + bringup.READ_FAILED[1] + ' through', src)
+        # G8 after a read that counted nothing, and the answer the check
+        # gives without a read when an author is not mapped.
+        self.assertIn('k.a.set(GateInternal, Person, "' + bringup.READ_NONE_PERSON + '")', src)
+        self.assertIn('"an author of the pull request has no verified aimem identity, so no internal review can be counted"',
+                      src)
 
 
 class DenyRules(Files):

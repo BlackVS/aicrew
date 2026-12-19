@@ -61,8 +61,9 @@ H2	scripts/pilot-sim.sh	hub sh -c 'umask 077 && mkdir -p /home/aimem/peer' || fa
 H2	scripts/pilot-sim.sh	identity cred issue aicrew-service --operation "${pair%%:*}" --expires 30d --output "/home/aimem/peer/${pair#*:}" >/dev/null || fail "the stand-in binding: aimem identity cred issue --operation ${pair%%:*}"
 H2	scripts/pilot-sim.sh	hub sh -c 'umask 077 && printf "%s\n" "$1" > /home/aimem/peer/aimem-hub-id' sh "$hid" || fail "the stand-in binding: aimem-hub-id"
 H2	scripts/pilot-sim.sh	store_copy "$OUT/upgrade-gate-store" || fail "a copy of aicrewd's store for the gate"
+H2	scripts/pilot-sim.sh	op cat $OPS_HOME/aicrew/etc/aicrewd.json > "$OUT/upgrade-aicrewd-before.json" || fail "aicrewd.json before the binding's move"
 H2	scripts/pilot-sim.sh	op aicrew gate --json "$attempt" > "$OUT/upgrade-gate-$1.json" 2> "$OUT/upgrade-gate-$1.txt" || rc=$?
-H2	scripts/pilot-sim.sh	python3 "$SIM/bringup.py" gatebinding "$OUT/upgrade-gate-$1.json" "$1" || fail "aicrew gate $attempt $1 the binding's move ($OUT/upgrade-gate-$1.json)"
+H2	scripts/pilot-sim.sh	python3 "$SIM/bringup.py" gatebinding "$OUT/upgrade-gate-$1.json" "$1" "${config[@]}" || fail "aicrew gate $attempt $1 the binding's move ($OUT/upgrade-gate-$1.json)"
 H2	scripts/pilot-sim.sh	op aicrew forge-identity set --project "$PROJECT" --forge gitea --host sim-gitea:3000 --kind token --account operator --secret-file $OPS_HOME/forge-operator.token > "$OUT/upgrade-forge-identity.txt" 2>&1 || fail "aicrew forge-identity set ($OUT/upgrade-forge-identity.txt)"
 H2	scripts/pilot-sim.sh	dc logs --no-color sim-aicrewd > "$OUT/upgrade-aicrewd-unmoved.log" 2>&1 || fail "aicrewd's log before the move"
 H2	scripts/pilot-sim.sh	grep -qF 'no task.read credential' "$OUT/upgrade-aicrewd-unmoved.log" || fail "the upgraded aicrewd did not warn that the per-operation binding has no task.read credential ($OUT/upgrade-aicrewd-unmoved.log)"

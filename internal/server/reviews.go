@@ -10,6 +10,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/BlackVS/aicrew/internal/hubteams"
@@ -50,6 +51,7 @@ const (
 	reviewNoReviewRead = "no_review_read_credential"
 	reviewUnmapped     = "author_unmapped"
 	reviewNoOutsider   = "no_holder_outside_authors"
+	reviewAcceptedPull = "accepted_pull_differs"
 )
 
 // withInternalReviews fills the team's and each open attempt's internal
@@ -101,6 +103,13 @@ func (s *Server) attemptReviewOf(ctx context.Context, rc hubReviews, teamID stri
 	out := opapi.AttemptReview{PullURL: subj.PullURL, Head: subj.Head, HeadSource: subj.HeadSource, HeadObservedAt: subj.ObservedAt}
 	var res reviewcount.Result
 	switch {
+	case subj.AcceptedPull > 0:
+		// The report is of another pull request than the accepted one,
+		// whose URL and forge head aicrewd does not record: none of the
+		// report's values is shown, and the gate check counts.
+		out = opapi.AttemptReview{}
+		res = reviewcount.Unknown(fmt.Sprintf("%s: pull request %d was accepted, not the last reported one; aicrew gate %s counts its reviews",
+			reviewAcceptedPull, subj.AcceptedPull, a.ID))
 	case rc == nil:
 		res = reviewcount.Unknown(reviewNoHub)
 	case !rc.CanReadReviews():

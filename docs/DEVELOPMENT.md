@@ -380,7 +380,12 @@ an address; it holds no secret itself:
   others. With it, the team state (`aicrew status`) reads each open
   attempt's task's review records and counts the internal reviews at its
   pull request's head (docs/DESIGN-HOST-BOUNDARY.md, 12.2). Without it,
-  that count says `unknown` with `no_review_read_credential`.
+  that count says `unknown` with `no_review_read_credential`. For an
+  attempt whose accept named another pull request than the one its
+  launcher last reported, the count says `unknown` with
+  `accepted_pull_differs`, which names the accepted pull request: aicrewd
+  records no URL or head of it, and `aicrew gate ATTEMPT_ID` counts its
+  reviews from the forge.
 - A binding of the per-operation files has no `task.read`: the gate check's
   G10 then reads the task's size as unknown, and aicrewd logs a warning at
   start that says to move the binding to one peer credential.

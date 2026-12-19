@@ -112,3 +112,76 @@ func TestReviewSubjectAuthors(t *testing.T) {
 		t.Fatalf("an unlinked worker and one linked on another hub are unmapped: %+v", sub)
 	}
 }
+
+// The accepted pull request against the reported one (aicrew task
+// 01a2876a-a849): the subject names the accept's number only when it is
+// not the reported one, and its URL and head stay the report's for the
+// cells the team state still counts.
+func TestReviewSubjectAcceptedPull(t *testing.T) {
+	ctx := context.Background()
+	e := newClaimStopEnv(t)
+	a, _ := e.runningClaim(t, "task-1")
+	o := observed(a.Branch)
+	if _, err := e.s.ObservePullWithToken(ctx, e.indepTk, o); err != nil {
+		t.Fatal(err)
+	}
+	subject := func() *ReviewSubject {
+		t.Helper()
+		all, err := e.s.TeamStates(ctx, operator(t), e.teamID)
+		if err != nil || len(all) != 1 {
+			t.Fatalf("%+v %v", all, err)
+		}
+		for _, m := range all[0].Members {
+			if m.OpenAttempt != nil && m.OpenAttempt.ID == a.ID {
+				return m.OpenAttempt.Review
+			}
+		}
+		t.Fatal("no open attempt")
+		return nil
+	}
+	accept := func(n int64) {
+		t.Helper()
+		if _, err := e.s.db.ExecContext(ctx, `UPDATE attempts SET accepted_pull = ? WHERE id = ?`, n, a.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name     string
+		accepted int64
+		want     int64
+	}{
+		{"no accept", 0, 0},
+		{"an accept of the reported number", o.Number, 0},
+		{"an accept of another number", o.Number + 5, o.Number + 5},
+	} {
+		accept(c.accepted)
+		sub := subject()
+		if sub == nil || sub.AcceptedPull != c.want || sub.PullURL != o.URL || sub.Head != o.HeadCommit ||
+			sub.HeadSource != HeadFromPullObservation || len(sub.Authors) != 1 {
+			t.Fatalf("%s: %+v", c.name, sub)
+		}
+		// The gate route reads the same subject for its authors.
+		g, err := e.s.GateSubject(ctx, operator(t), a.ID)
+		if err != nil || g.Review == nil || !slices.Equal(g.Review.Authors, sub.Authors) || g.PullNumber != pullOf(c.accepted, o.Number) {
+			t.Fatalf("%s: the gate's subject %+v %v", c.name, g, err)
+		}
+	}
+	// No report: no subject, with or without an accept, as before.
+	if _, err := e.s.db.ExecContext(ctx, `DELETE FROM attempt_pulls WHERE attempt_id = ?`, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int64{0, o.Number + 5} {
+		accept(n)
+		if sub := subject(); sub != nil {
+			t.Fatalf("no report, accept %d: %+v", n, sub)
+		}
+	}
+}
+
+// pullOf is attemptPull's answer: the accepted number, else the reported one.
+func pullOf(accepted, reported int64) int64 {
+	if accepted > 0 {
+		return accepted
+	}
+	return reported
+}

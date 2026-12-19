@@ -455,7 +455,10 @@ type RoleHolder struct {
 // attempt's worker's launcher last reported (pull_observation), at
 // HeadObservedAt. State is ready, blocked, none, full or unknown
 // (package reviewcount); Reason says why for unknown and full, and
-// no_holder_outside_authors when nobody but an author holds a role.
+// no_holder_outside_authors when nobody but an author holds a role. For an
+// attempt whose accept named another pull request than the one reported,
+// State is unknown with Reason accepted_pull_differs, naming the accepted
+// number, and PullURL, Head and HeadSource are empty.
 // Records counts the task's records by their outcome.
 type AttemptReview struct {
 	PullURL        string         `json:"pull_url"`

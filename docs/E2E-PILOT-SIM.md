@@ -1113,9 +1113,13 @@ accept and before the operator's merge, with the coordinator held:
 2. Before the move, aicrewd's log has the warning `no task.read
    credential`, and `aicrew gate --json` for the cycle's attempt
    (`DIR/upgrade-gate-before.json`) reads G7, G8 and G10, with G10's
-   sentence that the binding has no task.read credential and G8's
-   `no_review_read_credential`: the previous release's entry names no
-   review.read file either.
+   sentence that the binding has no task.read credential. G8 depends on
+   the hub entry the previous release's `aicrew hub add` wrote
+   (`DIR/upgrade-aicrewd-before.json`). A start before v0.12.0 knew no
+   review.read file, so its entry names none and G8 says
+   `no_review_read_credential`. From v0.12.0 the entry names the
+   per-operation review.read file, and G8 is the answer of a read:
+   neither that sentence nor a failed read.
 3. The hub's administrator runs `aimem identity peer provision` again
    with the same service, endpoint, trust and directory. It writes
    `aimem-peer.token` beside the per-operation files and names them

@@ -39,6 +39,13 @@ func TestPauseObeyed(t *testing.T) {
 		}
 		return *res.Paused
 	}
+	// after waits until the wall clock has passed t, so the next pause has
+	// another instant: a clock may tick in steps of milliseconds.
+	after := func(t time.Time) {
+		for !time.Now().After(t) {
+			time.Sleep(time.Millisecond)
+		}
+	}
 	ok := func(r reply) {
 		t.Helper()
 		if r.status != http.StatusOK || strings.TrimSpace(r.raw) != "{}" {
@@ -84,7 +91,7 @@ func TestPauseObeyed(t *testing.T) {
 	if at := obeyed(); !at.IsZero() {
 		t.Fatalf("a late report after the resume: %v", at)
 	}
-	time.Sleep(time.Millisecond) // the new pause's instant differs from the old one
+	after(p1.PausedAt)
 	p2 := pause(opapi.MemberPausePath, w.agent.ID)
 	if p2.PausedAt.Equal(p1.PausedAt) {
 		t.Fatalf("the two pauses share an instant: %v", p2.PausedAt)
@@ -103,7 +110,7 @@ func TestPauseObeyed(t *testing.T) {
 	}
 
 	// Row 16: a team pause over the member's: the team's is in force.
-	time.Sleep(time.Millisecond)
+	after(p2.PausedAt)
 	p3 := pause(opapi.TeamPausePath, "")
 	if at := obeyed(); !at.IsZero() {
 		t.Fatalf("the member's pause's report under the team's pause: %v", at)

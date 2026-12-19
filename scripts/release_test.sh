@@ -47,6 +47,18 @@ printf '# Changelog\n\n## [1.3.0] - 2026-10-03\n\n- boot.ps1 unpinned\n\n## [1.0
 printf '#!/usr/bin/env bash\nRELEASE=v1.3.0\n' > install-aicrewd.sh
 printf '#!/usr/bin/env bash\nRELEASE=v1.3.0\n' > boot.sh
 git add . && git commit -q -m four && git tag v1.3.0
+# v1.4.0: a section and a boot.ps1 far larger than a pipe's buffer, the pin
+# on its first line. A test that piped either into grep -q would fail them
+# under pipefail, since the writer outlives grep's first match (the v0.12.0
+# run failed so by chance, on a 12 KB section).
+pad=$(printf 'x%.0s' $(seq 1 100))
+{ printf '# Changelog\n\n## [1.4.0] - 2026-10-04\n\n'
+  for i in $(seq 1 3000); do printf -- '- line %s %s\n' "$i" "$pad"; done
+  printf '\n## [1.0.0] - 2026-10-01\n\n- first release\n'; } > CHANGELOG.md
+printf '#!/usr/bin/env bash\nRELEASE=v1.4.0\n' > install-aicrewd.sh
+printf '#!/usr/bin/env bash\nRELEASE=v1.4.0\n' > boot.sh
+{ printf "\$release = 'v1.4.0'\r\n"; for i in $(seq 1 3000); do printf '# %s %s\r\n' "$i" "$pad"; done; } > boot.ps1
+git add . && git commit -q -m five && git tag v1.4.0
 git push -q origin main --tags
 git checkout -q -b side && echo side > side && git add side && git commit -q -m side && git tag v2.0.0
 git push -q origin side v2.0.0
@@ -76,6 +88,7 @@ expect ok   "no section, dry run"             "a dry run goes on"         -- bas
 expect fail "the installer pins another"      "does not pin v1.2.0"       -- bash "$script" check v1.2.0
 expect ok   "another pin, dry run"            "does not pin v1.2.0"       -- bash "$script" check v1.2.0 --dry-run
 expect fail "boot.ps1 pins another"           "boot.ps1 at"               -- bash "$script" check v1.3.0
+expect ok   "a section and a boot.ps1 larger than a pipe" "checked (dry run: false)" -- bash "$script" check v1.4.0
 expect fail "a tag that does not exist"       "never creates one"         -- bash "$script" check v3.0.0
 expect ok   "a missing tag, dry run"          "a dry run of main's tip"   -- bash "$script" check v3.0.0 --dry-run
 expect fail "the release exists"              "already exists"            -- env GH_RELEASES=v1.0.0 bash "$script" check v1.0.0
@@ -93,6 +106,9 @@ grep -q '^- first release$' release_notes.md && grep -q '^Required Notice: Copyr
   grep -q 'polyformproject.org/licenses/noncommercial/1.0.0' release_notes.md && pass=$((pass + 1)) ||
   { echo "FAIL notes content: $(cat release_notes.md)"; failures=$((failures + 1)); }
 expect fail "notes without a section"         "has no [1.1.0] section"    -- bash "$script" notes v1.1.0
+git -c advice.detachedHead=false checkout -q v1.4.0
+expect ok   "notes of a section larger than a pipe" "release notes written" -- bash "$script" notes v1.4.0
+git -c advice.detachedHead=false checkout -q v1.0.0
 expect ok   "notes without a section, dry run" ""                         -- bash "$script" notes v1.1.0 --dry-run
 
 # resolve: a pushed tag publishes; a manual run that publishes starts from

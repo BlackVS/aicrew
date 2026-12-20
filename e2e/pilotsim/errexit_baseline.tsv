@@ -132,6 +132,7 @@ H7	scripts/pilot-sim.sh	reviewing() { [ "$(labels_of "$1")" = hands-reviewing ];
 H2	scripts/pilot-sim.sh	released() { local labels; labels=$(labels_of "$1") && [ -z "$labels" ]; }
 H7	scripts/pilot-sim.sh	[ "$(hands_comments "$n" | wc -l)" = 1 ] || fail "fixture #$n: more than one review: $(hands_comments "$n")"
 H2	scripts/pilot-sim.sh	a=$(turn_mark "$1") && sleep 2 && b=$(turn_mark "$1") && [ "$a" = "$b" ] && [ "${a%% *}" = idle ]
+H2	scripts/pilot-sim.sh	idle "$1" || fail "sim-$1 ran a turn after pause --wait said it was idle"
 H2	scripts/pilot-sim.sh	rm -rf "$1" && mkdir -p "$1"
 H2	scripts/pilot-sim.sh	if op tar -C "$OPS_HOME/aicrew/lib" -cf - . 2>/dev/null | tar -C "$1" -xf -; then return 0; fi
 H2	scripts/pilot-sim.sh	store_copy "$1/store" || return 1

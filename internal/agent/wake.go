@@ -50,6 +50,9 @@ type WakeResult struct {
 type PauseNote struct {
 	AgentID string `json:"agent_id,omitempty"`
 	Reason  string `json:"reason,omitempty"`
+	// PausedAt names the pause: the turn loop reports the pause it obeys
+	// by it (pauseobeyed.go). aicrewd has always sent it.
+	PausedAt time.Time `json:"paused_at,omitzero"`
 }
 
 // PendingMessage is an unacknowledged message, without its content.

@@ -4,14 +4,15 @@
       "status-answers", "setup-rerun-granted", "toolchain-shown", "toolchain-added", "skills-listed", "member-user-token", "invitation-state",
       "tool-versions", "preflight-exit", "join-report", "forge-token-deferred", "team-ready",
       "architect-init-lines", "architect-credential-issued", "architect-carried-rights", "architect-status-members", "architect-session-start",
-      "team-state-shown", "escalation-answered", "pause-resume"
+      "team-state-shown", "escalation-answered", "pause-resume", "pause-wait-idle"
     ],
-    "pilot-sim-upgrade": ["skills-listed", "member-user-token", "rerun-after-upgrade"],
+    "pilot-sim-upgrade": ["skills-listed", "member-user-token", "rerun-after-upgrade", "pause-wait-idle"],
     "pilot-sim-upgrade-below-minimum": ["skills-listed", "member-user-token", "rerun-after-upgrade"]
   },
   "tests": {
     "preflight-exit": ["cmd/aicrew-agent/preflight_test.go TestPreflightCommand"],
     "rerun-after-upgrade": ["internal/agent/join_test.go TestJoinRerunLinkedHome"],
+    "pause-wait-idle": ["cmd/aicrew/pausewait_test.go TestWaitStates"],
     "architect-init-lines": ["e2e/docsteps/architect_windows_test.go TestWindowsArchitectInit"],
     "architect-carried-rights": ["e2e/docsteps/architect_windows_test.go TestWindowsArchitectCarry"]
   },

@@ -21,7 +21,7 @@ import (
 // the member's agent ID or its label, as aicrew team state shows them.
 
 const memberUsage = `usage:
-  aicrew member pause  (--team TEAM | --team-name NAME) --agent AGENT [--reason TEXT]
+  aicrew member pause  (--team TEAM | --team-name NAME) --agent AGENT [--reason TEXT] [--wait [--wait-timeout 35m]]
   aicrew member resume (--team TEAM | --team-name NAME) --agent AGENT
   aicrew member nudge  (--team TEAM | --team-name NAME) --agent AGENT (--note TEXT | --note-file PATH|-)
 ` + connUsage
@@ -46,6 +46,8 @@ func runMember(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	reason := fs.String("reason", "", "why the member is paused, kept with the pause")
 	note := fs.String("note", "", "the note to the member")
 	noteFile := fs.String("note-file", "", "a file holding the note, or - for standard input")
+	wait := fs.Bool("wait", false, "after the pause, wait until the member's turn has ended (exit 3 when it is not confirmed)")
+	waitFor := fs.Duration("wait-timeout", pauseWaitDefault, "how long --wait waits, 1s to 6h")
 	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
 		fmt.Fprint(stderr, memberUsage)
 		return 2
@@ -62,7 +64,8 @@ func runMember(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	}
 	switch verb {
 	case "pause":
-		if !allowedFlags(set, "team", "team-name", "agent", "reason") {
+		if !allowedFlags(set, "team", "team-name", "agent", "reason", "wait", "wait-timeout") ||
+			(set["wait-timeout"] && (!*wait || !waitTimeoutOK(*waitFor))) {
 			return usage()
 		}
 	case "resume":
@@ -106,6 +109,9 @@ func runMember(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		}
 		_ = out.Encode(res)
 		pauseNote(stderr, "member", verb, res)
+		if *wait {
+			return waitPaused(ctx, cl, team, agentID, *waitFor, stderr)
+		}
 	case "nudge":
 		var n opapi.Nudge
 		if err := cl.Post(ctx, opapi.MemberNudgePath, opapi.NudgeRequest{TeamID: team, AgentID: agentID, Note: text}, &n); err != nil {

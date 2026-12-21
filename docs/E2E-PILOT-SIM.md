@@ -237,7 +237,7 @@ otherwise fails the run.
 
 Every wait has its own timeout. Each scenario has a bound: the setup 30
 minutes (it builds the binaries and the images), the smoke check 15, the
-fixtures 10, each cycle 15 and each case 20. The whole run has a bound of
+fixtures 10, each cycle 15, each case 20 and the hub name's check 5. The whole run has a bound of
 its own, `AICREW_SIM_BOUND_MINUTES` (90 by default; it is to be set from
 the first green nightly runs). A watchdog beside the runner checks both
 every 2 seconds. At either bound it stops the runner's commands, a hung
@@ -1202,7 +1202,7 @@ differs from the upgrade above in three places:
    this exact instruction (`smoke.py below`):
 
    ```text
-   aimem 0.11.0 or later is required. Install aimem v0.26.0 (the release this aicrew is tested with) with its verifying installer, from the aiforge export /opt/aicrew-export: `cd "$(mktemp -d)" && AIMEM_BASE='/opt/aicrew-export' AIMEM_VERSION=v0.26.0 bash '/opt/aicrew-export/aimem/v0.26.0/boot.sh'`; then rerun `aicrew-agent check`
+   aimem 0.11.0 or later is required. Install aimem v0.28.0 (the release this aicrew is tested with) with its verifying installer, from the aiforge export /opt/aicrew-export: `cd "$(mktemp -d)" && AIMEM_BASE='/opt/aicrew-export' AIMEM_VERSION=v0.28.0 bash '/opt/aicrew-export/aimem/v0.28.0/boot.sh'`; then rerun `aicrew-agent check`
    ```
 
 2. After the first cycle reads unchanged (`upgrade-after`), the
@@ -1340,7 +1340,7 @@ point answered:
    runner takes it once `aicrew escalations list --open` lists the
    escalation and the comment is there. aimem takes the comment from the
    coordinator of the team that holds the task from v0.19.0; the
-   simulation runs v0.26.0, the `tested` aimem of
+   simulation runs v0.28.0, the `tested` aimem of
    `internal/agent/supported.json`.
 3. The operator's login ran the three lines of DEVELOPMENT.md (`list
    --open`, `show`, `answer`) under the operator credential. The record's
@@ -1656,3 +1656,28 @@ F6's when the attempt is never closed. Without their faults:
 
 Each such run first runs the parts of its case before the skipped one,
 with their faults.
+
+## A member's hub name
+
+A step after the cases (`e2e/pilotsim/cases.sh`), before the run's
+verdict and only in the ordinary run (not `-upgrade`, `-queue` or
+`AICREW_SIM_SKIP_FAULT`), shows that aicrewd's
+ensure route (`POST /v1/crew/team-name`, CREW-CONTRACT.md, "A member's hub
+name") answers a member's hub name. The hub runs the `tested` aimem of
+`internal/agent/supported.json`, 0.28.0, which has the `team.names` peer
+operation. The credential of aicrewd's hub entry carries it because
+`aimem identity peer provision` lists every peer operation of the hub's
+release: the setup's provisioning, and in the upgrade scenario the binding's
+move, which runs that command again. Nothing writes the list into a store.
+
+No launcher calls the route yet. `simname` (`e2e/pilotsim/cmd/simname`, in
+the members' image) calls it once in sim-indep, as the independent member.
+It proves afresh with the home's aimem, resumes the session the home
+records, which is the only way to hold a member's session token outside its
+launcher, and asks the route with that token for the client `claude`. The
+check passes when the answer is 200 with exactly the name, its address
+`hub:NAME`, the state `active` and `created`. The report records the name
+as an observation. The resume fences the member's launcher, which resumes
+the session itself at its next refresh, so the step runs after the cases,
+which need that launcher. Its output is `OUT/team-name.json`, and
+its error text is `OUT/team-name.err`.

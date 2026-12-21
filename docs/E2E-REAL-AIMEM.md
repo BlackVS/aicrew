@@ -40,7 +40,7 @@ harness skips there.
 `aimemPin` in `e2e/realaimem/harness_test.go` is the aimem commit the
 harness builds: the v0.21.0 release (269c32b), whose team roles and
 review records `TestInternalReview` reads. `internal/agent/supported.json`
-names v0.26.0 as the release a member host is tested with. Its `aimem
+names v0.28.0 as the release a member host is tested with. Its `aimem
 skills install` acts as the team conversation `AIMEM_TEAM_SESSION` names
 (aimem #404), and a member's join installs its skills with it. The
 minimum is

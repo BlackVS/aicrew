@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -112,25 +113,50 @@ func TestEnsureTeamNameRefusedBeforeTheHub(t *testing.T) {
 	refusedAs(t, e.ensureName(t, "", map[string]any{"client": "claude"}), http.StatusUnauthorized, "invalid_token")
 	refusedAs(t, e.ensureName(t, "not-a-token", map[string]any{"client": "claude"}), http.StatusUnauthorized, "invalid_token")
 	for name, body := range map[string]any{
-		"no body":              nil,
-		"empty object":         map[string]any{},
-		"empty client":         map[string]any{"client": ""},
-		"the hub's word":       map[string]any{"client": "claude-code"},
-		"another case":         map[string]any{"client": "Claude"},
-		"a space":              map[string]any{"client": " claude"},
-		"codex, not yet":       map[string]any{"client": "codex"},
-		"a number":             map[string]any{"client": 1},
-		"another team":         map[string]any{"client": "claude", "team_id": e.team.ID},
-		"another agent":        map[string]any{"client": "claude", "agent_id": e.lead.agent.ID},
-		"a label":              map[string]any{"client": "claude", "label": "lead"},
-		"a redemption":         map[string]any{"client": "claude", "redemption_id": "redemption-lead"},
-		"over the body's size": map[string]any{"client": "claude", "pad": strings.Repeat("x", maxTeamNameBody)},
+		"no body":        nil,
+		"empty object":   map[string]any{},
+		"empty client":   map[string]any{"client": ""},
+		"the hub's word": map[string]any{"client": "claude-code"},
+		"another case":   map[string]any{"client": "Claude"},
+		"a space":        map[string]any{"client": " claude"},
+		"codex, not yet": map[string]any{"client": "codex"},
+		"a number":       map[string]any{"client": 1},
+		"another team":   map[string]any{"client": "claude", "team_id": e.team.ID},
+		"another agent":  map[string]any{"client": "claude", "agent_id": e.lead.agent.ID},
+		"a label":        map[string]any{"client": "claude", "label": "lead"},
+		"a redemption":   map[string]any{"client": "claude", "redemption_id": "redemption-lead"},
 	} {
 		r := e.ensureName(t, e.worker.token, body)
 		if r.status != http.StatusBadRequest || r.body["code"] != "invalid_request" {
 			t.Errorf("%s: %d %s", name, r.status, r.raw)
 		}
 	}
+	// The body's bound: a valid object padded with JSON whitespace to the
+	// bound reaches the hub; one byte over is refused before it.
+	padded := func(n int) string {
+		obj := `{"client":"claude"}`
+		return obj[:len(obj)-1] + strings.Repeat(" ", n-len(obj)) + "}"
+	}
+	for _, c := range []struct {
+		size   int
+		status int
+		calls  int
+	}{{1024, http.StatusOK, 1}, {1025, http.StatusBadRequest, 1}} {
+		raw := padded(c.size)
+		req, _ := http.NewRequest(http.MethodPost, e.url(TeamNamePath), strings.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+e.worker.token)
+		resp, err := e.client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if len(raw) != c.size || resp.StatusCode != c.status || h.calls() != c.calls {
+			t.Fatalf("a body of %d bytes: %d, the hub asked %d times", len(raw), resp.StatusCode, h.calls())
+		}
+	}
+	h.asked = nil
+
 	if r := e.ensureName(t, e.worker.token, map[string]any{"client": "x"}); r.body["message"] != "The client is claude or opencode." {
 		t.Fatalf("the client's message: %s", r.raw)
 	}
@@ -201,7 +227,10 @@ func TestEnsureTeamNameSessionAndBinding(t *testing.T) {
 
 	// The store cannot read the redemption at that moment: no hub call.
 	exec(`ALTER TABLE sessions RENAME COLUMN redemption_id TO redemption_gone`)
-	refusedAs(t, e.ensureName(t, e.worker.token, map[string]any{"client": "claude"}), http.StatusServiceUnavailable, "identity_unavailable")
+	if r := e.ensureName(t, e.worker.token, map[string]any{"client": "claude"}); r.status != http.StatusServiceUnavailable ||
+		r.body["code"] != "identity_unavailable" || r.body["next_action"] != teamNameRetry {
+		t.Fatalf("the store cannot answer: %d %s", r.status, r.raw)
+	}
 	exec(`ALTER TABLE sessions RENAME COLUMN redemption_gone TO redemption_id`)
 
 	if h.calls() != 0 {
@@ -273,6 +302,8 @@ func TestEnsureTeamNameHubAnswers(t *testing.T) {
 		{&hubteams.Error{Code: "invalid_request"}, http.StatusBadGateway, "hub_refused_request", false, ""},
 		{&hubteams.Error{Code: "rate_limited", Retryable: true, RetryAfter: 7 * time.Second}, http.StatusTooManyRequests, "rate_limited", true, ""},
 		{&hubteams.Error{Code: "identity_unavailable", Retryable: true}, http.StatusServiceUnavailable, "identity_unavailable", true, ""},
+		{&hubteams.Error{Code: "request_in_progress", Retryable: true, RetryAfter: 2 * time.Second}, http.StatusServiceUnavailable,
+			"request_in_progress", true, ""},
 		{&hubteams.Error{Code: hubteams.CodeUnavailable, Retryable: true, Reason: "timeout"}, http.StatusServiceUnavailable,
 			"name_outcome_unknown", true, "The hub did not answer (timeout): the outcome is unknown, and the hub may have " +
 				"registered the name. Ensure again: a repeat answers the same name."},
@@ -287,6 +318,13 @@ func TestEnsureTeamNameHubAnswers(t *testing.T) {
 		if r.status != c.status || r.body["code"] != c.code || r.body["retryable"] != c.retryable ||
 			(c.message != "" && r.body["message"] != c.message) {
 			t.Errorf("%v: %d %s", c.err, r.status, r.raw)
+		}
+		if c.retryable && r.body["next_action"] != teamNameRetry {
+			t.Errorf("%v: next action %q", c.err, r.body["next_action"])
+		}
+		if lower := strings.ToLower(fmt.Sprint(r.body["next_action"], " ", r.body["message"])); strings.Contains(lower, "key") &&
+			!strings.Contains(lower, "takes no key") || strings.Contains(lower, "secret") {
+			t.Errorf("%v: the refusal speaks of a key or secrets: %s", c.err, r.raw)
 		}
 		if c.code == "rate_limited" && r.header.Get("Retry-After") != "7" {
 			t.Errorf("rate limited: Retry-After %q", r.header.Get("Retry-After"))

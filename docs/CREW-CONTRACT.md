@@ -1351,7 +1351,11 @@ never part of an answer, a record or a log.
   aicrewd does not know. The hub may have registered the name; ensure
   again, since a repeat answers the same name.
 
-No refusal changes the member's session, its token or its generation.
+Every retryable refusal of the route (`rate_limited`, `request_in_progress`,
+`identity_unavailable`, `name_outcome_unknown`) answers the same next
+action: repeat the ensure after Retry-After, or after a short wait without
+one. The route takes no Idempotency-Key and issues no secrets, so nothing
+is kept between the tries. No refusal changes the member's session, its token or its generation.
 
 ## Ordering across the two stores
 

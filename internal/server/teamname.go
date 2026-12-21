@@ -31,6 +31,23 @@ var hubClients = map[string]string{
 	"opencode": "opencode",
 }
 
+// teamNameRetry is the next action of this route's retryable refusals. The
+// shared table's texts for them speak of an entry's Idempotency-Key and
+// secrets, which this route neither takes nor issues.
+const teamNameRetry = "Repeat the ensure after Retry-After, or after a short wait without one; it takes no key, and a repeat answers the same name."
+
+// routeNextActions are next actions a route answers in place of the shared
+// table's, by route and code, wherever the route's refusal is written (the
+// token check of stepRequestMax included).
+var routeNextActions = map[string]map[string]string{
+	http.MethodPost + " " + TeamNamePath: {
+		"identity_unavailable": teamNameRetry,
+		"request_in_progress":  teamNameRetry,
+		"rate_limited":         teamNameRetry,
+		"name_outcome_unknown": teamNameRetry,
+	},
+}
+
 // teamNameAnswer is the ensure's answer.
 type teamNameAnswer struct {
 	Name    string `json:"name"`

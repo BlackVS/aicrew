@@ -251,6 +251,9 @@ func (s *Server) refuseSessionSaying(w http.ResponseWriter, r *http.Request, cod
 	ref := sessionRefusals[code]
 	status := ref.status
 	body := envelope{Code: code, Message: ref.message, Retryable: ref.retryable, NextAction: ref.nextAction}
+	if next, ok := routeNextActions[s.routeOf(r)][code]; ok {
+		body.NextAction = next
+	}
 	if message != "" {
 		body.Message = message
 	}

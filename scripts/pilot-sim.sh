@@ -1779,4 +1779,3 @@ fi
 
 # ---- the pilot cases (DESIGN-PILOT-SIMULATION section 6) --------------------------------
 [ -n "$UPGRADE" ] || [ -n "$QUEUE" ] || . "$SIM/cases.sh"
-

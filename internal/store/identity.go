@@ -58,6 +58,10 @@ type VerifiedIdentity struct {
 	HubID   string `json:"hub_id"`
 	UserID  string `json:"user_id"`
 	TokenID string `json:"token_id"`
+	// RedemptionID is the hub's id of the redemption that vouched for it
+	// (identity.v1's redemption_id). It is never serialized: the results
+	// recorded with a receipt hold a VerifiedIdentity.
+	RedemptionID string `json:"-"`
 }
 
 // RedeemRequest asks aimem to redeem one receipt for one challenge. A retry

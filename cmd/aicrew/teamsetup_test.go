@@ -64,6 +64,10 @@ func (h *setupHub) ReadTeam(_ context.Context, id string) (hubteams.Team, error)
 	return t, nil
 }
 func (h *setupHub) ReadTeams(context.Context) ([]hubteams.Team, error) { return nil, nil }
+func (h *setupHub) CanEnsureNames() bool                               { return false }
+func (h *setupHub) EnsureTeamName(context.Context, string, string, hubteams.TeamNameRequest) (hubteams.TeamName, error) {
+	return hubteams.TeamName{}, nil
+}
 
 func (h *setupHub) grant(team string, projects ...string) {
 	h.mu.Lock()

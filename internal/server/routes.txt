@@ -73,6 +73,7 @@ POST /v1/crew/pulls
 GET /v1/crew/requirements
 GET /v1/crew/session
 POST /v1/crew/session/leave
+POST /v1/crew/team-name
 POST /v1/crew/token
 POST /v1/crew/turns
 GET /v1/crew/turns/totals

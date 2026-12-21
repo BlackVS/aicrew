@@ -381,6 +381,7 @@ trusts a caller it is given, and a test enforces that.
 | `GET /v1/crew/requirements` | `Authorization: Bearer` session token | The team's granted projects with the repository the hub binds to each (`hub_id`, `project_id`, `repository {kind, url, access}`), from the grants snapshot: what a member's home verifies ("Capabilities"). Reply: `projects`. |
 | `POST /v1/crew/capabilities`, JSON `{"capabilities"}` | `Authorization: Bearer` session token | Record the member's capabilities, replacing its earlier report ("Capabilities"). Reply: `reported_at`. |
 | `POST /v1/crew/pause-obeyed`, JSON `{"paused_at"}` | `Authorization: Bearer` session token | The launcher, between turns, obeys the pause of `paused_at` ("The pause a member obeys"). aicrewd keeps it in memory only when it names the pause in force for the member, and the team state shows its receipt time as `pause_obeyed_at`. Reply: `{}`, whether recorded or not. |
+| `POST /v1/crew/team-name`, JSON `{"client"}` | `Authorization: Bearer` session token | Ensure the hub name of the caller's own membership through the hub's `team.names` ("A member's hub name"). Reply: `name`, `address`, `state`, `created`. |
 | `GET /v1/crew/capabilities` | `Authorization: Bearer` session token | The team's current members with their last reports (`agent_id`, `label`, `role`, `reported_at`, `capabilities`), for planning who can take a task. Reply: `members`. |
 | `GET /v1/crew/escalations[?after=ID]` | `Authorization: Bearer` session token | The open (unanswered) escalations the member sees, oldest first. The team's coordinator sees every one in its team; any other member sees only those it raised. The list is paged, 20 to a page. `next`, when present, is the `after` of the following page; an `after` that names no escalation of the team is refused `invalid_request`. Each item carries `id`, `task`, `attempt_id`, `category`, `urgency`, `question`, `coordinator_agent_id` and `created_at`, without the context, options or answer, so a page stays within the launcher's reply bound. The coordinator reads every page before raising another escalation. Reply: `escalations`, `next`. |
 | `POST /v1/crew/escalations`, with `Idempotency-Key` | `Authorization: Bearer` session token | Raise an escalation, as the team's current coordinator ("Escalations"). Reply: the escalation. |
@@ -1300,6 +1301,57 @@ field (BRING-UP.md, "Pause and resume"): idle when every member it names
 shows `pause_obeyed_at`, unknown at the bound otherwise, never idle by
 default. It answers only from its last read: when that read failed, every
 member is unknown. A read starts only before the bound.
+
+### A member's hub name
+
+A member's name on the hub is registered by aicrewd, never by the member
+(aimem docs/DESIGN-agent-messaging.md, section 10.2; aicrew task R3). The
+hub registers it only with a redemption this service made for the member's
+hub user within the hub's window of 15 minutes, so aicrewd keeps, with each
+session, the id of the redemption that entered or resumed it (schema 44),
+replaced at every entry and resume. It is read only for this route and is
+never part of an answer, a record or a log.
+
+- `POST /v1/crew/team-name` with the member's session token and
+  `{client}`, the client the member runs in aicrew's words: `claude` or
+  `opencode` (at most 1 KiB of body, no other field). Any other value is
+  refused `invalid_request` before the hub is asked. aicrewd maps it to
+  the hub's word (`claude` is `claude-code`). The hub checks the client on
+  every ensure and stores it at the first: a later ensure with another
+  client changes nothing, so a home joined for both clients keeps the
+  client of its first ensure.
+- aicrewd forms the rest from the session alone: the team and the agent
+  of the token, the agent's label, the session's role and the session's
+  redemption. No field of the request chooses another membership. It
+  asks the team's hub (`PUT .../team-names/{team_id}/members/{agent_id}`)
+  with the binding's one peer credential, within the client's call
+  budget, and writes nothing in its own store; a pause changes nothing.
+- The answer is the name, its address, its state and `created`, which
+  says whether this ensure registered it. A repeat answers the same name:
+  the hub keys it by the service, the agent and the team, and reads the
+  label and the team's name only at the first ensure.
+- Refused before the hub is asked: `hub_not_configured` (the team names no
+  hub of aicrewd's configuration), `team_names_no_credential` (a binding
+  of per-operation files, which cannot carry `team.names`: move it to one
+  peer credential with `aicrew hub add`), `redemption_absent` (a session
+  entered before schema 44: resume it with a new proof).
+- Refusals the hub gives, as the member is told them:
+  `team_names_unsupported` (the hub's aimem has no `team.names`, or it is
+  not on the credential's list: go on without a name), `redemption_unknown`
+  (the redemption is older than the hub's window: resume, then ensure),
+  `user_disabled`, `owner_mismatch` (the name belongs to another hub
+  user), `name_taken` and `name_invalid` (with the hub's text),
+  `name_disabled`, `team_not_registered` (the hub has no profile of this
+  service for the team, or one its administrator made without a name:
+  `aicrew team register`), `profile_disabled`, `hub_peer_refused` (the hub
+  refused aicrewd's peer credential), `hub_refused_request` (a defect of
+  aicrewd), and `rate_limited`, `request_in_progress` and
+  `identity_unavailable`, with the hub's Retry-After.
+- `name_outcome_unknown`: the hub did not answer, or answered something
+  aicrewd does not know. The hub may have registered the name; ensure
+  again, since a repeat answers the same name.
+
+No refusal changes the member's session, its token or its generation.
 
 ## Ordering across the two stores
 

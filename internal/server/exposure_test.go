@@ -72,6 +72,9 @@ var (
 		"AgentCapabilities": true,
 		// The coordinator's escalation, by its session token (5598).
 		"RaiseEscalationWithToken": true,
+		// The membership whose hub name the member ensures, by its session
+		// token (R3).
+		"TeamNameWithToken": true,
 		// The hubs' board feeds, read and recorded as aicrewd's reconciler
 		// (5570); the store refuses every other caller.
 		"BoardCursor": true, "RecordBoardPage": true, "ResetBoardCursor": true,

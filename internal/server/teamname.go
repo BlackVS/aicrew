@@ -1,0 +1,135 @@
+package server
+
+import (
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/BlackVS/aicrew/internal/hubteams"
+)
+
+// A member's hub name (aimem docs/DESIGN-agent-messaging.md, section 10.2;
+// aicrew task R3; CREW-CONTRACT.md, "A member's hub name"). A member asks,
+// with its session token, that the hub ensure the name of its own
+// membership; aicrewd forms the hub's request from the session alone (the
+// team, the agent, the agent's label, the session's role and the redemption
+// that entered or resumed it) and asks the team's hub through team.names.
+// aicrewd writes nothing for it: the hub's ensure is idempotent, so a
+// repeat answers the same name.
+
+// TeamNamePath is the ensure, POST {"client"} under the session token. It
+// is not a step and needs no Idempotency-Key.
+const TeamNamePath = "/v1/crew/team-name"
+
+// maxTeamNameBody bounds the ensure's body.
+const maxTeamNameBody = 1 << 10
+
+// hubClients maps the client a member runs, in aicrew's words, to the
+// hub's. The hub checks it on every ensure and stores it at the first.
+var hubClients = map[string]string{
+	"claude":   "claude-code",
+	"opencode": "opencode",
+}
+
+// teamNameAnswer is the ensure's answer.
+type teamNameAnswer struct {
+	Name    string `json:"name"`
+	Address string `json:"address"`
+	State   string `json:"state"`
+	Created bool   `json:"created"`
+}
+
+func (s *Server) registerTeamName() {
+	s.handle(http.MethodPost, TeamNamePath, s.ensureTeamName)
+}
+
+func (s *Server) ensureTeamName(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Client string `json:"client"`
+	}
+	token, _, ok := s.stepRequestMax(w, r, false, &in, maxTeamNameBody)
+	if !ok {
+		return
+	}
+	client, known := hubClients[in.Client]
+	if !known {
+		s.refuseSessionSaying(w, r, "invalid_request", false, 0, "The client is claude or opencode.")
+		return
+	}
+	m, err := s.store.TeamNameWithToken(r.Context(), token)
+	if err != nil {
+		s.refuseSession(w, r, refusalCode(err), false, 0)
+		return
+	}
+	hub, configured := s.hubs[m.Hub]
+	switch {
+	case m.Hub == "" || !configured:
+		s.refuseSession(w, r, "hub_not_configured", false, 0)
+		return
+	case hub.teams == nil || !hub.teams.CanEnsureNames():
+		s.refuseSession(w, r, hubteams.CodeNoTeamNames, false, 0)
+		return
+	case m.RedemptionID == "":
+		s.refuseSession(w, r, "redemption_absent", false, 0)
+		return
+	}
+	n, err := hub.teams.EnsureTeamName(r.Context(), m.TeamID, m.AgentID, hubteams.TeamNameRequest{
+		RedemptionID: m.RedemptionID, Label: m.Label, Client: client, Role: string(m.Role)})
+	if err != nil {
+		code, message, retryAfter := teamNameRefusal(err)
+		s.log.Warn("ensure a member's hub name", "team", m.TeamID, "agent", m.AgentID, "code", code, "hub", hubteams.Code(err),
+			"reason", hubReason(err))
+		s.refuseSessionSaying(w, r, code, false, retryAfter, message)
+		return
+	}
+	writeJSON(w, http.StatusOK, teamNameAnswer{Name: n.Name, Address: n.Address, State: n.State, Created: n.Created})
+}
+
+// teamNameRefusal maps a failed ensure to the member's refusal: its code,
+// a message in place of the code's own ("" keeps it) and the hub's
+// Retry-After.
+func teamNameRefusal(err error) (string, string, time.Duration) {
+	var e *hubteams.Error
+	if !errors.As(err, &e) {
+		return "name_outcome_unknown", "", 0
+	}
+	switch e.Code {
+	case hubteams.CodeTeamNamesUnsupported:
+		if e.PeerList {
+			return e.Code, "The hub registers no team names yet: team.names is not on the list of the credential in " +
+				"peer_token_file; the operator issues the credential again with it.", 0
+		}
+		return e.Code, "", 0
+	case "redemption_unknown", "user_disabled", "owner_mismatch", "name_disabled", "profile_disabled":
+		return e.Code, "", 0
+	case "name_taken", "name_invalid":
+		return e.Code, e.Message, 0
+	case "not_found":
+		return "team_not_registered", "", 0
+	case "peer_unauthenticated", "peer_unknown", "tls_required", "unsupported_version":
+		return "hub_peer_refused", "The hub refused aicrewd's peer credential (" + e.Code + "); the operator checks the " +
+			"peer registration and its credential.", 0
+	case "rate_limited", "request_in_progress", "identity_unavailable":
+		return e.Code, "", e.RetryAfter
+	case "invalid_request":
+		return "hub_refused_request", "", 0
+	case hubteams.CodeUnavailable:
+		if e.Reason == "credential_file" {
+			return "name_outcome_unknown", "aicrewd could not read its peer credential file; nothing was sent to the hub. " +
+				"The operator checks the binding's peer_token_file; then ensure again.", 0
+		}
+		return "name_outcome_unknown", "The hub did not answer (" + e.Reason + "): the outcome is unknown, and the hub may " +
+			"have registered the name. Ensure again: a repeat answers the same name.", e.RetryAfter
+	}
+	return "name_outcome_unknown", "The hub's answer is not one aicrewd knows (" + e.Code + "): the outcome is unknown. " +
+		"Ensure again: a repeat answers the same name.", 0
+}
+
+// hubReason is a hub error's fixed reason, for the log.
+func hubReason(err error) string {
+	var e *hubteams.Error
+	if errors.As(err, &e) {
+		return e.Reason
+	}
+	return ""
+}

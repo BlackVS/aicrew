@@ -115,6 +115,10 @@ var hubProjects = func() []hubteams.Project {
 }
 
 func (grantingHub) ReadTeams(context.Context) ([]hubteams.Team, error) { return nil, nil }
+func (grantingHub) CanEnsureNames() bool                               { return false }
+func (grantingHub) EnsureTeamName(context.Context, string, string, hubteams.TeamNameRequest) (hubteams.TeamName, error) {
+	return hubteams.TeamName{}, nil
+}
 
 func setupCrewWith(t *testing.T, o crewOptions) *crewEnv {
 	t.Helper()

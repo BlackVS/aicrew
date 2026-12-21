@@ -178,6 +178,7 @@ func New(cfg Config, st *store.Store, log *slog.Logger, opts ...Option) (*Server
 	s.registerAttemptHandoff()
 	s.registerTurns()
 	s.registerPauseObeyed()
+	s.registerTeamName()
 	s.http = &http.Server{
 		Handler:           s.logged(s.limitBody(http.HandlerFunc(s.dispatch))),
 		ReadHeaderTimeout: readHeaderTimeout,
@@ -440,6 +441,8 @@ type hubTeams interface {
 	Register(ctx context.Context, teamID, name string) (hubteams.Registration, error)
 	ReadTeam(ctx context.Context, teamID string) (hubteams.Team, error)
 	ReadTeams(ctx context.Context) ([]hubteams.Team, error)
+	CanEnsureNames() bool
+	EnsureTeamName(ctx context.Context, teamID, agentID string, req hubteams.TeamNameRequest) (hubteams.TeamName, error)
 }
 
 // WithHub binds a hub alias to a hub ID and its team operations, replacing

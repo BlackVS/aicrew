@@ -1659,8 +1659,9 @@ with their faults.
 
 ## A member's hub name
 
-The run's last step, after the cases and only in the ordinary run (not
-`-upgrade`, `-queue` or `AICREW_SIM_SKIP_FAULT`), shows that aicrewd's
+A step after the cases (`e2e/pilotsim/cases.sh`), before the run's
+verdict and only in the ordinary run (not `-upgrade`, `-queue` or
+`AICREW_SIM_SKIP_FAULT`), shows that aicrewd's
 ensure route (`POST /v1/crew/team-name`, CREW-CONTRACT.md, "A member's hub
 name") answers a member's hub name. The hub runs the `tested` aimem of
 `internal/agent/supported.json`, 0.28.0, which has the `team.names` peer
@@ -1677,6 +1678,6 @@ launcher, and asks the route with that token for the client `claude`. The
 check passes when the answer is 200 with exactly the name, its address
 `hub:NAME`, the state `active` and `created`. The report records the name
 as an observation. The resume fences the member's launcher, which resumes
-the session itself at its next refresh, so the step runs after every
-scenario that needs that launcher. Its output is `OUT/team-name.json`, and
+the session itself at its next refresh, so the step runs after the cases,
+which need that launcher. Its output is `OUT/team-name.json`, and
 its error text is `OUT/team-name.err`.

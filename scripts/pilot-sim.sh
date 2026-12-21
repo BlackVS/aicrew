@@ -203,6 +203,7 @@ stage() {
   go version -m "$tree/member/prebuilt/aicrew-agent" > "$OUT/agent-build.txt" || fail "go version -m of the staged aicrew-agent"
   build "$tree/member/prebuilt/aicrew" ./cmd/aicrew
   build "$STAGE/member/claude" ./e2e/pilotsim/cmd/aicrew-simclient
+  build "$STAGE/member/simname" ./e2e/pilotsim/cmd/simname
   build "$STAGE/ca/simca" ./e2e/pilotsim/cmd/simca
   build "$STAGE/stub/simstub" ./e2e/pilotsim/cmd/simstub
   build "$STAGE/proxy/simproxy" ./e2e/pilotsim/cmd/simproxy
@@ -1778,3 +1779,27 @@ fi
 
 # ---- the pilot cases (DESIGN-PILOT-SIMULATION section 6) --------------------------------
 [ -n "$UPGRADE" ] || [ -n "$QUEUE" ] || . "$SIM/cases.sh"
+
+# ---- a member's hub name (aicrew task 01a297c1-6d07, criterion 4) ---------------------
+# The hub runs the tested aimem, whose team.names the credential aicrewd's
+# hub entry uses carries (aimem identity peer provision lists every peer
+# operation), so aicrewd's ensure route answers the member's hub name. No
+# launcher calls the route yet (task R4), so simname calls it once, as the
+# independent member, with a token of its recorded session resumed by a new
+# proof; the member's launcher resumes the session itself at its next
+# refresh. It runs last, after every scenario that needs that launcher.
+if [ -z "$UPGRADE" ] && [ -z "$QUEUE" ] && [ -z "$SKIP" ]; then
+  begin team-name 300
+  step "a member's hub name: aicrewd's ensure route with the independent member's session"
+  dc exec -T -u member sim-indep simname -home "$(mhome indep)" -client claude > "$OUT/team-name.json" 2>"$OUT/team-name.err" ||
+    fail "the ensure route did not answer a name for sim-indep ($OUT/team-name.json, $OUT/team-name.err)"
+  python3 - "$OUT/team-name.json" <<'PY' || fail "the ensure route's answer for sim-indep is not a hub name ($OUT/team-name.json)"
+import json, sys
+a = json.load(open(sys.argv[1]))
+b = a.get("body") or {}
+ok = (a.get("status") == 200 and isinstance(b, dict) and sorted(b) == ["address", "created", "name", "state"]
+      and b["name"] and b["address"] == "hub:" + b["name"] and b["state"] == "active" and isinstance(b["created"], bool))
+sys.exit(0 if ok else 1)
+PY
+  ev observation task= what="aicrewd's ensure route answered the hub name $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["body"]["name"])' "$OUT/team-name.json") for sim-indep"
+fi

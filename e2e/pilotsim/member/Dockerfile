@@ -22,6 +22,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && useradd -m -u 3000 -s /bin/bash member \
     && install -d -o member -g member -m 700 /sim/in
 COPY claude /usr/local/bin/claude
+COPY simname /usr/local/bin/simname
 COPY prebuilt/ /opt/aicrew-prebuilt/
 COPY export/ /opt/aicrew-export/
 COPY boot.sh /opt/aicrew-boot.sh

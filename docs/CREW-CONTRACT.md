@@ -1389,6 +1389,39 @@ replaced only when `aimem names hub show NAME` prints exactly `key: none` or
 state cannot be read. An `opencode` launcher makes no key or binding: the
 home's deny rules bind only Claude Code's tools.
 
+`aicrew-agent join` ensures the name too, once the home's check passes, so
+that a home has its name before its member first starts
+(`internal/agent/joinname.go`). When the home records no session, join
+enters one of its own (a new proof), asks the route for the home's client
+(`claude` when the home is for it), makes the key and the binding under the
+same deny rule, and leaves. A join that installs the skills does this in the
+skills' conversation, so it enters once. Beside a session the home records,
+join uses no proof of its own and asks nothing: the member's launcher
+ensures at its next start, and the report says so. The step's failures
+stop the join with a reason, and the home stays joined:
+
+- `name_not_ensured`: no name, because the route refused it or did not
+  answer, the home's session record cannot be read, or join could not
+  enter. A rerun of join enters anew and asks again; a repeat answers the
+  name a first registration committed.
+- `session_not_left`: the name was ensured, and the session join entered
+  was not left. The name, the key and the binding stay; the step is
+  `aicrew-agent session leave --home HOME`, then a rerun.
+
+The three refusals after which a member goes on without a name
+(`team_names_unsupported`, `team_names_no_credential`, `not_found`) do not
+stop the join, and a failed key or binding step does not either: the report
+says it, and the launcher's next start tries the step again.
+
+Each ensure, the launcher's or join's, writes its outcome to
+`state/hub-name.json` in the home by a temporary file and a rename: the name
+and address or the refusal's code and next action, what the key step did,
+and when the last binding step succeeded, or aimem's line when it failed.
+Every string is one line of at most 300 bytes, control characters removed.
+`aicrew-agent check` reports it under "hub name" with the key file's state,
+reads only the home, and never blocks on it. It says what aicrew did, not
+what aimem holds: a binding removed by hand afterwards is not seen.
+
 ## Ordering across the two stores
 
 The two services share no transaction, so every step that touches the

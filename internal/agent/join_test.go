@@ -316,6 +316,11 @@ func (e *joinEnv) deps(crew *recCrew, am *fakeJoinAimem, reads *int, codes ...st
 		Out:   &e.out,
 		Sleep: func(context.Context, time.Duration) error { return nil },
 		check: readyCheck,
+		// The hub name's step finds a session the home records, and so
+		// ensures nothing (joinname_test.go tests the step).
+		skills: SkillsDeps{Open: func(context.Context, string) (Conversation, error) {
+			return Conversation{SessionID: "held"}, nil
+		}},
 	}
 }
 

@@ -60,6 +60,9 @@ type Conversation struct {
 	Projects []string
 	// Close ends a conversation join opened; nil for one it found held.
 	Close func(context.Context) error
+	// Name ensures the home's hub name with the conversation join opened
+	// (joinname.go); nil for one it found held.
+	Name func(context.Context) (HubNameRecord, bool)
 }
 
 // SkillsDeps are join's collaborators for the install; tests replace them.
@@ -146,6 +149,13 @@ func (j *joiner) installSkills(ctx context.Context, crep CheckReport) (rep Skill
 	defer func() {
 		if conv.Close == nil {
 			return
+		}
+		// The hub name goes with the conversation join opened, so that join
+		// enters once (joinname.go).
+		if fail == nil && conv.Name != nil {
+			if r, asked := conv.Name(ctx); asked {
+				j.named, j.namedSession = &r, conv.SessionID
+			}
 		}
 		if err := conv.Close(context.WithoutCancel(ctx)); err != nil {
 			fail = notClosed(home, conv.SessionID, err, fail)
@@ -363,6 +373,11 @@ func holdConversation(ctx context.Context, home string, cfg Config) (Conversatio
 	}
 	e := NewEngine(cfg, crew, ExecAimem{Command: cfg.AimemCommand, Hub: cfg.AimemHub, Home: cfg.Home},
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if doc, ok, err := readAgentDoc(home); err == nil && ok {
+		e.NameClient = nameClientOf(doc.clients())
+	} else {
+		e.NameClient = nameClientOf(nil)
+	}
 	return enterConversation(ctx, home, cfg.AimemHub, e, crew)
 }
 
@@ -393,7 +408,7 @@ func enterConversation(ctx context.Context, home, hub string, e *Engine, crew Se
 	if err := e.bind(ctx); err != nil {
 		return abandon(err)
 	}
-	conv := Conversation{File: e.AimemFile(), SessionID: e.SessionID(), Close: joinLeave(e)}
+	conv := Conversation{File: e.AimemFile(), SessionID: e.SessionID(), Close: joinLeave(e), Name: e.ensureName}
 	if err := RecordTeam(ctx, home, hub, e.session, crew, e.stepToken()); err != nil {
 		return abandon(fmt.Errorf("the team's projects: %w", err))
 	}

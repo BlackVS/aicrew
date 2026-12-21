@@ -306,3 +306,6 @@ H7	e2e/pilotsim/restart_test.sh	check normal "one start" test "$(grep -c '^dc st
 H7	e2e/pilotsim/restart_test.sh	check retry "two starts" test "$(grep -c '^dc start' "$work/retry/calls")" = 2
 H7	e2e/pilotsim/restart_test.sh	check crash "one start" test "$(grep -c '^dc start' "$work/crash/calls")" = 1
 H2	scripts/pilot-sim.sh	dc logs --no-color "sim-$role" > "$OUT/serve-$role.log" 2>&1 || fail "the log of sim-$role"
+H2	scripts/pilot-sim.sh	dc logs --no-color "sim-$role" > "$OUT/serve-$role-unmoved.log" 2>&1 || fail "the log of sim-$role"
+H2	scripts/pilot-sim.sh	python3 "$SIM/hubname.py" -refused "$OUT/serve-$role-unmoved.log" >/dev/null || fail "sim-$role's launcher did not log the refusal of its hub name under the per-operation binding ($OUT/serve-$role-unmoved.log)"
+H2	scripts/pilot-sim.sh	dc logs --no-color --since "$since" "sim-$role" > "$OUT/serve-$role.log" 2>&1 || fail "the log of sim-$role since its restart"

@@ -53,5 +53,31 @@ class Check(unittest.TestCase):
         self.assertEqual(self.errs(line), [])
 
 
+NOCRED = T + ('msg="the member goes on without a hub name" code=team_names_no_credential '
+              'next_action="The operator moves the binding to one peer credential."')
+
+
+class Refused(unittest.TestCase):
+    def test_refused(self):
+        self.assertEqual(hubname.refused(NOCRED), [])
+        self.assertEqual(hubname.refused(T + 'msg="in session"\n' + NOCRED + "\n" + NOCRED), [])
+
+    def test_none(self):
+        self.assertEqual(hubname.refused(""), ["no line says the member goes on without a hub name"])
+        self.assertTrue(hubname.refused(T + 'msg="the hub name was not ensured" code=team_names_no_credential'))
+
+    def test_another_code(self):
+        self.assertTrue(hubname.refused(NOCRED.replace("team_names_no_credential", "team_names_unsupported")))
+        self.assertTrue(hubname.refused(NOCRED.replace("code=team_names_no_credential", "code=team_names_no_credential_x")))
+        self.assertTrue(hubname.refused(NOCRED + "\n" + NOCRED.replace("no_credential", "unsupported")))
+
+    def test_ensured(self):
+        self.assertTrue(hubname.refused(NOCRED + "\n" + OK))
+
+    def test_main(self):
+        self.assertEqual(hubname.main(["-refused"]), 2)
+        self.assertEqual(hubname.main(["-refused", "a", "b"]), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

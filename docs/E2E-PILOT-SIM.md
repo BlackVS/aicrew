@@ -1671,20 +1671,34 @@ move, which runs that command again. Nothing writes the list into a store.
 
 A step reads what the launchers did. In the ordinary run it comes after the
 cases (`e2e/pilotsim/cases.sh`), before the run's verdict. In `-upgrade` and
-`-upgrade -below-minimum` it comes after the upgrade's checks, so the names
-are those this tree's launchers ensured after the three upgrade steps. The
-queue scenario and `AICREW_SIM_SKIP_FAULT` runs do not run it.
+`-upgrade -below-minimum` it comes after the upgrade's checks. The queue
+scenario and `AICREW_SIM_SKIP_FAULT` runs do not run it.
 
-The step reads each member's container log into `OUT/serve-ROLE.log`.
-`e2e/pilotsim/hubname.py` passes when the log has at least one line "the hub
-name is ensured", and every such line names `LABEL.TEAM` (the name aimem
-registers for the membership, `independent.crew` for sim-indep), at the
-address `hub:LABEL.TEAM`. A line "the member goes on without a hub name"
-fails the step: the hub carries `team.names`. A refused ensure that a later
-start or resume retries does not fail it, since the fault cases cut the hub
-between ensures. The report records each name as an observation. The step
-only reads logs. It resumes no session, so it does not fence a running
-launcher.
+In the ordinary run the step reads each member's container log into
+`OUT/serve-ROLE.log`. `e2e/pilotsim/hubname.py` passes when the log has at
+least one line "the hub name is ensured", and every such line names
+`LABEL.TEAM` (the name aimem registers for the membership,
+`independent.crew` for sim-indep), at the address `hub:LABEL.TEAM`. A line
+"the member goes on without a hub name" fails the step: the hub carries
+`team.names`. A refused ensure that a later start or resume retries does
+not fail it, since the fault cases cut the hub between ensures. The report
+records each name as an observation. The step only reads logs. It resumes
+no session, so it does not fence a running launcher.
+
+In the upgrade runs the members' launchers start on this tree's build
+before the binding's move, while the binding is the per-operation files and
+cannot carry `team.names`. The step checks one member, sim-worker. Its log
+until then (`OUT/serve-worker-unmoved.log`) must have at least one line
+"the member goes on without a hub name", every one with
+`code=team_names_no_credential`, and no name ensured (`hubname.py
+-refused`). Then the step restarts sim-worker's serve, as an operator does
+once the binding carries `team.names`, and waits up to 300 s for its
+launcher's answer. The log since the restart (`OUT/serve-worker.log`) must
+pass the ordinary run's check, `worker.crew` at `hub:worker.crew`. The step
+runs no command in the home, and the restart is the only start it adds. The
+other members are not checked for a name in these runs. This is the
+launcher's named limit (CREW-CONTRACT.md, "A member's hub name"): a name
+comes at a start or a resume, not when the binding changes.
 
 No member gets a key or a binding of its hub name yet. The launcher makes
 them only when the home's `.claude/settings.json` denies a turn the reading

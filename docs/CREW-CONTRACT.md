@@ -1368,6 +1368,14 @@ once per run, since the member goes on without a name. Every other refusal
 is logged at each start and resume, which ensure again
 (`internal/agent/teamname.go`).
 
+A named limit: the launcher asks only at an entry or a resume, never when
+aicrewd's binding changes. A member that started while its aicrewd's
+binding could not carry `team.names` (`team_names_no_credential`) gets its
+name at its next start or resume, not when the binding moves to one peer
+credential. The operator moves the binding before the members start, or
+restarts them after the move (DEVELOPMENT.md, "Moving a hub to one peer
+credential").
+
 After a name is ensured, a `claude` launcher makes the name's key and
 binds its home to it with the home's own aimem, under the hub user token
 the home stores. It does this only when the home's `.claude/settings.json`

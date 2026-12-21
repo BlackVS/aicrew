@@ -9,7 +9,13 @@ HubEnsureTeam), with the address hub:NAME; there must be at least one. A line
 simulation's hub carries team.names. A refusal that a later ensure retries
 ("the hub name was not ensured") does not: the fault cases cut the hub
 between ensures. Prints the name on success; exit 1 with the reasons
-otherwise, 2 on a usage error."""
+otherwise, 2 on a usage error.
+
+hubname.py -refused LOG: the upgrade runs' log of a member that started
+while aicrewd's binding was still the per-operation files, before the
+binding's move: at least one line "the member goes on without a hub name",
+every one with code=team_names_no_credential, and no line "the hub name is
+ensured". Prints "refused" on success."""
 import re
 import sys
 
@@ -46,8 +52,32 @@ def check(text, label, team):
     return want, errs
 
 
+def refused(text):
+    errs, seen = [], 0
+    for line in text.splitlines():
+        if ENSURED in line:
+            errs.append("a hub name was ensured under a per-operation binding: " + line.strip())
+        if WITHOUT not in line:
+            continue
+        seen += 1
+        if not re.search(r'(?:^|\s)code=team_names_no_credential(?:\s|$)', line):
+            errs.append("not code=team_names_no_credential: " + line.strip())
+    if not seen:
+        errs.append("no line says the member goes on without a hub name")
+    return errs
+
+
 def main(argv):
-    if len(argv) != 3:
+    if len(argv) == 2 and argv[0] == "-refused":
+        with open(argv[1], encoding="utf-8", errors="replace") as f:
+            errs = refused(f.read())
+        for e in errs:
+            print("hubname:", e, file=sys.stderr)
+        if errs:
+            return 1
+        print("refused")
+        return 0
+    if len(argv) != 3 or argv[0].startswith("-"):
         print(__doc__, file=sys.stderr)
         return 2
     with open(argv[0], encoding="utf-8", errors="replace") as f:

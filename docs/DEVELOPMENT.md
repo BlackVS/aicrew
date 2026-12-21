@@ -72,6 +72,7 @@ python3 e2e/pilotsim/rerun_test.py     # the upgrade's rerun of join, from the h
 python3 e2e/pilotsim/queuerecord_test.py  # the queue scenario's record
 python3 e2e/pilotsim/errexit_forms_test.py  # the check of failed commands errexit does not see
 python3 e2e/pilotsim/bringup_test.py   # the checks of docs/BRING-UP.md's "Check:" sentences on what its lines printed
+python3 e2e/pilotsim/hubname_test.py   # the reading of the members' hub names from their launchers' logs
 python3 e2e/pilotsim/storequeries_test.py  # the simulation's store queries prepare against a store the product creates
 ```
 
@@ -567,6 +568,10 @@ and later), after the hub's aimem is upgraded to it:
 3. Restart aicrewd.
 4. Check: aicrewd's log at start no longer warns `no task.read credential`
    for the hub, which it does for a binding of the per-operation files.
+5. Move the binding before the members' launchers start on the upgraded
+   release, or restart them after the move: a launcher that started while
+   the binding could not carry `team.names` gets its member's hub name only
+   at its next start or resume (CREW-CONTRACT.md, "A member's hub name").
 
 With several hubs, the order of `aimem_hubs` decides which hub serves the
 reservation read scope: the first that can read. A move that makes an

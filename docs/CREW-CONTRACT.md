@@ -1357,6 +1357,37 @@ action: repeat the ensure after Retry-After, or after a short wait without
 one. The route takes no Idempotency-Key and issues no secrets, so nothing
 is kept between the tries. No refusal changes the member's session, its token or its generation.
 
+The launcher (`aicrew-agent run` with its `--client`, and `aicrew-agent
+serve` as `claude`) asks the route once after each entry and each resume,
+once aimem is bound to the session, and never on a handle refresh.
+`aicrew-agent session start` and `join` do not ask it. Nothing waits on
+the answer, and the client starts whatever it is. The answer is logged:
+the name, or the refusal's code and next action. `team_names_unsupported`,
+`team_names_no_credential` and an older aicrewd's `404 not_found` are said
+once per run, since the member goes on without a name. Every other refusal
+is logged at each start and resume, which ensure again
+(`internal/agent/teamname.go`).
+
+A named limit: the launcher asks only at an entry or a resume, never when
+aicrewd's binding changes. A member that started while its aicrewd's
+binding could not carry `team.names` (`team_names_no_credential`) gets its
+name at its next start or resume, not when the binding moves to one peer
+credential. The operator moves the binding before the members start, or
+restarts them after the move (DEVELOPMENT.md, "Moving a hub to one peer
+credential").
+
+After a name is ensured, a `claude` launcher makes the name's key and
+binds its home to it with the home's own aimem, under the hub user token
+the home stores. It does this only when the home's `.claude/settings.json`
+denies a turn both `Read(/aimem/names/**)` and `Edit(/aimem/names/**)`
+(`agent.NameKeyDenyRules`). The key file is `aimem/names/aicrew/NAME.key`
+in the home, and the steps are `aimem names hub key NAME --key-file`, then
+`aimem names bind hub:NAME --key-file --dir HOME`. An existing key file is
+replaced only when `aimem names hub show NAME` prints exactly `key: none` or
+`key: revoked`. A key the hub shows as `gen N` is kept, and so is one whose
+state cannot be read. An `opencode` launcher makes no key or binding: the
+home's deny rules bind only Claude Code's tools.
+
 ## Ordering across the two stores
 
 The two services share no transaction, so every step that touches the

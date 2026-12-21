@@ -203,7 +203,6 @@ stage() {
   go version -m "$tree/member/prebuilt/aicrew-agent" > "$OUT/agent-build.txt" || fail "go version -m of the staged aicrew-agent"
   build "$tree/member/prebuilt/aicrew" ./cmd/aicrew
   build "$STAGE/member/claude" ./e2e/pilotsim/cmd/aicrew-simclient
-  build "$STAGE/member/simname" ./e2e/pilotsim/cmd/simname
   build "$STAGE/ca/simca" ./e2e/pilotsim/cmd/simca
   build "$STAGE/stub/simstub" ./e2e/pilotsim/cmd/simstub
   build "$STAGE/proxy/simproxy" ./e2e/pilotsim/cmd/simproxy
@@ -1756,6 +1755,53 @@ kept() {
   same "$CYC/upgrade-before" "$CYC/after-cycle-2" -grown
 }
 
+# ---- the members' hub names (aicrew task R4, criterion 6) -------------------------------
+# hub_names: each member's launcher ensured the hub name of its membership
+# after its entry and every resume, and logged it (internal/agent/teamname.go):
+# LABEL.TEAM, at hub:LABEL.TEAM. The hub runs the tested aimem, whose
+# team.names the credential aicrewd's hub entry carries (aimem identity peer
+# provision lists every peer operation). The ordinary run reads every
+# member's log, and resumes no session. The upgrade runs' members start
+# before the binding's move, while it cannot carry team.names: there one
+# member, the worker, shows the once-per-run refusal in its log, and after
+# the move its serve is restarted, as an operator does once the binding
+# carries team.names, and its launcher ensures the name at that start.
+hub_names() {
+  local role name since
+  begin team-name 300
+  if [ -n "$UPGRADE" ]; then
+    role=worker
+    step "sim-$role's hub name: refused under the per-operation binding, ensured after the move at the restart of its serve"
+    dc logs --no-color "sim-$role" > "$OUT/serve-$role-unmoved.log" 2>&1 || fail "the log of sim-$role"
+    python3 "$SIM/hubname.py" -refused "$OUT/serve-$role-unmoved.log" >/dev/null ||
+      fail "sim-$role's launcher did not log the refusal of its hub name under the per-operation binding ($OUT/serve-$role-unmoved.log)"
+    since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    dc restart "sim-$role" >/dev/null
+    waitfor "a hub-name answer in sim-$role's log after the restart of its serve" 300 name_answered "sim-$role" "$since"
+    dc logs --no-color --since "$since" "sim-$role" > "$OUT/serve-$role.log" 2>&1 || fail "the log of sim-$role since its restart"
+    name=$(python3 "$SIM/hubname.py" "$OUT/serve-$role.log" "${AICREW_ROLE[$role]}" "$TEAM") ||
+      fail "sim-$role's launcher logged no hub name of its membership after the restart ($OUT/serve-$role.log)"
+    ev observation task= what="sim-$role's launcher logged that it goes on without a hub name (team_names_no_credential) while the binding was the per-operation files, and ensured the hub name $name at the restart of its serve after the move"
+  else
+    step "the members' hub names, as each member's launcher ensured them"
+    for role in coordinator worker indep; do
+      dc logs --no-color "sim-$role" > "$OUT/serve-$role.log" 2>&1 || fail "the log of sim-$role"
+      name=$(python3 "$SIM/hubname.py" "$OUT/serve-$role.log" "${AICREW_ROLE[$role]}" "$TEAM") ||
+        fail "sim-$role's launcher logged no hub name of its membership ($OUT/serve-$role.log)"
+      ev observation task= what="sim-$role's launcher ensured the hub name $name"
+    done
+  fi
+  ev scenario_end name="$SCENARIO" result=PASS
+  SCENARIO=
+}
+# name_answered SERVICE SINCE: its launcher logged a definitive hub-name
+# answer since SINCE: the name, or that it goes on without one.
+name_answered() {
+  local log
+  log=$(dc logs --no-color --since "$2" "$1" 2>&1 || true)
+  grep -qF -e 'msg="the hub name is ensured"' -e 'msg="the member goes on without a hub name"' <<<"$log"
+}
+
 if [ -n "$QUEUE" ]; then
   # The queue scenario in place of the cycles and the cases (e2e/pilotsim/queue.sh).
   . "$SIM/queue.sh"
@@ -1771,6 +1817,7 @@ elif [ -n "$UPGRADE" ]; then
   AT_REVIEW=
   upgraded_delivery
   kept
+  hub_names
   docsteps_verify "pilot-sim-upgrade${BELOW:+-below-minimum}"
 elif [ -z "$SKIP" ]; then
   cycle 1

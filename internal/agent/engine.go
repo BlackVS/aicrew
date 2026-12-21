@@ -57,7 +57,13 @@ type Engine struct {
 	// Reservations runs the member's reservation commands for the step
 	// channel; nil when aimem cannot (a test's fake).
 	Reservations ReservationCLI
-	Log          *slog.Logger
+	// NameClient is the client whose hub name the engine ensures after each
+	// entry and resume: claude or opencode. Empty ensures none (session
+	// start, join).
+	NameClient string
+	// Names makes the hub name's key and binding; nil when aimem cannot.
+	Names HubNames
+	Log   *slog.Logger
 	// Now and Sleep are the clock; tests replace them.
 	Now   func() time.Time
 	Sleep func(ctx context.Context, d time.Duration) error
@@ -72,6 +78,8 @@ type Engine struct {
 	aimemFile string
 	// pendingHandle is an entry's handle until bind gives it to aimem.
 	pendingHandle string
+	// said holds the notices logged once per run.
+	said map[string]bool
 	// live guards token and aimemFile, which the step server reads while
 	// the engine's goroutine may resume or rebind the session. The engine's
 	// own goroutine reads them without it.
@@ -82,6 +90,9 @@ type Engine struct {
 // always serialized per session.
 func NewEngine(cfg Config, crew CrewAPI, aimem Aimem, log *slog.Logger) *Engine {
 	e := &Engine{Cfg: cfg, Crew: crew, Aimem: Serialize(aimem, LockDir(cfg.Home)), Log: log, Now: time.Now, Sleep: sleepCtx}
+	if n, ok := aimem.(HubNames); ok {
+		e.Names = n
+	}
 	e.Reservations, _ = aimem.(ReservationCLI)
 	return e
 }
@@ -158,7 +169,7 @@ func (e *Engine) Start(ctx context.Context) error {
 		switch code := codeOf(err); {
 		case err == nil:
 			e.setAimemFile(st.AimemFile)
-			return e.bind(ctx)
+			return e.bindAndName(ctx)
 		case code == "context_stale" || code == "role_forbidden":
 			e.Log.Info("the recorded session has ended; entering the team anew", "session", st.SessionID)
 			if err := ClearState(e.Cfg.Home); err != nil {
@@ -171,7 +182,17 @@ func (e *Engine) Start(ctx context.Context) error {
 	if err := e.enter(ctx, ""); err != nil {
 		return err
 	}
-	return e.bind(ctx)
+	return e.bindAndName(ctx)
+}
+
+// bindAndName binds aimem to the entered or resumed session, then ensures
+// the member's hub name, whose outcome is only logged.
+func (e *Engine) bindAndName(ctx context.Context) error {
+	if err := e.bind(ctx); err != nil {
+		return err
+	}
+	e.ensureName(ctx)
+	return nil
 }
 
 // enter proves the agent's identity and enters its team, or resumes
@@ -335,7 +356,7 @@ func (e *Engine) resume(ctx context.Context) error {
 		}
 		return err
 	}
-	return e.bind(ctx)
+	return e.bindAndName(ctx)
 }
 
 // refresh obtains a new handle and gives it to aimem. Each attempt uses a

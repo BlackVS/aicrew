@@ -542,6 +542,11 @@ hub and exits 3, as migrate does: do not restart aicrewd yet.
 
 ### Moving a hub to one peer credential
 
+A binding of the per-operation files cannot carry the operations added
+after them: the gate check's task.read, and `team.names`, by which aicrewd
+ensures a member's hub name (CREW-CONTRACT.md, "A member's hub name"); the
+route answers `team_names_no_credential` with the move below.
+
 A hub bound by the per-operation files moves to one peer credential in
 these steps, with an aimem release that issues credential lists (0.24.0
 and later), after the hub's aimem is upgraded to it:

@@ -33,6 +33,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/BlackVS/aicrew/internal/privatefile"
 	"github.com/BlackVS/aicrew/internal/tlstrust"
@@ -73,6 +75,15 @@ var (
 		"invalid_cursor":       false,
 		"cursor_ahead":         false,
 		"task_not_found":       false,
+		// team.names (aimem docs/DESIGN-agent-messaging.md, section 10.2).
+		"redemption_unknown":   false,
+		"user_disabled":        false,
+		"owner_mismatch":       false,
+		"name_taken":           false,
+		"name_invalid":         false,
+		"name_disabled":        false,
+		"name_inactive":        false,
+		"name_not_found":       false,
 		"rate_limited":         true,
 		"request_in_progress":  true,
 		"identity_unavailable": true,
@@ -88,7 +99,15 @@ type Error struct {
 	RetryAfter time.Duration
 	cause      error
 	PeerList   bool // the refusal is for an operation not on the credential's list
+	// Status is the hub's HTTP status, 0 when no answer arrived.
+	Status int
+	// Message is the hub's own message of a refusal, kept only when it is
+	// one line of at most maxMessage bytes without control characters.
+	Message string
 }
+
+// maxMessage bounds a refusal's message aicrew repeats.
+const maxMessage = 512
 
 func (e *Error) Error() string { return "hub team operation: " + e.Code + " (" + e.Reason + ")" }
 func (e *Error) Unwrap() error { return e.cause }
@@ -561,6 +580,7 @@ func (c *Client) callBounded(ctx context.Context, method, path, tokenFile string
 	}
 	if resp.StatusCode != http.StatusOK {
 		e := refusal(resp, data)
+		e.Status = resp.StatusCode
 		if e.Code == "peer_forbidden" && c.cfg.PeerTokenFile != "" {
 			e.Reason, e.PeerList = operationOf(path)+" is not on the list of the credential in peer_token_file", true
 		}
@@ -609,7 +629,8 @@ func refusal(resp *http.Response, data []byte) *Error {
 		return unavailable("redirect")
 	}
 	var env struct {
-		Code string `json:"code"`
+		Code    string `json:"code"`
+		Message string `json:"message"`
 	}
 	if json.Unmarshal(data, &env) != nil || env.Code == "" {
 		return unavailable("status")
@@ -618,13 +639,27 @@ func refusal(resp *http.Response, data []byte) *Error {
 	if !known {
 		return unavailable("unknown_code")
 	}
-	e := &Error{Code: env.Code, Retryable: retryable, Reason: "refused"}
+	e := &Error{Code: env.Code, Retryable: retryable, Reason: "refused", Message: oneLine(env.Message)}
 	if retryable {
 		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 && s <= 3600 {
 			e.RetryAfter = time.Duration(s) * time.Second
 		}
 	}
 	return e
+}
+
+// oneLine is m when it is one line of at most maxMessage bytes of valid
+// UTF-8 without control characters, else "".
+func oneLine(m string) string {
+	if len(m) > maxMessage || !utf8.ValidString(m) {
+		return ""
+	}
+	for _, r := range m {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			return ""
+		}
+	}
+	return m
 }
 
 // readCredential returns the bearer in path, a private file holding one
@@ -692,7 +727,7 @@ func (c *Client) ReadTaskSize(ctx context.Context, project, taskID string) (Task
 // operationOf names the peer operation of a call's path.
 func operationOf(path string) string {
 	for prefix, op := range map[string]string{"team-registrations/": "team.register", "team-reads": "team.read",
-		"board-changes": "board.read", "review-reads/": "review.read", "task-reads/": "task.read"} {
+		"board-changes": "board.read", "review-reads/": "review.read", "task-reads/": "task.read", "team-names/": "team.names"} {
 		if strings.HasPrefix(path, prefix) {
 			return op
 		}

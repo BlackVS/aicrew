@@ -243,6 +243,9 @@ func (s *Store) enterWithProof(ctx context.Context, v Verifier, op, key string, 
 		if err != nil {
 			return nil, err
 		}
+		if err := setSessionRedemption(ctx, tx, sess.ID, verified.RedemptionID); err != nil {
+			return nil, err
+		}
 		entry, issued, err := issueEntrySecrets(ctx, tx, sess, in.ServiceID, now, now.Add(TokenLifetime))
 		if err != nil {
 			return nil, err

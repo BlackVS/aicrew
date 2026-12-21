@@ -117,6 +117,7 @@ func downgradeToV10(t *testing.T, path string) {
 		`ALTER TABLE attempts_v10 RENAME TO attempts`,
 		schemaV6[1], schemaV6[3],
 		// Tables and columns added after v10.
+		`ALTER TABLE sessions DROP COLUMN redemption_id`,
 		`DROP TABLE session_tokens`, `DROP TABLE session_handles`, `DROP TABLE introspection_credentials`,
 		`DROP TABLE pauses`, `ALTER TABLE messages DROP COLUMN operator`,
 		`DROP TABLE team_toolchains`, `DROP TABLE board_tasks`, `DROP TABLE board_cursors`, `DROP TABLE board_projects`, `ALTER TABLE messages DROP COLUMN board`,
@@ -524,10 +525,19 @@ func dropForgeIdentities(t *testing.T, raw *sql.DB) {
 // dropMergeJobs takes a store back to v42.
 func dropMergeJobs(t *testing.T, raw *sql.DB) {
 	t.Helper()
+	dropSessionRedemption(t, raw)
 	if _, err := raw.Exec(`DROP TABLE merge_jobs`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := raw.Exec(`ALTER TABLE attempts DROP COLUMN accepted_pull`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// dropSessionRedemption takes a store back to v43.
+func dropSessionRedemption(t *testing.T, raw *sql.DB) {
+	t.Helper()
+	if _, err := raw.Exec(`ALTER TABLE sessions DROP COLUMN redemption_id`); err != nil {
 		t.Fatal(err)
 	}
 }

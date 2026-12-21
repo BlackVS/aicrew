@@ -256,7 +256,9 @@ func TestFixtureExchanges(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if id != (store.VerifiedIdentity{HubID: fixtureHub, UserID: "user-example", TokenID: "token-example-1"}) {
+			// The redemption id is the fixture's, kept for the hub name's ensure.
+			if id != (store.VerifiedIdentity{HubID: fixtureHub, UserID: "user-example", TokenID: "token-example-1",
+				RedemptionID: "01a0dbee-0000-7000-8000-00000000d001"}) {
 				t.Fatalf("identity %+v", id)
 			}
 		})

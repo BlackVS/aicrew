@@ -107,6 +107,10 @@ func (f *fakeHubTeams) ReadTeam(context.Context, string) (hubteams.Team, error) 
 func (f *fakeHubTeams) ReadTeams(context.Context) ([]hubteams.Team, error) {
 	return nil, errors.New("not used")
 }
+func (f *fakeHubTeams) CanEnsureNames() bool { return false }
+func (f *fakeHubTeams) EnsureTeamName(context.Context, string, string, hubteams.TeamNameRequest) (hubteams.TeamName, error) {
+	return hubteams.TeamName{}, errors.New("not used")
+}
 
 // grantingHub is a hub that grants every team the projects in grants, and
 // answers team reads as team.read does; down makes it unreachable. It
@@ -184,6 +188,10 @@ func (h *grantingHub) ReadTeam(_ context.Context, id string) (hubteams.Team, err
 		return hubteams.Team{}, &hubteams.Error{Code: hubteams.CodeUnavailable}
 	}
 	return h.team(id), nil
+}
+func (h *grantingHub) CanEnsureNames() bool { return false }
+func (h *grantingHub) EnsureTeamName(context.Context, string, string, hubteams.TeamNameRequest) (hubteams.TeamName, error) {
+	return hubteams.TeamName{}, errors.New("not used")
 }
 func (h *grantingHub) ReadTeams(_ context.Context) ([]hubteams.Team, error) {
 	h.mu.Lock()

@@ -57,7 +57,7 @@ func (f *fakeVerifier) Redeem(_ context.Context, req RedeemRequest) (VerifiedIde
 func (f *fakeVerifier) receipt(value, hub, user, token string) Secret {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.receipts[value] = VerifiedIdentity{HubID: hub, UserID: user, TokenID: token}
+	f.receipts[value] = VerifiedIdentity{HubID: hub, UserID: user, TokenID: token, RedemptionID: "redemption-" + value}
 	return NewSecret(value)
 }
 

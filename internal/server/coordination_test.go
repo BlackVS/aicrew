@@ -353,7 +353,7 @@ func enterAs(t *testing.T, r *running, a store.Agent, label, teamID string) (sto
 	entries++
 	receipt := fmt.Sprintf("amr1_%s-%043d", label, entries)
 	v := &fakeVerifier{ids: map[string]store.VerifiedIdentity{
-		receipt: {HubID: coordHub, UserID: "user-" + label, TokenID: "token-" + label}}}
+		receipt: {HubID: coordHub, UserID: "user-" + label, TokenID: "token-" + label, RedemptionID: "redemption-" + label}}}
 	entry, secrets, err := r.store.EnterSession(ctx, v, "enter-"+label, ch.ID, store.NewSecret(receipt), teamID, coordService)
 	if err != nil {
 		t.Fatalf("enter %s: %v", label, err)

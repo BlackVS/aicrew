@@ -393,5 +393,6 @@ func (c *Client) verify(req store.RedeemRequest, key string, data []byte) (store
 	if _, err := time.Parse(time.RFC3339, *r.RedeemedAt); err != nil {
 		return store.VerifiedIdentity{}, invalidReply("redeemed_at")
 	}
-	return store.VerifiedIdentity{HubID: *r.Identity.HubID, UserID: *r.Identity.UserID, TokenID: *r.Identity.TokenID}, nil
+	return store.VerifiedIdentity{HubID: *r.Identity.HubID, UserID: *r.Identity.UserID, TokenID: *r.Identity.TokenID,
+		RedemptionID: *r.RedemptionID}, nil
 }

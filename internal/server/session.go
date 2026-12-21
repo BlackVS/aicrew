@@ -115,6 +115,43 @@ var sessionRefusals = map[string]struct {
 	"request_in_progress": {http.StatusServiceUnavailable, "temporarily_unavailable", true,
 		"An identical request is still running; nothing was applied by this one.",
 		"Retry with the same key once the earlier attempt is abandoned; keep the secrets from the latest request sent."},
+	// A member's hub name (teamname.go; CREW-CONTRACT.md, "A member's hub name").
+	"hub_not_configured": {http.StatusConflict, "", false,
+		"The team names no hub of aicrewd's configuration.", "The operator binds the team to its hub (aicrew team register)."},
+	"team_names_no_credential": {http.StatusConflict, "", false,
+		"The hub binding has no credential that can carry team.names: move it to one peer credential (aicrew hub add).",
+		"The operator moves the binding to one peer credential (aimem-peer.token, then aicrew hub add with its directory)."},
+	"team_names_unsupported": {http.StatusNotImplemented, "", false,
+		"The hub registers no team names yet: its aimem has no team.names operation.",
+		"Go on without a hub name; the operator upgrades the hub's aimem and adds team.names to the credential's list."},
+	"redemption_absent": {http.StatusConflict, "", false,
+		"aicrewd holds no redemption for this session: it was entered before aicrewd kept one.",
+		"Resume the session with a new proof (the launcher's next start), then ensure the name."},
+	"redemption_unknown": {http.StatusForbidden, "", false,
+		"The hub holds no redemption of this session within its window of 15 minutes.",
+		"Resume the session with a new proof, then ensure the name within 15 minutes."},
+	"user_disabled": {http.StatusForbidden, "", false,
+		"The hub user the member's proof names is disabled.", "The operator re-enables the hub user; the member does not."},
+	"owner_mismatch": {http.StatusConflict, "", false,
+		"The membership's hub name belongs to another hub user.",
+		"A member linked to another hub user has no hub name; the operator decides."},
+	"name_taken": {http.StatusConflict, "", false,
+		"The hub name is registered with another origin.", "The operator renames the team, or relabels the member before its first ensure."},
+	"name_invalid": {http.StatusConflict, "", false,
+		"The hub cannot form a valid name from the member's label and the team's name.", "The operator renames the team in aicrew."},
+	"name_disabled": {http.StatusForbidden, "", false,
+		"The hub's administrator disabled the member's hub name.", "The operator enables the name on the hub; the member does not."},
+	"team_not_registered": {http.StatusConflict, "", false,
+		"The hub has no profile of this service for the team, or one made without a name.",
+		"The operator runs aicrew team register."},
+	"profile_disabled": {http.StatusForbidden, "", false,
+		"The operator disabled the team's profile on the hub.", "The operator re-enables the profile on the hub; aicrewd does not."},
+	"hub_peer_refused": {http.StatusBadGateway, "", false,
+		"The hub refused aicrewd's peer credential.", "The operator checks the peer registration and its credential."},
+	"hub_refused_request": {http.StatusBadGateway, "", false,
+		"The hub refused the request aicrewd formed.", "Report it: this is a defect of aicrewd."},
+	"name_outcome_unknown": {http.StatusServiceUnavailable, "", true,
+		"The hub did not answer: the outcome is unknown.", "Ensure again: a repeat answers the same name."},
 	"identity_unavailable": {http.StatusServiceUnavailable, "temporarily_unavailable", true,
 		"aicrew or aimem could not answer now; nothing was applied.", "Retry later with the same key."},
 	"aimem_unconfigured": {http.StatusServiceUnavailable, "temporarily_unavailable", false,
@@ -214,6 +251,9 @@ func (s *Server) refuseSessionSaying(w http.ResponseWriter, r *http.Request, cod
 	ref := sessionRefusals[code]
 	status := ref.status
 	body := envelope{Code: code, Message: ref.message, Retryable: ref.retryable, NextAction: ref.nextAction}
+	if next, ok := routeNextActions[s.routeOf(r)][code]; ok {
+		body.NextAction = next
+	}
 	if message != "" {
 		body.Message = message
 	}

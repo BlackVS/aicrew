@@ -254,7 +254,7 @@ func TestKeyAndBindGuard(t *testing.T) {
 			}
 			f := &fakeNames{show: tc.show, showErr: tc.showErr, keyErr: tc.keyErr, bindErr: tc.bindErr}
 			e, logs := nameEngine(t, home, tc.client, f)
-			e.keyAndBind(context.Background(), name)
+			e.keyAndBind(context.Background(), name, &HubNameRecord{})
 			if !slices.Equal(f.calls, tc.want) {
 				t.Fatalf("calls %q, want %q", f.calls, tc.want)
 			}
@@ -279,7 +279,7 @@ func TestKeyAndBindNoticeOnce(t *testing.T) {
 	home := t.TempDir()
 	e, logs := nameEngine(t, home, "claude", &fakeNames{})
 	for i := 0; i < 3; i++ {
-		e.keyAndBind(context.Background(), "worker.crew")
+		e.keyAndBind(context.Background(), "worker.crew", &HubNameRecord{})
 	}
 	if n := strings.Count(logs.String(), "wait for the home's deny rule"); n != 1 {
 		t.Fatalf("the notice was logged %d times:\n%s", n, logs)

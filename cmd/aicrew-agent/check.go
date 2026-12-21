@@ -187,6 +187,15 @@ func printCheck(w io.Writer, rep agent.CheckReport) {
 		}
 		fmt.Fprintf(w, "%s (%s)\n", line, m.State)
 	}
+	if h := rep.HubName; h != nil {
+		for i, l := range h.Lines {
+			if i == 0 {
+				fmt.Fprintf(w, "hub name: %s\n", l)
+				continue
+			}
+			fmt.Fprintf(w, "  %s\n", l)
+		}
+	}
 	if len(rep.Forge) > 0 {
 		fmt.Fprintf(w, "%-28s %-24s %-11s %s\n", "forge host", "account", "purpose", "state")
 		for _, f := range rep.Forge {

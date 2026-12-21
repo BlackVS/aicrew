@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -112,6 +113,10 @@ var validHubName = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,63}$`)
 // for it, or an older aicrewd has no route (or the team no hub profile).
 var nameUnavailable = []string{"team_names_unsupported", "team_names_no_credential", "not_found"}
 
+// olderCrewNextAction is the step for an aicrewd that has no ensure route,
+// which says none itself.
+const olderCrewNextAction = "The operator upgrades aicrewd to this member's aicrew release, which has the hub-name route."
+
 // ensureName ensures the session's hub name, then makes its key and
 // binding under the guard. It logs every outcome and returns nothing: the
 // start goes on whatever happens here.
@@ -143,8 +148,13 @@ func (e *Engine) nameRefused(err error) {
 		return
 	}
 	if slices.Contains(nameUnavailable, r.Code) {
+		next := r.NextAction
+		if r.Code == "not_found" && next == "" {
+			// An aicrewd from before the route answers a bare not_found.
+			next = olderCrewNextAction
+		}
 		e.once("name-unavailable", func() {
-			e.Log.Warn("the member goes on without a hub name", "code", r.Code, "next_action", r.NextAction)
+			e.Log.Warn("the member goes on without a hub name", "code", r.Code, "next_action", next)
 		})
 		return
 	}
@@ -211,9 +221,20 @@ func denyRuleState(home string) (state, why string) {
 	if !ok {
 		return stateAbsent, ""
 	}
-	var deny []string
-	if json.Unmarshal(denyRaw, &deny) != nil || deny == nil {
+	// Each element is decoded on its own: a null decodes into a string as
+	// "" with no error, and an element that is not a non-empty string is
+	// one whose effect on the client's rules is not known.
+	var elems []json.RawMessage
+	if json.Unmarshal(denyRaw, &elems) != nil || elems == nil {
 		return stateUnreadable, "its permissions.deny is not a list of strings"
+	}
+	deny := make([]string, 0, len(elems))
+	for _, el := range elems {
+		var r string
+		if bytes.Equal(bytes.TrimSpace(el), []byte("null")) || json.Unmarshal(el, &r) != nil || r == "" {
+			return stateUnreadable, "its permissions.deny holds an element that is not a non-empty string"
+		}
+		deny = append(deny, r)
 	}
 	for _, r := range NameKeyDenyRules() {
 		if !slices.Contains(deny, r) {
@@ -307,7 +328,10 @@ func (e *Engine) keyAndBind(ctx context.Context, name string) {
 			h = hubKeyState(out)
 		}
 		switch h {
+		case keyStateKeyed:
+			e.Log.Info("the hub holds the hub name's key; it is kept", "name", name)
 		case keyStateNotKeyed:
+			e.Log.Info("the hub holds no key for the hub name; a new key is made", "name", name)
 			makeKey = true
 		case keyStateUnknown:
 			e.Log.Warn("the hub name's key could not be checked; it is kept", "name", name)

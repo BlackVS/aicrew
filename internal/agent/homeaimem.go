@@ -204,6 +204,12 @@ var aimemReadTools = []string{"get_task", "list_tasks", "get_task_comment", "lis
 // the writer, and a record by the attempt's worker never counts.
 const reviewRecordTool = "mcp__aimem__add_task_review"
 
+// messageTools are the aimem MCP tools every member's turn may call to
+// answer a hub message and to write where a direction admits it (task R5):
+// a write that is neither a reply nor under a right is refused by the hub
+// as to a name that is not registered.
+var messageTools = []string{"mcp__aimem__send", "mcp__aimem__find"}
+
 // coordinatorTurnAllow is what only a coordinator's turn may do besides:
 // mirror an escalation with add_task_comment, triage with triage_task (ROLES.md,
 // the coordinator's rules), and the aimem reads /crew-offer names.
@@ -238,6 +244,7 @@ func baseTurnAllow(coordinator bool) []string {
 		rules = append(rules, "mcp__aimem__"+t)
 	}
 	rules = append(rules, reviewRecordTool)
+	rules = append(rules, messageTools...)
 	if coordinator {
 		rules = append(rules, coordinatorTurnAllow...)
 	}
@@ -356,7 +363,7 @@ var denySkillsPatterns = map[string][]string{
 // not a determined bypass through another command.
 func denyRules() []string {
 	rules := []string{"Read(/creds/**)", "Edit(/creds/**)", "Read(/aimem/hub.json)", "Edit(/aimem/hub.json)",
-		"Edit(/.claude/skills/**)", "Edit(~/.claude/skills/**)"}
+		NameKeyDenyRead, NameKeyDenyEdit, "Edit(/.claude/skills/**)", "Edit(~/.claude/skills/**)"}
 	for _, tool := range []string{"Bash", "PowerShell"} {
 		for _, p := range append(slices.Clone(denyPatterns), denySkillsPatterns[tool]...) {
 			rules = append(rules, tool+"("+p+")")

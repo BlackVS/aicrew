@@ -1360,8 +1360,9 @@ is kept between the tries. No refusal changes the member's session, its token or
 The launcher (`aicrew-agent run` with its `--client`, and `aicrew-agent
 serve` as `claude`) asks the route once after each entry and each resume,
 once aimem is bound to the session, and never on a handle refresh.
-`aicrew-agent session start` and `join` do not ask it. Nothing waits on
-the answer, and the client starts whatever it is. The answer is logged:
+`aicrew-agent session start` does not ask it. The start waits for these
+steps, each within its own bound, and the client then starts whatever they
+answered. The answer is logged:
 the name, or the refusal's code and next action. `team_names_unsupported`,
 `team_names_no_credential` and an older aicrewd's `404 not_found` are said
 once per run, since the member goes on without a name. Every other refusal

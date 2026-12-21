@@ -295,7 +295,8 @@ func TestClaudeSettingsCarryTheDenyRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		"Read(/creds/**)", "Edit(/creds/**)", "Read(/aimem/hub.json)", "Edit(/aimem/hub.json)", "Edit(/.claude/skills/**)",
+		"Read(/creds/**)", "Edit(/creds/**)", "Read(/aimem/hub.json)", "Edit(/aimem/hub.json)",
+		"Read(/aimem/names/**)", "Edit(/aimem/names/**)", "Edit(/.claude/skills/**)",
 		"Edit(~/.claude/skills/**)",
 		"Bash(*creds/*)", `Bash(*creds\*)`, "Bash(*aimem/hub.json*)", `Bash(*aimem\hub.json*)`,
 		"Bash(*config --global*)", "Bash(*config --system*)",
@@ -309,5 +310,61 @@ func TestClaudeSettingsCarryTheDenyRules(t *testing.T) {
 	}
 	if strings.Join(doc.Permissions.Deny, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("deny = %q", doc.Permissions.Deny)
+	}
+}
+
+// The managed settings join writes are what the key guard reads as the
+// deny rule present (task R5, table a), and each turn's settings carry the
+// same two rules anchored at the home.
+func TestManagedSettingsCarryTheNameKeyRule(t *testing.T) {
+	home := t.TempDir()
+	writeSettings(t, home, claudeSettings(home))
+	if d, why := denyRuleState(home); d != statePresent {
+		t.Fatalf("the managed settings read as %s (%s)", d, why)
+	}
+	for _, coordinator := range []bool{false, true} {
+		var doc struct {
+			Permissions struct {
+				Deny []string `json:"deny"`
+			} `json:"permissions"`
+		}
+		if err := json.Unmarshal([]byte(turnSettings(home, coordinator)), &doc); err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range []string{"Read(./aimem/names/**)", "Edit(./aimem/names/**)"} {
+			if !slices.Contains(doc.Permissions.Deny, r) {
+				t.Errorf("coordinator=%v: the turn's deny rules lack %s: %q", coordinator, r, doc.Permissions.Deny)
+			}
+		}
+	}
+}
+
+// Every member's turn may call aimem's send and find (task R5, criterion
+// 5): the worker's and the coordinator's turn settings, and the list the
+// running service serves, which a worker's toolchain settings extend.
+func TestEveryTurnMayAnswerMessages(t *testing.T) {
+	home := t.TempDir()
+	read := func(content string) []string {
+		var doc struct {
+			Permissions struct {
+				Allow []string `json:"allow"`
+			} `json:"permissions"`
+		}
+		if err := json.Unmarshal([]byte(content), &doc); err != nil {
+			t.Fatal(err)
+		}
+		return doc.Permissions.Allow
+	}
+	lists := map[string][]string{
+		"worker":      read(turnSettings(home, false)),
+		"coordinator": read(turnSettings(home, true)),
+		"served":      read(turnSettingsWith(turnAllowWith(false, nil))),
+	}
+	for name, allow := range lists {
+		for _, tool := range []string{"mcp__aimem__send", "mcp__aimem__find"} {
+			if !slices.Contains(allow, tool) {
+				t.Errorf("%s: no %s in %q", name, tool, allow)
+			}
+		}
 	}
 }

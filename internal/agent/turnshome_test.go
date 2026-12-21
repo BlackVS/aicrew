@@ -96,8 +96,9 @@ func TestTurnsModeSettings(t *testing.T) {
 	}
 	for _, r := range coord.Permissions.Allow {
 		if strings.HasPrefix(r, "mcp__") && r != "mcp__aimem__add_task_comment" && r != "mcp__aimem__triage_task" &&
-			r != reviewRecordTool && !slices.Contains(aimemReadTools, strings.TrimPrefix(r, "mcp__aimem__")) {
-			t.Errorf("an MCP rule beyond the reads, the comment, the triage and the review record: %s", r)
+			r != reviewRecordTool && !slices.Contains(messageTools, r) &&
+			!slices.Contains(aimemReadTools, strings.TrimPrefix(r, "mcp__aimem__")) {
+			t.Errorf("an MCP rule beyond the reads, the comment, the triage, the review record and send and find: %s", r)
 		}
 	}
 	if TurnSettingsFor("coordinator") != CoordinatorTurnSettingsFile || TurnSettingsFor("worker") != TurnSettingsFile ||

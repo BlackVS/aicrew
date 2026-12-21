@@ -1797,8 +1797,9 @@ hub_names() {
 # name_answered SERVICE SINCE: its launcher logged a definitive hub-name
 # answer since SINCE: the name, or that it goes on without one.
 name_answered() {
-  dc logs --no-color --since "$2" "$1" 2>&1 |
-    grep -qF -e 'msg="the hub name is ensured"' -e 'msg="the member goes on without a hub name"'
+  local log
+  log=$(dc logs --no-color --since "$2" "$1" 2>&1 || true)
+  grep -qF -e 'msg="the hub name is ensured"' -e 'msg="the member goes on without a hub name"' <<<"$log"
 }
 
 if [ -n "$QUEUE" ]; then

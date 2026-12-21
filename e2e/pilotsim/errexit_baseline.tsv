@@ -170,6 +170,7 @@ H6	scripts/pilot-sim.sh	echo "serve's log since the restart says the turn loop r
 H2	scripts/pilot-sim.sh	mcheck "$1" > "$OUT/upgrade-check-$1.json" || rc=$?
 H2	scripts/pilot-sim.sh	python3 "$SIM/smoke.py" below "$OUT/upgrade-check-$1.json" "$ROOT/internal/agent/supported.json" "$PILOTSIM_MEMBER_AIMEM_VERSION" /opt/aicrew-export > "$OUT/upgrade-instruction-$1.txt" || fail "$svc's check report with aimem below the minimum ($OUT/upgrade-check-$1.json)"
 H2	scripts/pilot-sim.sh	log=$(dc logs --no-color --since "$2" "$1" 2>&1 || true)
+H2	scripts/pilot-sim.sh	log=$(dc logs --no-color --since "$2" "$1" 2>&1 || true)
 H2	scripts/pilot-sim.sh	if grep -q 'member.sh: serve exited 2' <<<"$log"; then
 H2	scripts/pilot-sim.sh	dc exec -T -u member "$svc" bash -c "$instruction" > "$OUT/upgrade-below-fix-$role.log" 2>&1 || fail "the instruction check printed did not run in $svc ($OUT/upgrade-below-fix-$role.log)"
 H2	scripts/pilot-sim.sh	mcheck "$role" > "$OUT/upgrade-check-fixed-$role.json" || fail "aicrew-agent check is not green in $svc after the instruction ($OUT/upgrade-check-fixed-$role.json)"

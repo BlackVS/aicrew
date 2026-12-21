@@ -3,7 +3,7 @@
   "required_skills": ["oh-code-review"],
   "components": {
     "aimem": {
-      "ranges": [{"min": "0.11.0", "tested": "0.26.0"}],
+      "ranges": [{"min": "0.11.0", "tested": "0.28.0"}],
       "note": "the release this aicrew is tested with"
     },
     "ai-skills": {

@@ -773,6 +773,31 @@ scenario "{$SCENARIO_REPOS}"
 ev scenario_end name="$SCENARIO" result=PASS
 SCENARIO=
 
+# ---- a member's hub name (aicrew task 01a297c1-6d07, criterion 4) ---------------------
+# The hub runs the tested aimem, whose team.names the credential aicrewd's
+# hub entry uses carries (aimem identity peer provision lists every peer
+# operation), so aicrewd's ensure route answers the member's hub name. No
+# launcher calls the route yet (task R4), so simname calls it once, as the
+# independent member, with a token of its recorded session resumed by a new
+# proof; the member's launcher resumes the session itself at its next
+# refresh. It runs after the cases, which need that launcher, and before the
+# run's verdict.
+begin team-name 300
+step "a member's hub name: aicrewd's ensure route with the independent member's session"
+dc exec -T -u member sim-indep simname -home "$(mhome indep)" -client claude > "$OUT/team-name.json" 2>"$OUT/team-name.err" ||
+  fail "the ensure route did not answer a name for sim-indep ($OUT/team-name.json, $OUT/team-name.err)"
+python3 - "$OUT/team-name.json" <<'PY' || fail "the ensure route's answer for sim-indep is not a hub name ($OUT/team-name.json)"
+import json, sys
+a = json.load(open(sys.argv[1]))
+b = a.get("body") or {}
+ok = (a.get("status") == 200 and isinstance(b, dict) and sorted(b) == ["address", "created", "name", "state"]
+    and b["name"] and b["address"] == "hub:" + b["name"] and b["state"] == "active" and isinstance(b["created"], bool))
+sys.exit(0 if ok else 1)
+PY
+ev observation task= what="aicrewd's ensure route answered the hub name $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["body"]["name"])' "$OUT/team-name.json") for sim-indep"
+ev scenario_end name="$SCENARIO" result=PASS
+SCENARIO=
+
 docsteps_verify pilot-sim
 collect
 step "pilot-sim: green: the three members checked, listed and serving; the stubs' fixtures confirmed, refused and released; two cycles from a filed task to DONE with the delivery record; the pilot cases P1 to P5, the operator's own command line E2, the escalation case E1, the operator case O1, the unacknowledged case U1 and the fault cases F1 to F7, expected-to-fail parts in $XFAIL (reports in $OUT)"

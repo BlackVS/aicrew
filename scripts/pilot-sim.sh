@@ -203,6 +203,7 @@ stage() {
   go version -m "$tree/member/prebuilt/aicrew-agent" > "$OUT/agent-build.txt" || fail "go version -m of the staged aicrew-agent"
   build "$tree/member/prebuilt/aicrew" ./cmd/aicrew
   build "$STAGE/member/claude" ./e2e/pilotsim/cmd/aicrew-simclient
+  build "$STAGE/member/simname" ./e2e/pilotsim/cmd/simname
   build "$STAGE/ca/simca" ./e2e/pilotsim/cmd/simca
   build "$STAGE/stub/simstub" ./e2e/pilotsim/cmd/simstub
   build "$STAGE/proxy/simproxy" ./e2e/pilotsim/cmd/simproxy

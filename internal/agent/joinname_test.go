@@ -121,3 +121,14 @@ func TestJoinBlockedByTheCheckEntersNothing(t *testing.T) {
 		t.Fatalf("report %s/%s, named %d, hub name %+v", rep.Status, rep.Reason, r.named, rep.HubName)
 	}
 }
+
+// The skills' conversation ensured the name, and the check still blocks
+// after the install: the report gives the name, not "waiting".
+func TestJoinReportsTheNameTheSkillsConversationEnsured(t *testing.T) {
+	e := setupJoin(t)
+	r := &skillsRun{supports: true, projects: []string{"alpha"}, blockAfter: true}
+	rep := e.joinSkills(t, r)
+	if rep.Status != JoinBlocked || r.opened != 1 || r.named != 1 || rep.HubName == nil || rep.HubName.State != JoinNameEnsured {
+		t.Fatalf("report %s/%s, opened %d, named %d, hub name %+v", rep.Status, rep.Reason, r.opened, r.named, rep.HubName)
+	}
+}

@@ -75,6 +75,8 @@ type skillsRun struct {
 	named       int  // the hub name's ensures inside an opened conversation
 	// nameRec is the ensure's outcome; nil is a name with a new key.
 	nameRec *HubNameRecord
+	// blockAfter: the check blocks on something else after the install.
+	blockAfter bool
 }
 
 func (r *skillsRun) deps() SkillsDeps {
@@ -116,6 +118,9 @@ func (r *skillsRun) check(_ context.Context, o CheckOptions, doc *agentDoc, _ bo
 		return CheckReport{}, err
 	}
 	doc.set(doc.top, "clients", sel)
+	if r.installedOK && r.blockAfter {
+		return CheckReport{Status: JoinBlocked, Reason: "aimem_missing"}, nil
+	}
 	if r.installedOK {
 		return CheckReport{Status: JoinReady}, nil
 	}

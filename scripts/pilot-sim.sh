@@ -203,7 +203,6 @@ stage() {
   go version -m "$tree/member/prebuilt/aicrew-agent" > "$OUT/agent-build.txt" || fail "go version -m of the staged aicrew-agent"
   build "$tree/member/prebuilt/aicrew" ./cmd/aicrew
   build "$STAGE/member/claude" ./e2e/pilotsim/cmd/aicrew-simclient
-  build "$STAGE/member/simname" ./e2e/pilotsim/cmd/simname
   build "$STAGE/ca/simca" ./e2e/pilotsim/cmd/simca
   build "$STAGE/stub/simstub" ./e2e/pilotsim/cmd/simstub
   build "$STAGE/proxy/simproxy" ./e2e/pilotsim/cmd/simproxy
@@ -1756,6 +1755,27 @@ kept() {
   same "$CYC/upgrade-before" "$CYC/after-cycle-2" -grown
 }
 
+# ---- the members' hub names (aicrew task R4, criterion 6) -------------------------------
+# hub_names: each member's launcher ensured the hub name of its membership
+# after its entry and every resume, and logged it (internal/agent/teamname.go):
+# LABEL.TEAM, at hub:LABEL.TEAM. The hub runs the tested aimem, whose
+# team.names the credential aicrewd's hub entry carries (aimem identity peer
+# provision lists every peer operation). The step reads the members' logs
+# only: it resumes no session.
+hub_names() {
+  local role name
+  begin team-name 300
+  step "the members' hub names, as each member's launcher ensured them"
+  for role in coordinator worker indep; do
+    dc logs --no-color "sim-$role" > "$OUT/serve-$role.log" 2>&1 || fail "the log of sim-$role"
+    name=$(python3 "$SIM/hubname.py" "$OUT/serve-$role.log" "${AICREW_ROLE[$role]}" "$TEAM") ||
+      fail "sim-$role's launcher logged no hub name of its membership ($OUT/serve-$role.log)"
+    ev observation task= what="sim-$role's launcher ensured the hub name $name"
+  done
+  ev scenario_end name="$SCENARIO" result=PASS
+  SCENARIO=
+}
+
 if [ -n "$QUEUE" ]; then
   # The queue scenario in place of the cycles and the cases (e2e/pilotsim/queue.sh).
   . "$SIM/queue.sh"
@@ -1771,6 +1791,7 @@ elif [ -n "$UPGRADE" ]; then
   AT_REVIEW=
   upgraded_delivery
   kept
+  hub_names
   docsteps_verify "pilot-sim-upgrade${BELOW:+-below-minimum}"
 elif [ -z "$SKIP" ]; then
   cycle 1

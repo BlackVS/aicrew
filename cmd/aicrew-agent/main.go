@@ -126,6 +126,7 @@ func runClient(ctx context.Context, args []string, stdio agent.Stdio, sigs <-cha
 		log.Error("client refused", "error", err.Error())
 		return exitFailed
 	}
+	e.NameClient = *name
 	code, err := agent.RunClient(ctx, e, agent.Client{Path: path, Args: agent.ClientArgs(*name, cfg.Home, *noStart, fs.Args())}, stdio, sigs)
 	if rc := finish(log, err); rc != exitOK {
 		return rc
@@ -198,6 +199,7 @@ func serveHome(ctx context.Context, args []string, stderr io.Writer, sigs <-chan
 		}
 		defer release()
 	}
+	e.NameClient = "claude"
 	err = agent.ServeHome(ctx, e, path, sigs)
 	// Both are the home's configuration, which a restart does not change.
 	if errors.Is(err, agent.ErrNotTurnsHome) || errors.Is(err, agent.ErrModelUnavailable) {

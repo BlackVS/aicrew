@@ -28,6 +28,9 @@ const (
 	JoinNameNotYet    = "not_yet"    // not ensured: the rerun tries again
 	JoinNameNextStart = "next_start" // a session is recorded: the launcher ensures at its next start
 	JoinNameWaiting   = "waiting"    // the check blocks the home: no entry yet
+	// JoinNameNotEntered: join entered no session for the name (a session
+	// record it cannot use, or no entry); the join goes on.
+	JoinNameNotEntered = "not_entered"
 )
 
 // JoinHubName is what join did about the home's hub name.
@@ -44,6 +47,8 @@ type JoinHubName struct {
 	NextAction string `json:"next_action,omitempty"`
 	// Session is the session join entered, or the one the home records.
 	Session string `json:"session,omitempty"`
+	// Detail is why join entered no session, with the step (not_entered).
+	Detail string `json:"detail,omitempty"`
 }
 
 // nameClientOf is the client whose name a home's join ensures: claude when
@@ -69,25 +74,30 @@ func (j *joiner) ensureHubName(ctx context.Context) (*JoinHubName, *skillsFailur
 		}
 		return out, nil
 	}
+	// Before the entry, nothing stops the join: a home that passed before
+	// R5 passes (table b). The report says why no name was asked, with the
+	// step, and the launcher's next start ensures it.
+	notEntered := func(session, detail string) (*JoinHubName, *skillsFailure) {
+		out := &JoinHubName{State: JoinNameNotEntered, Session: session, Detail: oneLine(detail, 2*maxRecordText)}
+		fmt.Fprintln(j.deps.Out, "Hub name: "+joinNameLine(out))
+		return out, nil
+	}
 	if _, _, err := LoadState(home); err != nil {
-		return &JoinHubName{State: JoinNameNotYet}, &skillsFailure{NameNotEnsured,
-			"the home's session record cannot be read, so join enters no session for the hub name: " +
-				oneLine(err.Error(), maxRecordText) + rerun}
+		return notEntered("", "the home's session record cannot be read, so join enters no session for it: "+
+			oneLine(err.Error(), maxRecordText)+"; the launcher's next start ensures it")
 	}
 	conv, err := j.skills.Open(ctx, home)
 	if err != nil {
 		var left *leaveFirst
 		switch {
 		case errors.As(err, &left):
-			return &JoinHubName{State: JoinNameNotYet, Session: left.session}, &skillsFailure{NameNotEnsured,
-				"the hub name was not ensured: " + oneLine(err.Error(), maxRecordText) + "; " + left.step(home)}
+			return notEntered(left.session, oneLine(err.Error(), maxRecordText)+"; "+left.step(home))
 		case codeOf(err) == "session_active":
-			return &JoinHubName{State: JoinNameNotYet}, &skillsFailure{NameNotEnsured,
-				"the hub name was not ensured: a member of this home holds a session in the team, and its launcher " +
-					"ensures the name at its start; rerun `" + joinRerun(home) + "` when it has started"}
+			return notEntered("", "a member of this home holds a session in the team, and its launcher ensures "+
+				"the name at its start")
 		}
-		return &JoinHubName{State: JoinNameNotYet}, &skillsFailure{NameNotEnsured,
-			"the hub name was not ensured: join could not enter the team: " + oneLine(err.Error(), maxRecordText) + rerun}
+		return notEntered("", "join could not enter the team: "+oneLine(err.Error(), maxRecordText)+
+			"; the launcher's next start, or a rerun of `"+joinRerun(home)+"`, ensures it")
 	}
 	if conv.Close == nil {
 		// A session the home records: join uses no proof of its own.
@@ -160,6 +170,8 @@ func joinNameLine(n *JoinHubName) string {
 			line += "; the binding step failed (the next start tries again): " + n.BindError
 		}
 		return oneLine(line, 2*maxRecordText)
+	case JoinNameNotEntered:
+		return "not ensured: " + n.Detail
 	case JoinNameNone, JoinNameNotYet:
 		if n.Code == "" {
 			return "not ensured"

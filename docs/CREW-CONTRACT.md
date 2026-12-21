@@ -1397,12 +1397,17 @@ enters one of its own (a new proof), asks the route for the home's client
 same deny rule, and leaves. A join that installs the skills does this in the
 skills' conversation, so it enters once. Beside a session the home records,
 join uses no proof of its own and asks nothing: the member's launcher
-ensures at its next start, and the report says so. The step's failures
-stop the join with a reason, and the home stays joined:
+ensures at its next start, and the report says so. Nothing before the entry
+stops the join: a session record join cannot use (another agent's, one
+without aimem's binding or without the team's record, or one it cannot
+read), aicrewd's `session_active`, or an entry that fails. Its report says
+the name was not ensured and why, with the step that ends the session, and
+its exit and its other steps are what they were without the name. Two
+failures after the entry stop the join with a reason, and the home stays
+joined:
 
 - `name_not_ensured`: no name, because the route refused it or did not
-  answer, the home's session record cannot be read, or join could not
-  enter. A rerun of join enters anew and asks again; a repeat answers the
+  answer. A rerun of join enters anew and asks again; a repeat answers the
   name a first registration committed.
 - `session_not_left`: the name was ensured, and the session join entered
   was not left. The name, the key and the binding stay; the step is

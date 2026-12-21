@@ -1,11 +1,14 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/BlackVS/aicrew/internal/store"
 )
 
 // join's own ensure of the hub name, one row of task R5's table b each. The
@@ -31,14 +34,21 @@ func TestJoinEnsuresTheHubName(t *testing.T) {
 			says: []string{"Hub name: hub:builder.crew, its key made and the home bound"}, opened: 1, closed: 1},
 		{name: "a session recorded and held", run: skillsRun{held: true}, status: JoinReady, state: JoinNameNextStart,
 			says: []string{"its launcher ensures the name at its next start"}, opened: 1},
-		{name: "a session aicrewd no longer knows", run: skillsRun{openErr: &leaveFirst{err: errors.New("session s-9 is not live"), session: "s-9"}},
-			status: JoinBlocked, reason: NameNotEnsured, state: JoinNameNotYet,
-			says: []string{"end session s-9 with `aicrew-agent session leave --home", "then rerun `aicrew-agent join --home"}},
-		{name: "the session record is not one", badRecord: true, status: JoinBlocked, reason: NameNotEnsured, state: JoinNameNotYet,
-			says: []string{"the home's session record cannot be read", "aicrew-session.json is not a session record"}},
+		// Before the entry nothing stops the join (the architect's word on
+		// table b): the report says why, with the step, and the status is
+		// what it was before R5, ready, so the exit is 0.
+		{name: "a session record join cannot use", run: skillsRun{openErr: &leaveFirst{err: errors.New("session s-9 is not live"), session: "s-9"}},
+			status: JoinReady, state: JoinNameNotEntered,
+			says: []string{"Hub name: not ensured: session s-9 is not live; end session s-9 with `aicrew-agent session leave --home"}},
+		{name: "the session record is not one", badRecord: true, status: JoinReady, state: JoinNameNotEntered,
+			says: []string{"the home's session record cannot be read", "aicrew-session.json is not a session record",
+				"the launcher's next start ensures it"}},
 		{name: "session_active", run: skillsRun{openErr: &Refusal{Status: 409, Code: "session_active"}},
-			status: JoinBlocked, reason: NameNotEnsured, state: JoinNameNotYet,
-			says: []string{"a member of this home holds a session in the team", "when it has started"}},
+			status: JoinReady, state: JoinNameNotEntered,
+			says: []string{"a member of this home holds a session in the team"}},
+		{name: "no entry", run: skillsRun{openErr: errors.New("aimem identity proof failed")},
+			status: JoinReady, state: JoinNameNotEntered,
+			says: []string{"join could not enter the team: aimem identity proof failed"}},
 		{name: "the registration refused", run: skillsRun{nameRec: &HubNameRecord{Code: "name_outcome_unknown", NextAction: "repeat the request"}},
 			status: JoinBlocked, reason: NameNotEnsured, state: JoinNameNotYet, opened: 1, closed: 1,
 			says: []string{"not ensured: name_outcome_unknown (repeat the request)", "then rerun `aicrew-agent join --home"}},
@@ -130,5 +140,52 @@ func TestJoinReportsTheNameTheSkillsConversationEnsured(t *testing.T) {
 	rep := e.joinSkills(t, r)
 	if rep.Status != JoinBlocked || r.opened != 1 || r.named != 1 || rep.HubName == nil || rep.HubName.State != JoinNameEnsured {
 		t.Fatalf("report %s/%s, opened %d, named %d, hub name %+v", rep.Status, rep.Reason, r.opened, r.named, rep.HubName)
+	}
+}
+
+// The three session records heldConversation stops on, through its own
+// errors: with the skills present the join passes as before R5 (exit 0),
+// enters nothing and names the step that ends the session.
+func TestJoinBesideAnUnusableRecordPasses(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		st   func(cfg Config) State
+		says string
+	}{
+		{"another agent's", func(Config) State {
+			return State{SessionID: "s-7", AgentID: "01a00000-0000-7000-8000-000000000000", AimemFile: "/f"}
+		}, "of another agent"},
+		{"without aimem's binding", func(cfg Config) State { return State{SessionID: "s-7", AgentID: cfg.AgentID} },
+			"shows `aimem_bound` true"},
+		{"without the team's record", func(cfg Config) State {
+			return State{SessionID: "s-7", AgentID: cfg.AgentID, AimemFile: "/f"}
+		}, "not its team's projects yet"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := setupJoin(t)
+			r := &skillsRun{supports: true, installedOK: true, projects: []string{"alpha"}}
+			code := e.invite(t, "inv-"+t.Name(), store.RoleWorker)
+			reads := 0
+			deps := e.deps(&recCrew{}, activeAimem(), &reads, code)
+			deps.check, deps.skills = r.check, r.deps()
+			deps.skills.Open = func(_ context.Context, home string) (Conversation, error) {
+				cfg, err := LoadConfig(home)
+				if err != nil {
+					return Conversation{}, err
+				}
+				return heldConversation(home, cfg, tc.st(cfg))
+			}
+			rep, err := Join(context.Background(), e.opts(), deps)
+			if err != nil || rep.Status != JoinReady || rep.Reason != "" {
+				t.Fatalf("join: %v %s/%s: %s", err, rep.Status, rep.Reason, rep.Instruction)
+			}
+			if rep.HubName == nil || rep.HubName.State != JoinNameNotEntered || rep.HubName.Session != "s-7" ||
+				!strings.Contains(rep.HubName.Detail, tc.says) || !strings.Contains(rep.HubName.Detail, "session leave --home") {
+				t.Fatalf("hub name %+v", rep.HubName)
+			}
+			if r.named != 0 {
+				t.Fatal("an ensure beside the recorded session")
+			}
+		})
 	}
 }

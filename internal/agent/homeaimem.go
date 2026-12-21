@@ -339,6 +339,9 @@ func TurnRuleProblem(rule string) string {
 // writes every git setting a clone needs into that clone.
 var denyPatterns = []string{
 	"*creds/*", `*creds\*`, "*aimem/hub.json*", `*aimem\hub.json*`,
+	// The hub names' key files (task R5): as hub.json's, a pattern of the
+	// command's text, not a boundary.
+	"*aimem/names/*", `*aimem\names\*`,
 	"*config --global*", "*config --system*",
 	"*sslVerify*", "*sslverify*", "*GIT_SSL_NO_VERIFY*",
 }

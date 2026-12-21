@@ -116,11 +116,12 @@ func (c *checker) checkWakeHook() {
 		_ = json.Unmarshal(raw, &doc)
 	}
 	if lockedWakeSettings(c.o.Home).Mode == WakeTurns {
-		// The turn loop starts this home's turns: a Stop hook would keep a
-		// turn alive waiting on the inbox.
+		// The turn loop starts this home's turns: a Stop hook other than the
+		// delivery's (deliverHooks), such as wait-inbox, would keep a turn
+		// alive waiting on the inbox.
 		var hooks map[string]json.RawMessage
 		_ = json.Unmarshal(doc["hooks"], &hooks)
-		if _, ok := hooks["Stop"]; ok {
+		if _, ok := hooks["Stop"]; ok && !sameHook(doc, deliverHooks(c.o.Home), "Stop") {
 			c.notice(fmt.Sprintf(".claude/settings.json holds a Stop hook, but this home is in turns mode "+
 				"(wake.mode %q), where the turn loop starts each turn: rerun `%s`, and "+
 				"merge any .claude/settings.json.aicrew-new it writes", WakeTurns, joinRerun(c.o.Home)))

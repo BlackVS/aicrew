@@ -45,7 +45,8 @@ is also independent of the model and client, both of which may change.
   agent.json         nonsecret configuration
   .mcp.json          Claude Code's project MCP file; one managed aimem entry
   .claude/settings.json  managed; points every Claude Code session here at aimem/,
-                         wakes the member (Stop hook, except in turns mode), runs the
+                         wakes the member (Stop hook, except in turns mode, which
+                         has aimem's delivery entries instead), runs the
                          command guard (PreToolUse, unless off), denies credential
                          reads and TLS weakening
   .claude/turn-settings.json  managed; the allow list and deny rules of a headless turn

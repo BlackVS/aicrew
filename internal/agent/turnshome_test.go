@@ -42,7 +42,10 @@ func TestTurnsModeSettings(t *testing.T) {
 			"Edit(/worktrees/**)", "Bash(make *)", "Read(/docs/**)"}}})
 	doc := settings()
 	hooks, _ := doc["hooks"].(map[string]any)
-	if _, stop := hooks["Stop"]; stop || hooks["PreToolUse"] == nil || must(ReadWakeSettings(home)).Mode != WakeTurns ||
+	// Its one Stop entry is the delivery's (deliverhooks_test.go), never wait-inbox.
+	stop, _ := json.Marshal(hooks["Stop"])
+	if strings.Contains(string(stop), "wait-inbox") || !strings.Contains(string(stop), "deliver || true") ||
+		hooks["PreToolUse"] == nil || must(ReadWakeSettings(home)).Mode != WakeTurns ||
 		must(ReadWakeSettings(home)).Wait.Seconds() != 30 {
 		t.Fatalf("turns mode: %v", doc)
 	}

@@ -99,6 +99,8 @@ func claudeSettings(home string) string {
 	}
 	if lockedWakeSettings(home).Mode != WakeTurns {
 		maps.Copy(hooks, wakeHooks(home))
+	} else {
+		maps.Copy(hooks, deliverHooks(home))
 	}
 	doc := map[string]any{"env": aimemVarMap(home), "permissions": map[string]any{"deny": denyRules()}, "hooks": hooks}
 	b, _ := json.MarshalIndent(doc, "", "  ")
@@ -404,6 +406,38 @@ func GuardOff(home string) bool {
 	}
 	raw, ok := doc.top["guard"]
 	return ok && json.Unmarshal(raw, &g) == nil && g.Off
+}
+
+// deliverEvents are the points at which a turn takes its messages: aimem's
+// own Claude wiring's (aimem internal/wiring/wiring.go).
+var deliverEvents = []string{"SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"}
+
+// deliverHooks are the entries that deliver a turns home's messages to its
+// turns: `aimem deliver` with the home's aimem, at each of deliverEvents
+// (task R5, table c). aimem's team path delivers the home's bound hub name
+// only, and prints nothing without one. `|| true` keeps every exit at 0,
+// so that an aimem before `deliver` (usage on stderr, exit 2) never refuses
+// a Stop; a refusal comes only from aimem's own answer on stdout. Claude
+// Code runs hooks through sh on every platform. A run home has none: its
+// wait-inbox Stop hook would be a second Stop hook beside it.
+func deliverHooks(home string) map[string]any {
+	command := fmt.Sprintf(`"%s" deliver || true`, filepath.ToSlash(homeAimemCommand(home)))
+	out := map[string]any{}
+	for _, ev := range deliverEvents {
+		out[ev] = []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": command, "timeout": 10}}}}
+	}
+	return out
+}
+
+// homeAimemCommand is the aimem agent.json records for the home, else
+// "aimem" from the PATH, as LoadConfig reads it.
+func homeAimemCommand(home string) string {
+	if doc, ok, err := readAgentDoc(home); err == nil && ok {
+		if c := str(doc.aicrew, "aimem_command"); c != "" {
+			return c
+		}
+	}
+	return "aimem"
 }
 
 // wakeHooks is the settings' Stop hook: a Stop hook running

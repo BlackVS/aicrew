@@ -7,20 +7,25 @@ import (
 )
 
 // entryLimit decides whether an entry with an EntryLimit sends another
-// request: none that starts after the limit, a new challenge or a new entry
-// alike. The one exception is an entry whose answer was lost. aicrewd may
-// have taken it, and answers only its repeat under the same key with the
-// session's secrets; so it is repeated until its challenge expires. A
-// request already sent is never cut: its answer counts whenever it comes.
+// request: a challenge, a proof or an entry, none starts after the limit.
+// The one exception is an entry whose answer was lost. aicrewd may have
+// taken it, and answers only its repeat under the same key with the
+// session's secrets; so it is repeated until its challenge expires. due is
+// the guarantee, asked right before each request. A request already sent is
+// never cut: its answer counts whenever it comes.
 type entryLimit struct {
 	limit time.Duration // zero: none
 	now   func() time.Time
 	end   time.Time
 	last  error // the last failed answer
 	// lost: an entry was sent under the current key, and no answer since
-	// says what became of it.
-	lost bool
+	// says what became of it. earlier: the same of a key given up since.
+	lost, earlier bool
 }
+
+// entryMargin is how long before its end the last wait is over: a wait never
+// ends early, so one aimed at the end would leave no time for its request.
+const entryMargin = time.Second
 
 func (e *Engine) newEntryLimit() *entryLimit {
 	return &entryLimit{limit: e.EntryLimit, now: e.now, end: e.now().Add(e.EntryLimit)}
@@ -50,47 +55,60 @@ func lostEntry(err error) string {
 	if !errors.As(err, &x) || !x.lost {
 		return ""
 	}
-	return ". The last entry got no answer: if aicrewd took it, it holds a session this home does not record, " +
+	return ". An entry got no answer: if aicrewd took it, it holds a session this home does not record, " +
 		"and refuses this agent's later entries with session_active; aicrew has no command that ends such a session"
 }
 
-// answered notes an entry's failed answer. request_in_progress and
-// rate_limited say nothing of an earlier request under the key; every other
-// refusal that is retried comes after aicrewd looked for the key's committed
-// entry and found none.
+// newKey notes that the next entry goes under a new key.
+func (l *entryLimit) newKey() { l.earlier, l.lost = l.earlier || l.lost, false }
+
+// answered notes an entry's failed answer. request_in_progress,
+// rate_limited and challenge_invalid say nothing of an earlier request under
+// the key (a committed entry's repeat is answered challenge_invalid too, once
+// its challenge has expired); every other refusal that is retried comes after
+// aicrewd looked for the key's committed entry and found none.
 func (l *entryLimit) answered(err error) {
 	l.last = err
 	var r *Refusal
 	switch {
 	case !errors.As(err, &r) || r.Code == "outcome_unknown" || r.Code == "request_in_progress":
 		l.lost = true
-	case r.Code != "rate_limited":
+	case r.Code != "rate_limited" && r.Code != "challenge_invalid":
 		l.lost = false
 	}
 }
 
-func (l *entryLimit) ended() error { return &entryEnded{limit: l.limit, lost: l.lost, last: l.last} }
+func (l *entryLimit) ended() error {
+	return &entryEnded{limit: l.limit, lost: l.lost || l.earlier, last: l.last}
+}
 
-// passed is the error of a new challenge or a new entry after the limit.
-func (l *entryLimit) passed() error {
-	if l.limit > 0 && l.now().After(l.end) {
+// until is when the last request may start: the limit, or for the repeat of
+// a lost entry its challenge's expiry when that is later.
+func (l *entryLimit) until(expires time.Time) time.Time {
+	if l.lost && expires.After(l.end) {
+		return expires
+	}
+	return l.end
+}
+
+// due is the error of a request that would start too late. Every request of
+// the entry asks it right before it is sent, after any wait; expires is the
+// challenge's for an entry, and zero for a challenge or a proof.
+func (l *entryLimit) due(expires time.Time) error {
+	if l.limit > 0 && l.now().After(l.until(expires)) {
 		return l.ended()
 	}
 	return nil
 }
 
 // wait is how long to wait, d at most, before the last request is sent
-// again: the limit cuts it, or the challenge's expiry for a lost entry. It
-// is an error when that comes sooner than a retry may (hint, or the base).
+// again, so that it is still due then. It is an error when the time left is
+// shorter than a retry may wait (hint, or the base).
 func (l *entryLimit) wait(d, hint time.Duration, expires time.Time) (time.Duration, error) {
 	if l.limit <= 0 {
 		return d, nil
 	}
-	end := l.end
-	if l.lost && expires.After(end) {
-		end = expires
-	}
-	left := end.Sub(l.now())
+	left := l.until(expires).Sub(l.now()) - entryMargin
 	if left < backoff(0, hint) {
 		return 0, l.ended()
 	}

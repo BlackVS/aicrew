@@ -1401,13 +1401,15 @@ ensures at its next start. Nothing before the entry stops the join: a
 session record join cannot use (another agent's, one without aimem's
 binding or without the team's record, or one it cannot read), aicrewd's
 `session_active`, or an entry that fails. join's own entry, also the one for
-the skills' conversation, starts no new challenge and no new entry
+the skills' conversation, starts no challenge, no proof and no new entry
 after 60 seconds, and then counts as failed; the launcher's entry has no such
 limit. While an entry's answer is lost, join repeats that entry with the same
 key until its challenge expires, since aicrewd answers a committed entry only
-so. If that ends without an answer too, aicrewd may hold a session the home
-does not record and refuse later entries with `session_active`; the report
-says so, and no command ends such a session yet. The join's exit and its
+so. A request already sent is not cut, so join's entry ends at the latest one
+request's own timeout after that. If no answer says what became of the entry,
+aicrewd may hold a session the home does not record and refuse later entries
+with `session_active`; the report then says so instead of a step, since no
+command ends such a session yet. The join's exit and its
 other steps are what they were without the name. In all of these the report
 prints `hub name: not ensured by this join:` with the reason, and the step
 where a person has one, before check's own `hub name:` section, which reads the

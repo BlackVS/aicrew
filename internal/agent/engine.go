@@ -207,27 +207,28 @@ func (e *Engine) bindAndName(ctx context.Context) error {
 func (e *Engine) enter(ctx context.Context, sessionID string) error {
 	limit := e.newEntryLimit()
 	for round := 0; round < entryRounds; round++ {
-		if err := limit.passed(); err != nil {
-			return err
-		}
 		ch, err := e.challenge(ctx, limit)
 		if err != nil {
+			return err
+		}
+		if err := limit.due(time.Time{}); err != nil {
 			return err
 		}
 		receipt, err := e.Aimem.Proof(ctx, ch.ServiceID, ch.HubID, ch.ID)
 		if err != nil {
 			return err
 		}
-		if err := limit.passed(); err != nil {
-			return err
-		}
 		key := newKey("enter")
+		limit.newKey()
 		team := ""
 		if sessionID == "" {
 			team = e.Cfg.TeamID
 		}
 		renewals := 0
 		for attempt := 0; ; attempt++ {
+			if err := limit.due(ch.ExpiresAt); err != nil {
+				return err
+			}
 			entry, err := e.Crew.Enter(ctx, key, receipt, ch.ServiceID, ch.ID, team, sessionID)
 			if err == nil {
 				e.adopt(entry, ch)
@@ -245,17 +246,15 @@ func (e *Engine) enter(ctx context.Context, sessionID string) error {
 			// commit is answered by aicrewd's reissue, never by this refusal.
 			if codeOf(err) == "proof_invalid" && renewals < proofRenewals {
 				renewals++
-				if err := limit.passed(); err != nil {
+				e.Log.Info("the proof was refused; obtaining a fresh one for the same challenge")
+				if err := limit.due(time.Time{}); err != nil {
 					return err
 				}
-				e.Log.Info("the proof was refused; obtaining a fresh one for the same challenge")
 				if receipt, err = e.Aimem.Proof(ctx, ch.ServiceID, ch.HubID, ch.ID); err != nil {
 					return err
 				}
-				if err := limit.passed(); err != nil {
-					return err
-				}
 				key = newKey("enter")
+				limit.newKey()
 				continue
 			}
 			if !Retryable(err) {
@@ -277,6 +276,9 @@ func (e *Engine) enter(ctx context.Context, sessionID string) error {
 func (e *Engine) challenge(ctx context.Context, limit *entryLimit) (Challenge, error) {
 	key := newKey("challenge")
 	for attempt := 0; ; attempt++ {
+		if err := limit.due(time.Time{}); err != nil {
+			return Challenge{}, err
+		}
 		ch, err := e.Crew.Challenge(ctx, key, e.Cfg.AgentID)
 		if err == nil || !Retryable(err) {
 			return ch, err

@@ -3,10 +3,14 @@ package agent
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BlackVS/aicrew/internal/store"
 )
@@ -76,7 +80,7 @@ func TestJoinEnsuresTheHubName(t *testing.T) {
 			says: []string{"the key step failed (the next start tries again): aimem: refused"}},
 		{name: "the binding step failed", run: skillsRun{nameRec: named(func(r *HubNameRecord) { r.BindError = "aimem: no service" })},
 			status: JoinReady, state: JoinNameEnsured, opened: 1, closed: 1,
-			says: []string{"the binding step failed (the next start tries again): aimem: no service"}},
+			says: []string{"Hub name: hub:builder.crew, its key made; the binding step failed (the next start tries again): aimem: no service\n"}},
 		{name: "the deny rule absent", run: skillsRun{nameRec: named(func(r *HubNameRecord) { r.Key = keyWaiting })},
 			status: JoinReady, state: JoinNameEnsured, opened: 1, closed: 1,
 			says: []string{"its key waits for the home's deny rule for the key files"}},
@@ -175,6 +179,66 @@ func TestJoinReportsTheNameTheSkillsConversationEnsured(t *testing.T) {
 	rep := e.joinSkills(t, r)
 	if rep.Status != JoinBlocked || r.opened != 1 || r.named != 1 || rep.HubName == nil || rep.HubName.State != JoinNameEnsured {
 		t.Fatalf("report %s/%s, opened %d, named %d, hub name %+v", rep.Status, rep.Reason, r.opened, r.named, rep.HubName)
+	}
+}
+
+// A code that only the cleaning turns into a definitive one is no
+// definitive refusal: join, with the real ensure behind it, blocks, and
+// check says the retry. The three codes as they are pass (exit 0).
+func TestJoinTakesNoCleanedCodeAsDefinitive(t *testing.T) {
+	for _, code := range nameUnavailable {
+		for _, tc := range []struct {
+			name, sent    string
+			status, state string
+			check         string
+		}{
+			{"as it is", code, JoinReady, JoinNameNone, "no hub name: " + code},
+			{"a newline inside", code[:4] + `\n` + code[4:], JoinBlocked, JoinNameNotYet, "no hub name yet: http_503 ("},
+			{"a control character first", `\u0007` + code, JoinBlocked, JoinNameNotYet, "no hub name yet: http_503 ("},
+		} {
+			t.Run(code+", "+tc.name, func(t *testing.T) {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					_, _ = io.WriteString(w, `{"code":"`+tc.sent+`","message":"m","retryable":true}`)
+				}))
+				defer srv.Close()
+				e := setupJoin(t)
+				r := &skillsRun{supports: true, installedOK: true, projects: []string{"alpha"}}
+				r.ensure = func(ctx context.Context) (HubNameRecord, bool) {
+					eng, _ := nameEngine(t, e.opts().Home, "claude", nil)
+					eng.Crew = &Crew{base: srv.URL, client: srv.Client()}
+					return eng.ensureName(ctx)
+				}
+				rep := e.joinSkills(t, r)
+				if rep.Status != tc.status || rep.HubName.State != tc.state || (tc.status == JoinBlocked) != (rep.Reason == NameNotEnsured) {
+					t.Fatalf("join %s/%s, hub name %+v", rep.Status, rep.Reason, rep.HubName)
+				}
+				if l := rep.Check.HubName.Lines; len(l) != 1 || !strings.HasPrefix(l[0], tc.check) {
+					t.Fatalf("check says %q, want %q", l, tc.check)
+				}
+			})
+		}
+	}
+}
+
+// The skills' conversation ensured the name and was not left: the check in
+// the report shows the name, though the check ran before the ensure.
+func TestJoinReportsTheNameOfASessionNotLeft(t *testing.T) {
+	e := setupJoin(t)
+	r := &skillsRun{supports: true, projects: []string{"alpha"}, closeErr: errors.New("aicrewd: unavailable")}
+	r.ensure = func(context.Context) (HubNameRecord, bool) {
+		rec := HubNameRecord{At: time.Now(), Name: "builder.crew", Address: "hub:builder.crew", Key: keyMade}
+		if err := SaveHubNameRecord(e.opts().Home, rec); err != nil {
+			t.Fatal(err)
+		}
+		return rec, true
+	}
+	rep := e.joinSkills(t, r)
+	if rep.Status != JoinBlocked || rep.HubName.State != JoinNameEnsured || r.checks != 1 {
+		t.Fatalf("join %s/%s after %d checks, hub name %+v", rep.Status, rep.Reason, r.checks, rep.HubName)
+	}
+	if h := rep.Check.HubName; h == nil || h.Name != "builder.crew" {
+		t.Fatalf("check's section %+v", h)
 	}
 }
 

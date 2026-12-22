@@ -116,7 +116,7 @@ func (j *joiner) ensureHubName(ctx context.Context) (*JoinHubName, *skillsFailur
 				"the name at its start")
 		}
 		return notEntered("", "join could not enter the team: "+oneLine(err.Error(), maxRecordText)+
-			"; the launcher's next start, or a rerun of `"+joinRerun(home)+"`, ensures it")
+			"; the launcher's next start, or a rerun of `"+joinRerun(home)+"`, ensures it"+lostEntry(err))
 	}
 	if conv.Close == nil {
 		// A session the home records: join uses no proof of its own.
@@ -170,12 +170,15 @@ func nameOutcome(rec HubNameRecord, asked bool, session string) *JoinHubName {
 func joinNameLine(n *JoinHubName) string {
 	switch n.State {
 	case JoinNameEnsured:
-		line := n.Address
+		line, bound := n.Address, ""
+		if n.BindError == "" {
+			bound = " and the home bound"
+		}
 		switch n.Key {
 		case keyMade:
-			line += ", its key made and the home bound"
+			line += ", its key made" + bound
 		case keyKept:
-			line += ", its key kept and the home bound"
+			line += ", its key kept" + bound
 		case keyWaiting:
 			line += "; its key waits for the home's deny rule for the key files"
 		case keyNotClient:

@@ -701,11 +701,11 @@ class Same(Files):
                     "the last binding step succeeded at 2026-12-21T18:50:58Z"]}),
         ("hub name: hub:worker.crew (recorded 2026-12-21T18:50:58Z)\n"
          "  no key file\n"
-         "  the key waits: the home's deny rule for the key files is absent\n",
+         "  at the last ensure the key waited: the home's deny rule for the key files is absent\n",
          {"state": "named", "name": "worker.crew", "address": "hub:worker.crew", "key": "waiting", "key_file": "absent",
           "deny_rule": "absent", "recorded_at": "2026-12-21T18:50:58Z",
           "lines": ["hub:worker.crew (recorded 2026-12-21T18:50:58Z)", "no key file",
-                    "the key waits: the home's deny rule for the key files is absent"]}),
+                    "at the last ensure the key waited: the home's deny rule for the key files is absent"]}),
         ("hub name: no hub name yet: the member's next start or `aicrew-agent join` ensures it\n",
          {"state": "pending", "lines": ["no hub name yet: the member's next start or `aicrew-agent join` ensures it"]}),
     ]

@@ -181,8 +181,9 @@ func (e *Engine) now() time.Time {
 }
 
 // nameRefused logs a refused ensure and returns its code and next action.
-// The code is never empty, also once it is held to one line: a record
-// without a name and a code is none the reader takes.
+// A code that is blank, or that the record's bound would change, is none of
+// aicrewd's and is replaced by the answer's status: the record is read again
+// by its code, so a cleaned one could pass for a definitive refusal.
 func (e *Engine) nameRefused(err error) (code, next string) {
 	var r *Refusal
 	if !errors.As(err, &r) {
@@ -194,12 +195,12 @@ func (e *Engine) nameRefused(err error) (code, next string) {
 		return codeNoAnswer, retryNextAction
 	}
 	next = r.NextAction
-	if strings.TrimSpace(oneLine(r.Code, maxRecordText)) == "" {
+	if strings.TrimSpace(r.Code) == "" || oneLine(r.Code, maxRecordText) != r.Code {
 		if strings.TrimSpace(oneLine(next, maxRecordText)) == "" {
 			next = retryNextAction
 		}
 		code = codeOfStatus(r.Status)
-		e.Log.Warn("the hub name was not ensured: aicrewd's refusal has no code", "code", code, "next_action", next)
+		e.Log.Warn("the hub name was not ensured: aicrewd's refusal has no usable code", "code", code, "next_action", next)
 		return code, next
 	}
 	if slices.Contains(nameUnavailable, r.Code) {

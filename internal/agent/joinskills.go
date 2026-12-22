@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"time"
 )
 
 // A member gets its skills inside its team's conversation (task
@@ -143,7 +144,7 @@ func (j *joiner) installSkills(ctx context.Context, crep CheckReport) (rep Skill
 				"` when it has started, and join then installs inside that session"
 		}
 		return SkillsReport{}, &skillsFailure{SkillsConversation, "the team's conversation for the skills could not be " +
-			"opened: " + tail(err.Error(), 300) + next}
+			"opened: " + tail(err.Error(), 300) + next + lostEntry(err)}
 	}
 	rep = SkillsReport{Session: conv.SessionID, Opened: conv.Close != nil}
 	defer func() {
@@ -381,6 +382,10 @@ func holdConversation(ctx context.Context, home string, cfg Config) (Conversatio
 	return enterConversation(ctx, home, cfg.AimemHub, e, crew)
 }
 
+// joinEntryLimit bounds join's own entry (entryLimit): join ends, and a
+// rerun or the launcher's start enters again.
+const joinEntryLimit = 60 * time.Second
+
 // enterConversation enters the team with e and reads its projects. The
 // conversation is join's from the moment aicrewd let it in: the engine
 // records the session before aimem binds it, so a failure after the entry
@@ -402,6 +407,7 @@ func enterConversation(ctx context.Context, home, hub string, e *Engine, crew Se
 	// recorded in the home, which would fence a member that recorded one
 	// since join read the home. Beside a member's active session aicrewd
 	// refuses this entry (session_active), and nothing of join's exists.
+	e.EntryLimit = joinEntryLimit
 	if err := e.enter(ctx, ""); err != nil {
 		return abandon(err)
 	}

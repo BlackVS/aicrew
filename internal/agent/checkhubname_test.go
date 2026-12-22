@@ -36,7 +36,7 @@ func TestHubNameReport(t *testing.T) {
 		{name: "waiting for the rule", rec: with(func(r *HubNameRecord) {
 			r.Key, r.KeyDetail = keyWaiting, "the home's deny rule for the key files is absent"
 		}), state: HubNameNamed, lines: []string{"hub:worker.crew (recorded 2026-12-21T10:00:00Z)", "no key file",
-			"the key waits: the home's deny rule for the key files is absent"}},
+			"at the last ensure the key waited: the home's deny rule for the key files is absent"}},
 		{name: "the binding failed", rec: with(func(r *HubNameRecord) { r.Key, r.BindError = keyKept, "aimem: refused" }), keyFile: true,
 			state: HubNameNamed, lines: []string{"hub:worker.crew (recorded 2026-12-21T10:00:00Z)", "key file present",
 				"the last binding step failed: aimem: refused"}},
@@ -144,6 +144,9 @@ func TestAnAnswerWithoutACodeReachesCheck(t *testing.T) {
 		{"a plain 404, which is not aicrewd's not_found", 404, "404 page not found\n", "http_404" + again},
 		{"a redirect", 302, "", "http_302" + again},
 		{"a code of control characters", 409, `{"code":"\n\u0007","message":"m"}`, "http_409" + again},
+		{"not_found with a control character", 503, `{"code":"not_\nfound","message":"m","retryable":true}`, "http_503" + again},
+		{"a definitive code, a control character at its end", 409, `{"code":"team_names_unsupported\u0007","message":"m"}`, "http_409" + again},
+		{"a code the bound would cut", 409, `{"code":"` + strings.Repeat("x", maxRecordText+1) + `","message":"m"}`, "http_409" + again},
 		{"a code of spaces", 409, `{"code":"  ","message":"m"}`, "http_409" + again},
 		{"no usable code, with a step of its own", 409, `{"code":" ","message":"m","next_action":"do this"}`,
 			"http_409 (do this); the next start or resume tries again"},

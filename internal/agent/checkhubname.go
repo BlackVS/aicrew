@@ -82,7 +82,7 @@ func hubNameReport(home string) *HubNameReport {
 	}
 	switch rec.Key {
 	case keyWaiting:
-		r.Lines = append(r.Lines, oneLine("the key waits: "+rec.KeyDetail, maxRecordText))
+		r.Lines = append(r.Lines, oneLine("at the last ensure the key waited: "+rec.KeyDetail, maxRecordText))
 	case keyFailed:
 		r.Lines = append(r.Lines, oneLine("the last key step failed: "+rec.KeyDetail, maxRecordText))
 	case keyNotClient:

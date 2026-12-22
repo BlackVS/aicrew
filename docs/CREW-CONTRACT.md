@@ -1400,10 +1400,17 @@ join uses no proof of its own and asks nothing: the member's launcher
 ensures at its next start. Nothing before the entry stops the join: a
 session record join cannot use (another agent's, one without aimem's
 binding or without the team's record, or one it cannot read), aicrewd's
-`session_active`, or an entry that fails. Its exit and its other steps are
-what they were without the name. In all of these the report prints `hub
-name: not ensured by this join:` with the reason, and the step where a
-person has one, before check's own `hub name:` section, which reads the
+`session_active`, or an entry that fails. join's own entry, also the one for
+the skills' conversation, starts no new challenge and no new entry
+after 60 seconds, and then counts as failed; the launcher's entry has no such
+limit. While an entry's answer is lost, join repeats that entry with the same
+key until its challenge expires, since aicrewd answers a committed entry only
+so. If that ends without an answer too, aicrewd may hold a session the home
+does not record and refuse later entries with `session_active`; the report
+says so, and no command ends such a session yet. The join's exit and its
+other steps are what they were without the name. In all of these the report
+prints `hub name: not ensured by this join:` with the reason, and the step
+where a person has one, before check's own `hub name:` section, which reads the
 home's record and may show the name of an earlier ensure. With `--json` the
 same is in `hub_name` (`state`, `detail`, `session`). Two failures after
 the entry stop the join with a reason, and the home stays joined:
@@ -1423,7 +1430,8 @@ says it, and the launcher's next start tries the step again.
 Each ensure, the launcher's or join's, writes its outcome to
 `state/hub-name.json` in the home by a temporary file and a rename: the name
 and address or the refusal's code and next action (`no_answer`, or
-`http_502` and the like for an answer without a code), what the key step did,
+`http_502` and the like for an answer without a usable code: none, a blank
+one, or one with control characters or over 300 bytes), what the key step did,
 and when the last binding step succeeded, or aimem's line when it failed.
 Every string is one line of at most 300 bytes, control characters removed.
 `aicrew-agent check` reports it under "hub name" with the key file's state,

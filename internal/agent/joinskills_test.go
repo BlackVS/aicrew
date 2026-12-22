@@ -77,12 +77,18 @@ type skillsRun struct {
 	nameRec *HubNameRecord
 	// blockAfter: the check blocks on something else after the install.
 	blockAfter bool
+	// open and ensure replace the conversation's opening and its ensure.
+	open   func(context.Context, string) (Conversation, error)
+	ensure func(context.Context) (HubNameRecord, bool)
 }
 
 func (r *skillsRun) deps() SkillsDeps {
 	return SkillsDeps{
 		Supports: func(context.Context, string, string) (bool, error) { return r.supports, r.supportsErr },
-		Open: func(context.Context, string) (Conversation, error) {
+		Open: func(ctx context.Context, home string) (Conversation, error) {
+			if r.open != nil {
+				return r.open(ctx, home)
+			}
 			if r.openErr != nil {
 				return Conversation{}, r.openErr
 			}
@@ -90,8 +96,11 @@ func (r *skillsRun) deps() SkillsDeps {
 			c := Conversation{File: "/run/aimem/sess-1.json", SessionID: "sess-1", Projects: r.projects}
 			if !r.held {
 				c.Close = func(context.Context) error { r.closed++; return r.closeErr }
-				c.Name = func(context.Context) (HubNameRecord, bool) {
+				c.Name = func(ctx context.Context) (HubNameRecord, bool) {
 					r.named++
+					if r.ensure != nil {
+						return r.ensure(ctx)
+					}
 					if r.nameRec != nil {
 						return *r.nameRec, true
 					}

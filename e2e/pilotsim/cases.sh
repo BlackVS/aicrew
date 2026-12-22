@@ -771,9 +771,15 @@ case_p5() {
 # it at SessionStart and replies, which needs no right, and the reply is in
 # the coordinator's next turn. The fault kills the worker's service: its
 # launcher starts it again, and a second message goes the same way.
-# mail_of ROLE: the member's record of its messages, copied to the case.
+# mail_of ROLE: the member's record of its messages, copied to the case. Text
+# of an entry that the client could not read fails the case at once, by the
+# line; the copy has the whole text.
 mail_of() {
-  dc exec -T -u member "sim-$1" cat "$(mhome "$1")/logs/sim-mail.jsonl" > "$CYC/mail-$1.jsonl"
+  local why rc=0
+  dc exec -T -u member "sim-$1" cat "$(mhome "$1")/logs/sim-mail.jsonl" > "$CYC/mail-$1.jsonl" || return 1
+  why=$(python3 "$SIM/mailcheck.py" unread "$CYC/mail-$1.jsonl") || rc=$?
+  [ "$rc" != 3 ] || fail "case M1: sim-$1: $why ($CYC/mail-$1.jsonl)"
+  return "$rc"
 }
 mail_sent() { mail_of "$1" && python3 "$SIM/mailcheck.py" sent "$CYC/mail-$1.jsonl" "$2"; }
 mail_reached() {

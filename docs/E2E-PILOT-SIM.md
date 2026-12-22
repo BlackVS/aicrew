@@ -1419,8 +1419,8 @@ the rights between members' names itself (aicrew task R6), which replaces it.
 
 The coordinator's turn then sends a message to the worker's hub name. The
 worker's reply needs no right, and the case checks that the coordinator's
-name has none. No such message wakes a member, so the operator's notes (`aicrew member
-nudge`) give the turns. `e2e/pilotsim/mailcheck.py` passes when the worker's
+name has none. No such message wakes a member, so the operator's notes
+(`aicrew member nudge`) give the turns. `e2e/pilotsim/mailcheck.py` passes when the worker's
 turn had the whole message at `SessionStart`, the worker's reply was in a
 later turn of the coordinator, and every entry exited 0. The fault kills the
 worker's service with SIGKILL, by the process number its launcher logged.
@@ -1428,6 +1428,13 @@ The launcher must log another service that answers within 60 seconds, `check`
 must say again that it answers, and a second message goes the same way.
 Without the fault (`AICREW_SIM_SKIP_FAULT=M1`) no other service comes, and the
 run is green at that point.
+
+The client reads the messages in an entry's text by the lines aimem writes
+above them. When an entry printed something and the client recognised no
+message in it, or met a head line or a flag in a form it does not know, it
+records an `unread` event with the byte count, the line and all that the
+entry printed. The case then fails at once and names that line; the whole
+text is in the case's copy of `logs/sim-mail.jsonl`.
 
 The member image's `aimem` is a wrapper (`e2e/pilotsim/member/aimem-timed`).
 For `serve` it replaces itself with the real aimem, so that the launcher

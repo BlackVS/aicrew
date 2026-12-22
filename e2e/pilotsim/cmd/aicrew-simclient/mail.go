@@ -13,6 +13,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -32,14 +33,15 @@ type mail struct {
 }
 
 // mailFile records what the entries printed and what the member sent, one
-// JSON line per event; the runner's check reads it (e2e/pilotsim/mail.py).
+// JSON line per event; the runner's check reads it
+// (e2e/pilotsim/mailcheck.py).
 const mailFile = "logs/sim-mail.jsonl"
 
 // mailEvent is one line of mailFile.
 type mailEvent struct {
 	At      string `json:"at"`
 	Session string `json:"session"`
-	Event   string `json:"event"` // hook, received or sent
+	Event   string `json:"event"` // hook, received, unread or sent
 	Point   string `json:"point,omitempty"`
 	Exit    int    `json:"exit"`
 	Bytes   int    `json:"bytes,omitempty"`
@@ -50,6 +52,7 @@ type mailEvent struct {
 	Key     string `json:"key,omitempty"`
 	Result  string `json:"result,omitempty"`
 	Error   string `json:"error,omitempty"`
+	Output  string `json:"output,omitempty"` // of an unread event: all the entry printed
 }
 
 // post is the turn's side of the messages. A failure of any of it is
@@ -115,11 +118,22 @@ func (p *post) point(ctx context.Context, point string, in map[string]any) (bloc
 				Context string `json:"additionalContext"`
 			} `json:"hookSpecificOutput"`
 		}
-		if len(bytes.TrimSpace(out)) == 0 || json.Unmarshal(out, &ans) != nil {
+		if len(bytes.TrimSpace(out)) == 0 {
 			continue
 		}
+		var got []mailEvent
+		err = json.Unmarshal(out, &ans)
+		if err == nil {
+			got, err = parseMail(ans.Specific.Context + "\n" + ans.Reason)
+		}
+		if err == nil && len(got) == 0 {
+			err = errors.New("no message recognised in it")
+		}
+		if err != nil {
+			p.record(mailEvent{Event: "unread", Point: point, Bytes: len(out), Error: err.Error(), Output: string(out)})
+		}
 		blocked = blocked || ans.Decision == "block"
-		for _, r := range parseMail(ans.Specific.Context + "\n" + ans.Reason) {
+		for _, r := range got {
 			r.Event, r.Point = "received", point
 			p.record(r)
 			p.reply(ctx, r)
@@ -203,16 +217,37 @@ func runHook(ctx context.Context, home string, h hookEntry, in []byte) ([]byte, 
 	return out, code, err
 }
 
-var mailHead = regexp.MustCompile(`^(hub:c\d+#\d+) from (hub:\S+) at \S+$`)
+// mailHead is the line aimem writes first above a message, and mailLine how
+// any line about one begins (aimem's internal/msgstore/render.go,
+// messageHeader, and deliver.go, noticeLine).
+var (
+	mailHead = regexp.MustCompile(`^(hub:c\d+#\d+) from (hub:\S+) at \S+(?:, in reply to #\d+)?$`)
+	mailLine = regexp.MustCompile(`^hub:c\d+#\d+ from `)
+	mailFlag = regexp.MustCompile(`^(?:important|(reply required)(?: by \S+)?)$`)
+)
 
-// parseMail reads the messages of a point's text: each head line, "reply
-// required" when it asks for one, and its text's lines after "| ". A line
-// after "| " is the sender's words and never a head.
-func parseMail(text string) []mailEvent {
-	var out []mailEvent
+// parseMail reads the messages of a point's text: each head line, the line
+// of flags where the next one is not the subject, and its text's lines
+// after "| ". A line after "| " is the sender's words and never a head. A
+// head or a flag in a form it does not know, a message shown only as a line
+// included, is an error that quotes the line; the messages it could read
+// are returned with it.
+func parseMail(text string) (out []mailEvent, err error) {
+	unknown := func(l string) {
+		if err == nil {
+			err = fmt.Errorf("a line the client does not know: %q", l)
+		}
+	}
+	head := false // the line before this one was a head
 	for _, l := range strings.Split(text, "\n") {
+		afterHead := head
+		head = false
 		if h := mailHead.FindStringSubmatch(l); h != nil {
-			out = append(out, mailEvent{Message: h[1], From: h[2]})
+			out, head = append(out, mailEvent{Message: h[1], From: h[2]}), true
+			continue
+		}
+		if mailLine.MatchString(l) {
+			unknown(l)
 			continue
 		}
 		if len(out) == 0 {
@@ -221,9 +256,16 @@ func parseMail(text string) []mailEvent {
 		r := &out[len(out)-1]
 		if t, ok := strings.CutPrefix(l, "| "); ok {
 			r.Text = strings.TrimPrefix(r.Text+"\n"+t, "\n")
-		} else if l == "reply required" {
-			r.Reply = true
+		} else if afterHead && !strings.HasPrefix(l, "subject: ") {
+			for _, f := range strings.Split(l, ", ") {
+				m := mailFlag.FindStringSubmatch(f)
+				if m == nil {
+					unknown(l)
+					break
+				}
+				r.Reply = r.Reply || m[1] != ""
+			}
 		}
 	}
-	return out
+	return out, err
 }

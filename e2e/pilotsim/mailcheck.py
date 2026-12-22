@@ -1,4 +1,7 @@
-"""mailcheck.py sent FILE KEY: the member sent the scenario's message KEY.
+"""mailcheck.py unread FILE: each entry of the member printed nothing, or text
+in which the client knew every line about a message. Exit 3, with what it did
+not know on standard output, where one did not.
+mailcheck.py sent FILE KEY: the member sent the scenario's message KEY.
 mailcheck.py refused FILE KEY NAME: the hub refused KEY each time it was sent,
 with its answer that no name NAME is registered.
 mailcheck.py replied WORKER COORDINATOR KEY: the worker sent its reply to it.
@@ -32,6 +35,11 @@ def sent(events, key):
         if m:
             return m.group(1), m.group(2)
     return None
+
+
+def unread(events):
+    return ["the entry at %s printed %s bytes and the client could not read them: %s (all of it is the output of the "
+            "unread event)" % (e.get("point"), e.get("bytes"), e.get("error")) for e in events if e["event"] == "unread"]
 
 
 def refused(events, key, name):
@@ -70,6 +78,10 @@ def reached(worker, coordinator, key, text):
 
 
 def main(argv):
+    if len(argv) == 2 and argv[0] == "unread":
+        lines = unread(load(argv[1]))
+        print("; ".join(lines), end="")
+        return 3 if lines else 0
     if len(argv) == 3 and argv[0] == "sent":
         errs = [] if sent(load(argv[1]), argv[2]) else ["no message %s was sent" % argv[2]]
     elif len(argv) == 4 and argv[0] == "refused":

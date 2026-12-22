@@ -245,6 +245,7 @@ H2	e2e/pilotsim/cases.sh	member_turns indep "$U1_FROM" > "$CYC/turns-$1.jsonl" &
 H2	e2e/pilotsim/cases.sh	u1_check 3 || fail "case U1: three turns, then the hold ($CYC/u1-3.json)"
 H2	e2e/pilotsim/cases.sh	u1_check 4 || fail "case U1: one more turn on the new message, the hold not told again ($CYC/u1-4.json)"
 H2	e2e/pilotsim/cases.sh	team_state held-new '(m["independent"].get("hold") or {}).get("kind") == "unacknowledged" and len(m["independent"]["hold"]["messages"]) == 2 and m["independent"]["unacknowledged"] == 2' || fail "case U1: the team state does not show the held member with both messages ($CYC/state-held-new.json)"
+H2	e2e/pilotsim/cases.sh	dc exec -T -u member "sim-$1" cat "$(mhome "$1")/logs/sim-mail.jsonl" > "$CYC/mail-$1.jsonl" || return 1
 H2	e2e/pilotsim/cases.sh	mail_sent() { mail_of "$1" && python3 "$SIM/mailcheck.py" sent "$CYC/mail-$1.jsonl" "$2"; }
 H2	e2e/pilotsim/cases.sh	mail_refused() { mail_of coordinator && python3 "$SIM/mailcheck.py" refused "$CYC/mail-coordinator.jsonl" "$1" "$2"; }
 H2	e2e/pilotsim/cases.sh	mail_of worker && mail_of coordinator && python3 "$SIM/mailcheck.py" reached "$CYC/mail-worker.jsonl" "$CYC/mail-coordinator.jsonl" "$1" "$2"

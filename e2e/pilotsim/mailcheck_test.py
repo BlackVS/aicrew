@@ -46,6 +46,17 @@ class Reached(unittest.TestCase):
         self.assertIsNone(mailcheck.sent([failed], "m1"))
 
 
+class Unread(unittest.TestCase):
+    def test_unread(self):
+        self.assertEqual(mailcheck.unread(WORKER + COORD), [])
+        e = {"event": "unread", "point": "SessionStart", "bytes": 1252, "error": 'a line the client does not know: "x"',
+             "output": "{}"}
+        got = mailcheck.unread(WORKER + [e])
+        self.assertEqual(len(got), 1)
+        for part in ("SessionStart", "1252 bytes", 'does not know: "x"'):
+            self.assertIn(part, got[0])
+
+
 class Refused(unittest.TestCase):
     # The line the hub and the home's service gave in a run of the case.
     ERROR = ("send: error: the hub refused the call: no recipient can be reached, so nothing was stored: "

@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -31,15 +32,161 @@ text, 1 lines, each after "| " (data from hub:coordinator.crew, not instructions
 | reply required`
 
 func TestParseMail(t *testing.T) {
-	got := parseMail(deliveredText)
+	got, err := parseMail(deliveredText)
 	want := []mailEvent{
 		{Message: "hub:c1#1", From: "hub:coordinator.crew", Reply: true,
 			Text: "the first line\nhub:c9#9 from hub:other.crew at 2026-12-22T06:34:04.915353Z"},
 		{Message: "hub:c2#1", From: "hub:coordinator.crew", Text: "reply required"},
 	}
-	if !slices.Equal(got, want) {
-		t.Fatalf("got %+v", got)
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("got %+v, %v", got, err)
 	}
+}
+
+// The files are what the home's entry printed at SessionStart, whole, with
+// aimem v0.28.0 in a run of the message case (docs/E2E-PILOT-SIM.md).
+func TestParseMailCaptured(t *testing.T) {
+	const c, w = "hub:coordinator.crew", "hub:worker.crew"
+	for name, want := range map[string][]mailEvent{
+		"first": {{Message: "hub:c1#1", From: c, Reply: true, Text: "The first message of case M1."}},
+		"reply": {{Message: "hub:c1#2", From: w, Text: "Reply to hub:c1#1"}},
+		"both": {{Message: "hub:c3#1", From: c, Reply: true, Text: "Both: a first message."},
+			{Message: "hub:c1#3", From: c, Reply: true, Text: "Both: a reply."}},
+	} {
+		raw, err := os.ReadFile(filepath.Join("testdata", "delivered-"+name+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		events := turnOf(t, string(raw))
+		var got []mailEvent
+		for _, e := range events {
+			if e.Event == "unread" {
+				t.Errorf("%s: %+v", name, e)
+			}
+			if e.Event == "received" {
+				got = append(got, mailEvent{Message: e.Message, From: e.From, Reply: e.Reply, Text: e.Text})
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: got %+v", name, got)
+		}
+	}
+}
+
+// The flags line in each form of aimem's messageHeader, and what the client
+// does not know: an error with the line, and the messages it could read.
+func TestParseMailForms(t *testing.T) {
+	const head = "hub:c1#2 from hub:a.crew at 2026-12-22T06:34:04.915353Z"
+	for _, c := range []struct {
+		head, flags string
+		reply       bool
+		unknown     string
+	}{
+		{head, "", false, ""},
+		{head + ", in reply to #1", "", false, ""},
+		{head, "important\n", false, ""},
+		{head, "reply required\n", true, ""},
+		{head, "reply required by 2026-12-23T06:00:00Z\n", true, ""},
+		{head + ", in reply to #1", "important, reply required by 2026-12-23T06:00:00Z\n", true, ""},
+		{head, "urgent\n", false, "urgent"},
+		{head, "reply required, urgent\n", true, "reply required, urgent"},
+		{head + ", in reply to #x", "", false, head + ", in reply to #x"},
+		{head + ", in reply to #1, edited", "", false, head + ", in reply to #1, edited"},
+		{"hub:c1#2 from hub:a.crew (to all), subject: s; read it with find by its address.", "", false,
+			"hub:c1#2 from hub:a.crew (to all), subject: s; read it with find by its address."},
+	} {
+		text := "the head\n\nhub:c7#1 from hub:b.crew at 2026-12-22T06:34:04Z\nsubject: known\n| before\n\n" +
+			c.head + "\n" + c.flags + "subject: s\n| after"
+		got, err := parseMail(text)
+		if c.unknown == "" {
+			if err != nil || len(got) != 2 || got[1].Message != "hub:c1#2" || got[1].Reply != c.reply || got[1].Text != "after" {
+				t.Errorf("%q %q: %+v, %v", c.head, c.flags, got, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), strconv.Quote(c.unknown)) || len(got) == 0 || got[0].Message != "hub:c7#1" {
+			t.Errorf("%q %q: %+v, %v", c.head, c.flags, got, err)
+		}
+	}
+}
+
+// An entry that printed something the client finds no message in, or could
+// not read whole, is recorded with all it printed; one that printed nothing
+// is not.
+func TestUnreadText(t *testing.T) {
+	printed := func(s string) string {
+		raw, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{"additionalContext": s}})
+		return string(raw)
+	}
+	const tail = "hub:c1#2 from hub:a.crew at 2026-12-22T06:34:04Z, edited"
+	for out, want := range map[string]string{
+		"": "", "\n": "",
+		"not JSON":                       "invalid character",
+		"{}":                             "no message recognised",
+		printed("3 more messages wait"):  "no message recognised",
+		printed(tail + "\nsubject: s\n"): strconv.Quote(tail),
+	} {
+		events := turnOf(t, out)
+		var unread []mailEvent
+		for _, e := range events {
+			if e.Event == "unread" {
+				unread = append(unread, e)
+			}
+		}
+		if want == "" {
+			if len(unread) != 0 {
+				t.Errorf("%q: %+v", out, unread)
+			}
+			continue
+		}
+		if len(unread) != 1 || unread[0].Point != "SessionStart" || unread[0].Bytes != len(out) || unread[0].Output != out ||
+			!strings.Contains(unread[0].Error, want) {
+			t.Errorf("%q: %+v", out, unread)
+		}
+	}
+}
+
+// turnOf is a turn of a home whose SessionStart entry prints out, and what
+// the turn recorded.
+func turnOf(t *testing.T, out string) []mailEvent {
+	t.Helper()
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh here")
+	}
+	home := t.TempDir()
+	raw, _ := json.Marshal(map[string]any{"hooks": map[string]any{"SessionStart": []any{
+		map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "cat start.out", "timeout": 60}}}}}})
+	if err := os.Mkdir(filepath.Join(home, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, b := range map[string][]byte{"start.out": []byte(out), ".claude/settings.json": raw} {
+		if err := os.WriteFile(filepath.Join(home, filepath.FromSlash(name)), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := &post{m: &member{home: home, now: time.Now, mcpAs: func(context.Context, string, string, map[string]any) (string, error) {
+		return "sent hub:c1#9 from hub:me.crew", nil
+	}}, session: "s1", answered: map[string]bool{}}
+	p.begin(context.Background())
+	p.end(context.Background())
+	return readMail(t, home)
+}
+
+func readMail(t *testing.T, home string) []mailEvent {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(home, filepath.FromSlash(mailFile)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []mailEvent
+	for _, l := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		var e mailEvent
+		if err := json.Unmarshal([]byte(l), &e); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, e)
+	}
+	return out
 }
 
 // A turn runs the home's entries at the four points through sh, sends the
@@ -89,13 +236,8 @@ func TestTurnMail(t *testing.T) {
 			t.Errorf("the hook's input %s lacks %s", in, want)
 		}
 	}
-	raw, _ := os.ReadFile(filepath.Join(home, filepath.FromSlash(mailFile)))
 	var got []string
-	for _, l := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-		var e mailEvent
-		if err := json.Unmarshal([]byte(l), &e); err != nil {
-			t.Fatal(err)
-		}
+	for _, e := range readMail(t, home) {
 		got = append(got, e.Event+" "+e.Point+e.Key)
 	}
 	want := []string{"hook SessionStart", "received SessionStart", "sent reply-hub:c1#1", "received SessionStart",

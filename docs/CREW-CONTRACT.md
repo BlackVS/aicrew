@@ -1397,14 +1397,16 @@ enters one of its own (a new proof), asks the route for the home's client
 same deny rule, and leaves. A join that installs the skills does this in the
 skills' conversation, so it enters once. Beside a session the home records,
 join uses no proof of its own and asks nothing: the member's launcher
-ensures at its next start, and the report says so. Nothing before the entry
-stops the join: a session record join cannot use (another agent's, one
-without aimem's binding or without the team's record, or one it cannot
-read), aicrewd's `session_active`, or an entry that fails. Its report says
-the name was not ensured and why, with the step that ends the session, and
-its exit and its other steps are what they were without the name. Two
-failures after the entry stop the join with a reason, and the home stays
-joined:
+ensures at its next start. Nothing before the entry stops the join: a
+session record join cannot use (another agent's, one without aimem's
+binding or without the team's record, or one it cannot read), aicrewd's
+`session_active`, or an entry that fails. Its exit and its other steps are
+what they were without the name. In all of these the report prints `hub
+name: not ensured by this join:` with the reason, and the step where a
+person has one, before check's own `hub name:` section, which reads the
+home's record and may show the name of an earlier ensure. With `--json` the
+same is in `hub_name` (`state`, `detail`, `session`). Two failures after
+the entry stop the join with a reason, and the home stays joined:
 
 - `name_not_ensured`: no name, because the route refused it or did not
   answer. A rerun of join enters anew and asks again; a repeat answers the

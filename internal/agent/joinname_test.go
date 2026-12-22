@@ -42,7 +42,7 @@ func TestJoinEnsuresTheHubName(t *testing.T) {
 			says: []string{"Hub name: not ensured: session s-9 is not live; end session s-9 with `aicrew-agent session leave --home"}},
 		{name: "the session record is not one", badRecord: true, status: JoinReady, state: JoinNameNotEntered,
 			says: []string{"the home's session record cannot be read", "aicrew-session.json is not a session record",
-				"the launcher's next start ensures it"}},
+				"reads the same record before it starts", "then rerun `aicrew-agent join --home"}},
 		{name: "session_active", run: skillsRun{openErr: &Refusal{Status: 409, Code: "session_active"}},
 			status: JoinReady, state: JoinNameNotEntered,
 			says: []string{"a member of this home holds a session in the team"}},
@@ -101,6 +101,7 @@ func TestJoinEnsuresTheHubName(t *testing.T) {
 			if rep.HubName == nil || rep.HubName.State != tc.state {
 				t.Fatalf("hub name %+v, want %s", rep.HubName, tc.state)
 			}
+			checkReportLine(t, rep.HubName)
 			text := rep.Instruction
 			if tc.status == JoinReady {
 				text = e.out.String()
@@ -119,6 +120,40 @@ func TestJoinEnsuresTheHubName(t *testing.T) {
 				t.Fatalf("an ensure inside a held conversation")
 			}
 		})
+	}
+}
+
+// A long error does not cut the step off the line: it ends with the whole
+// rerun, and it stays one line.
+func TestJoinReportLineKeepsTheStep(t *testing.T) {
+	e := setupJoin(t)
+	r := &skillsRun{supports: true, installedOK: true, projects: []string{"alpha"},
+		openErr: &leaveFirst{session: "s-9", err: errors.New("first\nsecond " + strings.Repeat("x", 5000))}}
+	rep := e.joinSkills(t, r)
+	l := rep.HubName.ReportLine()
+	if !strings.HasSuffix(l, "then rerun `"+joinRerun(e.opts().Home)+"`") || strings.Contains(l, "\n") || strings.Contains(l, strings.Repeat("x", maxRecordText+1)) {
+		t.Fatalf("report line %q", l)
+	}
+}
+
+// checkReportLine: a join that asked for no name has a report line with the
+// reason, and no other state has one.
+func checkReportLine(t *testing.T, n *JoinHubName) {
+	t.Helper()
+	l := n.ReportLine()
+	switch n.State {
+	case JoinNameNotEntered:
+		if n.Detail == "" || l != "hub name: not ensured by this join: "+n.Detail {
+			t.Fatalf("report line %q for %+v", l, n)
+		}
+	case JoinNameNextStart:
+		if !strings.HasPrefix(l, "hub name: not ensured by this join: ") || !strings.Contains(l, n.Session) {
+			t.Fatalf("report line %q for %+v", l, n)
+		}
+	default:
+		if l != "" {
+			t.Fatalf("report line %q for %+v", l, n)
+		}
 	}
 }
 
@@ -183,6 +218,7 @@ func TestJoinBesideAnUnusableRecordPasses(t *testing.T) {
 				!strings.Contains(rep.HubName.Detail, tc.says) || !strings.Contains(rep.HubName.Detail, "session leave --home") {
 				t.Fatalf("hub name %+v", rep.HubName)
 			}
+			checkReportLine(t, rep.HubName)
 			if r.named != 0 {
 				t.Fatal("an ensure beside the recorded session")
 			}

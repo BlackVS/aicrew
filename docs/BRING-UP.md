@@ -517,10 +517,13 @@ reasons, the step that fixes it, and the rerun,
 
 Once the check passes, join ensures the member's hub name in the same
 conversation, or in one of its own when it installed no skills, and leaves
-it (CREW-CONTRACT.md, "A member's hub name"). Its report has a `hub name:`
-line. A hub without names, an aicrewd before the route, and a session the
-home records that join cannot use are notices, not stops: the line says
-why and the step. Join ends `blocked` with:
+it (CREW-CONTRACT.md, "A member's hub name"). Its report has check's `hub
+name:` section, which reads what the home recorded. A hub without names and
+an aicrewd before the route do not stop join: the section gives the code
+and the next action. Join also goes on when it asks for no name, beside a
+session the home records or when it cannot enter: a line `hub name: not
+ensured by this join:` before the section says why. Join ends `blocked`
+with:
 - `name_not_ensured`: aicrewd refused the name or did not answer, with the
   refusal's code and next action. The rerun asks again.
 - `session_not_left`: the name is ensured, and the session join entered

@@ -51,6 +51,22 @@ type JoinHubName struct {
 	Detail string `json:"detail,omitempty"`
 }
 
+// ReportLine is the line join's text report prints when this join asked for
+// no name, so that check's section after it, which reads the home's record,
+// is not taken for this join's work. It is made of n's JSON fields alone.
+// It is empty for every other state: check's section and the report's
+// instruction say those.
+func (n *JoinHubName) ReportLine() string {
+	const lead = "hub name: not ensured by this join: "
+	switch n.State {
+	case JoinNameNotEntered:
+		return lead + n.Detail
+	case JoinNameNextStart:
+		return lead + "the home records session " + oneLine(n.Session, maxRecordText) + ", whose launcher ensures the name at its next start"
+	}
+	return ""
+}
+
 // nameClientOf is the client whose name a home's join ensures: claude when
 // the home is for it, as a turns home always is, else its first client.
 func nameClientOf(clients []string) string {
@@ -76,15 +92,18 @@ func (j *joiner) ensureHubName(ctx context.Context) (*JoinHubName, *skillsFailur
 	}
 	// Before the entry, nothing stops the join: a home that passed before
 	// R5 passes (table b). The report says why no name was asked, with the
-	// step, and the launcher's next start ensures it.
+	// step.
 	notEntered := func(session, detail string) (*JoinHubName, *skillsFailure) {
-		out := &JoinHubName{State: JoinNameNotEntered, Session: session, Detail: oneLine(detail, 2*maxRecordText)}
+		// The parts that come from outside are bounded where they are
+		// added; the whole is not cut, since it ends with the step.
+		out := &JoinHubName{State: JoinNameNotEntered, Session: session, Detail: oneLine(detail, len(detail))}
 		fmt.Fprintln(j.deps.Out, "Hub name: "+joinNameLine(out))
 		return out, nil
 	}
 	if _, _, err := LoadState(home); err != nil {
 		return notEntered("", "the home's session record cannot be read, so join enters no session for it: "+
-			oneLine(err.Error(), maxRecordText)+"; the launcher's next start ensures it")
+			oneLine(err.Error(), maxRecordText)+"; the member's launcher reads the same record before it starts, "+
+			"so repair that first, then rerun `"+joinRerun(home)+"`")
 	}
 	conv, err := j.skills.Open(ctx, home)
 	if err != nil {

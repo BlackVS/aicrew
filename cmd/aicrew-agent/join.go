@@ -263,6 +263,11 @@ func printJoinReport(w io.Writer, out joinOutput) {
 			fmt.Fprintln(w, "  "+l)
 		}
 	}
+	if rep.HubName != nil {
+		if l := rep.HubName.ReportLine(); l != "" {
+			fmt.Fprintln(w, l)
+		}
+	}
 	if rep.Check != nil {
 		printCheck(w, *rep.Check)
 	}

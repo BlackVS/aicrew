@@ -9,8 +9,8 @@ import mailcheck  # noqa: E402
 
 COORD = [
     {"event": "hook", "point": "SessionStart", "exit": 0},
-    {"event": "sent", "key": "m1", "exit": 0, "result": "sent hub:c1#1 from hub:coordinator.crew"},
-    {"event": "received", "point": "SessionStart", "message": "hub:c1#2", "from": "hub:worker.crew", "text": "Reply to hub:c1#1"},
+    {"event": "sent", "session": "s1", "key": "m1", "exit": 0, "result": "sent hub:c1#1 from hub:coordinator.crew"},
+    {"event": "received", "session": "s2", "point": "SessionStart", "message": "hub:c1#2", "from": "hub:worker.crew", "text": "Reply to hub:c1#1"},
 ]
 WORKER = [
     {"event": "hook", "point": "SessionStart", "exit": 0},
@@ -39,6 +39,13 @@ class Reached(unittest.TestCase):
             both = copy.deepcopy([WORKER, COORD])
             both[who][n].update(change)
             self.assertTrue(self.check(*both), (who, n, change))
+
+    def test_the_reply_is_in_a_later_turn(self):
+        for n, session in ((2, "s1"), (2, ""), (1, ""), (1, "s2")):
+            coordinator = copy.deepcopy(COORD)
+            coordinator[n]["session"] = session
+            self.assertTrue(self.check(WORKER, coordinator), (n, session))
+        self.assertTrue(self.check(WORKER, [COORD[0], COORD[2], COORD[1]]), "the reply before the message")
 
     def test_a_failed_send_repeated_later(self):
         failed = {"event": "sent", "key": "m1", "exit": 1, "error": "no service"}

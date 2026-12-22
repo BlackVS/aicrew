@@ -1488,16 +1488,19 @@ every 10 seconds.
 | the socket path is over the system's limit (107 bytes on Linux and Windows, 103 on macOS) | starts none; the home needs a shorter path |
 | the home's aimem is older than 0.28.0, or is not found | starts none; an upgrade or install is seen at the next try |
 | the service refuses to start, or dies | logs how it ended and aimem's last line, and starts it again |
-| the service fails three checks in a row, or gives no answer within a minute of its start | stops it, waits for its end, and only then starts another |
+| the service fails three checks in a row; after a start they count once it has answered or a minute has passed, so one that never answers is stopped about 80 seconds after its start | stops it, waits for its end, and only then starts another |
 
 The wait before another try is 1 second, doubled each time to at most 5
 minutes, and returns to 1 second once the service has answered for a minute.
 The tries have no end, by design: each state above ends only by the step
 named, and the member's turns and its session go on meanwhile. The log has
-one line for each change of state or reason, not one for each try.
+one line for each change of state or reason, not one for each try. The end of
+a running service is logged about a second after it, because a stop that
+reaches the launcher and the service together (systemd) can end the service
+first; if the launcher stops within that second, nothing is logged.
 
 **The start and the stop.** The first turn waits at most 3 seconds for the
-service. At the launcher's stop no service starts any more, the turn loop
+service. At the launcher's stop, and when its team session ends, no service starts any more, the turn loop
 ends first, and then the service, while the session is left: SIGTERM, 10 seconds, a kill, and at most 5
 seconds more for its end. On Windows, where a process gets no SIGTERM, the
 stop is a kill at once. A launcher that is killed outright takes the service

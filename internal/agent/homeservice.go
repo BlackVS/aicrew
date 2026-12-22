@@ -48,7 +48,10 @@ const (
 	// the last, without an end; serviceSteady of answers brings it back.
 	serviceBackoffFirst = time.Second
 	serviceBackoffLast  = 5 * time.Minute
-	serviceSteady       = time.Minute
+	// serviceEndHold is how long the warning of a child's end waits for a
+	// stop of the launcher that explains it. No start is due before it.
+	serviceEndHold = serviceBackoffFirst
+	serviceSteady  = time.Minute
 	// A stopped child has serviceTermWait to end after SIGTERM, and
 	// serviceKillWait after the kill that follows.
 	serviceTermWait = 10 * time.Second
@@ -300,6 +303,12 @@ type serviceChild interface {
 	Kill() error
 }
 
+// childEnd is a child's end whose warning waits until due.
+type childEnd struct {
+	how, last string
+	due       time.Time
+}
+
 // homeService runs the home's service. One goroutine, run's, owns the
 // child; the fields below it are what the tests replace.
 type homeService struct {
@@ -321,6 +330,7 @@ type homeService struct {
 	backoff   time.Duration
 	notBefore time.Time // no start before it
 	said      string    // the last state logged
+	unsaid    *childEnd // the child's end not yet logged
 
 	// settled is set once the first turn has nothing more to wait for.
 	settled atomic.Bool
@@ -396,9 +406,23 @@ func (s *homeService) step(ctx context.Context) time.Duration {
 			how, last := s.child.End()
 			s.child, s.since = nil, time.Time{}
 			if !s.over(ctx) {
-				s.failed("the home's aimem service ended: "+how, "last_line", last)
+				s.putOff()
+				s.unsaid = &childEnd{how: how, last: last, due: s.now().Add(serviceEndHold)}
 			}
 		default:
+		}
+	}
+	if e := s.unsaid; e != nil {
+		// A stop sent to the launcher and its service together (systemd)
+		// can end the service before the launcher has read its own signal.
+		// The end is then the stop's, and its warning is dropped, as it is
+		// where the launcher ends before the warning is due.
+		if left := e.due.Sub(s.now()); left > 0 && !s.over(ctx) {
+			return left
+		}
+		s.unsaid = nil
+		if !s.over(ctx) {
+			s.say("the home's aimem service ended: "+e.how, slog.LevelWarn, "last_line", e.last)
 		}
 	}
 	if s.child == nil && (s.over(ctx) || !s.expected()) {
@@ -489,8 +513,13 @@ func (s *homeService) childSilent(v serviceView) time.Duration {
 // failed logs a state in which no service answers, and puts the next start
 // behind the back-off.
 func (s *homeService) failed(state string, args ...any) {
-	s.settled.Store(true)
 	s.say(state, slog.LevelWarn, args...)
+	s.putOff()
+}
+
+// putOff puts the next start behind the back-off.
+func (s *homeService) putOff() {
+	s.settled.Store(true)
 	s.backoff = min(max(2*s.backoff, serviceBackoffFirst), serviceBackoffLast)
 	s.notBefore = s.now().Add(s.backoff)
 }
@@ -553,7 +582,7 @@ func (s *homeService) waitChild(d time.Duration) bool {
 func (s *homeService) waitFirst(ctx context.Context) {
 	end := s.now().Add(serviceFirstWait)
 	for ctx.Err() == nil && !s.settled.Load() && s.now().Before(end) {
-		s.pause(ctx, serviceStartPoll/2, nil)
+		s.pause(ctx, min(serviceStartPoll/2, end.Sub(s.now())), nil)
 	}
 }
 

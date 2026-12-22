@@ -1056,8 +1056,8 @@ func ServeHome(ctx context.Context, e *Engine, client string, signals <-chan os.
 	e.Log.Info("the turn loop runs", "home", home)
 	select {
 	case <-signals:
-		e.Log.Info("stop requested; ending the turn loop")
 		local.Close()
+		e.Log.Info("stop requested; ending the turn loop")
 		stopLoop()
 		<-looped
 		local.Stop()
@@ -1065,6 +1065,7 @@ func ServeHome(ctx context.Context, e *Engine, client string, signals <-chan os.
 		return <-ran
 	case err := <-ran:
 		// The session ended (an operator stop, a removal): no turn can act.
+		local.Close()
 		stopLoop()
 		<-looped
 		if err != nil {

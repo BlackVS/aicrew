@@ -7,7 +7,8 @@ with its answer that no name NAME is registered.
 mailcheck.py replied WORKER COORDINATOR KEY: the worker sent its reply to it.
 mailcheck.py reached WORKER COORDINATOR KEY TEXT: that message was in the
 worker's turn at its SessionStart point, whole, and the worker's reply to it
-was in a later turn of the coordinator.
+was in a later turn of the coordinator: in another session than the one that
+sent the message, and after it.
 
 WORKER, COORDINATOR and FILE are the homes' logs/sim-mail.jsonl, which the
 stand-in client writes (e2e/pilotsim/cmd/aicrew-simclient/mail.go): what the
@@ -69,9 +70,14 @@ def reached(worker, coordinator, key, text):
     answer = sent(worker, "reply-" + ref)
     if not answer:
         return errs + ["the worker sent no reply to " + ref]
-    back = [e for e in coordinator if e["event"] == "received" and e.get("message") == answer[0]]
+    at = next(n for n, e in enumerate(coordinator) if sent([e], key))
+    turn = coordinator[at].get("session")
+    back = [e for e in coordinator[at + 1:] if e["event"] == "received" and e.get("message") == answer[0]]
     if not back:
-        return errs + ["the reply %s reached no turn of the coordinator" % answer[0]]
+        return errs + ["the reply %s reached no turn of the coordinator after its message" % answer[0]]
+    if not turn or not back[0].get("session") or back[0]["session"] == turn:
+        errs.append("the reply reached the coordinator in session %r, and its message was sent in %r: not a later turn"
+                    % (back[0].get("session"), turn))
     if (back[0].get("from"), back[0].get("text")) != (answer[1], "Reply to " + ref):
         errs.append("the reply reached the coordinator as %r" % back[0])
     return errs

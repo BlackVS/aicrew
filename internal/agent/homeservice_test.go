@@ -15,9 +15,12 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/BlackVS/aicrew/internal/store"
 )
 
 // fakeServiceEnv makes the test binary the home's `aimem serve`, and names
@@ -71,6 +74,22 @@ func fakeServiceMain(mode string) int {
 	}
 	ln.Close()
 	return 0
+}
+
+// fakeVersionWait is an `aimem version` that answers once the test lets it.
+func fakeVersionWait() {
+	dir := os.Getenv(StateDirEnv)
+	_ = os.WriteFile(filepath.Join(dir, "version-asked"), nil, 0o600)
+	for !fileExists(filepath.Join(dir, "version-go")) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	fmt.Println("aimem v0.28.0")
+	_ = os.WriteFile(filepath.Join(dir, "version-done"), nil, 0o600)
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 func healthHandler(root, version string) http.Handler {
@@ -437,6 +456,50 @@ func TestHomeServiceClosing(t *testing.T) {
 	}
 }
 
+// A stop that reaches the service and the launcher together: the service's
+// end is seen before the stop is marked, and is no failure. A death without
+// a stop is logged once a stop had its time to come, also where the next
+// start is far away.
+func TestHomeServiceEndBeforeTheStop(t *testing.T) {
+	for name, stop := range map[string]func(w *serviceWorld, cancel func()){
+		"the stop is marked":   func(w *serviceWorld, _ func()) { w.Close() },
+		"the supervisor stops": func(_ *serviceWorld, cancel func()) { cancel() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			w := newServiceWorld(t)
+			w.during(ctx, time.Minute)
+			w.kids[0].end()
+			if d := w.step(ctx); w.child != nil || d <= 0 || d > serviceEndHold {
+				t.Fatalf("the end was not taken in: child %v, next look in %s", w.child, d)
+			}
+			stop(w, cancel)
+			w.during(ctx, 10*time.Minute)
+			w.step(ctx)
+			if len(w.starts) != 1 || w.asked != 1 || w.logged("level=WARN") != 0 {
+				t.Fatalf("%d starts:\n%s", len(w.starts), w.log.String())
+			}
+		})
+	}
+	ctx := context.Background()
+	w := newServiceWorld(t)
+	w.during(ctx, time.Minute)
+	w.backoff = serviceBackoffLast
+	w.since = w.clock // a steady minute would bring the back-off to its first
+	died := w.clock
+	w.kids[0].end()
+	for w.logged("service ended: exit status 1") == 0 {
+		if w.clock.Sub(died) > serviceEndHold+time.Second {
+			t.Fatalf("the death is not logged %s after it:\n%s", w.clock.Sub(died), w.log.String())
+		}
+		w.during(ctx, 100*time.Millisecond)
+	}
+	if w.clock.Sub(died) < serviceEndHold || len(w.starts) != 1 {
+		t.Fatalf("logged %s after the death, %d starts", w.clock.Sub(died), len(w.starts))
+	}
+}
+
 // A cause that stays is logged once, and another cause again.
 func TestHomeServiceLogsEachReason(t *testing.T) {
 	ctx := context.Background()
@@ -505,7 +568,7 @@ func TestHomeServiceFirstTurnWaits(t *testing.T) {
 	w := newServiceWorld(t)
 	begun := w.clock
 	w.waitFirst(ctx)
-	if took := w.clock.Sub(begun); took < serviceFirstWait || took > serviceFirstWait+100*time.Millisecond {
+	if took := w.clock.Sub(begun); took < serviceFirstWait || took > serviceFirstWait+time.Millisecond {
 		t.Fatalf("waited %s for a service that never settles", took)
 	}
 	for name, set := range map[string]func(w *serviceWorld){
@@ -852,6 +915,134 @@ func TestServeHomeRunsTheService(t *testing.T) {
 	}
 	if r := report(); r.State != HomeServiceNotRunning {
 		t.Errorf("after the stop: %+v", r)
+	}
+}
+
+// logHook runs its function before a record is logged, in the goroutine
+// that logs it.
+type logHook struct {
+	slog.Handler
+	before func(msg string)
+}
+
+func (h logHook) Handle(ctx context.Context, r slog.Record) error {
+	h.before(r.Message)
+	return h.Handler.Handle(ctx, r)
+}
+
+// servingHome is an engine whose ServeHome runs the stand-in service.
+func servingHome(t *testing.T, before func(s *stepEnv, msg string)) (*stepEnv, *Engine) {
+	s := setupStepsWith(t, crewOptions{role: "worker", steps: true, shortHome: true})
+	writeAgentDoc(t, s.cfg.Home, map[string]any{"wake": map[string]any{"mode": WakeTurns}})
+	bindHome(t, s.cfg.Home)
+	t.Setenv(fakeServiceEnv, "ok")
+	t.Setenv(fakeServiceVersionEnv, "v0.28.0")
+	if err := s.e.Leave(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	e := s.engine(t)
+	e.Log = slog.New(logHook{e.Log.Handler(), func(msg string) { before(s, msg) }})
+	return s, e
+}
+
+// A stop that ends the launcher's service together with the launcher: the
+// service is gone before the launcher says that it stops. That is no
+// failure, and no other service starts.
+func TestServeHomeStopEndsTheService(t *testing.T) {
+	var started string
+	s, e := servingHome(t, func(s *stepEnv, msg string) {
+		if !strings.HasPrefix(msg, "stop requested") {
+			return
+		}
+		os.Remove(started)
+		p, err := os.FindProcess(servicePID(t, s.logs.String()))
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		_ = p.Kill()
+		waitFor(t, "the service's end", func() bool {
+			return probeHomeService(context.Background(), s.cfg.Home).state == serviceAbsent
+		})
+		// The time in which a wrong warning or start would come.
+		time.Sleep(serviceEndHold + 500*time.Millisecond)
+	})
+	started = filepath.Join(AimemDir(s.cfg.Home), "service-env")
+	sigs := make(chan os.Signal, 1)
+	done := make(chan error, 1)
+	go func() { done <- ServeHome(context.Background(), e, selfPath(t), sigs) }()
+	waitFor(t, "the log of the service's answer", func() bool { return strings.Contains(s.logs.String(), "service answers") })
+	sigs <- syscall.SIGTERM
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if l := s.logs.String(); strings.Contains(l, "aimem service ended") {
+		t.Errorf("the stop is logged as a failure:\n%s", l)
+	}
+	if fileExists(started) {
+		t.Error("a service was started after the stop")
+	}
+}
+
+// The session ends while a start waits for `aimem version` and a turn runs:
+// the start does not happen while the turn ends, nor after it.
+func TestServeHomeSessionEndStartsNoService(t *testing.T) {
+	var dir string
+	var pending, turnEnded atomic.Bool
+	s, e := servingHome(t, func(s *stepEnv, msg string) {
+		switch {
+		case strings.HasPrefix(msg, "the turn model "):
+			// The probe is over: the client is now a turn that runs on.
+			os.Setenv(fakeTurnEnv, filepath.Join(s.root, "turn.json"))
+			os.Setenv(fakeTurnSleepEnv, (2 * hangGuard).String())
+		case msg == "turn ended":
+			turnEnded.Store(true)
+			pending.Store(!fileExists(filepath.Join(dir, "version-done")))
+			if err := os.WriteFile(filepath.Join(dir, "version-go"), nil, 0o600); err != nil {
+				t.Error(err)
+			}
+			// The time in which a wrong start would come.
+			time.Sleep(time.Second)
+		}
+	})
+	dir = AimemDir(s.cfg.Home)
+	t.Setenv(fakeTurnEnv, "")
+	t.Setenv(fakeTurnSleepEnv, "")
+	t.Setenv(fakeServiceVersionEnv, "wait")
+	if _, err := s.store.SendMessage(context.Background(), s.coord, "turn-1", store.NewMessage{SessionID: s.coordSess.ID,
+		Generation: s.coordSess.Generation, To: s.agentID, Text: "a turn"}); err != nil {
+		t.Fatal(err)
+	}
+	// The engine sleeps until the test has its turn; the refresh that then
+	// follows fails, and the session is no longer held.
+	due := make(chan struct{})
+	e.Sleep = func(ctx context.Context, _ time.Duration) error {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-due:
+			return nil
+		}
+	}
+	done := make(chan error, 1)
+	go func() { done <- ServeHome(context.Background(), e, selfPath(t), make(chan os.Signal)) }()
+	waitFor(t, "a start that waits for the version", func() bool { return fileExists(filepath.Join(dir, "version-asked")) })
+	waitFor(t, "the running turn", func() bool { return fileExists(filepath.Join(s.root, "turn.json")) })
+	if err := os.WriteFile(filepath.Join(s.root, "fail-refresh"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	close(due)
+	if err := <-done; err == nil {
+		t.Fatal("the session's end is no error")
+	}
+	if !turnEnded.Load() {
+		t.Fatalf("no turn ended with the session:\n%s", s.logs.String())
+	}
+	if !pending.Load() {
+		t.Log("the version was asked for longer than its bound, so no start was pending")
+	}
+	if fileExists(filepath.Join(dir, "service-env")) {
+		t.Error("a service was started after the session's end")
 	}
 }
 

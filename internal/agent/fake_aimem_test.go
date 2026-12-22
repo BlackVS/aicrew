@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -51,13 +52,16 @@ func TestMain(m *testing.M) {
 			case "fail":
 				os.Exit(3)
 			case "-":
+			case "wait":
+				fakeVersionWait()
 			default:
 				fmt.Println("aimem " + v)
 			}
 			os.Exit(0)
 		}
 	}
-	if os.Getenv(fakeTurnEnv) != "" {
+	// The launcher's aimem is this binary too: only a client call has -p.
+	if os.Getenv(fakeTurnEnv) != "" && slices.Contains(os.Args, "-p") {
 		os.Exit(fakeTurnMain())
 	}
 	// The command guard, as the managed PreToolUse hook runs it

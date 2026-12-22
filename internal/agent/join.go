@@ -148,6 +148,8 @@ type JoinReport struct {
 	// Skills is the install of the required skills inside a team
 	// conversation, when the check found them missing (joinskills.go).
 	Skills *SkillsReport `json:"skills,omitempty"`
+	// HubName is what join did about the home's hub name (joinname.go).
+	HubName *JoinHubName `json:"hub_name,omitempty"`
 }
 
 // ErrJoinUsage is an invalid option; the report's instruction says which.
@@ -170,6 +172,10 @@ type joiner struct {
 	toks  []forgeToken // the --cred tokens, read before anything changes
 	// skills installs the required skills inside a team conversation.
 	skills SkillsDeps
+	// named is the hub name's ensure that the skills' conversation made,
+	// in the session namedSession (joinname.go).
+	named        *HubNameRecord
+	namedSession string
 }
 
 func blocked(o JoinOptions, reason, instruction string) JoinReport {
@@ -805,8 +811,25 @@ func (j *joiner) prepare(ctx context.Context, redeemed bool) (JoinReport, error)
 			}
 		}
 	}
+	// The hub name, once the check passes: a home it blocks has no aimem or
+	// client to key and bind with, and its rerun ensures the name.
+	var nameFail *skillsFailure
+	if skillsFail == nil && crep.Status != JoinBlocked {
+		rep.HubName, nameFail = j.ensureHubName(ctx)
+		crep.HubName = hubNameReport(o.Home)
+	} else if j.named != nil {
+		// The skills' conversation ensured it before the check blocked.
+		// Its record is newer than the check when the session was not left.
+		rep.HubName = nameOutcome(*j.named, true, j.namedSession)
+		crep.HubName = hubNameReport(o.Home)
+	} else {
+		rep.HubName = &JoinHubName{State: JoinNameWaiting}
+	}
 	rep.Check = &crep
 	switch {
+	case nameFail != nil:
+		rep.Status, rep.Reason = JoinBlocked, nameFail.reason
+		rep.Instruction = strings.TrimPrefix(rep.Instruction+"; ", "; ") + nameFail.instruction
 	case skillsFail != nil:
 		// The skills are the step that failed: the report names its reason
 		// and what a person does, not the check's line for them.

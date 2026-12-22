@@ -1700,8 +1700,10 @@ other members are not checked for a name in these runs. This is the
 launcher's named limit (CREW-CONTRACT.md, "A member's hub name"): a name
 comes at a start or a resume, not when the binding changes.
 
-No member gets a key or a binding of its hub name yet. The launcher makes
-them only when the home's `.claude/settings.json` denies a turn the reading
-and editing of `aimem/names/**`, and the managed settings do not write that
-rule before task R5. Each launcher logs once that the key and binding wait for
-it.
+Each member's join ensures its name too, before its launcher first starts
+(CREW-CONTRACT.md, "A member's hub name"): the members join with no session
+held, so join enters, ensures and leaves. In the upgrade runs that join gets
+`team_names_no_credential`, which does not stop it. The managed
+`.claude/settings.json` denies a turn the reading and editing of
+`aimem/names/**`, so the key and the binding are made in each home. The step
+does not check them: it reads only the launchers' logs.

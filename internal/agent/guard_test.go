@@ -780,7 +780,8 @@ func TestGuardHookRuns(t *testing.T) {
 		t.Fatalf("the guard off: %+v %+v", pre, stop)
 	}
 	writeAgentDoc(t, home, map[string]any{"wake": map[string]any{"mode": WakeTurns}})
-	if pre, stop = read(); len(pre) != 1 || len(stop) != 0 {
+	// In turns mode the one Stop entry is the delivery's (deliverhooks_test.go).
+	if pre, stop = read(); len(pre) != 1 || len(stop) != 1 || !strings.HasSuffix(stop[0].Hooks[0].Command, " deliver || true") {
 		t.Fatalf("turns mode: %+v %+v", pre, stop)
 	}
 	// The command as Claude Code's shell runs it: the quoted binary, guard

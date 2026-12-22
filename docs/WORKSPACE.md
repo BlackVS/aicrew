@@ -45,7 +45,8 @@ is also independent of the model and client, both of which may change.
   agent.json         nonsecret configuration
   .mcp.json          Claude Code's project MCP file; one managed aimem entry
   .claude/settings.json  managed; points every Claude Code session here at aimem/,
-                         wakes the member (Stop hook, except in turns mode), runs the
+                         wakes the member (Stop hook, except in turns mode, which
+                         has aimem's delivery entries instead), runs the
                          command guard (PreToolUse, unless off), denies credential
                          reads and TLS weakening
   .claude/turn-settings.json  managed; the allow list and deny rules of a headless turn
@@ -154,8 +155,9 @@ survey, the options and the decision (D-STORE) are recorded in
   `permissions.deny` list (task 01a1171d-c51c). Claude Code refuses a call
   those rules match, whatever the model decides and whatever the permission
   mode:
-  - the Read and Edit tools on `creds/**` and `aimem/hub.json` (which also
-    covers Write and Claude Code's own file searches);
+  - the Read and Edit tools on `creds/**`, `aimem/hub.json` and
+    `aimem/names/**`, the hub names' key files (which also covers Write and
+    Claude Code's own file searches);
   - the Edit tool on `.claude/skills/**` and `~/.claude/skills/**`, whose
     verify-delivery script a coordinator's launcher runs (CREW-CONTRACT.md,
     "A coordinator's delivery check");
@@ -175,8 +177,8 @@ survey, the options and the decision (D-STORE) are recorded in
     across commands). The boundary is the host's setup: each member works
     under its own system user on its own host, and what that user must not
     change is not writable by it;
-  - any Bash or PowerShell command naming `creds/` or `aimem/hub.json`
-    (with either slash);
+  - any Bash or PowerShell command naming `creds/`, `aimem/hub.json` or
+    `aimem/names/` (with either slash);
   - `config --global` and `config --system`;
   - `sslVerify`, `sslverify` or `GIT_SSL_NO_VERIFY`.
 
@@ -195,7 +197,8 @@ survey, the options and the decision (D-STORE) are recorded in
   searches and listings in the home, edits in `worktrees/` and of
   `docs/HANDOFF.md`, git, `aicrew-agent`, aimem's read tools (and, for the
   coordinator, its comment, triage and `aimem process|project show`), and
-  the narrow rules the home adds in `agent.json`'s `turns.allow`. A
+  the narrow rules the home adds in `agent.json`'s `turns.allow`, and
+  aimem's `send` and `find`. A
   worker whose team has a toolchain selected for a project (`aicrew team
   toolchain`, for example `dev-go`) runs instead under
   `state/turn-settings-worker.json`, which the turn loop writes from
@@ -207,8 +210,12 @@ survey, the options and the decision (D-STORE) are recorded in
   **Its limit:** the rules match command text. They stop an accidental
   violation through the tools they name, as the texts' own rule asks. They
   do not stop a determined bypass through a command they do not name, such
-  as a script that opens the file. Isolating the credentials from each
-  other stays an OS account per member (aimem's PILOT-HUB-RUNBOOK).
+  as a script that opens the file, or a command that does not spell
+  the path (`cd aimem && cat names/...`). The hub name's key guards against
+  a mix-up between sessions of one OS user, not against a hostile agent of
+  that user, as aimem's own documentation says. Isolating the credentials
+  from each other stays an OS account per member (aimem's
+  PILOT-HUB-RUNBOOK).
 - **The command guard** (task 01a16922-d552). The managed
   `.claude/settings.json` runs `aicrew-agent guard --home <home>` as a
   PreToolUse hook before every Bash and PowerShell call, in both wake modes.

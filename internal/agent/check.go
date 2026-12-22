@@ -94,6 +94,9 @@ type CheckReport struct {
 	// TurnModel is the turn model's probe in a turns home whose client is
 	// Claude Code (modelprobe.go).
 	TurnModel *TurnModelReport `json:"turn_model,omitempty"`
+	// HubName is the home's hub name as the last ensure recorded it
+	// (checkhubname.go); it never blocks.
+	HubName *HubNameReport `json:"hub_name,omitempty"`
 	// Warnings do not block, but are printed beside the status line: a
 	// worker's project without a toolchain (checktoolchain.go).
 	Warnings     []string `json:"warnings,omitempty"`
@@ -297,6 +300,7 @@ func runCheck(ctx context.Context, o CheckOptions, doc *agentDoc, newHome bool) 
 
 	c.checkAimem(ctx)
 	c.checkOperatorCLI(ctx)
+	c.rep.HubName = hubNameReport(o.Home)
 	if len(sel) == 0 {
 		c.block("no_client", "select the client this home is for: rerun with `--client claude` or `--client opencode`")
 	} else {

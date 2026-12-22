@@ -274,6 +274,12 @@ class Join(Files):
     def test_the_report(self):
         self.assertEqual(self.check(), [])
 
+    def test_a_join_that_asked_for_no_name(self):
+        # Its line stands after the installed lines and is no fault of the report.
+        line = "hub name: not ensured by this join: a member of this home holds a session in the team\n"
+        last = [l for l in JOIN.splitlines(True) if l.startswith("  installed ")][-1]
+        self.assertEqual(self.check(JOIN.replace(last, last + line)), [])
+
     def test_not_ready(self):
         self.assertTrue(self.check(JOIN.replace("status: ready", "status: blocked")))
 
@@ -681,6 +687,38 @@ class Same(Files):
         self.assertEqual(self.check(), [])
         warn = "project other has no toolchain selected"
         self.assertEqual(self.check(changed("status: ready\n", "status: ready\nwarning: %s\n" % warn), json_with(warnings=[warn])), [])
+
+    # The hub name's section: the text cmd/aicrew-agent prints and the JSON of
+    # the same home (internal/agent/checkhubname.go): bound, its key waiting
+    # for the deny rule, and no record yet.
+    HUB_NAMES = [
+        ("hub name: hub:worker.crew (recorded 2026-12-21T18:50:58Z)\n"
+         "  key file present\n"
+         "  the last binding step succeeded at 2026-12-21T18:50:58Z\n",
+         {"state": "named", "name": "worker.crew", "address": "hub:worker.crew", "key": "kept", "key_file": "present",
+          "deny_rule": "present", "bound_at": "2026-12-21T18:50:58.1Z", "recorded_at": "2026-12-21T18:50:58Z",
+          "lines": ["hub:worker.crew (recorded 2026-12-21T18:50:58Z)", "key file present",
+                    "the last binding step succeeded at 2026-12-21T18:50:58Z"]}),
+        ("hub name: hub:worker.crew (recorded 2026-12-21T18:50:58Z)\n"
+         "  no key file\n"
+         "  at the last ensure the key waited: the home's deny rule for the key files is absent\n",
+         {"state": "named", "name": "worker.crew", "address": "hub:worker.crew", "key": "waiting", "key_file": "absent",
+          "deny_rule": "absent", "recorded_at": "2026-12-21T18:50:58Z",
+          "lines": ["hub:worker.crew (recorded 2026-12-21T18:50:58Z)", "no key file",
+                    "at the last ensure the key waited: the home's deny rule for the key files is absent"]}),
+        ("hub name: no hub name yet: the member's next start or `aicrew-agent join` ensures it\n",
+         {"state": "pending", "lines": ["no hub name yet: the member's next start or `aicrew-agent join` ensures it"]}),
+    ]
+
+    def test_the_hub_name(self):
+        model = "turn model: (the client's default) -> aicrew-sim (available)\n"
+        for text, js in self.HUB_NAMES:
+            with self.subTest(js["lines"][0]):
+                self.assertEqual(self.check(changed(model, model + text), json_with(hub_name=js)), [])
+                # One of the two without the section, and a line left out.
+                self.assertTrue(self.check(CHECK_TEXT, json_with(hub_name=js)))
+                self.assertTrue(self.check(changed(model, model + text)))
+                self.assertTrue(self.check(changed(model, model + text), json_with(hub_name=dict(js, lines=js["lines"][:-1]))))
 
     def test_blocked(self):
         self.assertTrue(self.check(changed("status: ready", "status: blocked"), json_with(status="blocked")))

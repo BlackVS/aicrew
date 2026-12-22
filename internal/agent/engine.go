@@ -67,6 +67,10 @@ type Engine struct {
 	// Now and Sleep are the clock; tests replace them.
 	Now   func() time.Time
 	Sleep func(ctx context.Context, d time.Duration) error
+	// EntryLimit bounds an entry on the engine's clock (entryLimit); zero,
+	// the launcher's, leaves it to ctx and the entry's rounds. join sets it
+	// for its own entry (enterConversation).
+	EntryLimit time.Duration
 
 	session   Session
 	serviceID string
@@ -201,9 +205,13 @@ func (e *Engine) bindAndName(ctx context.Context) error {
 // those of the latest request sent, and a challenge that has expired is
 // replaced by a new one with a new proof.
 func (e *Engine) enter(ctx context.Context, sessionID string) error {
+	limit := e.newEntryLimit()
 	for round := 0; round < entryRounds; round++ {
-		ch, err := e.challenge(ctx)
+		ch, err := e.challenge(ctx, limit)
 		if err != nil {
+			return err
+		}
+		if err := limit.due(time.Time{}); err != nil {
 			return err
 		}
 		receipt, err := e.Aimem.Proof(ctx, ch.ServiceID, ch.HubID, ch.ID)
@@ -211,17 +219,22 @@ func (e *Engine) enter(ctx context.Context, sessionID string) error {
 			return err
 		}
 		key := newKey("enter")
+		limit.newKey()
 		team := ""
 		if sessionID == "" {
 			team = e.Cfg.TeamID
 		}
 		renewals := 0
 		for attempt := 0; ; attempt++ {
+			if err := limit.due(ch.ExpiresAt); err != nil {
+				return err
+			}
 			entry, err := e.Crew.Enter(ctx, key, receipt, ch.ServiceID, ch.ID, team, sessionID)
 			if err == nil {
 				e.adopt(entry, ch)
 				return nil
 			}
+			limit.answered(err)
 			if codeOf(err) == "challenge_invalid" || !e.Now().Before(ch.ExpiresAt) {
 				break // a new challenge and a new proof
 			}
@@ -234,17 +247,25 @@ func (e *Engine) enter(ctx context.Context, sessionID string) error {
 			if codeOf(err) == "proof_invalid" && renewals < proofRenewals {
 				renewals++
 				e.Log.Info("the proof was refused; obtaining a fresh one for the same challenge")
+				if err := limit.due(time.Time{}); err != nil {
+					return err
+				}
 				if receipt, err = e.Aimem.Proof(ctx, ch.ServiceID, ch.HubID, ch.ID); err != nil {
 					return err
 				}
 				key = newKey("enter")
+				limit.newKey()
 				continue
 			}
 			if !Retryable(err) {
 				return err
 			}
 			e.Log.Info("entry not answered; retrying with the same key", "reason", reason(err))
-			if err := e.Sleep(ctx, backoff(attempt, retryAfter(err))); err != nil {
+			wait, lerr := limit.wait(backoff(attempt, retryAfter(err)), retryAfter(err), ch.ExpiresAt)
+			if lerr != nil {
+				return lerr
+			}
+			if err := e.Sleep(ctx, wait); err != nil {
 				return err
 			}
 		}
@@ -252,14 +273,22 @@ func (e *Engine) enter(ctx context.Context, sessionID string) error {
 	return errors.New("no entry succeeded within its challenges; try again later")
 }
 
-func (e *Engine) challenge(ctx context.Context) (Challenge, error) {
+func (e *Engine) challenge(ctx context.Context, limit *entryLimit) (Challenge, error) {
 	key := newKey("challenge")
 	for attempt := 0; ; attempt++ {
+		if err := limit.due(time.Time{}); err != nil {
+			return Challenge{}, err
+		}
 		ch, err := e.Crew.Challenge(ctx, key, e.Cfg.AgentID)
 		if err == nil || !Retryable(err) {
 			return ch, err
 		}
-		if err := e.Sleep(ctx, backoff(attempt, retryAfter(err))); err != nil {
+		limit.last = err // a challenge commits nothing: nothing is lost with it
+		wait, lerr := limit.wait(backoff(attempt, retryAfter(err)), retryAfter(err), time.Time{})
+		if lerr != nil {
+			return Challenge{}, lerr
+		}
+		if err := e.Sleep(ctx, wait); err != nil {
 			return Challenge{}, err
 		}
 	}

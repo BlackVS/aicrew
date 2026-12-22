@@ -72,12 +72,23 @@ type skillsRun struct {
 	installs    []string // "file project"
 	checks      int
 	installedOK bool // the check sees the skills once an install succeeded
+	named       int  // the hub name's ensures inside an opened conversation
+	// nameRec is the ensure's outcome; nil is a name with a new key.
+	nameRec *HubNameRecord
+	// blockAfter: the check blocks on something else after the install.
+	blockAfter bool
+	// open and ensure replace the conversation's opening and its ensure.
+	open   func(context.Context, string) (Conversation, error)
+	ensure func(context.Context) (HubNameRecord, bool)
 }
 
 func (r *skillsRun) deps() SkillsDeps {
 	return SkillsDeps{
 		Supports: func(context.Context, string, string) (bool, error) { return r.supports, r.supportsErr },
-		Open: func(context.Context, string) (Conversation, error) {
+		Open: func(ctx context.Context, home string) (Conversation, error) {
+			if r.open != nil {
+				return r.open(ctx, home)
+			}
 			if r.openErr != nil {
 				return Conversation{}, r.openErr
 			}
@@ -85,6 +96,16 @@ func (r *skillsRun) deps() SkillsDeps {
 			c := Conversation{File: "/run/aimem/sess-1.json", SessionID: "sess-1", Projects: r.projects}
 			if !r.held {
 				c.Close = func(context.Context) error { r.closed++; return r.closeErr }
+				c.Name = func(ctx context.Context) (HubNameRecord, bool) {
+					r.named++
+					if r.ensure != nil {
+						return r.ensure(ctx)
+					}
+					if r.nameRec != nil {
+						return *r.nameRec, true
+					}
+					return HubNameRecord{Name: "builder.crew", Address: "hub:builder.crew", Key: keyMade}, true
+				}
 			}
 			return c, nil
 		},
@@ -106,6 +127,9 @@ func (r *skillsRun) check(_ context.Context, o CheckOptions, doc *agentDoc, _ bo
 		return CheckReport{}, err
 	}
 	doc.set(doc.top, "clients", sel)
+	if r.installedOK && r.blockAfter {
+		return CheckReport{Status: JoinBlocked, Reason: "aimem_missing"}, nil
+	}
 	if r.installedOK {
 		return CheckReport{Status: JoinReady}, nil
 	}
@@ -138,8 +162,10 @@ func TestJoinInstallsSkillsInTheTeamConversation(t *testing.T) {
 		!rep.Skills.Opened || len(rep.Skills.Installed) != 1 || !strings.HasPrefix(rep.Skills.Installed[0], "installed oh-code-review") {
 		t.Fatalf("report %+v, skills %+v", rep, rep.Skills)
 	}
-	if !slices.Equal(r.installs, []string{"/run/aimem/sess-1.json alpha"}) || r.opened != 1 || r.closed != 1 || r.checks != 2 {
-		t.Fatalf("installs %q, opened %d, closed %d, checks %d", r.installs, r.opened, r.closed, r.checks)
+	// One conversation: the hub name is ensured in the skills' one.
+	if !slices.Equal(r.installs, []string{"/run/aimem/sess-1.json alpha"}) || r.opened != 1 || r.closed != 1 || r.checks != 2 ||
+		r.named != 1 {
+		t.Fatalf("installs %q, opened %d, closed %d, checks %d, named %d", r.installs, r.opened, r.closed, r.checks, r.named)
 	}
 }
 
@@ -257,12 +283,17 @@ func TestJoinSkillsFailures(t *testing.T) {
 	}
 }
 
-// A home that does not lack the skills opens no conversation.
-func TestJoinWithSkillsOpensNoConversation(t *testing.T) {
+// A home that does not lack the skills installs none: the one
+// conversation join enters is the hub name's, ensured and left.
+func TestJoinWithSkillsInstallsNone(t *testing.T) {
 	e := setupJoin(t)
 	r := &skillsRun{supports: true, installedOK: true, projects: []string{"alpha"}}
-	if rep := e.joinSkills(t, r); rep.Status != JoinReady || rep.Skills != nil || r.opened != 0 || len(r.installs) != 0 {
-		t.Fatalf("report %+v, opened %d, installs %q", rep, r.opened, r.installs)
+	rep := e.joinSkills(t, r)
+	if rep.Status != JoinReady || rep.Skills != nil || len(r.installs) != 0 || r.opened != 1 || r.closed != 1 || r.named != 1 {
+		t.Fatalf("report %+v, opened %d, closed %d, named %d, installs %q", rep, r.opened, r.closed, r.named, r.installs)
+	}
+	if rep.HubName == nil || rep.HubName.State != JoinNameEnsured || rep.HubName.Address != "hub:builder.crew" {
+		t.Fatalf("hub name %+v", rep.HubName)
 	}
 }
 

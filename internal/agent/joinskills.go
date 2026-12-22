@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"time"
 )
 
 // A member gets its skills inside its team's conversation (task
@@ -60,6 +61,9 @@ type Conversation struct {
 	Projects []string
 	// Close ends a conversation join opened; nil for one it found held.
 	Close func(context.Context) error
+	// Name ensures the home's hub name with the conversation join opened
+	// (joinname.go); nil for one it found held.
+	Name func(context.Context) (HubNameRecord, bool)
 }
 
 // SkillsDeps are join's collaborators for the install; tests replace them.
@@ -138,6 +142,8 @@ func (j *joiner) installSkills(ctx context.Context, crep CheckReport) (rep Skill
 			// there is nothing to leave.
 			next = ". A member of this home holds a session in the team: rerun `" + joinRerun(home) +
 				"` when it has started, and join then installs inside that session"
+		case lostEntry(err) != "":
+			next = lostEntry(err)
 		}
 		return SkillsReport{}, &skillsFailure{SkillsConversation, "the team's conversation for the skills could not be " +
 			"opened: " + tail(err.Error(), 300) + next}
@@ -146,6 +152,13 @@ func (j *joiner) installSkills(ctx context.Context, crep CheckReport) (rep Skill
 	defer func() {
 		if conv.Close == nil {
 			return
+		}
+		// The hub name goes with the conversation join opened, so that join
+		// enters once (joinname.go).
+		if fail == nil && conv.Name != nil {
+			if r, asked := conv.Name(ctx); asked {
+				j.named, j.namedSession = &r, conv.SessionID
+			}
 		}
 		if err := conv.Close(context.WithoutCancel(ctx)); err != nil {
 			fail = notClosed(home, conv.SessionID, err, fail)
@@ -363,8 +376,17 @@ func holdConversation(ctx context.Context, home string, cfg Config) (Conversatio
 	}
 	e := NewEngine(cfg, crew, ExecAimem{Command: cfg.AimemCommand, Hub: cfg.AimemHub, Home: cfg.Home},
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if doc, ok, err := readAgentDoc(home); err == nil && ok {
+		e.NameClient = nameClientOf(doc.clients())
+	} else {
+		e.NameClient = nameClientOf(nil)
+	}
 	return enterConversation(ctx, home, cfg.AimemHub, e, crew)
 }
+
+// joinEntryLimit bounds join's own entry (entryLimit): join ends, and a
+// rerun or the launcher's start enters again.
+const joinEntryLimit = 60 * time.Second
 
 // enterConversation enters the team with e and reads its projects. The
 // conversation is join's from the moment aicrewd let it in: the engine
@@ -387,13 +409,14 @@ func enterConversation(ctx context.Context, home, hub string, e *Engine, crew Se
 	// recorded in the home, which would fence a member that recorded one
 	// since join read the home. Beside a member's active session aicrewd
 	// refuses this entry (session_active), and nothing of join's exists.
+	e.EntryLimit = joinEntryLimit
 	if err := e.enter(ctx, ""); err != nil {
 		return abandon(err)
 	}
 	if err := e.bind(ctx); err != nil {
 		return abandon(err)
 	}
-	conv := Conversation{File: e.AimemFile(), SessionID: e.SessionID(), Close: joinLeave(e)}
+	conv := Conversation{File: e.AimemFile(), SessionID: e.SessionID(), Close: joinLeave(e), Name: e.ensureName}
 	if err := RecordTeam(ctx, home, hub, e.session, crew, e.stepToken()); err != nil {
 		return abandon(fmt.Errorf("the team's projects: %w", err))
 	}

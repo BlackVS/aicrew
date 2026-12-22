@@ -1360,8 +1360,9 @@ is kept between the tries. No refusal changes the member's session, its token or
 The launcher (`aicrew-agent run` with its `--client`, and `aicrew-agent
 serve` as `claude`) asks the route once after each entry and each resume,
 once aimem is bound to the session, and never on a handle refresh.
-`aicrew-agent session start` and `join` do not ask it. Nothing waits on
-the answer, and the client starts whatever it is. The answer is logged:
+`aicrew-agent session start` does not ask it. The start waits for these
+steps, each within its own bound, and the client then starts whatever they
+answered. The answer is logged:
 the name, or the refusal's code and next action. `team_names_unsupported`,
 `team_names_no_credential` and an older aicrewd's `404 not_found` are said
 once per run, since the member goes on without a name. Every other refusal
@@ -1387,6 +1388,57 @@ replaced only when `aimem names hub show NAME` prints exactly `key: none` or
 `key: revoked`. A key the hub shows as `gen N` is kept, and so is one whose
 state cannot be read. An `opencode` launcher makes no key or binding: the
 home's deny rules bind only Claude Code's tools.
+
+`aicrew-agent join` ensures the name too, once the home's check passes, so
+that a home has its name before its member first starts
+(`internal/agent/joinname.go`). When the home records no session, join
+enters one of its own (a new proof), asks the route for the home's client
+(`claude` when the home is for it), makes the key and the binding under the
+same deny rule, and leaves. A join that installs the skills does this in the
+skills' conversation, so it enters once. Beside a session the home records,
+join uses no proof of its own and asks nothing: the member's launcher
+ensures at its next start. Nothing before the entry stops the join: a
+session record join cannot use (another agent's, one without aimem's
+binding or without the team's record, or one it cannot read), aicrewd's
+`session_active`, or an entry that fails. join's own entry, also the one for
+the skills' conversation, starts no challenge, no proof and no new entry
+after 60 seconds, and then counts as failed; the launcher's entry has no such
+limit. While an entry's answer is lost, join repeats that entry with the same
+key until its challenge expires, since aicrewd answers a committed entry only
+so. A request already sent is not cut, so join's entry ends at the latest one
+request's own timeout after that. If no answer says what became of the entry,
+aicrewd may hold a session the home does not record and refuse later entries
+with `session_active`; the report then says so instead of a step, since no
+command ends such a session yet. The join's exit and its
+other steps are what they were without the name. In all of these the report
+prints `hub name: not ensured by this join:` with the reason, and the step
+where a person has one, before check's own `hub name:` section, which reads the
+home's record and may show the name of an earlier ensure. With `--json` the
+same is in `hub_name` (`state`, `detail`, `session`). Two failures after
+the entry stop the join with a reason, and the home stays joined:
+
+- `name_not_ensured`: no name, because the route refused it or did not
+  answer. A rerun of join enters anew and asks again; a repeat answers the
+  name a first registration committed.
+- `session_not_left`: the name was ensured, and the session join entered
+  was not left. The name, the key and the binding stay; the step is
+  `aicrew-agent session leave --home HOME`, then a rerun.
+
+The three refusals after which a member goes on without a name
+(`team_names_unsupported`, `team_names_no_credential`, `not_found`) do not
+stop the join, and a failed key or binding step does not either: the report
+says it, and the launcher's next start tries the step again.
+
+Each ensure, the launcher's or join's, writes its outcome to
+`state/hub-name.json` in the home by a temporary file and a rename: the name
+and address or the refusal's code and next action (`no_answer`, or
+`http_502` and the like for an answer without a usable code: none, a blank
+one, or one with control characters or over 300 bytes), what the key step did,
+and when the last binding step succeeded, or aimem's line when it failed.
+Every string is one line of at most 300 bytes, control characters removed.
+`aicrew-agent check` reports it under "hub name" with the key file's state,
+reads only the home, and never blocks on it. It says what aicrew did, not
+what aimem holds: a binding removed by hand afterwards is not seen.
 
 ## Ordering across the two stores
 

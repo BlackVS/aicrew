@@ -99,6 +99,8 @@ func claudeSettings(home string) string {
 	}
 	if lockedWakeSettings(home).Mode != WakeTurns {
 		maps.Copy(hooks, wakeHooks(home))
+	} else {
+		maps.Copy(hooks, deliverHooks(home))
 	}
 	doc := map[string]any{"env": aimemVarMap(home), "permissions": map[string]any{"deny": denyRules()}, "hooks": hooks}
 	b, _ := json.MarshalIndent(doc, "", "  ")
@@ -204,6 +206,12 @@ var aimemReadTools = []string{"get_task", "list_tasks", "get_task_comment", "lis
 // the writer, and a record by the attempt's worker never counts.
 const reviewRecordTool = "mcp__aimem__add_task_review"
 
+// messageTools are the aimem MCP tools every member's turn may call to
+// answer a hub message and to write where a direction admits it (task R5):
+// a write that is neither a reply nor under a right is refused by the hub
+// as to a name that is not registered.
+var messageTools = []string{"mcp__aimem__send", "mcp__aimem__find"}
+
 // coordinatorTurnAllow is what only a coordinator's turn may do besides:
 // mirror an escalation with add_task_comment, triage with triage_task (ROLES.md,
 // the coordinator's rules), and the aimem reads /crew-offer names.
@@ -238,6 +246,7 @@ func baseTurnAllow(coordinator bool) []string {
 		rules = append(rules, "mcp__aimem__"+t)
 	}
 	rules = append(rules, reviewRecordTool)
+	rules = append(rules, messageTools...)
 	if coordinator {
 		rules = append(rules, coordinatorTurnAllow...)
 	}
@@ -330,6 +339,9 @@ func TurnRuleProblem(rule string) string {
 // writes every git setting a clone needs into that clone.
 var denyPatterns = []string{
 	"*creds/*", `*creds\*`, "*aimem/hub.json*", `*aimem\hub.json*`,
+	// The hub names' key files (task R5): as hub.json's, a pattern of the
+	// command's text, not a boundary.
+	"*aimem/names/*", `*aimem\names\*`,
 	"*config --global*", "*config --system*",
 	"*sslVerify*", "*sslverify*", "*GIT_SSL_NO_VERIFY*",
 }
@@ -356,7 +368,7 @@ var denySkillsPatterns = map[string][]string{
 // not a determined bypass through another command.
 func denyRules() []string {
 	rules := []string{"Read(/creds/**)", "Edit(/creds/**)", "Read(/aimem/hub.json)", "Edit(/aimem/hub.json)",
-		"Edit(/.claude/skills/**)", "Edit(~/.claude/skills/**)"}
+		NameKeyDenyRead, NameKeyDenyEdit, "Edit(/.claude/skills/**)", "Edit(~/.claude/skills/**)"}
 	for _, tool := range []string{"Bash", "PowerShell"} {
 		for _, p := range append(slices.Clone(denyPatterns), denySkillsPatterns[tool]...) {
 			rules = append(rules, tool+"("+p+")")
@@ -397,6 +409,41 @@ func GuardOff(home string) bool {
 	}
 	raw, ok := doc.top["guard"]
 	return ok && json.Unmarshal(raw, &g) == nil && g.Off
+}
+
+// deliverEvents are the points at which a turn takes its messages: aimem's
+// own Claude wiring's (aimem internal/wiring/wiring.go).
+var deliverEvents = []string{"SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"}
+
+// deliverHooks are the entries that deliver a turns home's messages to its
+// turns: `aimem deliver` with the home's aimem, at each of deliverEvents
+// (task R5, table c). aimem's team path delivers the home's bound hub name
+// only, and prints nothing without one. `|| true` keeps every exit at 0,
+// so that an aimem before `deliver` (usage on stderr, exit 2) never refuses
+// a Stop; a refusal comes only from aimem's own answer on stdout. Claude
+// Code runs hooks through sh on every platform, so the path is quoted for
+// sh on every platform too, in single quotes, which leave every character
+// of it as it is: inside double quotes sh expands a $ or a backtick, and
+// `|| true` hides that the path was then not found. A run home has none:
+// its wait-inbox Stop hook would be a second Stop hook beside it.
+func deliverHooks(home string) map[string]any {
+	command := shQuote(filepath.ToSlash(homeAimemCommand(home))) + " deliver || true"
+	out := map[string]any{}
+	for _, ev := range deliverEvents {
+		out[ev] = []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": command, "timeout": 10}}}}
+	}
+	return out
+}
+
+// homeAimemCommand is the aimem agent.json records for the home, else
+// "aimem" from the PATH, as LoadConfig reads it.
+func homeAimemCommand(home string) string {
+	if doc, ok, err := readAgentDoc(home); err == nil && ok {
+		if c := str(doc.aicrew, "aimem_command"); c != "" {
+			return c
+		}
+	}
+	return "aimem"
 }
 
 // wakeHooks is the settings' Stop hook: a Stop hook running

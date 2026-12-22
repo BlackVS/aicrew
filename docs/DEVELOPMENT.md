@@ -3084,15 +3084,26 @@ A home is woken in one of two ways, recorded in `agent.json` as
 - **`stop-hook`** (the default): an interactive client under
   `aicrew-agent run`, woken by the Stop hook above.
 - **`turns`**: the turn loop, `aicrew-agent serve`, starts each headless
-  turn when a message waits, so the home has no Stop hook and no
+  turn when a message waits, so the home has no wake-up Stop hook and no
   keep-alive turns.
 
 `aicrew-agent join --home H --wake turns` (or `--wake stop-hook`) records
 the mode, keeping the `wake` object's other settings, and then rewrites the
 managed files from it:
-- **`.claude/settings.json`** holds the Stop hook only in `stop-hook` mode.
-  The command guard (unless turned off) and the deny rules are there in
-  both modes.
+- **`.claude/settings.json`** holds the wake-up's Stop hook only in
+  `stop-hook` mode. In `turns` mode it holds instead the delivery entries:
+  `'AIMEM' deliver || true`, with the home's aimem, its path in single
+  quotes so that `sh` takes every character as it is, and a timeout of 10 s,
+  at `SessionStart`, `UserPromptSubmit`, `Stop` and `SessionEnd`, the points
+  of aimem's own Claude wiring. aimem's team path delivers the messages of
+  the home's bound hub name to the turn, and prints nothing without one.
+  It needs the home's local aimem service, which aicrew does not start yet,
+  and prints nothing without it: until then no message reaches a turn.
+  `|| true` keeps an aimem before `deliver` (0.14.0), whose usage exits 2,
+  from refusing a turn's stop; a refusal comes only from aimem's own answer.
+  Each point waits up to 10 s, so a turn waits at most 50 s for them (35 s
+  within aimem's own 7 s limit), inside its own timeout. The command guard
+  (unless turned off) and the deny rules are there in both modes.
 - **`.claude/turn-settings.json`** (managed, in both modes) is the settings
   a headless turn runs under. The turn loop passes it with `--settings`,
   because a home's own allow rules do not apply to a headless turn

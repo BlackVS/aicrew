@@ -76,3 +76,24 @@ func TestSkillsReadAndRunPass(t *testing.T) {
 		}
 	}
 }
+
+// The hub names' key files: a shell command whose text names the path is
+// denied, as hub.json's is (task R5). The patterns read the text only: a
+// command that does not spell the path passes, which is their named limit.
+func TestDenyNameKeyPatternsCatchAShellRead(t *testing.T) {
+	for _, c := range []struct{ rule, tool, command string }{
+		{"Bash(*aimem/names/*)", "Bash", "git diff --no-index /dev/null aimem/names/aicrew/worker.crew.key"},
+		{"Bash(*aimem/names/*)", "Bash", "cat ./aimem/names/aicrew/worker.crew.key"},
+		{`Bash(*aimem\names\*)`, "Bash", `type C:\h\aimem\names\aicrew\worker.crew.key`},
+		{"PowerShell(*aimem/names/*)", "PowerShell", "Get-Content aimem/names/aicrew/worker.crew.key"},
+		{`PowerShell(*aimem\names\*)`, "PowerShell", `Get-Content .\aimem\names\aicrew\worker.crew.key`},
+	} {
+		if hit := denyMatches(c.tool, c.command); !strings.Contains(strings.Join(hit, "\n"), c.rule) {
+			t.Errorf("%s: %q not caught (%q)", c.rule, c.command, hit)
+		}
+	}
+	// The limit, held so that a change of it is seen: the path not spelled.
+	if hit := denyMatches("Bash", "cd aimem && cat names/aicrew/worker.crew.key"); len(hit) != 0 {
+		t.Errorf("the named limit changed: %q", hit)
+	}
+}

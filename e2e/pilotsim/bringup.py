@@ -404,6 +404,10 @@ def render(d):
     if m is not None:
         resolved = " -> " + m["resolved"] if m.get("resolved") else ""
         out.append("turn model: %s%s (%s)" % (m.get("configured") or "(the client's default)", resolved, m.get("state")))
+    # hub_name.lines are the section's lines as the text prints them, the
+    # first under its label (internal/agent/checkhubname.go).
+    for n, l in enumerate((d.get("hub_name") or {}).get("lines") or []):
+        out.append("  " + l if n else "hub name: " + l)
     row = "%-28s %-24s %-11s %s"
     if d.get("forge"):
         out.append(row % ("forge host", "account", "purpose", "state"))

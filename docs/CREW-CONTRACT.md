@@ -1422,7 +1422,8 @@ says it, and the launcher's next start tries the step again.
 
 Each ensure, the launcher's or join's, writes its outcome to
 `state/hub-name.json` in the home by a temporary file and a rename: the name
-and address or the refusal's code and next action, what the key step did,
+and address or the refusal's code and next action (`no_answer`, or
+`http_502` and the like for an answer without a code), what the key step did,
 and when the last binding step succeeded, or aimem's line when it failed.
 Every string is one line of at most 300 bytes, control characters removed.
 `aicrew-agent check` reports it under "hub name" with the key file's state,

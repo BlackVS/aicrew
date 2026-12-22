@@ -1,6 +1,11 @@
 package agent
 
 import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -118,5 +123,59 @@ func TestHubNameReportBoundsTheRefusal(t *testing.T) {
 	r := hubNameReport(home)
 	if len(r.Lines) != 1 || strings.ContainsAny(r.Lines[0], "\n\x1b") || len(r.Lines[0]) > 2*maxRecordText {
 		t.Fatalf("lines %q", r.Lines)
+	}
+}
+
+// An answer of aicrewd, or of a proxy before it, that holds no usable code
+// is recorded by its HTTP status, so check says that the name was not
+// ensured and why, never that the record cannot be read. The answers go
+// through the real client, the ensure, the record and check's section.
+func TestAnAnswerWithoutACodeReachesCheck(t *testing.T) {
+	const again = " (the next start or resume ensures it again); the next start or resume tries again"
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		want   string
+	}{
+		{"a proxy's page", 502, "<html>bad gateway</html>", "http_502" + again},
+		{"an empty answer", 500, "", "http_500" + again},
+		{"JSON without a code", 503, `{"error":"x"}`, "http_503" + again},
+		{"a plain 404, which is not aicrewd's not_found", 404, "404 page not found\n", "http_404" + again},
+		{"a redirect", 302, "", "http_302" + again},
+		{"a code of control characters", 409, `{"code":"\n\u0007","message":"m"}`, "http_409" + again},
+		{"a code of spaces", 409, `{"code":"  ","message":"m"}`, "http_409" + again},
+		{"no usable code, with a step of its own", 409, `{"code":" ","message":"m","next_action":"do this"}`,
+			"http_409 (do this); the next start or resume tries again"},
+		{"a code of its own", 429, `{"code":"rate_limited","message":"m","next_action":"wait"}`,
+			"rate_limited (wait); the next start or resume tries again"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
+			home := t.TempDir()
+			e, _ := nameEngine(t, home, "claude", nil)
+			e.Crew = &Crew{base: srv.URL, client: srv.Client()}
+			if _, ok := e.ensureName(context.Background()); !ok {
+				t.Fatal("no ensure was asked")
+			}
+			r := hubNameReport(home)
+			if r.State != HubNamePending || len(r.Lines) != 1 || r.Lines[0] != "no hub name yet: "+tc.want {
+				t.Fatalf("check says %s %q", r.State, r.Lines)
+			}
+		})
+	}
+	// No answer at all, and a refusal made without a code and a status.
+	for _, err := range []error{&TransportError{Err: errors.New("timeout")}, &Refusal{}} {
+		home := t.TempDir()
+		e, _ := nameEngine(t, home, "claude", nil)
+		e.Crew = &fakeNamer{err: err}
+		e.ensureName(context.Background())
+		if r := hubNameReport(home); len(r.Lines) != 1 || r.Lines[0] != "no hub name yet: no_answer"+again {
+			t.Fatalf("check says %q", r.Lines)
+		}
 	}
 }

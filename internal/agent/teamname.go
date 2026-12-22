@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -124,6 +125,18 @@ const (
 	codeInvalidName = "invalid_name" // aicrewd answered a name that is not one
 )
 
+// retryNextAction is the step for an outcome that names none.
+const retryNextAction = "the next start or resume ensures it again"
+
+// codeOfStatus is the recorded code of an answer that held no code of its
+// own: its HTTP status, or no_answer when there was none.
+func codeOfStatus(status int) string {
+	if status == 0 {
+		return codeNoAnswer
+	}
+	return fmt.Sprintf("http_%d", status)
+}
+
 // ensureName ensures the session's hub name, then makes its key and
 // binding under the guard. It logs every outcome, records it in the home
 // (SaveHubNameRecord) and returns it; ok is false when no ensure was asked.
@@ -150,7 +163,7 @@ func (e *Engine) ensureName(ctx context.Context) (rec HubNameRecord, ok bool) {
 	}
 	if !validHubName.MatchString(tn.Name) {
 		e.Log.Warn("the hub name was not ensured: aicrewd answered a name that is not one")
-		rec.Code, rec.NextAction = codeInvalidName, "the next start or resume ensures it again"
+		rec.Code, rec.NextAction = codeInvalidName, retryNextAction
 		return rec, true
 	}
 	e.Log.Info("the hub name is ensured", "name", tn.Name, "address", tn.Address, "created", tn.Created)
@@ -168,13 +181,27 @@ func (e *Engine) now() time.Time {
 }
 
 // nameRefused logs a refused ensure and returns its code and next action.
+// The code is never empty, also once it is held to one line: a record
+// without a name and a code is none the reader takes.
 func (e *Engine) nameRefused(err error) (code, next string) {
 	var r *Refusal
 	if !errors.As(err, &r) {
 		e.Log.Warn("the hub name was not ensured; the next start or resume ensures it again", "reason", reason(err))
-		return codeNoAnswer, "the next start or resume ensures it again"
+		var t *TransportError
+		if errors.As(err, &t) {
+			return codeOfStatus(t.Status), retryNextAction
+		}
+		return codeNoAnswer, retryNextAction
 	}
 	next = r.NextAction
+	if strings.TrimSpace(oneLine(r.Code, maxRecordText)) == "" {
+		if strings.TrimSpace(oneLine(next, maxRecordText)) == "" {
+			next = retryNextAction
+		}
+		code = codeOfStatus(r.Status)
+		e.Log.Warn("the hub name was not ensured: aicrewd's refusal has no code", "code", code, "next_action", next)
+		return code, next
+	}
 	if slices.Contains(nameUnavailable, r.Code) {
 		if r.Code == "not_found" && next == "" {
 			// An aicrewd from before the route answers a bare not_found.

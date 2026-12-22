@@ -421,10 +421,13 @@ var deliverEvents = []string{"SessionStart", "UserPromptSubmit", "Stop", "Sessio
 // only, and prints nothing without one. `|| true` keeps every exit at 0,
 // so that an aimem before `deliver` (usage on stderr, exit 2) never refuses
 // a Stop; a refusal comes only from aimem's own answer on stdout. Claude
-// Code runs hooks through sh on every platform. A run home has none: its
-// wait-inbox Stop hook would be a second Stop hook beside it.
+// Code runs hooks through sh on every platform, so the path is quoted for
+// sh on every platform too, in single quotes, which leave every character
+// of it as it is: inside double quotes sh expands a $ or a backtick, and
+// `|| true` hides that the path was then not found. A run home has none:
+// its wait-inbox Stop hook would be a second Stop hook beside it.
 func deliverHooks(home string) map[string]any {
-	command := fmt.Sprintf(`"%s" deliver || true`, filepath.ToSlash(homeAimemCommand(home)))
+	command := shQuote(filepath.ToSlash(homeAimemCommand(home))) + " deliver || true"
 	out := map[string]any{}
 	for _, ev := range deliverEvents {
 		out[ev] = []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": command, "timeout": 10}}}}

@@ -49,7 +49,13 @@ func (r *Refusal) Error() string {
 
 // TransportError is a call whose outcome is unknown: aicrewd was not
 // reached, or its answer was not read. A retry with the same key is safe.
-type TransportError struct{ Err error }
+type TransportError struct {
+	Err error
+	// Status is the HTTP status of an answer that held no refusal (a
+	// proxy's, a server error's); 0 when there was no answer or it was not
+	// read.
+	Status int
+}
 
 func (e *TransportError) Error() string { return "aicrew unreachable: " + e.Err.Error() }
 func (e *TransportError) Unwrap() error { return e.Err }
@@ -194,7 +200,8 @@ func (c *Crew) exchangeUpTo(ctx context.Context, limit int, method, path, conten
 		}
 		if json.Unmarshal(raw, &env) != nil || env.Code == "" {
 			// No envelope: a proxy or a server error; the outcome is unknown.
-			return 0, nil, &TransportError{Err: fmt.Errorf("aicrewd answered %d without a refusal", resp.StatusCode)}
+			return 0, nil, &TransportError{Err: fmt.Errorf("aicrewd answered %d without a refusal", resp.StatusCode),
+				Status: resp.StatusCode}
 		}
 		r.Code, r.Message, r.NextAction, r.Retryable = env.Code, env.Message, env.NextAction, env.Retryable
 		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 {

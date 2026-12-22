@@ -764,10 +764,13 @@ case_p5() {
 
 # M1: messages between the members' hub names, and the home's local aimem
 # service under them (docs/E2E-PILOT-SIM.md, "The message case"; aicrew task
-# R5b, criterion 6). The coordinator sends one from its turn, the worker's
-# next turn has it at SessionStart and replies, and the reply is in the
-# coordinator's next turn. The fault kills the worker's service: its launcher
-# starts it again, and a second message goes the same way.
+# R5b, criterion 6). The members are different hub users, so the hub refuses
+# the coordinator's first message, until the worker's own hub user gives the
+# coordinator's name the right to write (aicrew task R6 replaces this step).
+# Then the coordinator sends one from its turn, the worker's next turn has
+# it at SessionStart and replies, which needs no right, and the reply is in
+# the coordinator's next turn. The fault kills the worker's service: its
+# launcher starts it again, and a second message goes the same way.
 # mail_of ROLE: the member's record of its messages, copied to the case.
 mail_of() {
   dc exec -T -u member "sim-$1" cat "$(mhome "$1")/logs/sim-mail.jsonl" > "$CYC/mail-$1.jsonl"
@@ -776,6 +779,17 @@ mail_sent() { mail_of "$1" && python3 "$SIM/mailcheck.py" sent "$CYC/mail-$1.jso
 mail_reached() {
   mail_of worker && mail_of coordinator &&
     python3 "$SIM/mailcheck.py" reached "$CYC/mail-worker.jsonl" "$CYC/mail-coordinator.jsonl" "$1" "$2"
+}
+# mail_refused KEY NAME: the hub refused the coordinator's message KEY with
+# its answer for a name whose owner gave the sender no right.
+mail_refused() { mail_of coordinator && python3 "$SIM/mailcheck.py" refused "$CYC/mail-coordinator.jsonl" "$1" "$2"; }
+# maimem ROLE ARG...: aimem as the member's own hub user, with the token
+# that join stored in its home.
+maimem() {
+  local role=$1 h
+  shift
+  h=$(mhome "$role")
+  dc exec -T -u member -e "AIMEM_STATE_DIR=$h/aimem" -e "AIMEM_SOCKET=$h/aimem/aimem.sock" "sim-$role" aimem "$@"
 }
 # service_pid ROLE: the service the member's launcher said last that it
 # started and that answers.
@@ -787,16 +801,21 @@ service_answers() {
   mcheck "$1" > "$CYC/check-$1.json" && python3 -c 'import json,sys; sys.exit(json.load(open(sys.argv[1]))["hub_name"]["service"]["state"] != "answering")' "$CYC/check-$1.json"
 }
 kill_service() { dc exec -T -u member "sim-$1" sh -c 'kill -9 "$1"' sh "$2"; }
-# round_trip KEY TEXT: the message from the coordinator to the worker and
-# the reply back. No message between hub names wakes a member: the
-# operator's notes give the turns.
-round_trip() {
+# send_turn KEY TEXT: a turn of the coordinator that sends the message to the
+# worker. No message between hub names wakes a member: the operator's notes
+# give the turns.
+send_turn() {
   local to
   to=$(hubname worker) || fail "case M1: the worker's hub name"
   hold coordinator "case M1: its message"
   member_scenario coordinator '{"mail":{"to":"hub:'"$to"'","key":"'"$1"'","text":"'"$2"'"}}'
   member resume coordinator
   member nudge coordinator "case M1: send $1"
+}
+# round_trip KEY TEXT: the message from the coordinator to the worker and
+# the reply back.
+round_trip() {
+  send_turn "$1" "$2"
   waitfor "the coordinator's message $1" 120 mail_sent coordinator "$1"
   member nudge worker "case M1: a turn that has $1"
   waitfor "the worker's reply to $1" 120 mail_replied "$1"
@@ -810,10 +829,17 @@ mail_replied() {
     python3 "$SIM/mailcheck.py" replied "$CYC/mail-worker.jsonl" "$CYC/mail-coordinator.jsonl" "$1"
 }
 case_m1() {
-  local pid
+  local pid from to rights
   case_start M1
   waitfor "check's answering service in sim-worker" 60 service_answers worker
+  from=$(hubname coordinator) || fail "case M1: the coordinator's hub name"
+  to=$(hubname worker) || fail "case M1: the worker's hub name"
+  send_turn m1-no-right "A message of case M1 before the right."
+  waitfor "the hub's refusal of the message before the right" 120 mail_refused m1-no-right "$to"
+  maimem worker names hub allow "$to" --from "$from" > "$CYC/allow.txt" || fail "case M1: aimem names hub allow by the worker's hub user"
   round_trip m1-first "The first message of case M1."
+  rights=$(maimem coordinator names hub rights "$from") || fail "case M1: aimem names hub rights by the coordinator's hub user"
+  [ "$rights" = "no rights" ] || fail "case M1: the worker's reply was to need no right, and $from has: $rights"
   pid=$(service_pid worker)
   [ -n "$pid" ] || fail "case M1: sim-worker's launcher logged no service of its own"
   fault M1 kill_service worker "$pid"
@@ -823,7 +849,7 @@ case_m1() {
   hold coordinator "case M1: its scenario's end"
   member_scenario coordinator '{}'
   member resume coordinator
-  ev observation task= what="a message between the members' hub names reached the worker's turn and its reply the coordinator's, before and after the worker's local aimem service was killed"
+  ev observation task= what="the hub refused the coordinator's message until the worker's own hub user gave the right; a message between the members' hub names reached the worker's turn and its reply the coordinator's, before and after the worker's local aimem service was killed"
 }
 
 . "$SIM/faults.sh"

@@ -46,5 +46,27 @@ class Reached(unittest.TestCase):
         self.assertIsNone(mailcheck.sent([failed], "m1"))
 
 
+class Refused(unittest.TestCase):
+    # The line the hub and the home's service gave in a run of the case.
+    ERROR = ("send: error: the hub refused the call: no recipient can be reached, so nothing was stored: "
+             "no name worker.crew is registered")
+
+    def check(self, *events):
+        return mailcheck.refused([{"event": "hook", "point": "SessionStart", "exit": 0}, *events], "m0", "worker.crew")
+
+    def test_refused(self):
+        no = {"event": "sent", "key": "m0", "exit": 1, "error": self.ERROR}
+        self.assertEqual(self.check(no), [])
+        self.assertEqual(self.check(no, no), [])
+
+    def test_not_refused(self):
+        no = {"event": "sent", "key": "m0", "exit": 1, "error": self.ERROR}
+        self.assertTrue(self.check())
+        self.assertTrue(self.check(dict(no, key="m1")))
+        self.assertTrue(self.check(no, {"event": "sent", "key": "m0", "exit": 0, "result": "sent hub:c1#1 from hub:x"}))
+        for error in ("send: error: aimem service unreachable", self.ERROR.replace("worker", "other"), ""):
+            self.assertTrue(self.check(dict(no, error=error)), error)
+
+
 if __name__ == "__main__":
     unittest.main()

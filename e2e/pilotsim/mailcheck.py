@@ -1,4 +1,6 @@
 """mailcheck.py sent FILE KEY: the member sent the scenario's message KEY.
+mailcheck.py refused FILE KEY NAME: the hub refused KEY each time it was sent,
+with its answer that no name NAME is registered.
 mailcheck.py replied WORKER COORDINATOR KEY: the worker sent its reply to it.
 mailcheck.py reached WORKER COORDINATOR KEY TEXT: that message was in the
 worker's turn at its SessionStart point, whole, and the worker's reply to it
@@ -32,6 +34,15 @@ def sent(events, key):
     return None
 
 
+def refused(events, key, name):
+    tries = [e for e in events if e["event"] == "sent" and e.get("key") == key]
+    end = "the hub refused the call: no recipient can be reached, so nothing was stored: no name %s is registered" % name
+    if not tries:
+        return ["no message %s was tried" % key]
+    return ["message %s: exit %s: %s" % (key, e.get("exit"), e.get("error", "")) for e in tries
+            if not e.get("exit") or not e.get("error", "").endswith(end)]
+
+
 def reached(worker, coordinator, key, text):
     errs = ["%s's entry at %s exited %s: %s" % (who, e.get("point"), e.get("exit"), e.get("error", ""))
             for who, events in (("the worker", worker), ("the coordinator", coordinator))
@@ -61,6 +72,8 @@ def reached(worker, coordinator, key, text):
 def main(argv):
     if len(argv) == 3 and argv[0] == "sent":
         errs = [] if sent(load(argv[1]), argv[2]) else ["no message %s was sent" % argv[2]]
+    elif len(argv) == 4 and argv[0] == "refused":
+        errs = refused(load(argv[1]), argv[2], argv[3])
     elif len(argv) == 4 and argv[0] == "replied":
         first = sent(load(argv[2]), argv[3])
         errs = [] if first and sent(load(argv[1]), "reply-" + first[0]) else ["no reply to %s was sent" % argv[3]]

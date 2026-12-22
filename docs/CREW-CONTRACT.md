@@ -1450,6 +1450,14 @@ or task of its own is installed for it. Nothing about it stops the member:
 without the service a turn has no messages between hub names and works as
 before.
 
+The service alone does not open the way between two members. At present
+aicrew gives no rights between hub names (aicrew task R6 is to do it). Until
+then, where two members are different hub users, the recipient's hub user
+gives the sender's name the right first, with `aimem names hub allow
+RECIPIENT --from SENDER`. Without it the hub answers the sender that no name
+RECIPIENT is registered. A reply in a conversation that the other member
+opened needs no right.
+
 **When it runs.** Only in a home that has a bound hub name: the last ensure
 succeeded in its binding step, or an earlier one left the name's key file.
 This is read again every 10 seconds while no service runs, so a name that

@@ -324,13 +324,16 @@ survey, the options and the decision (D-STORE) are recorded in
     name another installation (that file must not set either variable);
   - an aimem MCP server in Claude Code's user file (`.claude.json`).
 - **The socket.** The `AIMEM_SOCKET` path keeps a client in the home off
-  the user's own aimem service. A home runs no service of its own, and a
-  Unix socket's path is limited to about 104 bytes, so `check` reports a
-  home whose socket path is longer.
+  the user's own aimem service. In turns mode the member's launcher runs
+  the home's own service there (CREW-CONTRACT.md, "The home's local aimem
+  service"). A Unix socket's path is limited to 107 bytes on Linux and
+  Windows and 103 on macOS, so `check` reports a home whose socket path is
+  longer.
 - **A standalone client started in the home** is the member in personal
   mode. It has the same identity but no team session and no aicrew steps,
-  and aimem refuses claims on the team's held tasks. Memory tools are
-  unavailable there, because a home runs no local aimem service.
+  and aimem refuses claims on the team's held tasks. Memory tools need
+  the home's local aimem service, which runs only while the member's launcher
+  does and the home has a bound hub name; without it they are unavailable.
 - **The place of launch sets the mode.** A client started from the home is
   the member; a session in an operator's checkout is standalone. A
   repository's own instruction files (AGENTS.md, CLAUDE.md) never set the

@@ -67,6 +67,7 @@ func run(ctx context.Context, args []string, dir string, stdout, stderr io.Write
 		return mcpList(ctx, dir, stdout)
 	case turnMode(args):
 		m := newMember(dir)
+		m.session = flag(args, "--session-id")
 		// Claude Code reads --settings from the turn's working directory.
 		if m.settings = flag(args, "--settings"); m.settings != "" && !filepath.IsAbs(m.settings) {
 			m.settings = filepath.Join(dir, m.settings)

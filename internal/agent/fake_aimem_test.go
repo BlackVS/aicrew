@@ -41,6 +41,22 @@ func TestMain(m *testing.M) {
 		strings.HasSuffix(os.Args[2], "forge_gates.py")) {
 		os.Exit(fakeVerifyMain(os.Args[2:]))
 	}
+	// The home's aimem as its local service (homeservice_test.go).
+	if mode := os.Getenv(fakeServiceEnv); mode != "" && len(os.Args) == 2 {
+		switch os.Args[1] {
+		case "serve":
+			os.Exit(fakeServiceMain(mode))
+		case "version":
+			switch v := os.Getenv(fakeServiceVersionEnv); v {
+			case "fail":
+				os.Exit(3)
+			case "-":
+			default:
+				fmt.Println("aimem " + v)
+			}
+			os.Exit(0)
+		}
+	}
 	if os.Getenv(fakeTurnEnv) != "" {
 		os.Exit(fakeTurnMain())
 	}

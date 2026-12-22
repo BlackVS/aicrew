@@ -300,7 +300,7 @@ func runCheck(ctx context.Context, o CheckOptions, doc *agentDoc, newHome bool) 
 
 	c.checkAimem(ctx)
 	c.checkOperatorCLI(ctx)
-	c.rep.HubName = hubNameReport(o.Home)
+	c.rep.HubName = hubNameSection(ctx, o.Home, c.aimemCommand())
 	if len(sel) == 0 {
 		c.block("no_client", "select the client this home is for: rerun with `--client claude` or `--client opencode`")
 	} else {

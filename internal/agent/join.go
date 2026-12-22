@@ -816,12 +816,12 @@ func (j *joiner) prepare(ctx context.Context, redeemed bool) (JoinReport, error)
 	var nameFail *skillsFailure
 	if skillsFail == nil && crep.Status != JoinBlocked {
 		rep.HubName, nameFail = j.ensureHubName(ctx)
-		crep.HubName = hubNameReport(o.Home)
+		crep.HubName = hubNameSection(ctx, o.Home, homeAimemCommand(o.Home))
 	} else if j.named != nil {
 		// The skills' conversation ensured it before the check blocked.
 		// Its record is newer than the check when the session was not left.
 		rep.HubName = nameOutcome(*j.named, true, j.namedSession)
-		crep.HubName = hubNameReport(o.Home)
+		crep.HubName = hubNameSection(ctx, o.Home, homeAimemCommand(o.Home))
 	} else {
 		rep.HubName = &JoinHubName{State: JoinNameWaiting}
 	}

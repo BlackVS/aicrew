@@ -694,11 +694,13 @@ class Same(Files):
     HUB_NAMES = [
         ("hub name: hub:worker.crew (recorded 2026-12-21T18:50:58Z)\n"
          "  key file present\n"
-         "  the last binding step succeeded at 2026-12-21T18:50:58Z\n",
+         "  the last binding step succeeded at 2026-12-21T18:50:58Z\n"
+         "  local aimem service: answering (v0.28.0)\n",
          {"state": "named", "name": "worker.crew", "address": "hub:worker.crew", "key": "kept", "key_file": "present",
           "deny_rule": "present", "bound_at": "2026-12-21T18:50:58.1Z", "recorded_at": "2026-12-21T18:50:58Z",
           "lines": ["hub:worker.crew (recorded 2026-12-21T18:50:58Z)", "key file present",
-                    "the last binding step succeeded at 2026-12-21T18:50:58Z"]}),
+                    "the last binding step succeeded at 2026-12-21T18:50:58Z", "local aimem service: answering (v0.28.0)"],
+          "service": {"state": "answering", "version": "v0.28.0"}}),
         ("hub name: hub:worker.crew (recorded 2026-12-21T18:50:58Z)\n"
          "  no key file\n"
          "  at the last ensure the key waited: the home's deny rule for the key files is absent\n",

@@ -1440,6 +1440,84 @@ Every string is one line of at most 300 bytes, control characters removed.
 reads only the home, and never blocks on it. It says what aicrew did, not
 what aimem holds: a binding removed by hand afterwards is not seen.
 
+### The home's local aimem service
+
+A turn's delivery entries (`aimem deliver`) and its tools `send` and `find`
+reach the hub only through aimem's local service on the home's own socket,
+`aimem/aimem.sock`. `aicrew-agent serve` runs that service, `aimem serve`, as
+its child for as long as it runs (`internal/agent/homeservice.go`). No unit
+or task of its own is installed for it. Nothing about it stops the member:
+without the service a turn has no messages between hub names and works as
+before.
+
+**When it runs.** Only in a home that has a bound hub name: the last ensure
+succeeded in its binding step, or an earlier one left the name's key file.
+This is read again every 10 seconds while no service runs, so a name that
+comes at a later resume brings the service without a restart. `aicrew-agent run` runs none.
+
+**Its environment.** The launcher's own, without any `AIMEM_*` variable, plus
+the home's `AIMEM_STATE_DIR` and `AIMEM_SOCKET`, and with `HOME` and
+`USERPROFILE` set to the home's `aimem` directory. aimem fills missing
+variables from the account's `~/.config/aimem/env`. On the account of a hub
+that file names the hub's listener address and token, and a member's service
+that read it would open the hub's port.
+
+**The check.** The launcher asks `GET /v1/health` on the socket and waits at
+most 2 seconds. The answer counts only with status 200, the home's own state
+root and aimem 0.28.0 or later, the first release that delivers a team
+conversation's messages. This minimum is not the product's own
+(`supported.json`): an older aimem runs the member, without messages. A build
+without a release version is accepted. While the service runs it is asked
+every 10 seconds.
+
+**What the launcher does in each state:**
+
+| State | The launcher |
+| --- | --- |
+| nothing listens, with or without a socket file left behind | starts the service |
+| a service that answers and that this launcher did not start | uses it and never stops it; starts its own when that one is gone |
+| a listener that serves another state root, is older than 0.28.0, or does not answer | starts none and logs the reason; a person stops that process |
+| the socket path is over the system's limit (107 bytes on Linux and Windows, 103 on macOS) | starts none; the home needs a shorter path |
+| the home's aimem is older than 0.28.0, or is not found | starts none; an upgrade or install is seen at the next try |
+| the service refuses to start, or dies | logs how it ended and aimem's last line, and starts it again |
+| the service fails three checks in a row, or gives no answer within a minute of its start | stops it, waits for its end, and only then starts another |
+
+The wait before another try is 1 second, doubled each time to at most 5
+minutes, and returns to 1 second once the service has answered for a minute.
+The tries have no end, by design: each state above ends only by the step
+named, and the member's turns and its session go on meanwhile. The log has
+one line for each change of state or reason, not one for each try.
+
+**The start and the stop.** The first turn waits at most 3 seconds for the
+service. At the launcher's stop no service starts any more, the turn loop
+ends first, and then the service, while the session is left: SIGTERM, 10 seconds, a kill, and at most 5
+seconds more for its end. On Windows, where a process gets no SIGTERM, the
+stop is a kill at once. A launcher that is killed outright takes the service
+with it on Linux (the parent-death signal) and on Windows (the job object).
+
+**Named limits:**
+
+- On macOS a service outlives a launcher that was killed outright, until a
+  person stops it. The next launcher uses it as one it did not start, and
+  `check` prints it as answering.
+- After an upgrade of aimem the running service keeps the old version until
+  the member's launcher is restarted. `check` prints the version that
+  answers.
+- An `aimem_command` that names a script which runs aimem as its own child,
+  rather than replacing itself (`exec`), leaves that aimem running on Linux
+  and macOS after a stop: the launcher stops the process it started.
+
+`aicrew-agent check` asks the same question and starts nothing. Its answer is
+the last line of the "hub name" section, and `hub_name.service` in the JSON
+(`state`, `version`, `reason`, `next_action`). It never blocks on it:
+
+- `local aimem service: answering (v0.28.0)`;
+- `local aimem service: not answering: REASON; STEP`;
+- `local aimem service: not running: ...` when the member itself does not
+  run, since its start brings the service;
+- `local aimem service: not expected: ...` in a home without a bound hub
+  name, or one that is not in turns mode.
+
 ## Ordering across the two stores
 
 The two services share no transaction, so every step that touches the

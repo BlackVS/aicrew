@@ -82,6 +82,13 @@ func TestMailText(t *testing.T) {
 		"off and kept": {v: opapi.TeamDirection{From: w1, To: coord, Kept: []opapi.KeptRight{{From: "w1.crew", To: "lead.crew",
 			By: []opapi.DirectionEnds{{From: all, To: coord}, {From: all, To: all}}}}},
 			want: "member:id-1 (w1) -> coordinator: off\n  w1.crew can still write to lead.crew: all -> coordinator, all -> all is on\n"},
+		"turned off and kept": {v: opapi.TeamDirection{From: w1, To: coord, Changed: true, Kept: []opapi.KeptRight{{From: "w1.crew", To: "lead.crew",
+			By: []opapi.DirectionEnds{{From: all, To: coord}}}}},
+			want: "member:id-1 (w1) -> coordinator: off\n  w1.crew can still write to lead.crew: all -> coordinator is on\n"},
+		"turned off and not applied": {v: opapi.TeamDirection{From: w1, To: coord, Changed: true, Withdrawing: []opapi.TeamRight{pending}},
+			withdrawing: []opapi.TeamRight{pending},
+			want: "member:id-1 (w1) -> coordinator: off, recorded, not yet applied: 1 right still to withdraw\n" +
+				"the hub may still let w1.crew write to lead.crew; aicrewd tries again by itself\n"},
 		"off and not applied": {problem: "hub_unavailable", v: opapi.TeamDirection{From: w1, To: coord, Withdrawing: []opapi.TeamRight{pending}},
 			withdrawing: []opapi.TeamRight{pending},
 			want: "member:id-1 (w1) -> coordinator: off, recorded, not yet applied: 1 right still to withdraw\n" +

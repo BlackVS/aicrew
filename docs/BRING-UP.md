@@ -1063,7 +1063,9 @@ the operator's own. A reply in a conversation that the other side opened
 needs no direction, before and after `off`. Check: <!-- check: mail-applied -->
 each command exits 0 once the change is recorded, and its table says
 `applied`, or why the hub has not taken it yet, with what is left to you, if
-anything. CREW-CONTRACT.md, "Who may write to whom", has the whole rule.
+anything. aicrewd asks the hub for nothing in the first minute after its
+start, so a change made then says `applying` or `not yet applied`.
+CREW-CONTRACT.md, "Who may write to whom", has the whole rule.
 
 **On the forge.** The worker's pull request carries the worker's review,
 the external reviewer's and the coordinator's, each naming the head it

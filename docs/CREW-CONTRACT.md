@@ -1555,21 +1555,27 @@ withdraws a right only when no other direction that is on asks for it.
 **How they reach the hub.** One worker in aicrewd makes every call, one at a
 time, withdrawals first, and reads the table again right before each one. It
 runs at aicrewd's start, after each ensure and each change of a direction,
-and once a minute. It makes at most 30 calls a minute to one hub, half of
-what the hub admits for the operation, so that the launchers' ensures have
-the rest. A right is recorded in aicrewd's store before the call that gives
-it, so that a lost answer or a stop leaves a record: the call is repeated
-while the direction is on, and the right is withdrawn when it is off. After
-an ensure, the rights to and from that member's name are given again.
+and once a minute, but makes no call in the first minute after the start. It
+makes at most 30 calls a minute to one hub, half of what the hub admits for
+the operation, so that the launchers' ensures have the rest; the first
+minute keeps that bound through a restart. A right is recorded in aicrewd's
+store before the call that gives it, so that a lost answer or a stop leaves a
+record: the call is repeated while the direction is on, and the right is
+withdrawn when it is off. After an ensure, the rights to and from that
+member's name are given again.
 
 - A hub that does not answer ends the pass for its own teams only, and is
   asked again at the next one.
 - A hub that refuses the credential or the operation is left alone for one
-  minute, then twice as long after each refusal, at most 30 minutes; one
-  that limits calls, for as long as it says.
+  minute, then twice as long after each refusal, at most 30 minutes.
+- A hub that gives a time (`Retry-After`) gets no call before it. The time is
+  kept in aicrewd's store, and neither a change of a direction nor a restart
+  shortens it.
 - A refusal of one right waits in the same way and holds up no other. The
   hub's `name_not_found` completes a withdrawal.
-- A change of a direction ends every such wait.
+- A change of a direction ends aicrewd's own waits, those after a refusal.
+  Turning a direction on that is on, or off one that is off, ends none. A
+  restart of aicrewd ends those after a refusal of the whole hub.
 
 An ensure answers its member whatever becomes of the rights. A change of a
 direction is recorded first, then waits at most 8 seconds for the pass that
@@ -1584,10 +1590,10 @@ says whether the hub has taken it.
 - `off` ends the sender's messages in the conversations it opened, and not
   its replies in those that the other side opened.
 - The hub does not say whether a sender's name exists, so a misspelled
-  outside name is accepted. A name that is a member's when the direction is
-  first turned on is refused, since `member:` names the member. An outside
-  name that a member of the team receives later keeps its direction until
-  it is turned off.
+  outside name is accepted. A present member's name is refused, for `off` as
+  for `on`, since `member:` names the member. An outside name that a member
+  of the team receives later keeps its direction until it is turned off, and
+  is then not turned on again as `name:`; `member:` names it from then on.
 - A member's hub name changes only by an operator's act outside aicrew's
   commands: another service ID, another hub, or a name removed on the hub.
   The hub's calls name the recipient by its membership, so aicrewd cannot

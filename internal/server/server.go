@@ -92,6 +92,7 @@ type Server struct {
 	// The rights between hub names (directions.go).
 	rights      rightsState
 	rightsEvery time.Duration
+	rightsHold  time.Duration
 	rightsWait  time.Duration
 	rightsKick  chan struct{}
 	rightsClock func() time.Time // tests set it
@@ -478,7 +479,7 @@ func (s *Server) bindHubs() error {
 	s.boardEvery = BoardTick
 	s.mergeEvery = MergeEvery
 	s.mergeKick = make(chan struct{}, 1)
-	s.rightsEvery, s.rightsWait = RightsEvery, rightsWait
+	s.rightsEvery, s.rightsHold, s.rightsWait = RightsEvery, rightsHold, rightsWait
 	s.rightsKick = make(chan struct{}, 1)
 	s.eventsEvery = EventTick
 	if len(hubs) == 0 {

@@ -108,7 +108,7 @@ func downgradeToV10(t *testing.T, path string) {
 		}
 	}
 	stmts = append(stmts,
-		`DROP TABLE team_rights`, `DROP TABLE team_directions`, `DROP TABLE team_names`,
+		`DROP TABLE right_hubs`, `DROP TABLE team_rights`, `DROP TABLE team_directions`, `DROP TABLE team_names`,
 		// Tables added after v10 that reference attempts go first.
 		`DROP TABLE merge_jobs`, `DROP TABLE member_hold_announcements`, `DROP TABLE member_holds`, `DROP TABLE turn_reports`, `DROP TABLE attempt_handoffs`, `DROP TABLE attempt_automation_runs`, `DROP TABLE attempt_pull_facts`, `DROP TABLE attempt_blocks`, `DROP TABLE timers`, `DROP TABLE event_runs`, `DROP TABLE event_deliveries`, `DROP TABLE events`,
 		`DROP TABLE scan_finals`, `DROP TABLE coordination_proofs`, `DROP TABLE superseded_updates`,
@@ -547,7 +547,7 @@ func dropSessionRedemption(t *testing.T, raw *sql.DB) {
 // dropDirections takes a store back to v44.
 func dropDirections(t *testing.T, raw *sql.DB) {
 	t.Helper()
-	for _, table := range []string{"team_rights", "team_directions", "team_names"} {
+	for _, table := range []string{"right_hubs", "team_rights", "team_directions", "team_names"} {
 		if _, err := raw.Exec(`DROP TABLE ` + table); err != nil {
 			t.Fatal(err)
 		}

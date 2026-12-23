@@ -18,8 +18,8 @@ import (
 // a direction; one worker, runRights, brings the hub's rights to what the
 // directions ask for. Every call to the hub that gives or withdraws a right
 // is the worker's, one at a time, each read from the store right before it
-// (store.NextRight), so an ensure, a removal and a change of a direction
-// only have to wake it.
+// (store.NextRight), so an ensure and a change of a direction only have to
+// wake it. A removal does not: the next minute's pass withdraws its rights.
 
 const (
 	// RightsEvery is how often the worker looks for a call that is due.
@@ -27,18 +27,23 @@ const (
 	// rightsPerMinute bounds the worker's calls to one hub in any minute.
 	// The hub admits 60 team.names calls a minute; the rest is the ensures'.
 	rightsPerMinute = 30
+	// rightsHold is how long after its start the worker makes no call. The
+	// calls before a restart are forgotten, and by then they are a minute old.
+	rightsHold = time.Minute
 	// rightsWait is how long a change of a direction waits for the pass
 	// that applies it, within the service's write timeout.
 	rightsWait = 8 * time.Second
 )
 
-// rightsState is the worker's own state. A restart forgets it and the first
-// pass finds it again.
+// rightsState is the worker's own state. A restart forgets it: rightsHold
+// keeps the minute's bound, and the hub's own time is in the store.
 type rightsState struct {
 	mu   sync.Mutex
 	hubs map[string]*rightsHub
 	// waiting are the changes that wait for a pass that begins after them.
 	waiting []chan struct{}
+	// from is when the worker's first call may be made (rightsHold).
+	from time.Time
 }
 
 // rightsHub is what the worker knows of one hub: its calls in the last
@@ -47,7 +52,7 @@ type rightsHub struct {
 	calls   []time.Time
 	problem string // a code of rightsOutcome, "" when the last call was answered
 	tries   int
-	until   time.Time // no call before it
+	until   time.Time // no call before it: aicrewd's own wait after a refusal
 }
 
 // hub returns the state of a hub; the caller holds mu.
@@ -69,6 +74,9 @@ func (s *Server) registerDirections() {
 }
 
 func (s *Server) runRights(ctx context.Context) {
+	s.rights.mu.Lock()
+	s.rights.from = s.rightsNow().Add(s.rightsHold)
+	s.rights.mu.Unlock()
 	tick := time.NewTicker(s.rightsEvery)
 	defer tick.Stop()
 	for {
@@ -94,7 +102,7 @@ func (s *Server) kickRights() {
 // takes no right at all, ends the pass for its teams only.
 func (s *Server) rightsPass(ctx context.Context) {
 	s.rights.mu.Lock()
-	waiting := s.rights.waiting
+	waiting, held := s.rights.waiting, s.rights.from.After(s.rightsNow())
 	s.rights.waiting = nil
 	s.rights.mu.Unlock()
 	defer func() {
@@ -102,6 +110,9 @@ func (s *Server) rightsPass(ctx context.Context) {
 			close(ch)
 		}
 	}()
+	if held {
+		return
+	}
 	teams, err := s.store.RightTeams(ctx, store.ReconcilerCaller())
 	if err != nil {
 		s.log.Warn("the rights between hub names were not read", "error", err.Error())
@@ -110,7 +121,7 @@ func (s *Server) rightsPass(ctx context.Context) {
 	done := map[string]bool{}
 	for _, t := range teams {
 		for !done[t.Hub] && ctx.Err() == nil {
-			if !s.mayCall(t.Hub) {
+			if t.NotBefore.After(s.rightsNow()) || !s.mayCall(t.Hub) {
 				done[t.Hub] = true
 				break
 			}
@@ -156,6 +167,13 @@ func (s *Server) applyRight(ctx context.Context, alias string, c store.RightCall
 		err = hub.WithdrawTeamNameRight(ctx, c.TeamID, c.ToAgent, c.Sender)
 		if hubteams.Code(err) == "name_not_found" {
 			err = nil // no name of this membership, so no right to it
+		}
+	}
+	var e *hubteams.Error
+	if errors.As(err, &e) && e.RetryAfter > 0 {
+		// Kept also when aicrewd stops right now.
+		if err := s.store.HoldRights(context.WithoutCancel(ctx), store.ReconcilerCaller(), alias, s.rightsNow().Add(e.RetryAfter)); err != nil {
+			s.log.Error("the hub's Retry-After was not recorded", "hub", alias, "error", err.Error())
 		}
 	}
 	if ctx.Err() != nil {
@@ -211,8 +229,9 @@ func rightsOutcome(err error) (problem, refusal string) {
 }
 
 // noteHub keeps what a call said about the whole hub. A hub that did not
-// answer, or was not asked for want of a readable credential, is asked at the next pass; one that refuses is left alone for a
-// wait that grows, or for its own Retry-After.
+// answer, or was not asked for want of a readable credential, is asked at
+// the next pass; one that refuses is left alone for a wait that grows. The
+// hub's own Retry-After is kept apart, in the store (applyRight).
 func (s *Server) noteHub(alias, problem string, err error) {
 	s.rights.mu.Lock()
 	defer s.rights.mu.Unlock()
@@ -227,10 +246,6 @@ func (s *Server) noteHub(alias, problem string, err error) {
 		h.tries, h.until = 0, time.Time{}
 	case hubteams.CodeUnavailable, "rate_limited", "peer_credential_unreadable":
 		h.until = time.Time{}
-		var e *hubteams.Error
-		if errors.As(err, &e) && e.RetryAfter > 0 {
-			h.until = s.rightsNow().Add(e.RetryAfter)
-		}
 	default:
 		h.until = s.rightsNow().Add(store.RetryWait(h.tries))
 		h.tries++
@@ -274,8 +289,10 @@ func (s *Server) setDirection(w http.ResponseWriter, r *http.Request, op store.C
 	}
 	passed := make(chan struct{})
 	s.rights.mu.Lock()
-	for _, h := range s.rights.hubs {
-		h.until = time.Time{} // the operator may have just repaired it
+	if d.Changed {
+		for _, h := range s.rights.hubs {
+			h.until = time.Time{} // the operator may have just repaired it
+		}
 	}
 	s.rights.waiting = append(s.rights.waiting, passed)
 	s.rights.mu.Unlock()
@@ -287,7 +304,7 @@ func (s *Server) setDirection(w http.ResponseWriter, r *http.Request, op store.C
 	case <-wait.C:
 	case <-r.Context().Done():
 	}
-	return s.answerDirections(w, r, op, req.TeamID, &d)
+	return s.answerDirections(w, r, op, req.TeamID, &d.Direction)
 }
 
 func (s *Server) answerDirections(w http.ResponseWriter, r *http.Request, op store.Caller, team string, changed *store.Direction) (string, string) {
@@ -295,7 +312,11 @@ func (s *Server) answerDirections(w http.ResponseWriter, r *http.Request, op sto
 	if err != nil {
 		return adminFail(w, err), ""
 	}
-	out := directionsOf(t, s.rightsProblem(t.Hub))
+	problem := s.rightsProblem(t.Hub)
+	if problem == "" && t.NotBefore.After(s.rightsNow()) {
+		problem = "rate_limited" // the hub said so before aicrewd's start
+	}
+	out := directionsOf(t, problem)
 	for i, d := range t.Directions {
 		out.Directions[i].Changed = changed != nil && d.From == changed.From && d.To == changed.To
 	}

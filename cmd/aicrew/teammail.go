@@ -153,7 +153,7 @@ func printDirections(w io.Writer, d opapi.TeamDirections) {
 		if v.On && v.From.Kind == "name" {
 			fmt.Fprintf(w, "  The hub does not say whether %s exists; check its spelling.\n", v.From.Ref)
 		}
-		if v.Changed && !v.On {
+		if v.Changed && !v.On && len(v.Kept)+len(v.Withdrawing) == 0 {
 			fmt.Fprintln(w, "  The sender can no longer write in the conversations it opened either. "+
 				"In one that the other side opened it can go on replying: a reply needs no right.")
 		}

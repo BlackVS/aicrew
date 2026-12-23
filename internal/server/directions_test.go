@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -281,7 +282,8 @@ func TestALostAnswerIsSettled(t *testing.T) {
 
 // A hub that does not answer, or takes no right, gets one call in a pass;
 // a refusal of the whole hub is left alone for a wait that grows, a limit
-// for the hub's Retry-After, and a change of a direction asks at once.
+// for the hub's Retry-After. A change of a direction ends aicrewd's own wait
+// and never the hub's, and a repeat ends none.
 func TestAHubThatTakesNoRight(t *testing.T) {
 	limited := hubErr("rate_limited")
 	limited.RetryAfter = 5 * time.Minute
@@ -318,9 +320,21 @@ func TestAHubThatTakesNoRight(t *testing.T) {
 				t.Fatalf("%d calls after the wait", n)
 			}
 			m.h.set(nil, nil)
-			m.turn(t, "coordinator", "all", true)
+			if c.wait > 0 {
+				m.turn(t, "coordinator", "all", true)
+				m.turn(t, "member:worker", "coordinator", false)
+				m.pass(0)
+				m.wantStand(t, "after a repeat", "")
+			}
+			m.turn(t, "member:worker", "coordinator", true)
 			m.pass(0)
-			m.wantStand(t, "after a change", "lead.crew>indep lead.crew>worker")
+			if c.err.RetryAfter > 0 {
+				m.wantStand(t, "a change before the hub's time", "")
+				m.pass(c.wait - time.Second)
+				m.wantStand(t, "a second before the hub's time", "")
+				m.pass(time.Second)
+			}
+			m.wantStand(t, "after a change", "lead.crew>indep lead.crew>worker worker.crew>lead")
 			if d := m.show(t); d.Problem != "" {
 				t.Fatalf("the problem stayed: %+v", d)
 			}
@@ -395,6 +409,163 @@ func TestTheWorkersBudget(t *testing.T) {
 	}
 }
 
+// restart is another aicrewd on the same store and hub, whose worker runs.
+// The answer wakes it and returns once its pass has ended.
+func (m *mailEnv) restart(t *testing.T) (*Server, func(after time.Duration)) {
+	t.Helper()
+	s, err := New(m.srv.cfg, m.store, m.srv.log, WithHub(coordHubAlias, coordHub, m.h))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.rightsClock, s.rightsEvery = m.clock, 10*hangGuard
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { s.runRights(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	pass := func(after time.Duration) {
+		t.Helper()
+		m.mu.Lock()
+		m.now = m.now.Add(after)
+		m.mu.Unlock()
+		ended := make(chan struct{})
+		s.rights.mu.Lock()
+		s.rights.waiting = append(s.rights.waiting, ended)
+		s.rights.mu.Unlock()
+		s.kickRights()
+		select {
+		case <-ended:
+		case <-time.After(hangGuard):
+			t.Fatal("the worker made no pass")
+		}
+	}
+	pass(0)
+	return s, pass
+}
+
+// A restart forgets the minute's calls, so the first minute has none.
+func TestARestartKeepsTheBudget(t *testing.T) {
+	m := setupMail(t)
+	for i := range rightsPerMinute {
+		m.turn(t, fmt.Sprintf("name:n%d", i), "member:worker", true)
+	}
+	m.pass(0)
+	if n := m.h.took(); n != rightsPerMinute {
+		t.Fatalf("%d calls before the restart", n)
+	}
+	_, pass := m.restart(t)
+	pass(time.Minute - time.Second)
+	if n := m.h.took(); n != rightsPerMinute {
+		t.Fatalf("%d calls in the first minute after the restart", n-rightsPerMinute)
+	}
+	pass(time.Second)
+	if n := m.h.took(); n != rightsPerMinute+2 {
+		t.Fatalf("%d calls in all", n)
+	}
+}
+
+// The hub's Retry-After outlasts a restart, also one that comes while the
+// answer is read, and the table says why nothing is applied.
+func TestARestartKeepsTheHubsTime(t *testing.T) {
+	for _, code := range []string{"rate_limited", "identity_unavailable"} {
+		t.Run(code, func(t *testing.T) {
+			m := setupMail(t)
+			limited := hubErr(code)
+			limited.RetryAfter = 5 * time.Minute
+			ctx, stop := context.WithCancel(context.Background())
+			m.h.set(func(string) error { stop(); return limited }, nil)
+			m.srv.rightsPass(ctx)
+			m.h.set(nil, nil)
+			s, pass := m.restart(t)
+			pass(5*time.Minute - time.Second)
+			if n := m.h.took(); n != 1 {
+				t.Fatalf("%d calls before the hub's time", n-1)
+			}
+			w := httptest.NewRecorder()
+			s.answerDirections(w, httptest.NewRequest(http.MethodGet, "/", nil), m.op, m.team.ID, nil)
+			if d := directionsAnswer(t, reply{status: w.Code, raw: w.Body.String()}); d.Problem != "rate_limited" {
+				t.Fatalf("shown: %+v", d)
+			}
+			pass(time.Second)
+			m.wantStand(t, "after the hub's time", "lead.crew>indep lead.crew>worker")
+		})
+	}
+}
+
+// The wait after a refusal of the whole hub doubles up to 30 minutes, and
+// an answer starts it anew.
+func TestTheHubsWaitGrows(t *testing.T) {
+	m := setupMail(t)
+	refuse := always(hubErr("peer_unauthenticated"))
+	m.h.set(refuse, nil)
+	m.pass(0)
+	n := 1
+	for _, wait := range []time.Duration{1, 2, 4, 8, 16, 30, 30} {
+		m.pass(wait*time.Minute - time.Second)
+		if got := m.h.took(); got != n {
+			t.Fatalf("called before %v", wait*time.Minute)
+		}
+		m.pass(time.Second)
+		if n++; m.h.took() != n {
+			t.Fatalf("not called after %v", wait*time.Minute)
+		}
+	}
+	m.h.set(nil, nil)
+	m.pass(30 * time.Minute)
+	m.wantStand(t, "taken", "lead.crew>indep lead.crew>worker")
+	m.turn(t, "member:worker", "coordinator", true)
+	m.h.set(refuse, nil)
+	m.pass(0)
+	m.h.set(nil, nil)
+	m.pass(time.Minute)
+	m.wantStand(t, "a minute after a new refusal", "lead.crew>indep lead.crew>worker worker.crew>lead")
+}
+
+// The worker looks again by itself, with nothing that wakes it.
+func TestTheWorkerLooksAgain(t *testing.T) {
+	if RightsEvery != time.Minute {
+		t.Fatalf("a pass every %v", RightsEvery)
+	}
+	m := setupMail(t)
+	m.h.set(func(string) error {
+		if len(m.h.calls) == 1 { // under the hub's lock
+			return hubErr(hubteams.CodeUnavailable)
+		}
+		return nil
+	}, nil)
+	m.srv.rightsEvery, m.srv.rightsHold = time.Millisecond, 0
+	select {
+	case <-m.srv.rightsKick: // the ensures' wake
+	default:
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { m.srv.runRights(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	const want = "lead.crew>indep lead.crew>worker"
+	for start := time.Now(); m.stand() != want && time.Since(start) < hangGuard; {
+		time.Sleep(5 * time.Millisecond)
+	}
+	m.wantStand(t, "with no wake", want)
+}
+
+// A changed name is logged once with both names, and the member is answered.
+func TestAChangedNameIsLoggedOnce(t *testing.T) {
+	m := setupMail(t)
+	if _, err := m.store.RecordTeamName(context.Background(), store.ReconcilerCaller(), m.team.ID, m.worker.agent.ID, "before.crew"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if r := m.ensureName(t, m.worker.token, map[string]any{"client": "claude"}); r.status != http.StatusOK {
+			t.Fatalf("ensure: %d %s", r.status, r.raw)
+		}
+	}
+	const line = `"old":"before.crew","name":"worker.crew"`
+	logs := m.logs.String()
+	if n, all := strings.Count(logs, line), strings.Count(logs, "the hub answers another name"); n != 1 || all != 1 {
+		t.Fatalf("%d lines with both names, %d lines of a changed name", n, all)
+	}
+}
+
 // One hub that does not answer holds up no team of another hub.
 func TestAnotherHubsTeamGoesOn(t *testing.T) {
 	ctx := context.Background()
@@ -427,7 +598,9 @@ func TestAnotherHubsTeamGoesOn(t *testing.T) {
 // An ensure wakes the worker: nothing else does here before the guard.
 func TestAnEnsureWakesTheWorker(t *testing.T) {
 	h := newMailHub()
-	e := setupCoordinationWith(t, true, WithHub(coordHubAlias, coordHub, h), func(s *Server) { s.rightsEvery = 10 * hangGuard })
+	e := setupCoordinationWith(t, true, WithHub(coordHubAlias, coordHub, h), func(s *Server) {
+		s.rightsEvery, s.rightsHold = 10*hangGuard, 0
+	})
 	m := &mailEnv{coordEnv: e, h: h}
 	for _, who := range []member{e.lead, e.worker, e.indep} {
 		if r := e.ensureName(t, who.token, map[string]any{"client": "claude"}); r.status != http.StatusOK {
@@ -446,7 +619,7 @@ func TestAnEnsureWakesTheWorker(t *testing.T) {
 func TestTheWorkerRuns(t *testing.T) {
 	h := newMailHub()
 	e := setupCoordinationWith(t, true, WithHub(coordHubAlias, coordHub, h), func(s *Server) {
-		s.rightsEvery, s.rightsWait = hangGuard, hangGuard
+		s.rightsEvery, s.rightsHold, s.rightsWait = hangGuard, 0, hangGuard
 	})
 	m := &mailEnv{coordEnv: e, h: h}
 	h.set(always(hubErr(hubteams.CodeUnavailable)), nil)

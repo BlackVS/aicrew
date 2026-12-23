@@ -107,6 +107,7 @@ var (
 		// name an ensure answered, the teams, the call due next and the
 		// hub's answer. The store refuses every other caller.
 		"RecordTeamName": true, "RightTeams": true, "NextRight": true, "RightDone": true, "RightRefused": true,
+		"HoldRights": true,
 	}
 	// operatorOps are the *store.Store operations only the operator API's
 	// functions handed the operator's caller may call.

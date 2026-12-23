@@ -63,7 +63,8 @@ func (m *mailTeam) name(label, name string) string {
 
 func (m *mailTeam) set(from, to DirectionEnd, on bool) (Direction, error) {
 	m.n++
-	return m.s.SetDirection(context.Background(), operator(m.t), fmt.Sprintf("set-%d", m.n), m.id, Direction{From: from, To: to, On: on})
+	d, err := m.s.SetDirection(context.Background(), operator(m.t), fmt.Sprintf("set-%d", m.n), m.id, Direction{From: from, To: to, On: on})
+	return d.Direction, err
 }
 
 func (m *mailTeam) must(from, to DirectionEnd, on bool) {
@@ -198,8 +199,11 @@ func TestSetDirectionRefuses(t *testing.T) {
 		"no kind":               {DirectionEnd{}, endAll},
 		"no recipient":          {endAll, DirectionEnd{}},
 	} {
-		if _, err := m.set(c.from, c.to, true); !errors.Is(err, ErrInvalid) || strings.ContainsAny(err.Error(), "\n") {
-			t.Errorf("%s: %v", name, err)
+		for _, on := range []bool{false, true} { // off first
+			if _, err := m.set(c.from, c.to, on); !errors.Is(err, ErrInvalid) || strings.ContainsAny(err.Error(), "\n") ||
+				strings.Contains(err.Error(), "w1.crew") {
+				t.Errorf("%s, on %v: %v", name, on, err)
+			}
 		}
 	}
 	for _, name := range []string{strings.Repeat("a", 64), "c", "c1x", "0", "a.b-c"} {
@@ -247,7 +251,8 @@ func TestDirectionsCallers(t *testing.T) {
 		_, nameErr := m.s.RecordTeamName(ctx, c, m.id, m.agent["w1"], "x")
 		_, teamsErr := m.s.RightTeams(ctx, c)
 		_, _, nextErr := m.s.NextRight(ctx, c, m.id)
-		for _, err := range []error{nameErr, teamsErr, nextErr, m.s.RightDone(ctx, c, RightCall{}), m.s.RightRefused(ctx, c, RightCall{}, "x")} {
+		for _, err := range []error{nameErr, teamsErr, nextErr, m.s.RightDone(ctx, c, RightCall{}), m.s.RightRefused(ctx, c, RightCall{}, "x"),
+			m.s.HoldRights(ctx, c, "main", time.Now())} {
 			if !errors.Is(err, ErrForbidden) {
 				t.Fatalf("%s: %v", c, err)
 			}
@@ -380,8 +385,84 @@ func TestMembersComeAndGo(t *testing.T) {
 	}
 }
 
+// The off of a direction that was never on asks for nothing, and the on
+// after it is the first one, for every kind of end.
+func TestOffFirst(t *testing.T) {
+	m := newMailTeam(t)
+	m.drain()
+	for _, c := range []struct {
+		from, to DirectionEnd
+		give     string
+	}{
+		{endMember("w1"), endCoordinator, "give w1.crew>lead.crew"},
+		{endCoordinator, endMember("w1"), ""}, // the default asks for it already
+		{endName("owner"), endMember("w1"), "give owner>w1.crew"},
+		{endAll, endCoordinator, "give w2.crew>lead.crew"},
+	} {
+		what := fmt.Sprintf("%v -> %v", c.from, c.to)
+		m.must(c.from, c.to, false)
+		m.want(what+" off first", m.drain(), "")
+		m.must(c.from, c.to, true)
+		m.want(what+" on", m.drain(), c.give)
+	}
+}
+
+// A repeat, and the off of what is not on, change nothing and end no wait.
+func TestARepeatEndsNoWait(t *testing.T) {
+	ctx := context.Background()
+	m := newMailTeam(t)
+	c, _ := m.next()
+	if err := m.s.RightRefused(ctx, ReconcilerCaller(), c, "name_inactive"); err != nil {
+		t.Fatal(err)
+	}
+	m.want("the other right", m.drain(), "give lead.crew>w2.crew")
+	for i, r := range []struct {
+		d       Direction
+		changed bool
+		due     string
+	}{
+		{Direction{From: endCoordinator, To: endAll, On: true}, false, ""},
+		{Direction{From: endMember("w1"), To: endCoordinator}, false, ""},
+		{Direction{From: endMember("w1"), To: endCoordinator}, false, ""},
+		{Direction{From: endMember("w1"), To: endCoordinator, On: true}, true, "give w1.crew>lead.crew, " + c.text()},
+	} {
+		got, err := m.s.SetDirection(ctx, operator(t), fmt.Sprintf("repeat-%d", i), m.id, r.d)
+		if err != nil || got.Changed != r.changed {
+			t.Fatalf("%d: %+v, %v", i, got, err)
+		}
+		m.want(fmt.Sprintf("after request %d", i), m.drain(), r.due)
+	}
+}
+
+// The hub's own time stays the later one, for each hub apart, in the table
+// and in the worker's list, and a change of a direction leaves it.
+func TestHoldRights(t *testing.T) {
+	ctx := context.Background()
+	m := newMailTeam(t)
+	at := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		hub   string
+		until time.Time
+		want  time.Time
+	}{
+		{"other", at.Add(time.Hour), time.Time{}},
+		{"main", at, at},
+		{"main", at.Add(time.Minute), at.Add(time.Minute)},
+		{"main", at, at.Add(time.Minute)},
+	} {
+		if err := m.s.HoldRights(ctx, ReconcilerCaller(), c.hub, c.until); err != nil {
+			t.Fatal(err)
+		}
+		m.must(endMember("w1"), endCoordinator, !c.want.IsZero())
+		teams, err := m.s.RightTeams(ctx, ReconcilerCaller())
+		if err != nil || len(teams) != 1 || !teams[0].NotBefore.Equal(c.want) || !m.table().NotBefore.Equal(c.want) {
+			t.Fatalf("after %+v: %+v, %v", c, teams, err)
+		}
+	}
+}
+
 // An outside name that a member receives later keeps its direction: a
-// repeat is accepted, and off ends it.
+// repeat is accepted, and off ends it for good.
 func TestAnOutsideNameThatBecomesAMembers(t *testing.T) {
 	m := newMailTeam(t)
 	m.must(endName("w9.crew"), endAll, true)
@@ -395,6 +476,11 @@ func TestAnOutsideNameThatBecomesAMembers(t *testing.T) {
 	}
 	m.must(endName("w9.crew"), endAll, false)
 	m.want("off", m.drain(), "withdraw w9.crew>lead.crew, withdraw w9.crew>w1.crew, withdraw w9.crew>w2.crew")
+	m.must(endName("w9.crew"), endAll, false)
+	if _, err := m.set(endName("w9.crew"), endAll, true); !errors.Is(err, ErrInvalid) || strings.Contains(err.Error(), "w9.crew") {
+		t.Fatalf("on again for a member's name: %v", err)
+	}
+	m.want("nothing came back", m.drain(), "")
 }
 
 // A refused call waits longer after each refusal, holds up no other right,
@@ -425,7 +511,9 @@ func TestARefusedRightWaits(t *testing.T) {
 		t.Fatalf("right = %+v", r)
 	}
 	for name, change := range map[string]func(){
-		"a change":  func() { m.must(endMember("w1"), endCoordinator, false) },
+		"a change": func() { // it asks for nothing new: the default covers it
+			m.must(endCoordinator, endMember("w1"), true)
+		},
 		"an ensure": func() { m.name("w1", "w1.crew") },
 	} {
 		if err := m.s.RightRefused(ctx, ReconcilerCaller(), c, "name_inactive"); err != nil {

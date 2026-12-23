@@ -55,6 +55,11 @@ var schemaV45 = []string{
 		next_try TEXT NOT NULL DEFAULT '',
 		PRIMARY KEY (team_id, to_agent, to_name, sender)
 	)`,
+	// The time before which a hub, by its Retry-After, takes no right's call.
+	`CREATE TABLE right_hubs (
+		hub        TEXT PRIMARY KEY,
+		not_before TEXT NOT NULL
+	)`,
 }
 
 const opSetDirection = "team.set_direction"
@@ -119,6 +124,8 @@ type TeamDirections struct {
 	Members               []DirectionMember
 	Directions            []Direction
 	Rights                map[RightKey]Right
+	// NotBefore is the time the hub gave for the next call, zero without one.
+	NotBefore time.Time
 }
 
 // members are the present members at an end.
@@ -238,11 +245,17 @@ func (t TeamDirections) resolve(e DirectionEnd, removed bool) (DirectionEnd, err
 	return e, fmt.Errorf("%w: %d members of the team have that label; name one by its agent ID", ErrInvalid, len(byLabel))
 }
 
-// SetDirection turns a direction on or off and returns it as recorded, with
-// a member named by its agent ID. A repeat changes nothing. Every right of
-// the team that waits for another try is due at once. The operator only.
-func (s *Store) SetDirection(ctx context.Context, c Caller, key, teamID string, d Direction) (Direction, error) {
-	var out Direction
+// DirectionSet is a direction as recorded, with a member named by its agent
+// ID. Changed is false for a repeat, and for the off of one that was not on.
+type DirectionSet struct {
+	Direction
+	Changed bool `json:"changed"`
+}
+
+// SetDirection turns a direction on or off. A change makes every right of
+// the team that waits for another try due at once. The operator only.
+func (s *Store) SetDirection(ctx context.Context, c Caller, key, teamID string, d Direction) (DirectionSet, error) {
+	var out DirectionSet
 	from, ferr := d.From.check(true)
 	to, terr := d.To.check(false)
 	d.From, d.To = from, to
@@ -266,8 +279,11 @@ func (s *Store) SetDirection(ctx context.Context, c Caller, key, teamID string, 
 			if d.From == d.To && d.From.Kind == EndMember {
 				return nil, fmt.Errorf("%w: a member needs no direction to itself", ErrInvalid)
 			}
-			recorded := slices.ContainsFunc(t.Directions, func(o Direction) bool { return o.ends() == d.ends() })
-			if d.From.Kind == EndName && d.On && !recorded && slices.ContainsFunc(t.Members, func(m DirectionMember) bool {
+			at := slices.IndexFunc(t.Directions, func(o Direction) bool { return o.ends() == d.ends() })
+			wasOn := at >= 0 && t.Directions[at].On
+			// A name that became a member's after its direction was recorded
+			// can still be turned off, and stays on until then.
+			if d.From.Kind == EndName && !wasOn && (d.On || at < 0) && slices.ContainsFunc(t.Members, func(m DirectionMember) bool {
 				return !m.Removed && m.Name == d.From.Ref
 			}) {
 				return nil, fmt.Errorf("%w: that is the name of a member of this team; name the member instead (member:AGENT)", ErrInvalid)
@@ -278,10 +294,12 @@ func (s *Store) SetDirection(ctx context.Context, c Caller, key, teamID string, 
 				teamID, d.From.Kind, d.From.Ref, d.To.Kind, d.To.Ref, d.On, formatTime(now)); err != nil {
 				return nil, fmt.Errorf("record the direction: %w", err)
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE team_rights SET tries = 0, next_try = '' WHERE team_id = ?`, teamID); err != nil {
-				return nil, fmt.Errorf("record the direction: %w", err)
+			if d.On != wasOn {
+				if _, err := tx.ExecContext(ctx, `UPDATE team_rights SET tries = 0, next_try = '' WHERE team_id = ?`, teamID); err != nil {
+					return nil, fmt.Errorf("record the direction: %w", err)
+				}
 			}
-			return d, nil
+			return DirectionSet{Direction: d, Changed: d.On != wasOn}, nil
 		},
 	}, &out)
 	return out, err
@@ -303,10 +321,14 @@ func (s *Store) GetTeamDirections(ctx context.Context, c Caller, teamID string) 
 
 func teamDirections(ctx context.Context, q querier, teamID string) (TeamDirections, error) {
 	t := TeamDirections{TeamID: teamID, Rights: map[RightKey]Right{}}
-	err := q.QueryRowContext(ctx, `SELECT name, hub FROM teams WHERE id = ?`, teamID).Scan(&t.TeamName, &t.Hub)
+	var notBefore string
+	err := q.QueryRowContext(ctx, `SELECT name, hub, `+hubNotBefore+` FROM teams WHERE id = ?`, teamID).Scan(&t.TeamName, &t.Hub, &notBefore)
 	if errors.Is(err, sql.ErrNoRows) {
 		return t, fmt.Errorf("team %s: %w", teamID, ErrNotFound)
-	} else if err != nil {
+	} else if err == nil {
+		t.NotBefore, err = parseOptionalTime(notBefore)
+	}
+	if err != nil {
 		return t, fmt.Errorf("read the team: %w", err)
 	}
 	if err := eachRow(ctx, q, func(rows *sql.Rows) error {
@@ -343,18 +365,25 @@ func teamDirections(ctx context.Context, q querier, teamID string) (TeamDirectio
 		if err := rows.Scan(&r.ToAgent, &r.ToName, &r.Sender, &r.Given, &r.again, &r.Refusal, &r.tries, &next); err != nil {
 			return err
 		}
-		if next != "" {
-			var err error
-			if r.nextTry, err = parseTime(next); err != nil {
-				return err
-			}
-		}
+		var err error
+		r.nextTry, err = parseOptionalTime(next)
 		t.Rights[r.RightKey] = r
-		return nil
+		return err
 	}, `SELECT to_agent, to_name, sender, given, again, refusal, tries, next_try FROM team_rights WHERE team_id = ?`, teamID); err != nil {
 		return t, fmt.Errorf("read the team's rights: %w", err)
 	}
 	return t, nil
+}
+
+// hubNotBefore is the hub's time of a row of teams, "" without one.
+const hubNotBefore = `COALESCE((SELECT not_before FROM right_hubs WHERE right_hubs.hub = teams.hub), '')`
+
+// parseOptionalTime reads a time that may be "", the zero time.
+func parseOptionalTime(s string) (time.Time, error) {
+	if s == "" {
+		return time.Time{}, nil
+	}
+	return parseTime(s)
 }
 
 func eachRow(ctx context.Context, q querier, scan func(*sql.Rows) error, query string, args ...any) error {
@@ -413,8 +442,12 @@ func (s *Store) RecordTeamName(ctx context.Context, c Caller, teamID, agentID, n
 	return old, nil
 }
 
-// RightTeam is a team whose rights the worker keeps.
-type RightTeam struct{ TeamID, Hub string }
+// RightTeam is a team whose rights the worker keeps. NotBefore is the time
+// its hub gave for the next call, zero without one.
+type RightTeam struct {
+	TeamID, Hub string
+	NotBefore   time.Time
+}
 
 // RightTeams lists every team that names a hub.
 func (s *Store) RightTeams(ctx context.Context, c Caller) ([]RightTeam, error) {
@@ -425,12 +458,29 @@ func (s *Store) RightTeams(ctx context.Context, c Caller) ([]RightTeam, error) {
 	err := s.snapshot(ctx, func(q querier) error {
 		return eachRow(ctx, q, func(rows *sql.Rows) error {
 			var t RightTeam
-			err := rows.Scan(&t.TeamID, &t.Hub)
+			var notBefore string
+			err := rows.Scan(&t.TeamID, &t.Hub, &notBefore)
+			if err == nil {
+				t.NotBefore, err = parseOptionalTime(notBefore)
+			}
 			out = append(out, t)
 			return err
-		}, `SELECT id, hub FROM teams WHERE hub != '' ORDER BY id`)
+		}, `SELECT id, hub, `+hubNotBefore+` FROM teams WHERE hub != '' ORDER BY id`)
 	})
 	return out, err
+}
+
+// HoldRights records the time before which the hub takes no right's call.
+// It outlasts a stop of aicrewd, and an earlier time never shortens it.
+func (s *Store) HoldRights(ctx context.Context, c Caller, hub string, until time.Time) error {
+	if err := requireReconciler(c); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO right_hubs (hub, not_before) VALUES (?, ?)
+		ON CONFLICT DO UPDATE SET not_before = max(not_before, excluded.not_before)`, hub, formatTime(until)); err != nil {
+		return fmt.Errorf("record the hub's wait: %w", err)
+	}
+	return nil
 }
 
 // RightCall is the one call to the hub that is due next.

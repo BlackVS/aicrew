@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -248,6 +249,7 @@ func (e *lifeEnv) dump(t *testing.T) string {
 		`SELECT id || label || revision || COALESCE(linked_user_id, '') || COALESCE(linked_token_id, '') FROM agents ORDER BY 1`,
 		`SELECT id || state || generation FROM sessions ORDER BY 1`,
 		`SELECT team_id || agent_id || name FROM team_names ORDER BY 1`,
+		`SELECT team_id || from_kind || from_ref || to_kind || to_ref || enabled FROM team_directions ORDER BY 1`,
 		`SELECT to_agent || to_name || sender || given FROM team_rights ORDER BY 1`,
 		`SELECT id || state || revision FROM invitations ORDER BY 1`,
 		`SELECT id || state FROM challenges ORDER BY 1`,
@@ -738,6 +740,99 @@ func TestACallerThatHangsUp(t *testing.T) {
 	}
 }
 
+// A direction whose sender is the member's own hub name ends in the act's
+// commit: by the name the hub answered when aicrewd has no record of it, by
+// the record when the hub has no name. A refused act leaves it on, before the
+// disable and after it. Another team's direction stays.
+func TestANamedSenderAndTheAct(t *testing.T) {
+	ctx := context.Background()
+	for _, act := range []string{"removal", "rebind"} {
+		for _, known := range []string{"by both", "by the hub", "by aicrewd", "by neither"} {
+			t.Run(act+", the name is known "+known, func(t *testing.T) {
+				e := setupLife(t)
+				id := e.worker.agent.ID
+				db, err := sql.Open("sqlite", e.storePath+"?_pragma=busy_timeout(60000)")
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer db.Close()
+				// An outside name until the worker's ensure is recorded.
+				if _, err := db.Exec(`DELETE FROM team_names WHERE agent_id = ?`, id); err != nil {
+					t.Fatal(err)
+				}
+				other, err := e.store.CreateTeam(ctx, e.op, "other", store.NewTeam{Name: "other", Hub: coordHubAlias})
+				if err != nil {
+					t.Fatal(err)
+				}
+				named := store.Direction{From: store.DirectionEnd{Kind: store.EndName, Ref: "worker.crew"}, To: store.DirectionEnd{Kind: store.EndAll}, On: true}
+				for _, team := range []string{e.team.ID, other.ID} {
+					if _, err := e.store.SetDirection(ctx, e.op, "named-"+team, team, named); err != nil {
+						t.Fatal(err)
+					}
+				}
+				isOn := func(team string) bool {
+					d, err := e.store.GetTeamDirections(ctx, e.op, team)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return slices.Contains(d.Directions, named)
+				}
+				if known == "by both" || known == "by aicrewd" {
+					e.ensured(t, e.worker.token, http.StatusOK, "")
+				}
+				if known == "by aicrewd" || known == "by neither" {
+					e.h.mu.Lock()
+					delete(e.h.names, e.team.ID+"/"+id)
+					e.h.mu.Unlock()
+				}
+				e.srv.rightsPass(ctx)
+				if !strings.Contains(e.rightsOf(id), "worker.crew>") {
+					t.Fatalf("no right to withdraw: %q", e.rightsOf(id))
+				}
+				var code, ch string
+				if act == "rebind" {
+					code, ch = e.rebind(t, "new")
+				}
+				do := func(key string) reply {
+					if act == "rebind" {
+						return e.redeem(t, key, code, ch, "new")
+					}
+					_, r := e.remove(t, id)
+					return r
+				}
+				before := e.dump(t)
+				e.h.on(nil, func(context.Context, string) error {
+					return &hubteams.Error{Code: hubteams.CodeUnavailable, Reason: "timeout"}
+				})
+				if r := do("r1"); r.body["code"] != "name_outcome_unknown" {
+					t.Fatalf("no answer: %d %s", r.status, r.raw)
+				}
+				e.same(t, "an act the hub did not answer", before)
+				e.h.on(nil, func(context.Context, string) error {
+					_, err := e.offer(t, "o-1", "task-1")
+					return err
+				})
+				if r := do("r1"); r.body["code"] != "work_outstanding" || !isOn(e.team.ID) {
+					t.Fatalf("work offered meanwhile: %d %s, on %v", r.status, r.raw, isOn(e.team.ID))
+				}
+				e.h.on(nil, nil)
+				if _, err := db.Exec(`DELETE FROM attempts`); err != nil {
+					t.Fatal(err)
+				}
+				if r := do("r1"); r.status != http.StatusOK {
+					t.Fatalf("the act: %d %s", r.status, r.raw)
+				}
+				e.srv.rightsPass(ctx)
+				// A name that neither knows was never the member's.
+				kept := known == "by neither"
+				if isOn(e.team.ID) != kept || strings.Contains(e.rightsOf(id), "worker.crew>") != kept || !isOn(other.ID) {
+					t.Fatalf("after the act: on %v, rights %q, the other team's on %v", isOn(e.team.ID), e.rightsOf(id), isOn(other.ID))
+				}
+			})
+		}
+	}
+}
+
 // The membership removed and added again while the hub answers is not
 // removed.
 func TestRemovalOfAChangedMembership(t *testing.T) {
@@ -746,7 +841,7 @@ func TestRemovalOfAChangedMembership(t *testing.T) {
 	e.h.on(nil, func(context.Context, string) error {
 		m, err := e.store.MemberToRemove(ctx, e.op, e.team.ID, id)
 		if err == nil {
-			err = e.store.RemoveMember(ctx, e.op, "between", e.team.ID, id, m.Revision)
+			err = e.store.RemoveMember(ctx, e.op, "between", e.team.ID, id, m.Revision, "")
 		}
 		if err == nil {
 			_, err = e.store.AddMember(ctx, e.op, "between-2", e.team.ID, id, store.RoleWorker)
@@ -924,7 +1019,7 @@ func TestRebindDisablesEveryName(t *testing.T) {
 	}
 	m, err := e.store.MemberToRemove(ctx, e.op, other.ID, id)
 	if err == nil {
-		err = e.store.RemoveMember(ctx, e.op, "other-2", other.ID, id, m.Revision)
+		err = e.store.RemoveMember(ctx, e.op, "other-2", other.ID, id, m.Revision, "")
 	}
 	if err != nil {
 		t.Fatal(err)

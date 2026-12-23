@@ -738,15 +738,17 @@ type memberRemove struct {
 	TeamID           string `json:"team_id"`
 	AgentID          string `json:"agent_id"`
 	ExpectedRevision int64  `json:"expected_revision"`
+	HubName          string `json:"hub_name,omitempty"`
 }
 
 // RemoveMember removes a membership. Operator only. The row is kept, marked
 // removed, with its revision advanced, and the audit log keeps the history.
 // The member's active session ends and its generation advances. A member with
 // open work in the team stays. The caller has disabled the member's hub name
-// and holds it (removal.go).
-func (s *Store) RemoveMember(ctx context.Context, c Caller, key, teamID, agentID string, expectedRevision int64) error {
-	in := memberRemove{TeamID: teamID, AgentID: agentID, ExpectedRevision: expectedRevision}
+// and holds it (removal.go); hubName is the name the hub answered, "" for
+// none. The directions that name it as their sender end.
+func (s *Store) RemoveMember(ctx context.Context, c Caller, key, teamID, agentID string, expectedRevision int64, hubName string) error {
+	in := memberRemove{TeamID: teamID, AgentID: agentID, ExpectedRevision: expectedRevision, HubName: hubName}
 	return s.run(ctx, c, command{
 		op: opRemoveMember, scope: teamID, key: key, input: in, authorize: requireOperator,
 		apply: func(ctx context.Context, tx *sql.Tx, now time.Time) (any, error) {
@@ -765,6 +767,9 @@ func (s *Store) RemoveMember(ctx context.Context, c Caller, key, teamID, agentID
 				return nil, err
 			}
 			if err := endActiveSession(ctx, tx, teamID, agentID, now); err != nil {
+				return nil, err
+			}
+			if err := endNamedDirections(ctx, tx, teamID, agentID, hubName, now); err != nil {
 				return nil, err
 			}
 			return in, nil

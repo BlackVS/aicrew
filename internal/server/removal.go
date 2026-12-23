@@ -18,10 +18,12 @@ import (
 // completion (redemption.go). The store's hold on the agent's name keeps an
 // ensure out of either (store.HoldAgentName).
 
-// nameActBudget bounds a whole ensure, removal or completion from the
-// request's entry: the wait for the agent's name, the hub's calls and the
-// commit. It is shorter than writeTimeout, so that the refusal of an act
-// that ran out of it can still be written.
+// nameActBudget bounds an ensure, a removal and a completion from the
+// request's entry: the wait for the agent's name and the hub's calls, and
+// the commit of the last two. aicrewd's record of what the hub answered an
+// ensure, and of a time the hub gave, is written outside it. It is shorter
+// than writeTimeout, so that the refusal of an act that ran out of it can
+// still be written.
 const nameActBudget = 13 * time.Second
 
 // nameActContext is the act's context: the request's values and the act's
@@ -160,7 +162,7 @@ func (s *Server) removeMember(w http.ResponseWriter, r *http.Request, op store.C
 		}
 	}
 	if !m.Removed {
-		if err := s.store.RemoveMember(ctx, op, commandKey(), m.TeamID, m.AgentID, m.Revision); err != nil {
+		if err := s.store.RemoveMember(ctx, op, commandKey(), m.TeamID, m.AgentID, m.Revision, out.Name); err != nil {
 			return fail(err, out.HubName == opapi.HubNameDisabled)
 		}
 		s.kickRights()
@@ -169,8 +171,8 @@ func (s *Server) removeMember(w http.ResponseWriter, r *http.Request, op store.C
 	return "ok", m.TeamID
 }
 
-// removalFail answers a removal that was refused. The store is unchanged by
-// every one of them.
+// removalFail answers a removal that was refused. No refusal changes the
+// store, but for the time that a hub's refusal gave (holdRights).
 func (s *Server) removalFail(w http.ResponseWriter, err error, disabled bool) string {
 	status, code, msg := http.StatusConflict, "", ""
 	err = outOfTime(err)

@@ -124,7 +124,7 @@ func TestZeroCallerHasNoAuthority(t *testing.T) {
 		}(),
 		"add member":    func() error { _, err := s.AddMember(ctx, zero, "k", tm.ID, a.ID, RoleWorker); return err }(),
 		"set role":      func() error { _, err := s.SetMemberRole(ctx, zero, "k", tm.ID, a.ID, 1, RoleWorker); return err }(),
-		"remove member": s.RemoveMember(ctx, zero, "k", tm.ID, a.ID, 1),
+		"remove member": s.RemoveMember(ctx, zero, "k", tm.ID, a.ID, 1, ""),
 	}
 	for name, err := range checks {
 		if !errors.Is(err, ErrForbidden) {
@@ -486,13 +486,13 @@ func TestMembershipLifecycle(t *testing.T) {
 	if _, err := s.SetMemberRole(ctx, op, "r2", tm.ID, a.ID, m.Revision, RoleWorker); !errors.Is(err, ErrRevisionConflict) {
 		t.Errorf("stale role change: %v", err)
 	}
-	if err := s.RemoveMember(ctx, op, "x1", tm.ID, a.ID, m2.Revision); err != nil {
+	if err := s.RemoveMember(ctx, op, "x1", tm.ID, a.ID, m2.Revision, ""); err != nil {
 		t.Fatal(err)
 	}
 	if members, err := s.ListMembers(ctx, tm.ID); err != nil || len(members) != 0 {
 		t.Fatalf("members after removal = %+v, %v", members, err)
 	}
-	if err := s.RemoveMember(ctx, op, "x2", tm.ID, a.ID, m2.Revision); !errors.Is(err, ErrNotFound) {
+	if err := s.RemoveMember(ctx, op, "x2", tm.ID, a.ID, m2.Revision, ""); !errors.Is(err, ErrNotFound) {
 		t.Errorf("remove missing membership: %v", err)
 	}
 }
@@ -510,7 +510,7 @@ func TestStaleMembershipCommandsDoNotTouchReplacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RemoveMember(ctx, op, "remove-1", tm.ID, a.ID, old.Revision); err != nil {
+	if err := s.RemoveMember(ctx, op, "remove-1", tm.ID, a.ID, old.Revision, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.SetMemberRole(ctx, op, "role-removed", tm.ID, a.ID, old.Revision, RoleIndependent); !errors.Is(err, ErrNotFound) {
@@ -528,7 +528,7 @@ func TestStaleMembershipCommandsDoNotTouchReplacement(t *testing.T) {
 	if _, err := s.SetMemberRole(ctx, op, "role-stale", tm.ID, a.ID, old.Revision, RoleWorker); !errors.Is(err, ErrRevisionConflict) {
 		t.Errorf("stale role change: got %v, want ErrRevisionConflict", err)
 	}
-	if err := s.RemoveMember(ctx, op, "remove-stale", tm.ID, a.ID, old.Revision); !errors.Is(err, ErrRevisionConflict) {
+	if err := s.RemoveMember(ctx, op, "remove-stale", tm.ID, a.ID, old.Revision, ""); !errors.Is(err, ErrRevisionConflict) {
 		t.Errorf("stale removal: got %v, want ErrRevisionConflict", err)
 	}
 	members, err := s.ListMembers(ctx, tm.ID)

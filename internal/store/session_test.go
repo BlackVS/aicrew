@@ -358,7 +358,7 @@ func TestRoleChangeAndRemovalEndTheSession(t *testing.T) {
 	if err != nil || coord.Role != RoleCoordinator || coord.CoordinatorGeneration == 0 {
 		t.Fatalf("start as coordinator = %+v, %v", coord, err)
 	}
-	if err := s.RemoveMember(ctx, op, "remove-1", tm.ID, a.ID, m.Revision); err != nil {
+	if err := s.RemoveMember(ctx, op, "remove-1", tm.ID, a.ID, m.Revision, ""); err != nil {
 		t.Fatal(err)
 	}
 	removed, err := s.GetSession(ctx, coord.ID)
@@ -571,7 +571,7 @@ func TestListTeams(t *testing.T) {
 	}
 	for _, m := range ms {
 		if m.AgentID == lead.ID {
-			if err := s.RemoveMember(ctx, operator(t), "remove-lead", crewB.ID, lead.ID, m.Revision); err != nil {
+			if err := s.RemoveMember(ctx, operator(t), "remove-lead", crewB.ID, lead.ID, m.Revision, ""); err != nil {
 				t.Fatal(err)
 			}
 		}

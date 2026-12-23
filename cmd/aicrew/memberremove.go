@@ -102,6 +102,7 @@ func printRemoval(w io.Writer, r opapi.MemberRemoval) {
 		fmt.Fprintln(w, "  The hub's administrator sees the name's state with:")
 		fmt.Fprintf(w, "    aimem names hub show %s --hub https://HOST:PORT --admin-token-file PATH\n", r.Name)
 	}
-	fmt.Fprintln(w, "  If it is active, or to be sure without that, repeat the removal, which disables it again:")
+	fmt.Fprintln(w, "  If it is active, or to be sure without that, repeat the removal, which disables it again.")
+	fmt.Fprintln(w, "  Connection options that you gave as flags are needed again; they are not shown here:")
 	fmt.Fprintf(w, "    %s\n", removeCommand(r))
 }

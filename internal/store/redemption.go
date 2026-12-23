@@ -165,15 +165,15 @@ func (s *Store) CompleteRedemption(ctx context.Context, v Verifier, key string, 
 		return out, err
 	}
 
-	named := false
+	var names map[string]string
 	if sc.purpose == PurposeRebind {
 		release, err := s.HoldAgentName(ctx, sc.agentID)
 		if err != nil {
 			return out, err
 		}
 		defer release()
-		if named, err = s.disableForRebind(ctx, code, challengeID, id); err != nil {
-			return out, markNamed(err, named)
+		if names, err = s.disableForRebind(ctx, code, challengeID, id); err != nil {
+			return out, markNamed(err, names)
 		}
 	}
 
@@ -186,17 +186,22 @@ func (s *Store) CompleteRedemption(ctx context.Context, v Verifier, key string, 
 		if err != nil {
 			return nil, err
 		}
+		if res.Rebound {
+			if err := forgetNames(ctx, tx, res.AgentID, names, now); err != nil {
+				return nil, err
+			}
+		}
 		if _, err := markInvitationRedeemed(ctx, tx, inv, now); err != nil {
 			return nil, err
 		}
 		return res, nil
 	}
-	return out, markNamed(s.run(ctx, holder, cmd, &out), named)
+	return out, markNamed(s.run(ctx, holder, cmd, &out), names)
 }
 
 // markNamed adds ErrNameDisabled to a refusal that came after a disable.
-func markNamed(err error, named bool) error {
-	if err == nil || !named {
+func markNamed(err error, names map[string]string) error {
+	if err == nil || len(names) == 0 {
 		return err
 	}
 	return fmt.Errorf("%w (%w)", err, ErrNameDisabled)

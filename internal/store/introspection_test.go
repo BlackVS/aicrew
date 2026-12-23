@@ -279,7 +279,7 @@ func TestSessionHandleRevocation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := s.RemoveMember(ctx, operator(t), "remove", tm.ID, m.agent.ID, ms.Revision); err != nil {
+			if err := s.RemoveMember(ctx, operator(t), "remove", tm.ID, m.agent.ID, ms.Revision, ""); err != nil {
 				t.Fatal(err)
 			}
 			return m

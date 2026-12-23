@@ -214,11 +214,6 @@ func (s *Store) bindInvitation(ctx context.Context, tx *sql.Tx, sc InvitationSco
 			if err := setLink(ctx, tx, bound.ID, id, now); err != nil {
 				return LinkResult{}, err
 			}
-			// The names stay the earlier user's. Forgotten here, no direction
-			// covers them, and their rights are withdrawn (directions.go).
-			if _, err := tx.ExecContext(ctx, `DELETE FROM team_names WHERE agent_id = ?`, bound.ID); err != nil {
-				return LinkResult{}, fmt.Errorf("forget the agent's hub names: %w", err)
-			}
 			res.Rebound = true
 		}
 		res.AgentID = bound.ID

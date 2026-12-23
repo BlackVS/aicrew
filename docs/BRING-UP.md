@@ -1077,12 +1077,14 @@ aicrew member remove --team-name crew --agent MEMBER
 
 aicrewd first has the hub disable the member's hub name, then removes the
 member and withdraws the rights to and from the name. With open work, or when
-the hub does not say that the name is disabled, the command is refused, says
-why, and the member stays. When the refusal says that the name stays
-disabled, the member's launcher enables it at its next start. Check: <!-- check: member-removed -->
+the hub says neither that the name is disabled nor that it has no name for the
+member, the command is refused, says why, and the member stays. When the
+refusal says that the name stays disabled, the member's launcher enables it at
+its next start. Check: <!-- check: member-removed -->
 the command exits 0 and says `the hub answered that the name NAME is
-disabled`, and `aicrew team state` lists the member under `removed` and no
-longer under `members`.
+disabled`, or that it has no name for a member that never got one, and
+`aicrew team state` lists the member under `removed` and no longer under
+`members`.
 
 - To put another agent in its place, give it another label: the hub keeps the
   name for the removed member.

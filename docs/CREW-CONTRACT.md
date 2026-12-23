@@ -1563,7 +1563,9 @@ over the team's present members whose hub name aicrewd knows, never a name
 to itself. aicrewd learns a member's name when its launcher ensures it. So
 a member that joins, returns or is removed changes the rights and not the
 table: a direction that names a removed member stays recorded, says so, and
-applies again when the member is added again. A rebind drops aicrewd's record
+applies again when the member is added again; one that has the member's hub
+name as a `name:` sender is turned off by the removal or the rebind instead
+("Removing a member and moving an agent"). A rebind drops aicrewd's record
 of the agent's names, so the rights to and from them are withdrawn.
 Turning one direction off
 withdraws a right only when no other direction that is on asks for it.
@@ -1611,8 +1613,9 @@ says whether the hub has taken it.
 - The hub does not say whether a sender's name exists, so a misspelled
   outside name is accepted. A present member's name is refused, for `off` as
   for `on`, since `member:` names the member. An outside name that a member
-  of the team receives later keeps its direction until it is turned off, and
-  is then not turned on again as `name:`; `member:` names it from then on.
+  of the team receives later keeps its direction until it is turned off, or
+  until the member is removed or its agent rebound. While the member has the
+  name, it is not turned on again as `name:`; `member:` names it.
 - A member's hub name changes only by an operator's act outside aicrew's
   commands: another service ID, another hub, or a name removed on the hub.
   The hub's calls name the recipient by its membership, so aicrewd cannot
@@ -1640,8 +1643,13 @@ use of the member's hub name, and both follow one order:
    earlier included. A team without a hub has no name to disable. A rebind to
    the user the agent already has disables nothing.
 3. **Commit.** One transaction checks the work again, then removes the
-   membership or replaces the link, and ends the sessions. From here the
-   member's next request is refused.
+   membership or replaces the link, and ends the sessions. It also turns off
+   every direction of the team whose sender is `name:` with the member's hub
+   name, so that the name's rights do not outlast the membership; the operator
+   can turn one on again. The name is the one the hub answered to the disable
+   and the one aicrewd recorded; when the hub has none and none is recorded,
+   there is nothing to turn off. From here the member's next request is
+   refused.
 4. **Rights.** The worker of "Who may write to whom" withdraws the rights to
    and from the name.
 
@@ -1661,8 +1669,10 @@ answer and commits or refuses as it would have. The hold is in aicrewd's
 memory and ends with it.
 
 **What a refused act leaves.**
-- A hub that does not answer `disabled` refuses the act, and aicrewd's store
-  is unchanged: the member stays, or the link and the invitation stand. The
+- A hub that answers neither `disabled` nor that it has no name for the
+  membership refuses the act. aicrewd's store is unchanged, except for the
+  time that a refusal gave (`Retry-After`): the member stays, or the link and
+  the invitation stand. The
   hub may have disabled the name all the same when its answer was lost.
 - Work offered between the disable and the commit refuses the act with
   `work_outstanding`: the member stays, and its name stays disabled.
@@ -1693,6 +1703,11 @@ administrator sees the name's state with `aimem names hub show`. The repair
 is the removal repeated by the agent's ID, which disables the name again.
 After a rebind it is to remove the member and invite the new user again.
 aicrewd does not repeat the disable by itself.
+
+**A named limit: another team's direction.** A team of the same hub whose
+operator allowed the name as an outside sender keeps that direction and its
+rights: the act changes the member's own team only, and for a rebind the teams
+of the agent. The operator turns it off there with `aicrew team mail off`.
 
 **A team does not move to another hub**: `aicrew team register --hub` with a
 hub other than the team's is refused, so no name is left on an earlier hub.

@@ -161,9 +161,9 @@ func New(cfg Config, st *store.Store, log *slog.Logger, opts ...Option) (*Server
 	for _, o := range opts {
 		o(s)
 	}
-	st.SetNameDisabler(func(ctx context.Context, alias, teamID, agentID string) (bool, error) {
-		_, found, err := s.disableName(ctx, alias, teamID, agentID)
-		return found, err
+	st.SetNameDisabler(func(ctx context.Context, alias, teamID, agentID string) (string, error) {
+		n, _, err := s.disableName(ctx, alias, teamID, agentID)
+		return n.Name, err
 	})
 	s.challengeLimit = newLimiter(ChallengesPerMinute, time.Minute)
 	s.tokenLimit = newLimiter(ExchangesPerMinute, time.Minute)

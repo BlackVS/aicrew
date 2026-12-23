@@ -44,7 +44,8 @@ func TestResolveRemoval(t *testing.T) {
 // prints is one the program takes.
 func TestPrintRemoval(t *testing.T) {
 	const late = "  a request for the name that the hub received before and finishes late can still enable it.\n"
-	const again = "  If it is active, or to be sure without that, repeat the removal, which disables it again:\n" +
+	const again = "  If it is active, or to be sure without that, repeat the removal, which disables it again.\n" +
+		"  Connection options that you gave as flags are needed again; they are not shown here:\n" +
 		"    aicrew member remove --team team-1 --agent id-1\n"
 	r := opapi.MemberRemoval{TeamID: "team-1", AgentID: "id-1", Label: "w1"}
 	disabled := "  the hub answered that the name w1.crew is disabled\n" +

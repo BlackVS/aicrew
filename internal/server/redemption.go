@@ -189,7 +189,7 @@ func (s *Server) completeInvitation(w http.ResponseWriter, r *http.Request) {
 		s.refuseRedemption(w, r, "aimem_unconfigured", 0)
 		return
 	}
-	ctx, cancel := nameActContext(r, false)
+	ctx, cancel := nameActContext(r)
 	defer cancel()
 	res, err := s.store.CompleteRedemption(ctx, s.verifier, key, store.NewSecret(req.Code), req.ChallengeID,
 		store.NewSecret(req.Receipt))

@@ -24,14 +24,11 @@ import (
 // that ran out of it can still be written.
 const nameActBudget = 13 * time.Second
 
-// nameActContext is the request's context with the act's deadline. detached
-// keeps the act going when the caller hangs up.
-func nameActContext(r *http.Request, detached bool) (context.Context, context.CancelFunc) {
-	ctx := r.Context()
-	if detached {
-		ctx = context.WithoutCancel(ctx)
-	}
-	return context.WithDeadline(ctx, requestEntry(r).Add(nameActBudget))
+// nameActContext is the act's context: the request's values and the act's
+// deadline. A caller that hangs up does not end the act, so that the agent's
+// name is let go only once the hub has answered or the deadline has passed.
+func nameActContext(r *http.Request) (context.Context, context.CancelFunc) {
+	return context.WithDeadline(context.WithoutCancel(r.Context()), requestEntry(r).Add(nameActBudget))
 }
 
 // outOfTime makes the end of the act's deadline store.ErrInProgress.
@@ -138,7 +135,7 @@ func (s *Server) removeMember(w http.ResponseWriter, r *http.Request, op store.C
 		adminRefuse(w, http.StatusBadRequest, opapi.CodeInvalid, "the body names the team and the agent by ID")
 		return opapi.CodeInvalid, ""
 	}
-	ctx, cancel := nameActContext(r, true)
+	ctx, cancel := nameActContext(r)
 	defer cancel()
 	fail := func(err error, disabled bool) (string, string) { return s.removalFail(w, err, disabled), "" }
 	release, err := s.store.HoldAgentName(ctx, req.AgentID)

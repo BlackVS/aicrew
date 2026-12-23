@@ -556,6 +556,19 @@ func answered(t *testing.T, what string, ch chan reply) reply {
 	}
 }
 
+// arrived waits until the hub got the held call of an act, and fails when
+// the act ends without one.
+func arrived[T any](t *testing.T, inside chan struct{}, act chan T) {
+	t.Helper()
+	select {
+	case <-inside:
+	case <-act:
+		t.Fatal("the act ended and the hub was not called")
+	case <-time.After(hangGuard):
+		t.Fatal("the hub was not called")
+	}
+}
+
 // notYet fails when ch is answered while the other act is held: a short
 // look, which can only miss a fault and never report a false one.
 func notYet(t *testing.T, what string, ch chan reply) {
@@ -586,7 +599,7 @@ func TestAnEnsureDuringARemoval(t *testing.T) {
 				return nil
 			})
 			removal := e.background(func() reply { _, r := e.remove(t, id); return r })
-			<-inside
+			arrived(t, inside, removal)
 			ensure := e.background(func() reply { return e.ensureName(t, e.worker.token, map[string]any{"client": "claude"}) })
 			second := e.background(func() reply { _, r := e.remove(t, id); return r })
 			e.ensured(t, e.indep.token, http.StatusOK, "")
@@ -641,7 +654,7 @@ func TestARemovalDuringAnEnsure(t *testing.T) {
 		}
 		close(gone)
 	}()
-	<-inside
+	arrived(t, inside, gone)
 	hangUp()
 	<-gone
 	removal := e.background(func() reply { _, r := e.remove(t, id); return r })
@@ -652,6 +665,76 @@ func TestARemovalDuringAnEnsure(t *testing.T) {
 	}
 	if r := answered(t, "the removal", removal); r.status != http.StatusOK || e.h.state(e.team.ID, id) != "disabled" {
 		t.Fatalf("%d %s, the name is %s", r.status, r.raw, e.h.state(e.team.ID, id))
+	}
+}
+
+// A caller that hangs up while the hub holds the disable does not end the
+// act: the hub's answer is read, and the removal and the rebind are done.
+func TestACallerThatHangsUp(t *testing.T) {
+	for _, act := range []string{"removal", "rebind"} {
+		t.Run(act, func(t *testing.T) {
+			e := setupLife(t)
+			id := e.worker.agent.ID
+			path, token, body := opapi.MemberRemovePath, e.opToken, map[string]string{"team_id": e.team.ID, "agent_id": id}
+			if act == "rebind" {
+				code, ch := e.rebind(t, "new")
+				path, token, body = InvitationCompletePath, "", map[string]string{"code": code, "challenge_id": ch, "receipt": e.vouch("new")}
+			}
+			inside, ended := make(chan struct{}), make(chan error, 1)
+			gate, open := opened(t)
+			e.h.on(nil, func(ctx context.Context, _ string) error {
+				close(inside)
+				<-gate
+				ended <- ctx.Err()
+				return nil
+			})
+			raw, _ := json.Marshal(body)
+			ctx, hangUp := context.WithCancel(context.Background())
+			defer hangUp()
+			req, _ := http.NewRequestWithContext(ctx, http.MethodPost, e.url(path), strings.NewReader(string(raw)))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Idempotency-Key", "hang-up")
+			if token != "" {
+				req.Header.Set("Authorization", "Bearer "+token)
+			}
+			gone := make(chan error, 1)
+			go func() {
+				resp, err := e.client.Do(req)
+				if err == nil {
+					resp.Body.Close()
+				}
+				gone <- err
+			}()
+			arrived(t, inside, gone)
+			hangUp()
+			if err := <-gone; !errors.Is(err, context.Canceled) {
+				t.Fatalf("the caller did not hang up: %v", err)
+			}
+			time.Sleep(50 * time.Millisecond) // the service sees the closed connection; a shorter look only misses a fault
+			open()
+			if err := <-ended; err != nil {
+				t.Fatalf("the hang-up ended the hub's call: %v", err)
+			}
+			// The act holds the agent's name until it is done.
+			wait, cancel := context.WithTimeout(context.Background(), hangGuard)
+			defer cancel()
+			release, err := e.store.HoldAgentName(wait, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			release()
+			m, err := e.store.MemberToRemove(context.Background(), e.op, e.team.ID, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a, err := e.store.GetAgent(context.Background(), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m.Removed != (act == "removal") || (a.Linked.UserID == "user-new") != (act == "rebind") || e.h.state(e.team.ID, id) != "disabled" {
+				t.Fatalf("removed %v, linked to %s, the name is %s", m.Removed, a.Linked.UserID, e.h.state(e.team.ID, id))
+			}
+		})
 	}
 }
 
@@ -1071,7 +1154,7 @@ func TestAnEnsureDuringARebind(t *testing.T) {
 			}
 			e.h.on(nil, func(context.Context, string) error { close(inside); <-gate; return nil })
 			rebind := e.background(func() reply { return e.redeem(t, "r1", code, ch, "new") })
-			<-inside
+			arrived(t, inside, rebind)
 			ensure := e.background(func() reply { return e.ensureName(t, e.worker.token, map[string]any{"client": "claude"}) })
 			notYet(t, "the ensure", ensure)
 			open()

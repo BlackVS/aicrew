@@ -95,7 +95,7 @@ func (s *Server) ensureTeamName(w http.ResponseWriter, r *http.Request) {
 	// is refused: the ensure waits for it and reads the session again. From
 	// there on the member's hang-up does not stop it, so that the hub's
 	// answer is known before the agent's name is let go.
-	ctx, cancel := nameActContext(r, true)
+	ctx, cancel := nameActContext(r)
 	defer cancel()
 	release, err := s.store.HoldAgentName(ctx, m.AgentID)
 	if err == nil {

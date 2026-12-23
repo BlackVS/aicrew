@@ -1336,8 +1336,8 @@ never part of an answer, a record or a log.
 - One act at a time works on an agent's hub name: an ensure, a removal or a
   rebind ("Removing a member and moving an agent"). An ensure that waited
   reads its session again before it asks the hub, so it is refused when the
-  other act ended the session. A member that hangs up does not end a call
-  that aicrewd has sent. An ensure that gets no turn in time is refused
+  other act ended the session. A member that hangs up does not end the
+  ensure. An ensure that gets no turn in time is refused
   `request_in_progress`, and the hub was not asked.
 - The answer is the name, its address, its state and `created`, which
   says whether this ensure registered it. A repeat answers the same name:
@@ -1655,8 +1655,10 @@ earlier user, and the member works without a hub name.
 
 **One act at a time.** aicrewd holds the agent for the whole act, so that an
 ensure either ends before the disable or finds its session ended after the
-commit. Acts on other agents do not wait. The hold is in aicrewd's memory
-and ends with it.
+commit. Acts on other agents do not wait. A caller that hangs up, the
+operator or the member's join, does not end the act: aicrewd reads the hub's
+answer and commits or refuses as it would have. The hold is in aicrewd's
+memory and ends with it.
 
 **What a refused act leaves.**
 - A hub that does not answer `disabled` refuses the act, and aicrewd's store

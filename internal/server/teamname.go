@@ -94,6 +94,7 @@ func (s *Server) ensureTeamName(w http.ResponseWriter, r *http.Request) {
 	n, err := hub.teams.EnsureTeamName(r.Context(), m.TeamID, m.AgentID, hubteams.TeamNameRequest{
 		RedemptionID: m.RedemptionID, Label: m.Label, Client: client, Role: string(m.Role)})
 	if err != nil {
+		s.holdRights(r.Context(), m.Hub, err)
 		code, message, retryAfter := teamNameRefusal(err)
 		s.log.Warn("ensure a member's hub name", "team", m.TeamID, "agent", m.AgentID, "code", code, "hub", hubteams.Code(err),
 			"reason", hubReason(err))

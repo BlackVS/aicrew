@@ -89,6 +89,11 @@ func TestMailText(t *testing.T) {
 			withdrawing: []opapi.TeamRight{pending},
 			want: "member:id-1 (w1) -> coordinator: off, recorded, not yet applied: 1 right still to withdraw\n" +
 				"the hub may still let w1.crew write to lead.crew; aicrewd tries again by itself\n"},
+		"turned off for a removed member and not applied": {v: opapi.TeamDirection{From: opapi.DirectionEnd{Kind: "member", Ref: "id-1", Label: "w1", Removed: true},
+			To: coord, Changed: true},
+			withdrawing: []opapi.TeamRight{pending},
+			want: "member:id-1 (w1, removed) -> coordinator: off\n" +
+				"the hub may still let w1.crew write to lead.crew; aicrewd tries again by itself\n"},
 		"off and not applied": {problem: "hub_unavailable", v: opapi.TeamDirection{From: w1, To: coord, Withdrawing: []opapi.TeamRight{pending}},
 			withdrawing: []opapi.TeamRight{pending},
 			want: "member:id-1 (w1) -> coordinator: off, recorded, not yet applied: 1 right still to withdraw\n" +

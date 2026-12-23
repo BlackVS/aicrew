@@ -76,7 +76,7 @@ func (m *mailTeam) must(from, to DirectionEnd, on bool) {
 
 func (m *mailTeam) next() (RightCall, bool) {
 	m.t.Helper()
-	c, ok, err := m.s.NextRight(context.Background(), ReconcilerCaller(), m.id)
+	c, ok, err := m.s.NextRight(context.Background(), ReconcilerCaller(), m.id, time.Now())
 	if err != nil {
 		m.t.Fatal(err)
 	}
@@ -250,7 +250,7 @@ func TestDirectionsCallers(t *testing.T) {
 	for _, c := range []Caller{{}, agent, operator(t)} {
 		_, nameErr := m.s.RecordTeamName(ctx, c, m.id, m.agent["w1"], "x")
 		_, teamsErr := m.s.RightTeams(ctx, c)
-		_, _, nextErr := m.s.NextRight(ctx, c, m.id)
+		_, _, nextErr := m.s.NextRight(ctx, c, m.id, time.Now())
 		for _, err := range []error{nameErr, teamsErr, nextErr, m.s.RightDone(ctx, c, RightCall{}), m.s.RightRefused(ctx, c, RightCall{}, "x"),
 			m.s.HoldRights(ctx, c, "main", time.Now())} {
 			if !errors.Is(err, ErrForbidden) {
@@ -434,8 +434,8 @@ func TestARepeatEndsNoWait(t *testing.T) {
 	}
 }
 
-// The hub's own time stays the later one, for each hub apart, in the table
-// and in the worker's list, and a change of a direction leaves it.
+// The hub's own time stays the later one, for each hub apart, no call is due
+// before it, and a change of a direction leaves it.
 func TestHoldRights(t *testing.T) {
 	ctx := context.Background()
 	m := newMailTeam(t)
@@ -454,9 +454,15 @@ func TestHoldRights(t *testing.T) {
 			t.Fatal(err)
 		}
 		m.must(endMember("w1"), endCoordinator, !c.want.IsZero())
-		teams, err := m.s.RightTeams(ctx, ReconcilerCaller())
-		if err != nil || len(teams) != 1 || !teams[0].NotBefore.Equal(c.want) || !m.table().NotBefore.Equal(c.want) {
-			t.Fatalf("after %+v: %+v, %v", c, teams, err)
+		if got := m.table().NotBefore; !got.Equal(c.want) {
+			t.Fatalf("after %+v: %v", c, got)
+		}
+		if !c.want.IsZero() {
+			_, early, err := m.s.NextRight(ctx, ReconcilerCaller(), m.id, c.want.Add(-time.Nanosecond))
+			_, due, err2 := m.s.NextRight(ctx, ReconcilerCaller(), m.id, c.want)
+			if early || !due || err != nil || err2 != nil {
+				t.Fatalf("after %+v: due before the time %v, at it %v (%v, %v)", c, early, due, err, err2)
+			}
 		}
 	}
 }

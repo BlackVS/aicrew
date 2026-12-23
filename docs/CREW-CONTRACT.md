@@ -1354,8 +1354,9 @@ never part of an answer, a record or a log.
 Every retryable refusal of the route (`rate_limited`, `request_in_progress`,
 `identity_unavailable`, `name_outcome_unknown`) answers the same next
 action: repeat the ensure after Retry-After, or after a short wait without
-one. The route takes no Idempotency-Key and issues no secrets, so nothing
-is kept between the tries. No refusal changes the member's session, its token or its generation.
+one. The route takes no Idempotency-Key and issues no secrets, so nothing of
+the request is kept between the tries. The hub's Retry-After is kept for
+aicrewd's own calls for rights ("Who may write to whom"). No refusal changes the member's session, its token or its generation.
 
 The launcher (`aicrew-agent run` with its `--client`, and `aicrew-agent
 serve` as `claude`) asks the route once after each entry and each resume,
@@ -1568,9 +1569,11 @@ member's name are given again.
   asked again at the next one.
 - A hub that refuses the credential or the operation is left alone for one
   minute, then twice as long after each refusal, at most 30 minutes.
-- A hub that gives a time (`Retry-After`) gets no call before it. The time is
-  kept in aicrewd's store, and neither a change of a direction nor a restart
-  shortens it.
+- A hub that gives a time (`Retry-After`) gets no call for a right before it,
+  whether it gave the time to a call for a right or to a member's ensure. The
+  time is kept in aicrewd's store, and neither a change of a direction, a
+  restart nor a shorter time given later shortens it. A member's ensure is
+  passed on all the same, and the hub answers it itself.
 - A refusal of one right waits in the same way and holds up no other. The
   hub's `name_not_found` completes a withdrawal.
 - A change of a direction ends aicrewd's own waits, those after a refusal.

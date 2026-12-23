@@ -322,7 +322,8 @@ func (s *Store) GetTeamDirections(ctx context.Context, c Caller, teamID string) 
 func teamDirections(ctx context.Context, q querier, teamID string) (TeamDirections, error) {
 	t := TeamDirections{TeamID: teamID, Rights: map[RightKey]Right{}}
 	var notBefore string
-	err := q.QueryRowContext(ctx, `SELECT name, hub, `+hubNotBefore+` FROM teams WHERE id = ?`, teamID).Scan(&t.TeamName, &t.Hub, &notBefore)
+	err := q.QueryRowContext(ctx, `SELECT name, hub,
+		COALESCE((SELECT not_before FROM right_hubs WHERE right_hubs.hub = teams.hub), '') FROM teams WHERE id = ?`, teamID).Scan(&t.TeamName, &t.Hub, &notBefore)
 	if errors.Is(err, sql.ErrNoRows) {
 		return t, fmt.Errorf("team %s: %w", teamID, ErrNotFound)
 	} else if err == nil {
@@ -374,9 +375,6 @@ func teamDirections(ctx context.Context, q querier, teamID string) (TeamDirectio
 	}
 	return t, nil
 }
-
-// hubNotBefore is the hub's time of a row of teams, "" without one.
-const hubNotBefore = `COALESCE((SELECT not_before FROM right_hubs WHERE right_hubs.hub = teams.hub), '')`
 
 // parseOptionalTime reads a time that may be "", the zero time.
 func parseOptionalTime(s string) (time.Time, error) {
@@ -442,12 +440,8 @@ func (s *Store) RecordTeamName(ctx context.Context, c Caller, teamID, agentID, n
 	return old, nil
 }
 
-// RightTeam is a team whose rights the worker keeps. NotBefore is the time
-// its hub gave for the next call, zero without one.
-type RightTeam struct {
-	TeamID, Hub string
-	NotBefore   time.Time
-}
+// RightTeam is a team whose rights the worker keeps.
+type RightTeam struct{ TeamID, Hub string }
 
 // RightTeams lists every team that names a hub.
 func (s *Store) RightTeams(ctx context.Context, c Caller) ([]RightTeam, error) {
@@ -458,14 +452,10 @@ func (s *Store) RightTeams(ctx context.Context, c Caller) ([]RightTeam, error) {
 	err := s.snapshot(ctx, func(q querier) error {
 		return eachRow(ctx, q, func(rows *sql.Rows) error {
 			var t RightTeam
-			var notBefore string
-			err := rows.Scan(&t.TeamID, &t.Hub, &notBefore)
-			if err == nil {
-				t.NotBefore, err = parseOptionalTime(notBefore)
-			}
+			err := rows.Scan(&t.TeamID, &t.Hub)
 			out = append(out, t)
 			return err
-		}, `SELECT id, hub, `+hubNotBefore+` FROM teams WHERE hub != '' ORDER BY id`)
+		}, `SELECT id, hub FROM teams WHERE hub != '' ORDER BY id`)
 	})
 	return out, err
 }
@@ -491,9 +481,10 @@ type RightCall struct {
 }
 
 // NextRight reads the team's table and answers the call that is due now, a
-// withdrawal before a giving. The row of a right to be given is written
-// before the answer, so a right never stands on the hub without one.
-func (s *Store) NextRight(ctx context.Context, c Caller, teamID string) (RightCall, bool, error) {
+// withdrawal before a giving; none before the hub's time (HoldRights), which
+// is compared with at, the caller's clock. The row of a right to be given is
+// written before the answer, so a right never stands on the hub without one.
+func (s *Store) NextRight(ctx context.Context, c Caller, teamID string, at time.Time) (RightCall, bool, error) {
 	if err := requireReconciler(c); err != nil {
 		return RightCall{}, false, err
 	}
@@ -507,7 +498,7 @@ func (s *Store) NextRight(ctx context.Context, c Caller, teamID string) (RightCa
 		return RightCall{}, false, err
 	}
 	call, ok := t.next(s.now())
-	if !ok {
+	if !ok || t.NotBefore.After(at) {
 		return RightCall{}, false, nil
 	}
 	if call.Give {

@@ -121,11 +121,11 @@ func (s *Server) rightsPass(ctx context.Context) {
 	done := map[string]bool{}
 	for _, t := range teams {
 		for !done[t.Hub] && ctx.Err() == nil {
-			if t.NotBefore.After(s.rightsNow()) || !s.mayCall(t.Hub) {
+			if !s.mayCall(t.Hub) {
 				done[t.Hub] = true
 				break
 			}
-			call, due, err := s.store.NextRight(ctx, store.ReconcilerCaller(), t.TeamID)
+			call, due, err := s.store.NextRight(ctx, store.ReconcilerCaller(), t.TeamID, s.rightsNow())
 			if err != nil {
 				s.log.Warn("a team's rights between hub names were not read", "team", t.TeamID, "error", err.Error())
 				break
@@ -169,13 +169,7 @@ func (s *Server) applyRight(ctx context.Context, alias string, c store.RightCall
 			err = nil // no name of this membership, so no right to it
 		}
 	}
-	var e *hubteams.Error
-	if errors.As(err, &e) && e.RetryAfter > 0 {
-		// Kept also when aicrewd stops right now.
-		if err := s.store.HoldRights(context.WithoutCancel(ctx), store.ReconcilerCaller(), alias, s.rightsNow().Add(e.RetryAfter)); err != nil {
-			s.log.Error("the hub's Retry-After was not recorded", "hub", alias, "error", err.Error())
-		}
-	}
+	s.holdRights(ctx, alias, err)
 	if ctx.Err() != nil {
 		return false // aicrewd stops: the row stays, and the next start asks again
 	}
@@ -199,6 +193,20 @@ func (s *Server) applyRight(ctx context.Context, alias string, c store.RightCall
 		return false
 	}
 	return true
+}
+
+// holdRights records the time that a refusal of the hub's team.names
+// operation gives, if it gives one: no right's call is made before it. The
+// refused call is the worker's own or a member's ensure.
+func (s *Server) holdRights(ctx context.Context, alias string, err error) {
+	var e *hubteams.Error
+	if !errors.As(err, &e) || e.RetryAfter <= 0 {
+		return
+	}
+	// Kept also when aicrewd stops, or the member hangs up, right now.
+	if err := s.store.HoldRights(context.WithoutCancel(ctx), store.ReconcilerCaller(), alias, s.rightsNow().Add(e.RetryAfter)); err != nil {
+		s.log.Error("the hub's Retry-After was not recorded", "hub", alias, "error", err.Error())
+	}
 }
 
 // rightsOutcome sorts a call's error into a problem of the whole hub and a
@@ -231,7 +239,7 @@ func rightsOutcome(err error) (problem, refusal string) {
 // noteHub keeps what a call said about the whole hub. A hub that did not
 // answer, or was not asked for want of a readable credential, is asked at
 // the next pass; one that refuses is left alone for a wait that grows. The
-// hub's own Retry-After is kept apart, in the store (applyRight).
+// hub's own Retry-After is kept apart, in the store (holdRights).
 func (s *Server) noteHub(alias, problem string, err error) {
 	s.rights.mu.Lock()
 	defer s.rights.mu.Unlock()
@@ -314,7 +322,7 @@ func (s *Server) answerDirections(w http.ResponseWriter, r *http.Request, op sto
 	}
 	problem := s.rightsProblem(t.Hub)
 	if problem == "" && t.NotBefore.After(s.rightsNow()) {
-		problem = "rate_limited" // the hub said so before aicrewd's start
+		problem = "rate_limited" // said to a member's ensure, or before aicrewd's start
 	}
 	out := directionsOf(t, problem)
 	for i, d := range t.Directions {

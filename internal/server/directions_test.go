@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -153,6 +154,29 @@ func (m *mailEnv) post(t *testing.T, body string) reply {
 	return m.ask(t, http.MethodPost, "", body)
 }
 
+// ensureRefused is the worker's ensure, which the hub refuses as limited,
+// with a time when after is not 0.
+func (m *mailEnv) ensureRefused(t *testing.T, after time.Duration) {
+	t.Helper()
+	answer := func(err error) {
+		m.h.namesHub.mu.Lock()
+		defer m.h.namesHub.mu.Unlock()
+		m.h.err = err
+	}
+	answer(&hubteams.Error{Code: "rate_limited", Retryable: true, RetryAfter: after})
+	defer answer(nil)
+	n := m.h.namesHub.calls()
+	r := m.ensureName(t, m.worker.token, map[string]any{"client": "claude"})
+	refusedAs(t, r, http.StatusTooManyRequests, "rate_limited")
+	want := ""
+	if after > 0 {
+		want = strconv.Itoa(int(after.Seconds()))
+	}
+	if got := r.header.Get("Retry-After"); got != want || m.h.namesHub.calls() != n+1 {
+		t.Fatalf("the member's Retry-After is %q, want the hub's %q; %d calls", got, want, m.h.namesHub.calls()-n)
+	}
+}
+
 // ask calls the directions route as the operator.
 func (m *mailEnv) ask(t *testing.T, method, query, body string) reply {
 	t.Helper()
@@ -294,6 +318,7 @@ func TestAHubThatTakesNoRight(t *testing.T) {
 	}{
 		{hubErr(hubteams.CodeUnavailable), hubteams.CodeUnavailable, 0},
 		{limited, "rate_limited", 5 * time.Minute},
+		{hubErr("rate_limited"), "rate_limited", 0},
 		{hubErr(hubteams.CodeTeamNamesUnsupported), hubteams.CodeTeamNamesUnsupported, time.Minute},
 		{hubErr("peer_unauthenticated"), "hub_peer_refused", time.Minute},
 		{&hubteams.Error{Code: hubteams.CodeUnavailable, Reason: "credential_file"}, "peer_credential_unreadable", 0},
@@ -633,4 +658,105 @@ func TestTheWorkerRuns(t *testing.T) {
 		t.Fatalf("the answer of a change: %+v", d)
 	}
 	m.wantStand(t, "after the change", "lead.crew>indep lead.crew>worker worker.crew>lead")
+}
+
+// The hub's time that a member's ensure was given holds the calls for
+// rights, a change of a direction included.
+func TestAnEnsuresTimeHoldsTheRights(t *testing.T) {
+	m := setupMail(t)
+	m.pass(0)
+	const before = "lead.crew>indep lead.crew>worker"
+	m.wantStand(t, "the default", before)
+	m.ensureRefused(t, 7*time.Second)
+	m.pass(time.Second)
+	m.turn(t, "member:worker", "coordinator", true)
+	m.pass(0)
+	n := m.h.took()
+	if d := m.show(t); n != 2 || d.Problem != "rate_limited" || d.Directions[1].Given != 0 {
+		t.Fatalf("%d calls, shown %+v", n, d)
+	}
+	m.pass(6*time.Second - time.Nanosecond)
+	if m.h.took() != n {
+		t.Fatal("called before the hub's time")
+	}
+	m.pass(time.Nanosecond)
+	m.wantStand(t, "at the hub's time", before+" worker.crew>lead")
+	if d := m.show(t); d.Problem != "" {
+		t.Fatalf("the problem stayed: %+v", d)
+	}
+}
+
+func TestAnEnsuresTimeOutlastsARestart(t *testing.T) {
+	m := setupMail(t)
+	m.ensureRefused(t, 5*time.Minute)
+	_, pass := m.restart(t)
+	pass(5*time.Minute - time.Second)
+	if n := m.h.took(); n != 0 {
+		t.Fatalf("%d calls before the hub's time", n)
+	}
+	pass(time.Second)
+	m.wantStand(t, "after the hub's time", "lead.crew>indep lead.crew>worker")
+}
+
+// The pass under way stops at its next call.
+func TestAnEnsureRefusedInAPass(t *testing.T) {
+	m := setupMail(t)
+	m.h.set(func(string) error { m.ensureRefused(t, 7*time.Second); return nil }, nil)
+	m.pass(0)
+	m.h.set(nil, nil)
+	m.wantStand(t, "the call under way", "lead.crew>indep")
+	if n := m.h.took(); n != 1 {
+		t.Fatalf("%d calls in the pass", n)
+	}
+	m.pass(7 * time.Second)
+	m.wantStand(t, "after the hub's time", "lead.crew>indep lead.crew>worker")
+}
+
+func TestAShorterTimeLeavesTheLonger(t *testing.T) {
+	m := setupMail(t)
+	m.ensureRefused(t, 5*time.Minute)
+	m.ensureRefused(t, 7*time.Second)
+	m.pass(5*time.Minute - time.Second)
+	m.wantStand(t, "before the longer time", "")
+	m.pass(time.Second)
+	m.wantStand(t, "after the longer time", "lead.crew>indep lead.crew>worker")
+}
+
+func TestAnEnsureWithoutATimeHoldsNothing(t *testing.T) {
+	m := setupMail(t)
+	m.ensureRefused(t, 0)
+	if d, err := m.store.GetTeamDirections(context.Background(), m.op, m.team.ID); err != nil || !d.NotBefore.IsZero() {
+		t.Fatalf("recorded: %v, %v", d.NotBefore, err)
+	}
+	m.pass(0)
+	m.wantStand(t, "right after", "lead.crew>indep lead.crew>worker")
+}
+
+// aicrewd holds its own calls only: while the time runs, whoever was given
+// it, an ensure reaches the hub and gets the hub's answer.
+func TestAnEnsurePassesWhileTheTimeRuns(t *testing.T) {
+	for name, given := range map[string]func(*testing.T, *mailEnv){
+		"to a call for a right": func(_ *testing.T, m *mailEnv) {
+			limited := hubErr("rate_limited")
+			limited.RetryAfter = 5 * time.Minute
+			m.h.set(always(limited), nil)
+			m.pass(0)
+			m.h.set(nil, nil)
+		},
+		"to an ensure": func(t *testing.T, m *mailEnv) { m.ensureRefused(t, 5*time.Minute) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := setupMail(t)
+			given(t, m)
+			m.ensureRefused(t, 7*time.Second)
+			n := m.h.namesHub.calls()
+			if r := m.ensureName(t, m.worker.token, map[string]any{"client": "claude"}); r.status != http.StatusOK || m.h.namesHub.calls() != n+1 {
+				t.Fatalf("the ensure: %d %s", r.status, r.raw)
+			}
+			m.pass(5*time.Minute - time.Second)
+			m.wantStand(t, "the ensure ended the wait", "")
+			m.pass(time.Second)
+			m.wantStand(t, "after the hub's time", "lead.crew>indep lead.crew>worker")
+		})
+	}
 }

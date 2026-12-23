@@ -122,6 +122,10 @@ func (grantingHub) EnsureTeamName(context.Context, string, string, hubteams.Team
 func (grantingHub) GiveTeamNameRight(context.Context, string, string, string) (hubteams.TeamNameRight, error) {
 	return hubteams.TeamNameRight{}, nil
 }
+func (grantingHub) DisableTeamName(context.Context, string, string) (hubteams.TeamName, error) {
+	return hubteams.TeamName{}, nil
+}
+
 func (grantingHub) WithdrawTeamNameRight(context.Context, string, string, string) error { return nil }
 
 func setupCrewWith(t *testing.T, o crewOptions) *crewEnv {

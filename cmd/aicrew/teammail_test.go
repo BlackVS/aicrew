@@ -57,13 +57,13 @@ func TestMailText(t *testing.T) {
 			want: "coordinator -> all: on (default), recorded, not yet applied (0 of 1 right): later_code; aicrewd tries again by itself\n"},
 		"no name": {v: def(func(v *opapi.TeamDirection) { v.Unnamed = []string{"w1"} }),
 			want: "coordinator -> all: on (default), recorded, not yet applied\n" +
-				"  not yet applied to w1: it has no hub name yet; its launcher gets one at its next start\n"},
+				"  not yet applied to w1: it has no hub name yet; its launcher asks for one at each start, and aicrew-agent check in the member's home shows the answer\n"},
 		"no name and no hub": {problem: "team_without_hub", v: def(func(v *opapi.TeamDirection) { v.Unnamed = []string{"w1"} }),
 			want: "coordinator -> all: on (default), recorded, not yet applied: the team names no hub; aicrew team register names one; aicrewd applies it after that\n" +
 				"  not yet applied to w1: it has no hub name yet\n"},
 		"one refused": {v: def(func(v *opapi.TeamDirection) { v.Rights, v.Given, v.Refused = 2, 1, []opapi.TeamRight{refused} }),
 			want: "coordinator -> all: on (default), recorded, applied in part: 1 of 2 rights\n" +
-				"  lead.crew may not write to w1.crew yet: the hub refused (name_inactive): the hub's administrator disabled the name w1.crew; aicrewd tries again by itself\n"},
+				"  lead.crew may not write to w1.crew yet: the hub refused (name_inactive): the name w1.crew is disabled on the hub, by its administrator or by a removal or a rebind that was then refused; after the latter the member's launcher enables it at its next start; aicrewd tries again by itself\n"},
 		"no coordinator": {v: def(func(v *opapi.TeamDirection) { v.Nothing = opapi.NothingNoCoordinator }),
 			want: "coordinator -> all: on (default), nothing to apply: the team has no coordinator\n"},
 		"no members": {v: def(func(v *opapi.TeamDirection) { v.Nothing = opapi.NothingNoMembers }),

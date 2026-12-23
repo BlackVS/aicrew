@@ -101,9 +101,10 @@ func mailRefusal(r opapi.TeamRight) string {
 	why := "the hub refused (" + r.Refusal + ")"
 	switch r.Refusal {
 	case "name_inactive":
-		return why + ": the hub's administrator disabled the name " + r.To
+		return why + ": the name " + r.To + " is disabled on the hub, by its administrator or by a removal or a rebind " +
+			"that was then refused; after the latter the member's launcher enables it at its next start"
 	case "name_not_found":
-		return why + ": the hub has no name " + r.To + " for the member; its launcher gets one at its next start"
+		return why + ": the hub has no name " + r.To + " for the member; its launcher asks for one at each start"
 	case "profile_disabled":
 		return why + ": the hub's administrator disabled the team on the hub"
 	}
@@ -139,7 +140,7 @@ func printDirections(w io.Writer, d opapi.TeamDirections) {
 		for _, label := range v.Unnamed {
 			name := ""
 			if problem == "" {
-				name = "; its launcher gets one at its next start"
+				name = "; its launcher asks for one at each start, and aicrew-agent check in the member's home shows the answer"
 			}
 			fmt.Fprintf(w, "  not yet applied to %s: it has no hub name yet%s\n", label, name)
 		}

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"sync"
@@ -69,9 +70,33 @@ func (c *refusalCounter) add(code string) int64 {
 // refuseRedemption counts the refusal, logs the running total for its code
 // and answers with the envelope.
 func (s *Server) refuseRedemption(w http.ResponseWriter, r *http.Request, code string, retryAfter time.Duration) {
+	s.refuseRedemptionSaying(w, r, code, retryAfter, "")
+}
+
+func (s *Server) refuseRedemptionSaying(w http.ResponseWriter, r *http.Request, code string, retryAfter time.Duration, message string) {
 	n := s.redemption.refusals.add(code)
 	s.log.Info("invitation redemption refused", "route", s.routeOf(r), "code", code, "count", n)
-	s.refuseSession(w, r, code, false, retryAfter)
+	s.refuseSessionSaying(w, r, code, false, retryAfter, message)
+}
+
+// refuseCompletion is refuseRedemption for a completion, whose rebind may
+// have been refused by the hub's disable or after it.
+func (s *Server) refuseCompletion(w http.ResponseWriter, r *http.Request, err error) {
+	code, message, retryAfter := redemptionCode(outOfTime(err)), "", time.Duration(0)
+	var d *disableError
+	if errors.As(err, &d) {
+		code, retryAfter = d.code, d.retryAfter
+		message = "The agent was not moved: its hub names are disabled first. " + d.message + " " + d.next
+	} else if errors.Is(err, context.DeadlineExceeded) && code == "request_in_progress" {
+		message = "aicrewd ran out of time; nothing was applied."
+	}
+	if errors.Is(err, store.ErrNameDisabled) {
+		if message == "" {
+			message = sessionRefusals[code].message
+		}
+		message += " " + leftDisabled
+	}
+	s.refuseRedemptionSaying(w, r, code, retryAfter, message)
 }
 
 // warnNotOnList logs a redemption the hub refused because identity.redeem
@@ -164,12 +189,17 @@ func (s *Server) completeInvitation(w http.ResponseWriter, r *http.Request) {
 		s.refuseRedemption(w, r, "aimem_unconfigured", 0)
 		return
 	}
-	res, err := s.store.CompleteRedemption(r.Context(), s.verifier, key, store.NewSecret(req.Code), req.ChallengeID,
+	ctx, cancel := nameActContext(r, false)
+	defer cancel()
+	res, err := s.store.CompleteRedemption(ctx, s.verifier, key, store.NewSecret(req.Code), req.ChallengeID,
 		store.NewSecret(req.Receipt))
 	if err != nil {
 		s.warnNotOnList(r, err)
-		s.refuseRedemption(w, r, redemptionCode(err), 0)
+		s.refuseCompletion(w, r, err)
 		return
+	}
+	if res.Rebound {
+		s.kickRights()
 	}
 	writeJSON(w, http.StatusOK, completionReply{AgentID: res.AgentID, TeamID: res.Membership.TeamID,
 		Role: string(res.Membership.Role), HubID: res.Identity.HubID, UserID: res.Identity.UserID,

@@ -98,6 +98,9 @@ type Store struct {
 	// reconciled before its identity changes: an open attempt or an offer
 	// not yet running (attempts.go). Tests may replace it.
 	outstandingWork func(ctx context.Context, tx *sql.Tx, agentID string) (bool, error)
+	// disableName is the hub's disable of a membership's name, which a
+	// rebind needs (removal.go).
+	disableName NameDisabler
 
 	// subs is the event subscriptions and handlers the handlers they name
 	// (events.go); eventQuiet and eventMaxWait time a queue's run. Tests

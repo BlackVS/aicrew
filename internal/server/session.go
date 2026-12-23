@@ -136,7 +136,7 @@ var sessionRefusals = map[string]struct {
 		"The membership's hub name belongs to another hub user.",
 		"A member linked to another hub user has no hub name; the operator decides."},
 	"name_taken": {http.StatusConflict, "", false,
-		"The hub name is registered with another origin.", "The operator renames the team, or relabels the member before its first ensure."},
+		"The hub name is registered with another origin.", "The operator renames the team (aicrew team rename); the names in use stay as they are."},
 	"name_invalid": {http.StatusConflict, "", false,
 		"The hub cannot form a valid name from the member's label and the team's name.", "The operator renames the team in aicrew."},
 	"name_disabled": {http.StatusForbidden, "", false,
@@ -266,15 +266,20 @@ func (s *Server) refuseSessionSaying(w http.ResponseWriter, r *http.Request, cod
 	if !oauth && code == "invalid_token" {
 		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
 	}
-	if retryAfter > 0 {
-		w.Header().Set("Retry-After", strconv.Itoa(int((retryAfter+time.Second-1)/time.Second)))
-	}
+	setRetryAfter(w, retryAfter)
 	var id [8]byte
 	_, _ = rand.Read(id[:])
 	body.CorrelationID = "corr-" + hex.EncodeToString(id[:])
 	s.log.Info("refused", "route", s.routeOf(r), "code", code, "correlation_id", body.CorrelationID)
 	w.Header().Set("Connection", "close")
 	writeJSON(w, status, body)
+}
+
+// setRetryAfter sets the header for a wait that is not 0, rounded up.
+func setRetryAfter(w http.ResponseWriter, d time.Duration) {
+	if d > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int((d+time.Second-1)/time.Second)))
+	}
 }
 
 // refusalCode maps a store or verifier error to its refusal code.

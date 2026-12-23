@@ -167,7 +167,8 @@ operator        aicrew                   client                 aimem
 | `link`: bound agent linked to a different user | `identity_mismatch` (needs `rebind`) |
 | `link` or `rebind`: verified user already linked to another agent | `identity_already_linked` (one user, one agent) |
 | `rebind`: bound agent has outstanding work | `work_outstanding` |
-| `rebind`: allowed | link replaced, old link kept in audit, every session of the agent ended and its generation advanced |
+| `rebind`: the hub does not answer that a hub name of the agent is disabled | the hub's refusal; link and invitation unchanged (CREW-CONTRACT.md, "Removing a member and moving an agent") |
+| `rebind`: allowed | the agent's hub names disabled on the hub first; link replaced, old link kept in audit, every session of the agent ended and its generation advanced |
 | Agent already an active member of the team with a different role | `role_conflict` (role changes are operator operations) |
 
 One aimem user links to at most one aicrew agent, and an agent links to at

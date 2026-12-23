@@ -108,6 +108,10 @@ var (
 		// hub's answer. The store refuses every other caller.
 		"RecordTeamName": true, "RightTeams": true, "NextRight": true, "RightDone": true, "RightRefused": true,
 		"HoldRights": true,
+		// The lock on an agent's hub name, which an ensure holds by the
+		// session's agent, and the hub's disable, which New gives the store
+		// for a rebind (R7).
+		"HoldAgentName": true, "SetNameDisabler": true,
 	}
 	// operatorOps are the *store.Store operations only the operator API's
 	// functions handed the operator's caller may call.
@@ -134,6 +138,8 @@ var (
 		"AttemptHandoff": true,
 		// The team's directions of mail (R6).
 		"GetTeamDirections": true, "SetDirection": true,
+		// The removal of a member (R7).
+		"MemberToRemove": true, "RemoveMember": true,
 	}
 	// wrapperOps are the *store.Store operations only the wrapper calls.
 	wrapperOps = map[string]bool{"AuthenticateArchitect": true}
@@ -166,7 +172,7 @@ var (
 
 // operatorFiles hold the operator API.
 var operatorFiles = map[string]bool{"admin.go": true, "escalations.go": true, "control.go": true, "merges.go": true,
-	"attempthandoff.go": true, "gate.go": true, "directions.go": true}
+	"attempthandoff.go": true, "gate.go": true, "directions.go": true, "removal.go": true}
 
 func TestExposureGuard(t *testing.T) {
 	g := loadServer(t)

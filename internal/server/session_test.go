@@ -619,7 +619,7 @@ func TestRouteInventory(t *testing.T) {
 		"POST /v1/admin/forge-identities/remove", "POST /v1/admin/forge-identities/set", "POST /v1/admin/hub-credentials", "POST /v1/admin/hub-credentials/revoke", "POST /v1/admin/hub-credentials/rotate",
 		"POST /v1/admin/introspection-credentials", "POST /v1/admin/introspection-credentials/revoke",
 		"POST /v1/admin/introspection-credentials/rotate", "POST /v1/admin/invitations", "POST /v1/admin/invitations/revoke",
-		"POST /v1/admin/member/nudge", "POST /v1/admin/member/pause", "POST /v1/admin/member/resume",
+		"POST /v1/admin/member/nudge", "POST /v1/admin/member/pause", "POST /v1/admin/member/remove", "POST /v1/admin/member/resume",
 		"POST /v1/admin/team/directions", "POST /v1/admin/team/grants", "POST /v1/admin/team/pause", "POST /v1/admin/team/register", "POST /v1/admin/team/rename",
 		"POST /v1/admin/team/resume", "POST /v1/admin/team/toolchain", "POST /v1/admin/teams",
 		"POST /v1/crew/attempts", "POST /v1/crew/attempts/claim",

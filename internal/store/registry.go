@@ -742,9 +742,9 @@ type memberRemove struct {
 
 // RemoveMember removes a membership. Operator only. The row is kept, marked
 // removed, with its revision advanced, and the audit log keeps the history.
-// The member's active session ends and its generation advances.
-// Later increments add the outstanding-work check the contract requires
-// before removal; this increment has no sessions or work.
+// The member's active session ends and its generation advances. A member with
+// open work in the team stays. The caller has disabled the member's hub name
+// and holds it (removal.go).
 func (s *Store) RemoveMember(ctx context.Context, c Caller, key, teamID, agentID string, expectedRevision int64) error {
 	in := memberRemove{TeamID: teamID, AgentID: agentID, ExpectedRevision: expectedRevision}
 	return s.run(ctx, c, command{
@@ -760,6 +760,9 @@ func (s *Store) RemoveMember(ctx context.Context, c Caller, key, teamID, agentID
 			if err := casUpdate(ctx, tx, res,
 				`SELECT 1 FROM memberships WHERE team_id = ? AND agent_id = ? AND removed = 0`, teamID, agentID); err != nil {
 				return nil, fmt.Errorf("remove member %s/%s: %w", teamID, agentID, err)
+			}
+			if err := refuseOpenWork(ctx, tx, teamID, agentID); err != nil {
+				return nil, err
 			}
 			if err := endActiveSession(ctx, tx, teamID, agentID, now); err != nil {
 				return nil, err

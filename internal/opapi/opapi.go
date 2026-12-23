@@ -67,6 +67,11 @@ const (
 	// CodeHubUnavailable is a hub that did not answer a live read, or
 	// refused it; the message names the hub's code.
 	CodeHubUnavailable = "hub_unavailable"
+	// CodeWorkOutstanding is a member with open work in the team.
+	CodeWorkOutstanding = "work_outstanding"
+	// CodeInProgress is an act that did not get its turn, or did not end, in
+	// time; it changed nothing and is repeated.
+	CodeInProgress = "request_in_progress"
 )
 
 // CredentialRequest issues or rotates an introspection credential. An empty
@@ -345,6 +350,7 @@ const (
 	MemberPausePath  = "/v1/admin/member/pause"  // POST
 	MemberResumePath = "/v1/admin/member/resume" // POST
 	MemberNudgePath  = "/v1/admin/member/nudge"  // POST
+	MemberRemovePath = "/v1/admin/member/remove" // POST
 )
 
 // TeamStatesPath is every team's state, or one team's with ?team=ID: the
@@ -392,6 +398,31 @@ type PauseResult struct {
 	Changed bool   `json:"changed"`
 }
 
+// MemberRemoveRequest removes a member, by its agent ID.
+type MemberRemoveRequest struct {
+	TeamID  string `json:"team_id"`
+	AgentID string `json:"agent_id"`
+}
+
+// The states of a removed member's hub name, as the hub answered this very
+// request.
+const (
+	HubNameDisabled = "disabled" // the hub answered that the name is disabled
+	HubNameNone     = "no_name"  // the hub has no name for the membership
+	HubNameNoHub    = "no_hub"   // the team names no hub: none was asked
+)
+
+// MemberRemoval is a removal that was done. AlreadyRemoved is a repeat for
+// an agent whose membership was removed before: only the hub was asked.
+type MemberRemoval struct {
+	TeamID         string `json:"team_id"`
+	AgentID        string `json:"agent_id"`
+	Label          string `json:"label"`
+	AlreadyRemoved bool   `json:"already_removed"`
+	HubName        string `json:"hub_name"`
+	Name           string `json:"name,omitempty"`
+}
+
 // NudgeRequest sends the operator's note to one member.
 type NudgeRequest struct {
 	TeamID  string `json:"team_id"`
@@ -415,12 +446,20 @@ type TeamState struct {
 	TeamName string        `json:"team_name"`
 	Paused   *Pause        `json:"paused,omitempty"`
 	Members  []MemberState `json:"members"`
-	ReadAt   time.Time     `json:"read_at"`
+	// Removed are the agents that were members and are not now.
+	Removed []RemovedMember `json:"removed"`
+	ReadAt  time.Time       `json:"read_at"`
 	// InternalReview is who holds the architect or reviewer role in the
 	// team, as the team's hub answers at ReadAt (docs/DESIGN-HOST-BOUNDARY.md,
 	// 12.2). With no holder, no internal review the hub can count exists
 	// for any of the team's pull requests.
 	InternalReview *TeamReview `json:"internal_review,omitempty"`
+}
+
+// RemovedMember is an agent whose membership of the team was removed.
+type RemovedMember struct {
+	AgentID string `json:"agent_id"`
+	Label   string `json:"label"`
 }
 
 // TeamReview is the team's internal review roles. State is holders,

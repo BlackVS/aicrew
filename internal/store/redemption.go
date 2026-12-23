@@ -98,7 +98,11 @@ func (s *Store) BeginRedemption(ctx context.Context, key string, code Secret) (C
 //     an invitation or challenge that cannot succeed.
 //  3. The Verifier redeems the receipt with no transaction open. If it
 //     fails or aimem is unavailable, nothing changes.
-//  4. One write transaction re-resolves the invitation and rechecks the
+//  4. A rebind that nothing in the store refuses disables the agent's hub
+//     names, holding them until the end (removal.go). A hub that does not
+//     take a disable refuses the rebind. A later refusal is marked
+//     ErrNameDisabled.
+//  5. One write transaction re-resolves the invitation and rechecks the
 //     challenge, so a revocation or another completion that committed in
 //     the meantime wins; then it applies the binding rules and marks the
 //     invitation redeemed. Link, agent, membership, invitation state, audit
@@ -136,12 +140,14 @@ func (s *Store) CompleteRedemption(ctx context.Context, v Verifier, key string, 
 		s.afterReceiptLookup(cmd.op)
 	}
 	var ch Challenge
+	var sc InvitationScope
 	err = s.snapshot(ctx, func(q querier) error {
 		now := s.now()
-		inv, _, err := resolveForCompletion(ctx, q, code, now)
+		inv, scope, err := resolveForCompletion(ctx, q, code, now)
 		if err != nil {
 			return err
 		}
+		sc = scope
 		if ch, err = currentChallenge(ctx, q, challengeID, challengeInvitation, now); err != nil {
 			return err
 		}
@@ -159,6 +165,18 @@ func (s *Store) CompleteRedemption(ctx context.Context, v Verifier, key string, 
 		return out, err
 	}
 
+	named := false
+	if sc.purpose == PurposeRebind {
+		release, err := s.HoldAgentName(ctx, sc.agentID)
+		if err != nil {
+			return out, err
+		}
+		defer release()
+		if named, err = s.disableForRebind(ctx, code, challengeID, id); err != nil {
+			return out, markNamed(err, named)
+		}
+	}
+
 	cmd.apply = func(ctx context.Context, tx *sql.Tx, now time.Time) (any, error) {
 		inv, sc, err := resolveForCompletion(ctx, tx, code, now)
 		if err != nil {
@@ -173,5 +191,13 @@ func (s *Store) CompleteRedemption(ctx context.Context, v Verifier, key string, 
 		}
 		return res, nil
 	}
-	return out, s.run(ctx, holder, cmd, &out)
+	return out, markNamed(s.run(ctx, holder, cmd, &out), named)
+}
+
+// markNamed adds ErrNameDisabled to a refusal that came after a disable.
+func markNamed(err error, named bool) error {
+	if err == nil || !named {
+		return err
+	}
+	return fmt.Errorf("%w (%w)", err, ErrNameDisabled)
 }

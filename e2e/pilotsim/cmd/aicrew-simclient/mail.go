@@ -25,7 +25,8 @@ import (
 )
 
 // mail is a message the scenario has the member send in each of its turns:
-// the key makes the repeats one message.
+// the key makes the repeats one message. To is a hub name, or hub:cN#SEQ,
+// the message it replies to in a conversation that is open.
 type mail struct {
 	To   string `json:"to"`
 	Key  string `json:"key"`
@@ -81,8 +82,12 @@ func (p *post) begin(ctx context.Context) {
 	p.point(ctx, "SessionStart", map[string]any{"source": "startup"})
 	p.point(ctx, "UserPromptSubmit", map[string]any{"prompt": p.m.prompt})
 	if s := p.m.sc.Mail; s != nil {
-		p.send(ctx, s.Key, map[string]any{"to": []string{s.To}, "subject": "Pilot simulation", "text": s.Text,
-			"reply_required": true})
+		args := map[string]any{"to": []string{s.To}, "subject": "Pilot simulation", "text": s.Text, "reply_required": true}
+		if conv, seq, ok := strings.Cut(s.To, "#"); ok {
+			n, _ := strconv.Atoi(seq)
+			args = map[string]any{"conversation": conv, "reply_to": n, "subject": "Pilot simulation", "text": s.Text}
+		}
+		p.send(ctx, s.Key, args)
 	}
 }
 

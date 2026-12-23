@@ -30,6 +30,7 @@ const teamUsage = `usage:
   aicrew team pause    (--team TEAM | --team-name NAME) [--reason TEXT] [--wait [--wait-timeout 35m]]
   aicrew team resume   (--team TEAM | --team-name NAME)
   aicrew team toolchain (--team TEAM | --team-name NAME) --project PROJECT (--toolchain NAME | --clear)
+  aicrew team mail     show|on|off ...   (who may write to whom; run "aicrew team mail" for its usage)
 ` + connUsage
 
 // projectsRemoved explains the project list of earlier releases.
@@ -64,6 +65,9 @@ func runTeam(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	verb := args[0]
 	if verb == "setup" {
 		return runTeamSetup(ctx, args[1:], stdout, stderr)
+	}
+	if verb == "mail" {
+		return runTeamMail(ctx, args[1:], stdout, stderr)
 	}
 	fs := flag.NewFlagSet("aicrew team "+verb, flag.ContinueOnError)
 	fs.SetOutput(stderr)

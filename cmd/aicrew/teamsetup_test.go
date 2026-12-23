@@ -68,6 +68,10 @@ func (h *setupHub) CanEnsureNames() bool                               { return 
 func (h *setupHub) EnsureTeamName(context.Context, string, string, hubteams.TeamNameRequest) (hubteams.TeamName, error) {
 	return hubteams.TeamName{}, nil
 }
+func (h *setupHub) GiveTeamNameRight(context.Context, string, string, string) (hubteams.TeamNameRight, error) {
+	return hubteams.TeamNameRight{}, nil
+}
+func (h *setupHub) WithdrawTeamNameRight(context.Context, string, string, string) error { return nil }
 
 func (h *setupHub) grant(team string, projects ...string) {
 	h.mu.Lock()

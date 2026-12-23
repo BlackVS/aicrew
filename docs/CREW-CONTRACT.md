@@ -1450,13 +1450,8 @@ or task of its own is installed for it. Nothing about it stops the member:
 without the service a turn has no messages between hub names and works as
 before.
 
-The service alone does not open the way between two members. At present
-aicrew gives no rights between hub names (aicrew task R6 is to do it). Until
-then, where two members are different hub users, the recipient's hub user
-gives the sender's name the right first, with `aimem names hub allow
-RECIPIENT --from SENDER`. Without it the hub answers the sender that no name
-RECIPIENT is registered. A reply in a conversation that the other member
-opened needs no right.
+The service alone does not open the way between two members. Who may write
+to whom is the team's table ("Who may write to whom", below).
 
 **When it runs.** Only in a home that has a bound hub name: the last ensure
 succeeded in its binding step, or an earlier one left the name's key file.
@@ -1528,6 +1523,79 @@ the last line of the "hub name" section, and `hub_name.service` in the JSON
   run, since its start brings the service;
 - `local aimem service: not expected: ...` in a home without a bound hub
   name, or one that is not in turns mode.
+
+### Who may write to whom
+
+Members are different hub users, and the hub lets a name write first to
+another user's name only by a right that the recipient's side gives. aicrewd
+gives and withdraws these rights for the team's members, through the hub's
+`team.names` operation, by the team's table of directions
+(`internal/store/directions.go`, `internal/server/directions.go`). The side
+that opened a conversation needs the right for every message it sends there;
+a reply in a conversation that the other side opened needs none. The table is about
+messages between hub names only; the inbox and its messages do not depend on
+it.
+
+**A direction** has two ends, the sender's and the recipient's, and is on or
+off. An end is `coordinator` (the members in that role), `all` (every
+member), `member:AGENT` (one member, by agent ID or label) or `name:HUBNAME`
+(one hub name outside the team, as the sender only). `coordinator -> all` is
+on until the operator turns it off, and no other direction is on by itself.
+The operator reads and changes the table with `aicrew team mail
+show|on|off`.
+
+**The rights** are the union of what the directions that are on stand for,
+over the team's present members whose hub name aicrewd knows, never a name
+to itself. aicrewd learns a member's name when its launcher ensures it. So
+a member that joins, returns or is removed changes the rights and not the
+table: a direction that names a removed member stays recorded, says so, and
+applies again when the member is added again. Turning one direction off
+withdraws a right only when no other direction that is on asks for it.
+
+**How they reach the hub.** One worker in aicrewd makes every call, one at a
+time, withdrawals first, and reads the table again right before each one. It
+runs at aicrewd's start, after each ensure and each change of a direction,
+and once a minute. It makes at most 30 calls a minute to one hub, half of
+what the hub admits for the operation, so that the launchers' ensures have
+the rest. A right is recorded in aicrewd's store before the call that gives
+it, so that a lost answer or a stop leaves a record: the call is repeated
+while the direction is on, and the right is withdrawn when it is off. After
+an ensure, the rights to and from that member's name are given again.
+
+- A hub that does not answer ends the pass for its own teams only, and is
+  asked again at the next one.
+- A hub that refuses the credential or the operation is left alone for one
+  minute, then twice as long after each refusal, at most 30 minutes; one
+  that limits calls, for as long as it says.
+- A refusal of one right waits in the same way and holds up no other. The
+  hub's `name_not_found` completes a withdrawal.
+- A change of a direction ends every such wait.
+
+An ensure answers its member whatever becomes of the rights. A change of a
+direction is recorded first, then waits at most 8 seconds for the pass that
+applies it; the command exits 0 once the change is recorded, and its text
+says whether the hub has taken it.
+
+**Limits.**
+- `applied` means that the hub accepted aicrewd's last call. The hub has no
+  read of the rights, so a right that a member's own hub user gives or
+  withdraws (`aimem names hub allow`) is not seen, and aicrewd withdraws
+  only the rights it recorded.
+- `off` ends the sender's messages in the conversations it opened, and not
+  its replies in those that the other side opened.
+- The hub does not say whether a sender's name exists, so a misspelled
+  outside name is accepted. A name that is a member's when the direction is
+  first turned on is refused, since `member:` names the member. An outside
+  name that a member of the team receives later keeps its direction until
+  it is turned off.
+- A member's hub name changes only by an operator's act outside aicrew's
+  commands: another service ID, another hub, or a name removed on the hub.
+  The hub's calls name the recipient by its membership, so aicrewd cannot
+  withdraw a right to the old name. It drops its record of those rights,
+  logs both names once, and gives the rights for the new name. Where the old
+  name is still active on the hub, the hub's administrator disables it.
+- With an aimem hub older than 0.29.0 a long exchange can be held, and only
+  the hub's administrator releases it.
 
 ## Ordering across the two stores
 

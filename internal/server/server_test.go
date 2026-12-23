@@ -142,6 +142,8 @@ func startWith(t *testing.T, serviceID string, register func(*Server)) *running 
 	// The merge job runs only in a test that asks for it (WithMergeEvery):
 	// another test's accept would otherwise start a look of its own.
 	srv.mergeEvery = 0
+	// So does the rights' worker (directions_test.go).
+	srv.rightsEvery = 0
 	if register != nil {
 		register(srv)
 	}

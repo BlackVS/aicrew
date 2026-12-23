@@ -2,15 +2,15 @@
 in which the client knew every line about a message. Exit 3, with what it did
 not know on standard output, where one did not.
 mailcheck.py sent FILE KEY: the member sent the scenario's message KEY.
+mailcheck.py address FILE KEY: the same, and prints the message's address.
 mailcheck.py refused FILE KEY NAME: the hub refused KEY each time it was sent,
 with its answer that no name NAME is registered.
-mailcheck.py replied WORKER COORDINATOR KEY: the worker sent its reply to it.
-mailcheck.py reached WORKER COORDINATOR KEY TEXT: that message was in the
-worker's turn at its SessionStart point, whole, and the worker's reply to it
-was in a later turn of the coordinator: in another session than the one that
-sent the message, and after it.
+mailcheck.py replied TO FROM KEY: TO sent its reply to the message KEY of FROM.
+mailcheck.py reached TO FROM KEY TEXT: that message was in a turn of TO at
+its SessionStart point, whole, and TO's reply to it was in a later turn of
+FROM: in another session than the one that sent the message, and after it.
 
-WORKER, COORDINATOR and FILE are the homes' logs/sim-mail.jsonl, which the
+TO, FROM (the recipient's and the sender's) and FILE are the homes' logs/sim-mail.jsonl, which the
 stand-in client writes (e2e/pilotsim/cmd/aicrew-simclient/mail.go): what the
 delivery entries of .claude/settings.json printed at each point, and what
 the member sent with aimem's tool. `reached` also needs every entry of both
@@ -52,34 +52,34 @@ def refused(events, key, name):
             if not e.get("exit") or not e.get("error", "").endswith(end)]
 
 
-def reached(worker, coordinator, key, text):
+def reached(recipient, sender_events, key, text):
     errs = ["%s's entry at %s exited %s: %s" % (who, e.get("point"), e.get("exit"), e.get("error", ""))
-            for who, events in (("the worker", worker), ("the coordinator", coordinator))
+            for who, events in (("the recipient", recipient), ("the sender", sender_events))
             for e in events if e["event"] == "hook" and e.get("exit") != 0]
-    first = sent(coordinator, key)
+    first = sent(sender_events, key)
     if not first:
-        return errs + ["the coordinator sent no message " + key]
+        return errs + ["the sender sent no message " + key]
     ref, sender = first
-    got = [e for e in worker if e["event"] == "received" and e.get("message") == ref]
+    got = [e for e in recipient if e["event"] == "received" and e.get("message") == ref]
     if not got:
-        return errs + ["%s reached no turn of the worker" % ref]
+        return errs + ["%s reached no turn of the recipient" % ref]
     if got[0].get("point") != "SessionStart":
-        errs.append("%s first reached the worker at %s, not SessionStart" % (ref, got[0].get("point")))
+        errs.append("%s first reached the recipient at %s, not SessionStart" % (ref, got[0].get("point")))
     if (got[0].get("from"), got[0].get("text"), got[0].get("reply_required")) != (sender, text, True):
-        errs.append("%s reached the worker as %r" % (ref, got[0]))
-    answer = sent(worker, "reply-" + ref)
+        errs.append("%s reached the recipient as %r" % (ref, got[0]))
+    answer = sent(recipient, "reply-" + ref)
     if not answer:
-        return errs + ["the worker sent no reply to " + ref]
-    at = next(n for n, e in enumerate(coordinator) if sent([e], key))
-    turn = coordinator[at].get("session")
-    back = [e for e in coordinator[at + 1:] if e["event"] == "received" and e.get("message") == answer[0]]
+        return errs + ["the recipient sent no reply to " + ref]
+    at = next(n for n, e in enumerate(sender_events) if sent([e], key))
+    turn = sender_events[at].get("session")
+    back = [e for e in sender_events[at + 1:] if e["event"] == "received" and e.get("message") == answer[0]]
     if not back:
-        return errs + ["the reply %s reached no turn of the coordinator after its message" % answer[0]]
+        return errs + ["the reply %s reached no turn of the sender after its message" % answer[0]]
     if not turn or not back[0].get("session") or back[0]["session"] == turn:
-        errs.append("the reply reached the coordinator in session %r, and its message was sent in %r: not a later turn"
+        errs.append("the reply reached the sender in session %r, and its message was sent in %r: not a later turn"
                     % (back[0].get("session"), turn))
     if (back[0].get("from"), back[0].get("text")) != (answer[1], "Reply to " + ref):
-        errs.append("the reply reached the coordinator as %r" % back[0])
+        errs.append("the reply reached the sender as %r" % back[0])
     return errs
 
 
@@ -88,8 +88,11 @@ def main(argv):
         lines = unread(load(argv[1]))
         print("; ".join(lines), end="")
         return 3 if lines else 0
-    if len(argv) == 3 and argv[0] == "sent":
-        errs = [] if sent(load(argv[1]), argv[2]) else ["no message %s was sent" % argv[2]]
+    if len(argv) == 3 and argv[0] in ("sent", "address"):
+        found = sent(load(argv[1]), argv[2])
+        errs = [] if found else ["no message %s was sent" % argv[2]]
+        if found and argv[0] == "address":
+            print(found[0])
     elif len(argv) == 4 and argv[0] == "refused":
         errs = refused(load(argv[1]), argv[2], argv[3])
     elif len(argv) == 4 and argv[0] == "replied":

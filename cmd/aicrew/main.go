@@ -8,7 +8,7 @@
 //	aicrew hub-credential list   [--hub HUB]
 //	aicrew hub-credential revoke --id ID
 //	aicrew invitation issue|list|revoke ... (see invitation.go)
-//	aicrew team create|list|show|rename|register|setup|state|pause|resume|toolchain ... (see team.go, teamsetup.go)
+//	aicrew team create|list|show|rename|register|setup|state|pause|resume|toolchain|mail ... (see team.go, teamsetup.go)
 //	aicrew member pause|resume|nudge ... (see member.go)
 //	aicrew hub add NAME ... (see hub.go)
 //	aicrew operator-token new --output PATH|-
@@ -58,7 +58,7 @@ const usage = `usage:
   aicrew hub-credential list   [--hub HUB]
   aicrew hub-credential revoke --id ID
   aicrew invitation issue|list|revoke ...   (run "aicrew invitation" for its usage)
-  aicrew team create|list|show|rename|register|setup|state|pause|resume|toolchain ...   (run "aicrew team" for its usage)
+  aicrew team create|list|show|rename|register|setup|state|pause|resume|toolchain|mail ...   (run "aicrew team" for its usage)
   aicrew member pause|resume|nudge ...   (run "aicrew member" for its usage)
   aicrew hub add NAME ...   (run "aicrew hub" for its usage)
   aicrew forge-identity set|show|remove ...   (run "aicrew forge-identity" for its usage)

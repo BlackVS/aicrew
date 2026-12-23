@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -245,6 +246,21 @@ func TestTurnMail(t *testing.T) {
 		"hook Stop", "received Stop", "received Stop", "hook SessionEnd"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("the record:\n%s", strings.Join(got, "\n"))
+	}
+}
+
+// A scenario's message to a message is a reply in its conversation.
+func TestTurnMailReplies(t *testing.T) {
+	var got map[string]any
+	m := &member{home: t.TempDir(), now: time.Now, sc: scenario{Mail: &mail{To: "hub:c4#2", Key: "k2", Text: "again"}},
+		mcpAs: func(_ context.Context, _, _ string, args map[string]any) (string, error) {
+			got = args
+			return "sent hub:c4#3 from hub:worker.crew", nil
+		}}
+	(&post{m: m, answered: map[string]bool{}}).begin(context.Background())
+	want := map[string]any{"conversation": "hub:c4", "reply_to": 2, "subject": "Pilot simulation", "text": "again", "idempotency_key": "k2"}
+	if !maps.Equal(got, want) {
+		t.Fatalf("the call: %+v", got)
 	}
 }
 

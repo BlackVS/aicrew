@@ -721,3 +721,94 @@ type GateResult struct {
 	Value string `json:"value"`
 	Text  string `json:"text"`
 }
+
+// TeamDirectionsPath is the team's directions of mail between its members'
+// hub names, "who may write to whom" (CREW-CONTRACT.md): the table, and the
+// operator's turning one direction on or off. The operator credential only.
+const TeamDirectionsPath = "/v1/admin/team/directions" // GET (?id=TEAM), POST
+
+// DirectionEnd is one end of a direction: Kind is coordinator, all, member
+// (Ref is the member's agent ID, or its label in a request) or name (Ref is
+// an outside hub name; the sender only). Label and Removed are the
+// answer's, for a member.
+type DirectionEnd struct {
+	Kind    string `json:"kind"`
+	Ref     string `json:"ref,omitempty"`
+	Label   string `json:"label,omitempty"`
+	Removed bool   `json:"removed,omitempty"`
+}
+
+// DirectionRequest turns a direction on or off. On has no default.
+type DirectionRequest struct {
+	TeamID string `json:"team_id"`
+	From   struct {
+		Kind string `json:"kind"`
+		Ref  string `json:"ref,omitempty"`
+	} `json:"from"`
+	To struct {
+		Kind string `json:"kind"`
+		Ref  string `json:"ref,omitempty"`
+	} `json:"to"`
+	On *bool `json:"on"`
+}
+
+// TeamDirections is a team's table. Problem is why its hub takes no right
+// at all at the moment, a stable code. Withdrawing are the rights that no
+// direction asks for and that may still stand on the hub.
+type TeamDirections struct {
+	TeamID      string          `json:"team_id"`
+	TeamName    string          `json:"team_name"`
+	Problem     string          `json:"problem,omitempty"`
+	Directions  []TeamDirection `json:"directions"`
+	Withdrawing []TeamRight     `json:"withdrawing"`
+}
+
+// TeamDirection is one direction. For one that is on: Rights is how many
+// rights it asks for between names that exist, Given how many of them the
+// hub accepted, Refused those it refused, Unnamed the members without a hub
+// name yet, and Nothing why it asks for none. For one that is off:
+// Withdrawing are its rights that may still stand, and Kept those that
+// another direction keeps. Changed marks the direction a request changed.
+type TeamDirection struct {
+	From        DirectionEnd `json:"from"`
+	To          DirectionEnd `json:"to"`
+	On          bool         `json:"on"`
+	Default     bool         `json:"default,omitempty"`
+	Changed     bool         `json:"changed,omitempty"`
+	Rights      int          `json:"rights"`
+	Given       int          `json:"given"`
+	Unnamed     []string     `json:"unnamed,omitempty"`
+	Nothing     string       `json:"nothing,omitempty"`
+	Refused     []TeamRight  `json:"refused,omitempty"`
+	Withdrawing []TeamRight  `json:"withdrawing,omitempty"`
+	Kept        []KeptRight  `json:"kept,omitempty"`
+}
+
+// TeamRight is a right between two hub names: From may write to To. Refusal
+// is the hub's code when it last refused the right's call.
+type TeamRight struct {
+	From    string `json:"from"`
+	To      string `json:"to"`
+	Refusal string `json:"refusal,omitempty"`
+}
+
+// KeptRight is a right that a direction no longer asks for and others do.
+type KeptRight struct {
+	From string          `json:"from"`
+	To   string          `json:"to"`
+	By   []DirectionEnds `json:"by"`
+}
+
+// DirectionEnds names a direction by its two ends.
+type DirectionEnds struct {
+	From DirectionEnd `json:"from"`
+	To   DirectionEnd `json:"to"`
+}
+
+// The values of TeamDirection.Nothing.
+const (
+	NothingNoMembers     = "no_members"
+	NothingNoCoordinator = "no_coordinator"
+	NothingNoOther       = "no_other_member"
+	NothingRemoved       = "member_removed"
+)

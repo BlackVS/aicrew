@@ -1,7 +1,11 @@
 """python3 e2e/pilotsim/mailcheck_test.py"""
+import contextlib
 import copy
+import io
+import json
 import os
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -46,6 +50,22 @@ class Reached(unittest.TestCase):
             coordinator[n]["session"] = session
             self.assertTrue(self.check(WORKER, coordinator), (n, session))
         self.assertTrue(self.check(WORKER, [COORD[0], COORD[2], COORD[1]]), "the reply before the message")
+
+    def test_a_messages_address(self):
+        with tempfile.TemporaryDirectory() as d:
+            files = []
+            for name, events in (("to", WORKER), ("from", COORD)):
+                files.append(os.path.join(d, name))
+                with open(files[-1], "w", encoding="utf-8") as f:
+                    f.writelines(json.dumps(e) + "\n" for e in events)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(mailcheck.main(["address", files[1], "m1"]), 0)
+                self.assertEqual(mailcheck.main(["sent", files[1], "m1"]), 0)
+                self.assertEqual(mailcheck.main(["address", files[1], "m2"]), 1)
+                self.assertEqual(mailcheck.main(["replied", *files, "m1"]), 0)
+                self.assertEqual(mailcheck.main(["replied", *files, "m2"]), 1)
+            self.assertEqual(out.getvalue(), "hub:c1#1\n")
 
     def test_a_failed_send_repeated_later(self):
         failed = {"event": "sent", "key": "m1", "exit": 1, "error": "no service"}

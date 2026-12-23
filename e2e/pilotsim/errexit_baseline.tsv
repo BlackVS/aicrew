@@ -170,12 +170,16 @@ H6	scripts/pilot-sim.sh	echo "serve's log since the restart says the turn loop r
 H2	scripts/pilot-sim.sh	mcheck "$1" > "$OUT/upgrade-check-$1.json" || rc=$?
 H2	scripts/pilot-sim.sh	python3 "$SIM/smoke.py" below "$OUT/upgrade-check-$1.json" "$ROOT/internal/agent/supported.json" "$PILOTSIM_MEMBER_AIMEM_VERSION" /opt/aicrew-export > "$OUT/upgrade-instruction-$1.txt" || fail "$svc's check report with aimem below the minimum ($OUT/upgrade-check-$1.json)"
 H2	scripts/pilot-sim.sh	log=$(dc logs --no-color --since "$2" "$1" 2>&1 || true)
-H2	scripts/pilot-sim.sh	log=$(dc logs --no-color --since "$2" "$1" 2>&1 || true)
 H2	scripts/pilot-sim.sh	if grep -q 'member.sh: serve exited 2' <<<"$log"; then
 H2	scripts/pilot-sim.sh	dc exec -T -u member "$svc" bash -c "$instruction" > "$OUT/upgrade-below-fix-$role.log" 2>&1 || fail "the instruction check printed did not run in $svc ($OUT/upgrade-below-fix-$role.log)"
 H2	scripts/pilot-sim.sh	mcheck "$role" > "$OUT/upgrade-check-fixed-$role.json" || fail "aicrew-agent check is not green in $svc after the instruction ($OUT/upgrade-check-fixed-$role.json)"
 H2	scripts/pilot-sim.sh	python3 "$SIM/smoke.py" check "$OUT/upgrade-check-fixed-$role.json" "$PILOTSIM_AISKILLS_VERSION" || fail "$svc's check report after the instruction ($OUT/upgrade-check-fixed-$role.json)"
 H2	scripts/pilot-sim.sh	if serving_since "$svc" "$since"; then
+H2	scripts/pilot-sim.sh	dc logs --no-color "sim-$role" > "$OUT/serve-$role-unmoved.log" 2>&1 || fail "the log of sim-$role"
+H2	scripts/pilot-sim.sh	python3 "$SIM/hubname.py" -refused "$OUT/serve-$role-unmoved.log" >/dev/null || fail "sim-$role's launcher did not log the refusal of its hub name under the per-operation binding ($OUT/serve-$role-unmoved.log)"
+H2	scripts/pilot-sim.sh	dc logs --no-color --since "$since" "sim-$role" > "$OUT/serve-$role.log" 2>&1 || fail "the log of sim-$role since its restart"
+H2	scripts/pilot-sim.sh	dc logs --no-color "sim-$role" > "$OUT/serve-$role.log" 2>&1 || fail "the log of sim-$role"
+H2	scripts/pilot-sim.sh	log=$(dc logs --no-color --since "$2" "$1" 2>&1 || true)
 H2	e2e/pilotsim/cases.sh	if "$@" >/dev/null 2>&1; then
 H2	e2e/pilotsim/cases.sh	python3 "$SIM/cases.py" check "$1" "$2" "$D" || code=$?
 H2	e2e/pilotsim/cases.sh	if "$@" >/dev/null 2>&1; then
@@ -241,6 +245,14 @@ H2	e2e/pilotsim/cases.sh	member_turns indep "$U1_FROM" > "$CYC/turns-$1.jsonl" &
 H2	e2e/pilotsim/cases.sh	u1_check 3 || fail "case U1: three turns, then the hold ($CYC/u1-3.json)"
 H2	e2e/pilotsim/cases.sh	u1_check 4 || fail "case U1: one more turn on the new message, the hold not told again ($CYC/u1-4.json)"
 H2	e2e/pilotsim/cases.sh	team_state held-new '(m["independent"].get("hold") or {}).get("kind") == "unacknowledged" and len(m["independent"]["hold"]["messages"]) == 2 and m["independent"]["unacknowledged"] == 2' || fail "case U1: the team state does not show the held member with both messages ($CYC/state-held-new.json)"
+H2	e2e/pilotsim/cases.sh	dc exec -T -u member "sim-$1" cat "$(mhome "$1")/logs/sim-mail.jsonl" > "$CYC/mail-$1.jsonl" || return 1
+H2	e2e/pilotsim/cases.sh	mail_sent() { mail_of "$1" && python3 "$SIM/mailcheck.py" sent "$CYC/mail-$1.jsonl" "$2"; }
+H2	e2e/pilotsim/cases.sh	mail_refused() { mail_of coordinator && python3 "$SIM/mailcheck.py" refused "$CYC/mail-coordinator.jsonl" "$1" "$2"; }
+H2	e2e/pilotsim/cases.sh	mail_of worker && mail_of coordinator && python3 "$SIM/mailcheck.py" reached "$CYC/mail-worker.jsonl" "$CYC/mail-coordinator.jsonl" "$1" "$2"
+H2	e2e/pilotsim/cases.sh	new_service() { local pid; pid=$(service_pid "$1") && [ -n "$pid" ] && [ "$pid" != "$2" ]; }
+H2	e2e/pilotsim/cases.sh	mcheck "$1" > "$CYC/check-$1.json" && python3 -c 'import json,sys; sys.exit(json.load(open(sys.argv[1]))["hub_name"]["service"]["state"] != "answering")' "$CYC/check-$1.json"
+H2	e2e/pilotsim/cases.sh	mail_of worker && mail_of coordinator && python3 "$SIM/mailcheck.py" replied "$CYC/mail-worker.jsonl" "$CYC/mail-coordinator.jsonl" "$1"
+H2	e2e/pilotsim/cases.sh	maimem worker names hub allow "$to" --from "$from" > "$CYC/allow.txt" || fail "case M1: aimem names hub allow by the worker's hub user"
 H2	e2e/pilotsim/faults.sh	[ -z "$RULE" ] || px "$RULE_PX" disarm "$RULE" >/dev/null || fail "disarming rule $RULE on sim-px-$RULE_PX"
 H7	e2e/pilotsim/faults.sh	started() { docker inspect -f '{{.State.StartedAt}}' "$(dc ps -q "$1")"; }
 H7	e2e/pilotsim/faults.sh	healthy() { [ "$(docker inspect -f '{{.State.Health.Status}}' "$(dc ps -q "$1")")" = healthy ]; }
@@ -306,7 +318,3 @@ H2	e2e/pilotsim/restart_test.sh	lacks() { ! grep -qF -- "$2" "$work/$1/out"; }
 H7	e2e/pilotsim/restart_test.sh	check normal "one start" test "$(grep -c '^dc start' "$work/normal/calls")" = 1
 H7	e2e/pilotsim/restart_test.sh	check retry "two starts" test "$(grep -c '^dc start' "$work/retry/calls")" = 2
 H7	e2e/pilotsim/restart_test.sh	check crash "one start" test "$(grep -c '^dc start' "$work/crash/calls")" = 1
-H2	scripts/pilot-sim.sh	dc logs --no-color "sim-$role" > "$OUT/serve-$role.log" 2>&1 || fail "the log of sim-$role"
-H2	scripts/pilot-sim.sh	dc logs --no-color "sim-$role" > "$OUT/serve-$role-unmoved.log" 2>&1 || fail "the log of sim-$role"
-H2	scripts/pilot-sim.sh	python3 "$SIM/hubname.py" -refused "$OUT/serve-$role-unmoved.log" >/dev/null || fail "sim-$role's launcher did not log the refusal of its hub name under the per-operation binding ($OUT/serve-$role-unmoved.log)"
-H2	scripts/pilot-sim.sh	dc logs --no-color --since "$since" "sim-$role" > "$OUT/serve-$role.log" 2>&1 || fail "the log of sim-$role since its restart"

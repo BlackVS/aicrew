@@ -1,13 +1,16 @@
 package agent
 
 import (
+	"context"
+	"net"
+	"strings"
 	"time"
 )
 
 // HubNameReport is check's view of the home's hub name (task R5, table d):
 // what the last ensure recorded, the key file's state, and the home's deny
-// rule, all read in the home. check calls neither aicrewd nor the hub for
-// it, and it never blocks: a member without a name still works.
+// rule, all read in the home, and whether its local aimem service
+// answers. check calls neither aicrewd nor the hub for it, and it never blocks: a member without a name still works.
 type HubNameReport struct {
 	// State is named (a name was ensured), none (a definitive refusal),
 	// pending (no record yet, or a refusal the next start retries) or
@@ -27,7 +30,9 @@ type HubNameReport struct {
 	NextAction string     `json:"next_action,omitempty"`
 	// RecordedAt is the record's time.
 	RecordedAt *time.Time `json:"recorded_at,omitempty"`
-	// Line is the report as check prints it: one line of each part.
+	// Service is the home's local aimem service (homeservice.go).
+	Service *HomeServiceReport `json:"service,omitempty"`
+	// Lines are the report as check prints it: one line of each part.
 	Lines []string `json:"lines"`
 }
 
@@ -38,6 +43,80 @@ const (
 	HubNamePending    = "pending"
 	HubNameUnreadable = "unreadable"
 )
+
+// HomeServiceReport is check's view of the home's local aimem service.
+type HomeServiceReport struct {
+	State      string `json:"state"`
+	Version    string `json:"version,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+	NextAction string `json:"next_action,omitempty"`
+}
+
+// The local service's states in check's report.
+const (
+	HomeServiceAnswering    = "answering"
+	HomeServiceNotAnswering = "not_answering"
+	HomeServiceNotRunning   = "not_running" // the member does not run, so its service does not
+	HomeServiceNotExpected  = "not_expected"
+)
+
+// hubNameSection is hubNameReport with the local service's line.
+func hubNameSection(ctx context.Context, home, aimem string) *HubNameReport {
+	r := hubNameReport(home)
+	s := homeServiceReport(ctx, home, aimem)
+	r.Service = &s
+	line := "local aimem service: " + strings.ReplaceAll(s.State, "_", " ")
+	if s.Version != "" {
+		line += " (" + s.Version + ")"
+	}
+	if s.Reason != "" {
+		line += ": " + s.Reason
+	}
+	if s.NextAction != "" {
+		line += "; " + s.NextAction
+	}
+	r.Lines = append(r.Lines, oneLine(line, 2*maxRecordText))
+	return r
+}
+
+// homeServiceReport asks the home's socket as the launcher does. It starts
+// and stops nothing, and it never blocks.
+func homeServiceReport(ctx context.Context, home, aimem string) HomeServiceReport {
+	if lockedWakeSettings(home).Mode != WakeTurns {
+		return HomeServiceReport{State: HomeServiceNotExpected, Reason: "only `aicrew-agent serve` runs it, and this home is not in turns mode"}
+	}
+	if !serviceExpected(home) {
+		return HomeServiceReport{State: HomeServiceNotExpected, Reason: "this home has no bound hub name"}
+	}
+	v := probeHomeService(ctx, home)
+	switch v.state {
+	case serviceAnswering:
+		return HomeServiceReport{State: HomeServiceAnswering, Version: v.version}
+	case serviceUnusable:
+		return HomeServiceReport{State: HomeServiceNotAnswering, Reason: v.reason, NextAction: v.step}
+	}
+	if _, b := serviceBlocked(ctx, home, aimem); b.reason != "" {
+		return HomeServiceReport{State: HomeServiceNotAnswering, Reason: b.reason, NextAction: b.step}
+	}
+	if !launcherServes(ctx, home) {
+		return HomeServiceReport{State: HomeServiceNotRunning, Reason: "the member does not run, and its start brings the service"}
+	}
+	return HomeServiceReport{State: HomeServiceNotAnswering, Reason: v.reason,
+		NextAction: "the member's launcher starts it again, and its log has the reason"}
+}
+
+// launcherServes reports whether a launcher holds the home's step channel.
+func launcherServes(ctx context.Context, home string) bool {
+	ctx, cancel := context.WithTimeout(ctx, serviceProbeTimeout)
+	defer cancel()
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "unix", StepSocket(home))
+	if err != nil {
+		return false
+	}
+	conn.Close()
+	return true
+}
 
 // hubNameReport reads the home's hub name for check.
 func hubNameReport(home string) *HubNameReport {

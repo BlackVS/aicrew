@@ -213,7 +213,7 @@ func TestJoinTakesNoCleanedCodeAsDefinitive(t *testing.T) {
 				if rep.Status != tc.status || rep.HubName.State != tc.state || (tc.status == JoinBlocked) != (rep.Reason == NameNotEnsured) {
 					t.Fatalf("join %s/%s, hub name %+v", rep.Status, rep.Reason, rep.HubName)
 				}
-				if l := rep.Check.HubName.Lines; len(l) != 1 || !strings.HasPrefix(l[0], tc.check) {
+				if l := rep.Check.HubName.Lines; len(l) != 2 || !strings.HasPrefix(l[0], tc.check) {
 					t.Fatalf("check says %q, want %q", l, tc.check)
 				}
 			})

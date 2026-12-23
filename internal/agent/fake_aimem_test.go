@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -41,7 +42,26 @@ func TestMain(m *testing.M) {
 		strings.HasSuffix(os.Args[2], "forge_gates.py")) {
 		os.Exit(fakeVerifyMain(os.Args[2:]))
 	}
-	if os.Getenv(fakeTurnEnv) != "" {
+	// The home's aimem as its local service (homeservice_test.go).
+	if mode := os.Getenv(fakeServiceEnv); mode != "" && len(os.Args) == 2 {
+		switch os.Args[1] {
+		case "serve":
+			os.Exit(fakeServiceMain(mode))
+		case "version":
+			switch v := os.Getenv(fakeServiceVersionEnv); v {
+			case "fail":
+				os.Exit(3)
+			case "-":
+			case "wait":
+				fakeVersionWait()
+			default:
+				fmt.Println("aimem " + v)
+			}
+			os.Exit(0)
+		}
+	}
+	// The launcher's aimem is this binary too: only a client call has -p.
+	if os.Getenv(fakeTurnEnv) != "" && slices.Contains(os.Args, "-p") {
 		os.Exit(fakeTurnMain())
 	}
 	// The command guard, as the managed PreToolUse hook runs it

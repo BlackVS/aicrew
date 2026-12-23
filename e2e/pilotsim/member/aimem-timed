@@ -16,6 +16,9 @@
 #                  go-NAME;
 #   hold-after-NAME  pause it after it ran (paused-after-NAME), until
 #                  go-after-NAME.
+# `aimem serve` is replaced by the real one, not run under this script: the
+# member's launcher stops and kills the process it started.
+[ "$1" != serve ] || exec /home/member/.local/bin/aimem "$@"
 umask 077
 gate=/home/member/gate
 mkdir -p "$gate"

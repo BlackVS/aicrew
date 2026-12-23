@@ -1041,18 +1041,31 @@ func ServeHome(ctx context.Context, e *Engine, client string, signals <-chan os.
 	defer stopLoop()
 	loop := &TurnLoop{Home: home, Client: client, Host: steps, Run: RunClaudeTurn, Log: e.Log, Now: time.Now,
 		Head: worktreeHead, Clean: worktreeClean, Env: clientEnviron(e, home)}
+	// The home's aimem service runs beside the turns. It ends after the
+	// turn loop, so that no turn loses it early, and while the session is
+	// left, so that its stop adds nothing to the leave's time.
+	local := newHomeService(home, e.Cfg.AimemCommand, e.Log)
+	local.Start()
+	defer local.Wait()
+	defer local.Stop()
 	looped := make(chan error, 1)
-	go func() { looped <- loop.Loop(loopCtx) }()
+	go func() {
+		local.waitFirst(loopCtx)
+		looped <- loop.Loop(loopCtx)
+	}()
 	e.Log.Info("the turn loop runs", "home", home)
 	select {
 	case <-signals:
+		local.Close()
 		e.Log.Info("stop requested; ending the turn loop")
 		stopLoop()
 		<-looped
+		local.Stop()
 		stopRun()
 		return <-ran
 	case err := <-ran:
 		// The session ended (an operator stop, a removal): no turn can act.
+		local.Close()
 		stopLoop()
 		<-looped
 		if err != nil {

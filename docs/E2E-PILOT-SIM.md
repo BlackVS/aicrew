@@ -1395,6 +1395,51 @@ turns and the gaps between them. Without its fault
 (`AICREW_SIM_SKIP_FAULT=U1`) the member acknowledges, the hold never
 comes, and the run is green at that point.
 
+### The message case
+
+M1 is the check of the messages between the members' hub names and of the
+home's local aimem service under them (aicrew task R5b; CREW-CONTRACT.md,
+"The home's local aimem service"). In every case and cycle the stand-in
+client runs the entries of the home's own `.claude/settings.json` at
+`SessionStart`, `UserPromptSubmit`, `Stop` and `SessionEnd`, through `sh`, with
+the input Claude Code gives them, and answers a message that asks for a reply
+with the home's aimem tool `send` under the turn's session. It records each
+entry, each message and each send in the home's `logs/sim-mail.jsonl`. A turn
+that ends with a client error of its scenario (P3) runs no entry.
+
+The case waits until `aicrew-agent check` says that the worker's service
+answers. The members are different hub users, and the hub lets a name write
+to another user's name only by a right that this user gives. The case shows
+that first: the coordinator's message is refused with the hub's answer `no
+name worker.crew is registered`, which is also its answer for a name without
+the right. Then the worker's own hub user gives the right, as a person would,
+with `aimem names hub allow worker.crew --from coordinator.crew` and the token
+that join stored in the worker's home. This step is there until aicrew gives
+the rights between members' names itself (aicrew task R6), which replaces it.
+
+The coordinator's turn then sends a message to the worker's hub name. The
+worker's reply needs no right, and the case checks that the coordinator's
+name has none. No such message wakes a member, so the operator's notes
+(`aicrew member nudge`) give the turns. `e2e/pilotsim/mailcheck.py` passes when the worker's
+turn had the whole message at `SessionStart`, the worker's reply was in a
+later turn of the coordinator, and every entry exited 0. The fault kills the
+worker's service with SIGKILL, by the process number its launcher logged.
+The launcher must log another service that answers within 60 seconds, `check`
+must say again that it answers, and a second message goes the same way.
+Without the fault (`AICREW_SIM_SKIP_FAULT=M1`) no other service comes, and the
+run is green at that point.
+
+The client reads the messages in an entry's text by the lines aimem writes
+above them. When an entry printed something and the client recognised no
+message in it, or met a head line or a flag in a form it does not know, it
+records an `unread` event with the byte count, the line and all that the
+entry printed. The case then fails at once and names that line; the whole
+text is in the case's copy of `logs/sim-mail.jsonl`.
+
+The member image's `aimem` is a wrapper (`e2e/pilotsim/member/aimem-timed`).
+For `serve` it replaces itself with the real aimem, so that the launcher
+starts, stops and kills aimem itself.
+
 ### The escalation case
 
 E1 is the check of the architect role's feature

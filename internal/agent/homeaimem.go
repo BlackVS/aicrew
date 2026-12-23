@@ -36,9 +36,6 @@ const (
 	SocketEnv = "AIMEM_SOCKET"
 	// aimemDirName is the installation's directory in the home.
 	aimemDirName = "aimem"
-	// unixSocketMax is the portable bound on a Unix socket's path (macOS
-	// 104 bytes, Linux 108).
-	unixSocketMax = 104
 )
 
 // absHome is the home as an absolute path.

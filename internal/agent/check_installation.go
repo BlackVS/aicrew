@@ -63,9 +63,9 @@ func (c *checker) checkCredential(ctx context.Context, aimem string) {
 // what outside the home names another installation.
 func (c *checker) checkInstallation(sel []string) {
 	home := c.o.Home
-	if n := len(AimemSocket(home)); n > unixSocketMax {
-		c.notice(fmt.Sprintf("the home's aimem socket path is %d bytes, over the %d-byte Unix socket limit: aimem's "+
-			"local service cannot listen there (a home runs none); a shorter --home avoids it", n, unixSocketMax))
+	if n := len(AimemSocket(home)); n > socketPathMax() {
+		c.notice(fmt.Sprintf("the home's aimem socket path is %d bytes, over the %d bytes this system allows: aimem's "+
+			"local service cannot listen there, so no hub message reaches a turn; a shorter --home avoids it", n, socketPathMax()))
 	}
 	if slices.Contains(sel, "claude") {
 		c.checkCarrier(".claude/settings.json", func(doc map[string]json.RawMessage) json.RawMessage { return doc["env"] })

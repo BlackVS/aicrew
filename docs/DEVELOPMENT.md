@@ -73,6 +73,7 @@ python3 e2e/pilotsim/queuerecord_test.py  # the queue scenario's record
 python3 e2e/pilotsim/errexit_forms_test.py  # the check of failed commands errexit does not see
 python3 e2e/pilotsim/bringup_test.py   # the checks of docs/BRING-UP.md's "Check:" sentences on what its lines printed
 python3 e2e/pilotsim/hubname_test.py   # the reading of the members' hub names from their launchers' logs
+python3 e2e/pilotsim/mailcheck_test.py # the message case's reading of the messages in the members' turns
 python3 e2e/pilotsim/storequeries_test.py  # the simulation's store queries prepare against a store the product creates
 ```
 
@@ -2841,7 +2842,8 @@ member's user-level skills under it. It reports:
       still reported;
     - an aimem MCP server at user scope, or at local scope for the home, in
       Claude Code's `.claude.json`;
-    - a socket path over the Unix limit;
+    - a socket path over the system's limit (107 bytes on Linux and
+      Windows, 103 on macOS): the home's local aimem service cannot start;
     - a `.claude/settings.json` that lacks a managed deny rule.
 - **The client wiring.** One MCP entry per selected client, inside the
   home only: `.mcp.json` `mcpServers.aimem` for Claude Code, and
@@ -3097,8 +3099,9 @@ managed files from it:
   at `SessionStart`, `UserPromptSubmit`, `Stop` and `SessionEnd`, the points
   of aimem's own Claude wiring. aimem's team path delivers the messages of
   the home's bound hub name to the turn, and prints nothing without one.
-  It needs the home's local aimem service, which aicrew does not start yet,
-  and prints nothing without it: until then no message reaches a turn.
+  It needs the home's local aimem service, which `aicrew-agent serve` runs
+  (CREW-CONTRACT.md, "The home's local aimem service"), and prints nothing
+  without it.
   `|| true` keeps an aimem before `deliver` (0.14.0), whose usage exits 2,
   from refusing a turn's stop; a refusal comes only from aimem's own answer.
   Each point waits up to 10 s, so a turn waits at most 50 s for them (35 s

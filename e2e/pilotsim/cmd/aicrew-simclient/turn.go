@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -142,10 +143,14 @@ type member struct {
 	// settings is the turn's --settings file, which holds the allow list a
 	// model's commands would run under.
 	settings string
+	session  string // the turn's --session-id
 	run      runFunc
 	mcp      mcpFunc
-	now      func() time.Time
-	sc       scenario
+	// mcpAs is mcp in the client session the turn runs in, which aimem's
+	// message tools act for.
+	mcpAs func(ctx context.Context, session, tool string, args map[string]any) (string, error)
+	now   func() time.Time
+	sc    scenario
 	// scErr is an unreadable scenario, which fails the turn rather than
 	// running the plain cycle in its place.
 	scErr error
@@ -218,6 +223,8 @@ type scenario struct {
 	// the launcher submitted it, as a worker that ignores its guidance
 	// would, and record the answer (01a206f8-24d0).
 	SubmitAnyway bool `json:"submit_anyway"`
+	// Mail is a message the member sends in each of its turns (M1).
+	Mail *mail `json:"mail"`
 }
 
 // readScenario reads path; a missing file is the zero scenario.
@@ -1953,7 +1960,10 @@ func turnRun(ctx context.Context, dir string, stdin io.Reader, stdout io.Writer,
 	// the provider's answer would (P3).
 	status := map[string]int{"login": 401, "model": 404}[m.sc.Result]
 	if err == nil && status == 0 {
+		p := &post{m: m, session: m.session, answered: map[string]bool{}}
+		p.begin(ctx)
 		err = m.turn(ctx, b)
+		p.end(ctx)
 	}
 	emit(stdout, map[string]any{"type": "system", "subtype": "init", "cwd": dir, "model": simModel,
 		"mcp_servers": []mcpEntry{}, "skills": []string{}})
@@ -1981,13 +1991,24 @@ func newMember(dir string) *member {
 		home = dir
 	}
 	sc, scErr := readScenario(scenarioFile)
-	return &member{home: home, sc: sc, scErr: scErr, run: execRun, now: time.Now,
-		mcp: func(ctx context.Context, tool string, args map[string]any) (string, error) {
-			s, ok, err := aimemServer(home)
-			if err != nil || !ok {
-				return "", fmt.Errorf("the home's aimem MCP server: %v", err)
+	mcpAs := func(ctx context.Context, session, tool string, args map[string]any) (string, error) {
+		s, ok, err := aimemServer(home)
+		if err != nil || !ok {
+			return "", fmt.Errorf("the home's aimem MCP server: %v", err)
+		}
+		if session != "" {
+			// Claude Code gives its MCP servers its session's ID.
+			s.Env = maps.Clone(s.Env)
+			if s.Env == nil {
+				s.Env = map[string]string{}
 			}
-			return callTool(ctx, s, tool, args)
+			s.Env["CLAUDE_CODE_SESSION_ID"] = session
+		}
+		return callTool(ctx, s, tool, args)
+	}
+	return &member{home: home, sc: sc, scErr: scErr, run: execRun, now: time.Now, mcpAs: mcpAs,
+		mcp: func(ctx context.Context, tool string, args map[string]any) (string, error) {
+			return mcpAs(ctx, "", tool, args)
 		}}
 }
 

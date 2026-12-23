@@ -86,9 +86,9 @@ var mailProblems = map[string]string{
 	"hub_unavailable":    "the hub did not answer",
 	"rate_limited":       "the hub limits how many calls it takes",
 	"team_without_hub":   "the team names no hub; aicrew team register names one",
-	"hub_not_configured": "aicrewd's configuration has no binding for the team's hub; add it (aicrew hub add)",
+	"hub_not_configured": "aicrewd's configuration has no binding for the team's hub; add it (aicrew hub add) and restart aicrewd",
 	"team_names_no_credential": "the hub binding has no credential that can carry team.names; " +
-		"move it to one peer credential (aicrew hub add)",
+		"move it to one peer credential (aicrew hub add) and restart aicrewd",
 	"team_names_unsupported": "the hub takes no team.names call: its aimem is older than 0.28.0, or team.names is not on " +
 		"the list of aicrewd's peer credential; the hub's administrator updates it or issues the credential again with it",
 	"peer_credential_unreadable": "aicrewd could not read its peer credential file and sent nothing; " +
@@ -110,25 +110,38 @@ func mailRefusal(r opapi.TeamRight) string {
 	return why
 }
 
-const mailRetries = "aicrewd tries again by itself"
+const mailRetries = "; aicrewd tries again by itself"
+
+// mailNext is what aicrewd does next about a problem. The first four last
+// until the operator has acted, whatever aicrewd tries.
+func mailNext(problem string) string {
+	switch problem {
+	case "team_without_hub", "hub_not_configured", "team_names_no_credential", "peer_credential_unreadable":
+		return "; aicrewd applies it after that"
+	}
+	return mailRetries
+}
 
 func printDirections(w io.Writer, d opapi.TeamDirections) {
-	problem := d.Problem
+	problem, next := d.Problem, mailNext(d.Problem)
 	if text, ok := mailProblems[problem]; ok {
 		problem = text
+	}
+	if problem != "" {
+		problem += next
 	}
 	fmt.Fprintf(w, "team %s: who may write to whom\n", d.TeamName)
 	for _, v := range d.Directions {
 		fmt.Fprintf(w, "%s: %s\n", mailArrow(v.From, v.To), mailState(v, problem))
 		for _, r := range v.Refused {
-			fmt.Fprintf(w, "  %s may not write to %s yet: %s; %s\n", r.From, r.To, mailRefusal(r), mailRetries)
+			fmt.Fprintf(w, "  %s may not write to %s yet: %s%s\n", r.From, r.To, mailRefusal(r), next)
 		}
 		for _, label := range v.Unnamed {
-			next := ""
+			name := ""
 			if problem == "" {
-				next = "; its launcher gets one at its next start"
+				name = "; its launcher gets one at its next start"
 			}
-			fmt.Fprintf(w, "  not yet applied to %s: it has no hub name yet%s\n", label, next)
+			fmt.Fprintf(w, "  not yet applied to %s: it has no hub name yet%s\n", label, name)
 		}
 		for _, k := range v.Kept {
 			by := make([]string, len(k.By))
@@ -146,19 +159,19 @@ func printDirections(w io.Writer, d opapi.TeamDirections) {
 		}
 	}
 	for _, r := range d.Withdrawing {
-		why := problem
+		why := next
 		if r.Refusal != "" {
-			why = mailRefusal(r)
+			why = ": " + mailRefusal(r) + next
+		} else if problem != "" {
+			why = ": " + problem
 		}
-		if why != "" {
-			why = ": " + why
-		}
-		fmt.Fprintf(w, "the hub may still let %s write to %s%s; %s\n", r.From, r.To, why, mailRetries)
+		fmt.Fprintf(w, "the hub may still let %s write to %s%s\n", r.From, r.To, why)
 	}
 	fmt.Fprintln(w, `"Applied" means that the hub accepted aicrewd's last call. A right that a member's own hub user gave or withdrew is not seen here.`)
 }
 
-// mailState is a direction's state after its two ends.
+// mailState is a direction's state after its two ends; problem is its text
+// with what aicrewd does next, or "".
 func mailState(v opapi.TeamDirection, problem string) string {
 	if !v.On {
 		if n := len(v.Withdrawing); n > 0 {
@@ -181,13 +194,13 @@ func mailState(v opapi.TeamDirection, problem string) string {
 		}[v.Nothing]
 		return on + ", nothing to apply: " + why
 	case v.Rights == 0 && problem != "":
-		return on + ", recorded, not yet applied: " + problem + "; " + mailRetries
+		return on + ", recorded, not yet applied: " + problem
 	case v.Rights == 0:
 		return on + ", recorded, not yet applied"
 	case pending == 0:
 		return fmt.Sprintf("%s, applied: %s on the hub", on, rights(v.Given))
 	case problem != "":
-		return fmt.Sprintf("%s, recorded, not yet applied (%d of %s): %s; %s", on, v.Given, rights(v.Rights), problem, mailRetries)
+		return fmt.Sprintf("%s, recorded, not yet applied (%d of %s): %s", on, v.Given, rights(v.Rights), problem)
 	case pending == len(v.Refused):
 		return fmt.Sprintf("%s, recorded, applied in part: %d of %s", on, v.Given, rights(v.Rights))
 	}

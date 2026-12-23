@@ -38,13 +38,28 @@ func TestMailText(t *testing.T) {
 			want: "coordinator -> all: on (default), applying: 40 of 90 rights\n"},
 		"no answer": {problem: "hub_unavailable", v: def(func(v *opapi.TeamDirection) { v.Rights = 2 }),
 			want: "coordinator -> all: on (default), recorded, not yet applied (0 of 2 rights): the hub did not answer; aicrewd tries again by itself\n"},
+		"hub_not_configured": {problem: "hub_not_configured", v: def(func(v *opapi.TeamDirection) { v.Rights = 1 }),
+			want: "coordinator -> all: on (default), recorded, not yet applied (0 of 1 right): aicrewd's configuration has no binding for the team's hub; add it (aicrew hub add) and restart aicrewd; aicrewd applies it after that\n"},
+		"team_names_no_credential": {problem: "team_names_no_credential", v: def(func(v *opapi.TeamDirection) { v.Rights = 1 }),
+			want: "coordinator -> all: on (default), recorded, not yet applied (0 of 1 right): the hub binding has no credential that can carry team.names; move it to one peer credential (aicrew hub add) and restart aicrewd; aicrewd applies it after that\n"},
+		"peer_credential_unreadable": {problem: "peer_credential_unreadable", v: def(func(v *opapi.TeamDirection) { v.Rights = 1 }),
+			want: "coordinator -> all: on (default), recorded, not yet applied (0 of 1 right): aicrewd could not read its peer credential file and sent nothing; check the hub binding's peer_token_file; aicrewd applies it after that\n"},
+		"rate_limited": {problem: "rate_limited", v: def(func(v *opapi.TeamDirection) { v.Rights = 1 }),
+			want: "coordinator -> all: on (default), recorded, not yet applied (0 of 1 right): the hub limits how many calls it takes; aicrewd tries again by itself\n"},
+		"hub_peer_refused": {problem: "hub_peer_refused", v: def(func(v *opapi.TeamDirection) { v.Rights = 1 }),
+			want: "coordinator -> all: on (default), recorded, not yet applied (0 of 1 right): the hub refused aicrewd's peer credential; the hub's administrator checks the peer registration; aicrewd tries again by itself\n"},
+		"a withdrawal and no credential file": {problem: "peer_credential_unreadable", v: opapi.TeamDirection{From: w1, To: coord, Withdrawing: []opapi.TeamRight{pending}},
+			withdrawing: []opapi.TeamRight{pending},
+			want: "member:id-1 (w1) -> coordinator: off, recorded, not yet applied: 1 right still to withdraw\n" +
+				"the hub may still let w1.crew write to lead.crew: aicrewd could not read its peer credential file and sent nothing; " +
+				"check the hub binding's peer_token_file; aicrewd applies it after that\n"},
 		"a problem without a text": {problem: "later_code", v: def(func(v *opapi.TeamDirection) { v.Rights = 1 }),
 			want: "coordinator -> all: on (default), recorded, not yet applied (0 of 1 right): later_code; aicrewd tries again by itself\n"},
 		"no name": {v: def(func(v *opapi.TeamDirection) { v.Unnamed = []string{"w1"} }),
 			want: "coordinator -> all: on (default), recorded, not yet applied\n" +
 				"  not yet applied to w1: it has no hub name yet; its launcher gets one at its next start\n"},
 		"no name and no hub": {problem: "team_without_hub", v: def(func(v *opapi.TeamDirection) { v.Unnamed = []string{"w1"} }),
-			want: "coordinator -> all: on (default), recorded, not yet applied: the team names no hub; aicrew team register names one; aicrewd tries again by itself\n" +
+			want: "coordinator -> all: on (default), recorded, not yet applied: the team names no hub; aicrew team register names one; aicrewd applies it after that\n" +
 				"  not yet applied to w1: it has no hub name yet\n"},
 		"one refused": {v: def(func(v *opapi.TeamDirection) { v.Rights, v.Given, v.Refused = 2, 1, []opapi.TeamRight{refused} }),
 			want: "coordinator -> all: on (default), recorded, applied in part: 1 of 2 rights\n" +

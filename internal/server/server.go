@@ -89,7 +89,14 @@ type Server struct {
 	// mergeKick wakes the merge job after an accept, so it looks at once
 	// rather than at its next tick.
 	mergeKick chan struct{}
-	bound     func(c *forge.Client, app int64) forge.BoundCheck
+	// The rights between hub names (directions.go).
+	rights      rightsState
+	rightsEvery time.Duration
+	rightsHold  time.Duration
+	rightsWait  time.Duration
+	rightsKick  chan struct{}
+	rightsClock func() time.Time // tests set it
+	bound       func(c *forge.Client, app int64) forge.BoundCheck
 	// gateFn, when set, replaces the gate check the merge job runs. Only
 	// the job's tests set it, to stand in for the gates' many sources.
 	gateFn func(ctx context.Context, c store.Caller, id string) (gatecheck.Answer, store.Attempt, error)
@@ -179,6 +186,7 @@ func New(cfg Config, st *store.Store, log *slog.Logger, opts ...Option) (*Server
 	s.registerTurns()
 	s.registerPauseObeyed()
 	s.registerTeamName()
+	s.registerDirections()
 	s.http = &http.Server{
 		Handler:           s.logged(s.limitBody(http.HandlerFunc(s.dispatch))),
 		ReadHeaderTimeout: readHeaderTimeout,
@@ -231,6 +239,12 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		merged := make(chan struct{})
 		go func() { s.runMerges(mergeCtx); close(merged) }()
 		defer func() { stopMerges(); <-merged }()
+	}
+	if s.rightsEvery > 0 {
+		rightsCtx, stopRights := context.WithCancel(ctx)
+		applied := make(chan struct{})
+		go func() { s.runRights(rightsCtx); close(applied) }()
+		defer func() { stopRights(); <-applied }()
 	}
 	eventsCtx, stopEvents := context.WithCancel(ctx)
 	delivered := make(chan struct{})
@@ -443,6 +457,8 @@ type hubTeams interface {
 	ReadTeams(ctx context.Context) ([]hubteams.Team, error)
 	CanEnsureNames() bool
 	EnsureTeamName(ctx context.Context, teamID, agentID string, req hubteams.TeamNameRequest) (hubteams.TeamName, error)
+	GiveTeamNameRight(ctx context.Context, teamID, agentID, sender string) (hubteams.TeamNameRight, error)
+	WithdrawTeamNameRight(ctx context.Context, teamID, agentID, sender string) error
 }
 
 // WithHub binds a hub alias to a hub ID and its team operations, replacing
@@ -463,6 +479,8 @@ func (s *Server) bindHubs() error {
 	s.boardEvery = BoardTick
 	s.mergeEvery = MergeEvery
 	s.mergeKick = make(chan struct{}, 1)
+	s.rightsEvery, s.rightsHold, s.rightsWait = RightsEvery, rightsHold, rightsWait
+	s.rightsKick = make(chan struct{}, 1)
 	s.eventsEvery = EventTick
 	if len(hubs) == 0 {
 		return nil

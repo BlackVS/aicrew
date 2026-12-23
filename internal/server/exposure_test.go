@@ -27,7 +27,8 @@ const (
 // authenticate by proof, session token or peer credential: never one that
 // trusts a caller it is given. The operator API (admin.go, the escalation
 // routes of escalations.go, the control routes and team states read of
-// control.go and the merges read of merges.go) alone calls the operator's store operations, only in
+// control.go, the merges read of merges.go and the directions of
+// directions.go) alone calls the operator's store operations, only in
 // functions handed the operator's caller, and gets that caller only inside
 // the wrapper (adminRoute): it builds the operator's caller there after
 // comparing the operator credential, and has the store authenticate an
@@ -102,6 +103,11 @@ var (
 		// its day of waiting. The store refuses every other caller.
 		"MergeWork": true, "PutMergeJob": true, "BeginMergeCall": true, "LeaveMergeJob": true, "DeleteMergeJob": true,
 		"GateSubject": true, "Now": true,
+		// The rights between hub names (R6), as aicrewd's reconciler: the
+		// name an ensure answered, the teams, the call due next and the
+		// hub's answer. The store refuses every other caller.
+		"RecordTeamName": true, "RightTeams": true, "NextRight": true, "RightDone": true, "RightRefused": true,
+		"HoldRights": true,
 	}
 	// operatorOps are the *store.Store operations only the operator API's
 	// functions handed the operator's caller may call.
@@ -126,6 +132,8 @@ var (
 		// An attempt's handoff, which the operator's caller or an
 		// architect's reads (280c).
 		"AttemptHandoff": true,
+		// The team's directions of mail (R6).
+		"GetTeamDirections": true, "SetDirection": true,
 	}
 	// wrapperOps are the *store.Store operations only the wrapper calls.
 	wrapperOps = map[string]bool{"AuthenticateArchitect": true}
@@ -149,12 +157,16 @@ var (
 		"store.FullHead": true,
 		// Whether a merge job's record needs nothing more (3504).
 		"store.MergeJob.Final": true,
+		// The directions table's own derivations and the wait after a
+		// refused call to the hub (R6).
+		"store.TeamDirections.Covers": true, "store.TeamDirections.Wanted": true, "store.Direction.Default": true,
+		"store.RetryWait": true,
 	}
 )
 
 // operatorFiles hold the operator API.
 var operatorFiles = map[string]bool{"admin.go": true, "escalations.go": true, "control.go": true, "merges.go": true,
-	"attempthandoff.go": true, "gate.go": true}
+	"attempthandoff.go": true, "gate.go": true, "directions.go": true}
 
 func TestExposureGuard(t *testing.T) {
 	g := loadServer(t)

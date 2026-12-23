@@ -247,12 +247,14 @@ H2	e2e/pilotsim/cases.sh	u1_check 4 || fail "case U1: one more turn on the new m
 H2	e2e/pilotsim/cases.sh	team_state held-new '(m["independent"].get("hold") or {}).get("kind") == "unacknowledged" and len(m["independent"]["hold"]["messages"]) == 2 and m["independent"]["unacknowledged"] == 2' || fail "case U1: the team state does not show the held member with both messages ($CYC/state-held-new.json)"
 H2	e2e/pilotsim/cases.sh	dc exec -T -u member "sim-$1" cat "$(mhome "$1")/logs/sim-mail.jsonl" > "$CYC/mail-$1.jsonl" || return 1
 H2	e2e/pilotsim/cases.sh	mail_sent() { mail_of "$1" && python3 "$SIM/mailcheck.py" sent "$CYC/mail-$1.jsonl" "$2"; }
-H2	e2e/pilotsim/cases.sh	mail_refused() { mail_of coordinator && python3 "$SIM/mailcheck.py" refused "$CYC/mail-coordinator.jsonl" "$1" "$2"; }
-H2	e2e/pilotsim/cases.sh	mail_of worker && mail_of coordinator && python3 "$SIM/mailcheck.py" reached "$CYC/mail-worker.jsonl" "$CYC/mail-coordinator.jsonl" "$1" "$2"
+H2	e2e/pilotsim/cases.sh	mail_of worker && mail_of coordinator && python3 "$SIM/mailcheck.py" reached "$CYC/mail-$2.jsonl" "$CYC/mail-$1.jsonl" "$3" "$4"
+H2	e2e/pilotsim/cases.sh	mail_refused() { mail_of "$1" && python3 "$SIM/mailcheck.py" refused "$CYC/mail-$1.jsonl" "$2" "$3"; }
+H2	e2e/pilotsim/cases.sh	doc op /home/sessiond "${@:-mail-show}" > "$CYC/$file" && grep -qxF "$want" "$CYC/$file"
 H2	e2e/pilotsim/cases.sh	new_service() { local pid; pid=$(service_pid "$1") && [ -n "$pid" ] && [ "$pid" != "$2" ]; }
 H2	e2e/pilotsim/cases.sh	mcheck "$1" > "$CYC/check-$1.json" && python3 -c 'import json,sys; sys.exit(json.load(open(sys.argv[1]))["hub_name"]["service"]["state"] != "answering")' "$CYC/check-$1.json"
-H2	e2e/pilotsim/cases.sh	mail_of worker && mail_of coordinator && python3 "$SIM/mailcheck.py" replied "$CYC/mail-worker.jsonl" "$CYC/mail-coordinator.jsonl" "$1"
-H2	e2e/pilotsim/cases.sh	maimem worker names hub allow "$to" --from "$from" > "$CYC/allow.txt" || fail "case M1: aimem names hub allow by the worker's hub user"
+H2	e2e/pilotsim/cases.sh	mail_of worker && mail_of coordinator && python3 "$SIM/mailcheck.py" replied "$CYC/mail-$2.jsonl" "$CYC/mail-$1.jsonl" "$3"
+H2	e2e/pilotsim/cases.sh	directions mail-on.txt "$way: on, applied: 1 right on the hub" mail-on -set "MEMBER=worker" || fail "case M1: aicrew team mail on did not say that the hub took the right ($CYC/mail-on.txt)"
+H2	e2e/pilotsim/cases.sh	directions mail-off.txt "$way: off" mail-off -set "MEMBER=worker" || fail "case M1: aicrew team mail off did not say that the direction is off ($CYC/mail-off.txt)"
 H2	e2e/pilotsim/faults.sh	[ -z "$RULE" ] || px "$RULE_PX" disarm "$RULE" >/dev/null || fail "disarming rule $RULE on sim-px-$RULE_PX"
 H7	e2e/pilotsim/faults.sh	started() { docker inspect -f '{{.State.StartedAt}}' "$(dc ps -q "$1")"; }
 H7	e2e/pilotsim/faults.sh	healthy() { [ "$(docker inspect -f '{{.State.Health.Status}}' "$(dc ps -q "$1")")" = healthy ]; }

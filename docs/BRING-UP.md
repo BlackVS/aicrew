@@ -759,6 +759,11 @@ Upgrade the hub's aicrewd first, then the members: a release whose
 coordinator's accept names the reviewed head (DEVELOPMENT.md, "The accept's
 head") is refused by an older aicrewd.
 
+From the release with `aicrew team mail`, aicrewd gives the team's
+coordinator the right to write to each member's hub name. It learns a
+member's name when the member's launcher starts, so in a team that was up
+before, each member is part of it from its launcher's next start.
+
 From the release in which the hub merges (MERGE-RULE.md, "The merge on the
 hub"), a coordinator's launcher merges nothing. The product then merges
 nothing for a project until the things MERGE-RULE.md lists under "Before
@@ -1026,6 +1031,41 @@ every member is unknown. A pause lifted while the command waits ends
 it with `not paused` (exit 3). The team's state shows the same fact as
 the member's `pause_obeyed_at`. Check: <!-- check: pause-wait-idle --> the
 command exits 0 and its last line says the member is idle.
+
+**Who may write to whom.** Members of one team send messages to each
+other's hub names. The coordinator may write to every member from the
+start, and nobody has to do anything for it. The team's table shows that
+direction and every other one that was turned on or off, with what the hub
+has taken of it:
+
+<!-- run: mail-show -->
+```sh
+aicrew team mail show --team-name crew
+```
+
+To let another member write first, for example a worker to the coordinator:
+
+<!-- run: mail-on -->
+```sh
+aicrew team mail on --team-name crew --from member:MEMBER --to coordinator
+```
+
+and to end it:
+
+<!-- run: mail-off -->
+```sh
+aicrew team mail off --team-name crew --from member:MEMBER --to coordinator
+```
+
+An end is `coordinator`, `all`, `member:` with a member's agent ID or label
+or, after `--from` only, `name:` with a hub name outside the team, such as
+the operator's own. A reply in a conversation that the other side opened
+needs no direction, before and after `off`. Check: <!-- check: mail-applied -->
+each command exits 0 once the change is recorded, and its table says
+`applied`, or why the hub has not taken it yet, with what is left to you, if
+anything. aicrewd asks the hub for nothing in the first minute after its
+start, so a change made then says `applying` or `not yet applied`.
+CREW-CONTRACT.md, "Who may write to whom", has the whole rule.
 
 **On the forge.** The worker's pull request carries the worker's review,
 the external reviewer's and the coordinator's, each naming the head it

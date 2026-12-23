@@ -744,6 +744,8 @@ in `internal/opapi`:
 | `GET /v1/admin/team/state?id=TEAM` | the team's pause and each current member's state ("Team state, pause and nudge", below) |
 | `GET /v1/admin/team-states?team=TEAM` | the same state for every team, or for one: a list ("The team's state from the architect seat", below); the operator or an architect credential |
 | `GET /v1/admin/attempt/handoff?id=ATTEMPT` | an attempt's handoff as its worker last pushed it, in any state of the attempt ("An attempt's handoff", below); the operator or an architect credential |
+| `GET /v1/admin/team/directions?id=TEAM` | who may write to whom between the members' hub names, and what the hub has taken of it (CREW-CONTRACT.md, "Who may write to whom") |
+| `POST /v1/admin/team/directions` | `{"team_id", "from": {"kind", "ref"}, "to": {"kind", "ref"}, "on"}`: turn one direction on or off; answers the same table after at most 8 seconds |
 | `POST /v1/admin/team/pause` | `{"team_id", "reason"}`: pause the team |
 | `POST /v1/admin/team/resume` | `{"team_id"}`: resume the team |
 | `POST /v1/admin/member/pause` | `{"team_id", "agent_id", "reason"}`: pause one member |

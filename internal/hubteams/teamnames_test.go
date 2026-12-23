@@ -263,3 +263,23 @@ func TestTeamNameDisableAndRights(t *testing.T) {
 		t.Fatalf("give to an inactive name: %v", err)
 	}
 }
+
+// A time of more than an hour, or none, is no Retry-After, for an ensure as
+// for a right.
+func TestTeamNamesRetryAfter(t *testing.T) {
+	for header, want := range map[string]time.Duration{"3600": time.Hour, "3601": 0, "0": 0, "": 0, "soon": 0} {
+		hb := newHub(t, func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+			w.Header().Set("Retry-After", header)
+			refuse(w, http.StatusTooManyRequests, "rate_limited")
+		})
+		c, ctx := hb.peerClient(t), context.Background()
+		_, ensure := c.EnsureTeamName(ctx, nameTeam, nameAgent, nameReq)
+		_, give := c.GiveTeamNameRight(ctx, nameTeam, nameAgent, "x.crew")
+		for _, err := range []error{ensure, give, c.WithdrawTeamNameRight(ctx, nameTeam, nameAgent, "x.crew")} {
+			var e *Error
+			if Code(err) != "rate_limited" || !errorAs(err, &e) || e.RetryAfter != want {
+				t.Errorf("Retry-After %q: %v", header, err)
+			}
+		}
+	}
+}

@@ -75,8 +75,9 @@ EXPECT = {
 OPERATOR_OPS = {"control.pause", "control.resume", "introspection.credential.issue", "invitation.issue",
                 "team.create", "team.record_registration", "team.set_toolchain", "team.pause", "team.resume"}
 # Case E1 issues the architect's credentials and revokes the throwaway one
-# (docs/BRING-UP.md step 8) before its raise.
-CASE_OPS = {"control.nudge", "architect.credential.issue", "architect.credential.revoke", "escalation.answer"}
+# (docs/BRING-UP.md step 8) before its raise. Case M1 turns a direction of
+# the team's mail on and off.
+CASE_OPS = {"control.nudge", "team.set_direction", "architect.credential.issue", "architect.credential.revoke", "escalation.answer"}
 # The upgrade scenario's move of the hub's binding sets the project's forge
 # identity and reads the gate before and after (PILOTSIM_BINDING_MOVED).
 MOVE_OPS = {"forge_identity.set", "gate.check"}
@@ -208,23 +209,7 @@ def check(step, d, case=""):
             reports = q("SELECT cost_usd FROM turn_reports WHERE agent_id = ?", ids[role])
             expect(reports and all(r["cost_usd"] == 0 for r in reports),
                    "aicrewd: the %s's turn reports %s" % (role, [r["cost_usd"] for r in reports]))
-    # The audit: the operator's calls are the runner's own, and a member
-    # calls only member operations.
-    # The audit is the whole store's: a later cycle's answer to its merge
-    # escalation is in it when an earlier cycle is read again.
-    allowed = OPERATOR_OPS | (CASE_OPS if case else set()) | ({"escalation.answer"} if has_merge_jobs(db) else set())
-    if os.environ.get("PILOTSIM_BINDING_MOVED") == "1":
-        allowed |= MOVE_OPS
-    offered = max(int(os.environ.get("PILOTSIM_OFFERED_NUDGES") or 0), 0)
-    for r in q("SELECT caller_kind, caller_id, operation FROM audit"):
-        if r["caller_kind"] == "operator" and r["operation"] == "control.nudge" and not case and offered > 0:
-            offered -= 1
-        elif r["caller_kind"] == "operator":
-            expect(r["operation"] in allowed, "aicrewd: the audit has the operator call %s" % r["operation"])
-        elif r["caller_id"] in (ids["coordinator"], ids["worker"]):
-            expect(r["caller_kind"] == "agent" and r["operation"] not in OPERATOR_OPS | CASE_OPS,
-                   "aicrewd: a member called %s as %s" % (r["operation"], r["caller_kind"]))
-
+    errs += audit_errors(db, ids, case)
     errs += message_errors(db, ids, a["id"], task, step)
 
     # aimem: the task, its comments, its history and its reservation.
@@ -597,6 +582,27 @@ def unacked(db, agent, attempt, task):
            WHERE r.agent_id = ? AND (m.attempt_id = ? OR m.task_id = ?)
              AND COALESCE(r.first_delivered_at, '') <> '' AND COALESCE(r.acknowledged_at, '') = ''
            ORDER BY m.seq""", (agent, attempt, task))]
+
+
+def audit_errors(db, ids, case):
+    """The audit: the operator's calls are the runner's own, and a member calls only member operations.
+    It is the whole store's: a later cycle's answer to its merge escalation is in it when an earlier
+    cycle is read again."""
+    errs = []
+    allowed = OPERATOR_OPS | (CASE_OPS if case else set()) | ({"escalation.answer"} if has_merge_jobs(db) else set())
+    if os.environ.get("PILOTSIM_BINDING_MOVED") == "1":
+        allowed |= MOVE_OPS
+    offered = max(int(os.environ.get("PILOTSIM_OFFERED_NUDGES") or 0), 0)
+    for kind, caller, op in db.execute("SELECT caller_kind, caller_id, operation FROM audit"):
+        if kind == "operator" and op == "control.nudge" and not case and offered > 0:
+            offered -= 1
+        elif kind == "operator":
+            if op not in allowed:
+                errs.append("aicrewd: the audit has the operator call %s" % op)
+        elif caller in (ids["coordinator"], ids["worker"]):
+            if kind != "agent" or op in OPERATOR_OPS | CASE_OPS:
+                errs.append("aicrewd: a member called %s as %s" % (op, kind))
+    return errs
 
 
 def message_errors(db, ids, attempt, task, step):

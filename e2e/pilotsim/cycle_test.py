@@ -227,6 +227,32 @@ class QuietSnapshot(unittest.TestCase):
         self.assertEqual(cycle.quiet(self.d), [])
 
 
+class AuditOperations(unittest.TestCase):
+    """Who may have called an operation in the store's audit (audit_errors)."""
+
+    def errors(self, kind, caller, op, case):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.execute("CREATE TABLE audit (caller_kind TEXT, caller_id TEXT, operation TEXT)")
+        db.execute("INSERT INTO audit VALUES (?, ?, ?)", (kind, caller, op))
+        return cycle.audit_errors(db, {"coordinator": "coord", "worker": "work"}, case)
+
+    def test_a_direction_of_the_teams_mail(self):
+        op = "team.set_direction"
+        self.assertEqual(self.errors("operator", "op", op, "P1"), [])
+        self.assertEqual(self.errors("operator", "op", op, ""), ["aicrewd: the audit has the operator call " + op])
+        for case in ("P1", ""):
+            self.assertEqual(self.errors("agent", "work", op, case), ["aicrewd: a member called %s as agent" % op])
+
+    def test_the_other_kinds(self):
+        self.assertEqual(self.errors("operator", "op", "team.create", ""), [])
+        self.assertEqual(self.errors("operator", "op", "agent.remove", "P1"),
+                         ["aicrewd: the audit has the operator call agent.remove"])
+        self.assertEqual(self.errors("agent", "coord", "attempt.offer", ""), [])
+        self.assertEqual(self.errors("operator", "work", "attempt.offer", "P1"),
+                         ["aicrewd: the audit has the operator call attempt.offer"])
+
+
 class LatestAttempt(unittest.TestCase):
     """cycle.py attempt STORE_DIR TASK: the task's latest attempt, through the command line."""
 

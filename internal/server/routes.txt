@@ -27,6 +27,8 @@ POST /v1/admin/member/resume
 GET /v1/admin/merges
 GET /v1/admin/team
 GET /v1/admin/team-states
+GET /v1/admin/team/directions
+POST /v1/admin/team/directions
 POST /v1/admin/team/grants
 POST /v1/admin/team/pause
 POST /v1/admin/team/register

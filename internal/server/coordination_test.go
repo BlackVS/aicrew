@@ -300,7 +300,8 @@ func setupCoordinationWith(t *testing.T, withReader bool, extra ...Option) *coor
 		t.Fatal(err)
 	}
 	seedGrants(t, r.store, team.ID)
-	db, err := sql.Open("sqlite", r.storePath)
+	// The service's own loops may write at the same moment.
+	db, err := sql.Open("sqlite", r.storePath+"?_pragma=busy_timeout(60000)")
 	if err != nil {
 		t.Fatal(err)
 	}

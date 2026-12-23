@@ -763,14 +763,18 @@ case_p5() {
 }
 
 # M1: messages between the members' hub names, and the home's local aimem
-# service under them (docs/E2E-PILOT-SIM.md, "The message case"; aicrew task
-# R5b, criterion 6). The members are different hub users, so the hub refuses
-# the coordinator's first message, until the worker's own hub user gives the
-# coordinator's name the right to write (aicrew task R6 replaces this step).
-# Then the coordinator sends one from its turn, the worker's next turn has
-# it at SessionStart and replies, which needs no right, and the reply is in
-# the coordinator's next turn. The fault kills the worker's service: its
-# launcher starts it again, and a second message goes the same way.
+# service under them (docs/E2E-PILOT-SIM.md, "The message case"; aicrew
+# tasks R5b, criterion 6, and R6). The members are different hub users, so
+# one may write first to another only by a right, which aicrewd gives by the
+# team's table (CREW-CONTRACT.md, "Who may write to whom"). The coordinator
+# sends a message from its turn by the default direction, the worker's next
+# turn has it at SessionStart and replies, and the reply is in the
+# coordinator's next turn. The worker's own message is refused until the
+# operator turns its direction on; after off a new one is refused again,
+# and one more in the conversation the worker opened, while a reply in the
+# coordinator's is sent. The fault kills the
+# worker's service: its launcher starts it again, and a second message goes
+# the same way.
 # mail_of ROLE: the member's record of its messages, copied to the case. Text
 # of an entry that the client could not read fails the case at once, by the
 # line; the copy has the whole text.
@@ -782,20 +786,20 @@ mail_of() {
   return "$rc"
 }
 mail_sent() { mail_of "$1" && python3 "$SIM/mailcheck.py" sent "$CYC/mail-$1.jsonl" "$2"; }
+# mail_reached FROM TO KEY TEXT: the message of FROM to TO made its round trip.
 mail_reached() {
   mail_of worker && mail_of coordinator &&
-    python3 "$SIM/mailcheck.py" reached "$CYC/mail-worker.jsonl" "$CYC/mail-coordinator.jsonl" "$1" "$2"
+    python3 "$SIM/mailcheck.py" reached "$CYC/mail-$2.jsonl" "$CYC/mail-$1.jsonl" "$3" "$4"
 }
-# mail_refused KEY NAME: the hub refused the coordinator's message KEY with
-# its answer for a name whose owner gave the sender no right.
-mail_refused() { mail_of coordinator && python3 "$SIM/mailcheck.py" refused "$CYC/mail-coordinator.jsonl" "$1" "$2"; }
-# maimem ROLE ARG...: aimem as the member's own hub user, with the token
-# that join stored in its home.
-maimem() {
-  local role=$1 h
-  shift
-  h=$(mhome "$role")
-  dc exec -T -u member -e "AIMEM_STATE_DIR=$h/aimem" -e "AIMEM_SOCKET=$h/aimem/aimem.sock" "sim-$role" aimem "$@"
+# mail_refused FROM KEY NAME: the hub refused FROM's message KEY with its
+# answer for a name the sender has no right to write to.
+mail_refused() { mail_of "$1" && python3 "$SIM/mailcheck.py" refused "$CYC/mail-$1.jsonl" "$2" "$3"; }
+# directions FILE STATE [ID OPTION...]: the document's line ID, mail-show
+# without one, prints the direction whose line is STATE.
+directions() {
+  local file=$1 want=$2
+  shift 2
+  doc op /home/sessiond "${@:-mail-show}" > "$CYC/$file" && grep -qxF "$want" "$CYC/$file"
 }
 # service_pid ROLE: the service the member's launcher said last that it
 # started and that answers.
@@ -807,55 +811,71 @@ service_answers() {
   mcheck "$1" > "$CYC/check-$1.json" && python3 -c 'import json,sys; sys.exit(json.load(open(sys.argv[1]))["hub_name"]["service"]["state"] != "answering")' "$CYC/check-$1.json"
 }
 kill_service() { dc exec -T -u member "sim-$1" sh -c 'kill -9 "$1"' sh "$2"; }
-# send_turn KEY TEXT: a turn of the coordinator that sends the message to the
-# worker. No message between hub names wakes a member: the operator's notes
-# give the turns.
+# send_turn FROM TO KEY TEXT: a turn of FROM that sends the message to TO, a
+# hub name, or hub:cN#SEQ for a reply. No message between hub names wakes a
+# member: the operator's notes give the turns.
 send_turn() {
-  local to
-  to=$(hubname worker) || fail "case M1: the worker's hub name"
-  hold coordinator "case M1: its message"
-  member_scenario coordinator '{"mail":{"to":"hub:'"$to"'","key":"'"$1"'","text":"'"$2"'"}}'
-  member resume coordinator
-  member nudge coordinator "case M1: send $1"
+  hold "$1" "case M1: its message"
+  member_scenario "$1" '{"mail":{"to":"'"$2"'","key":"'"$3"'","text":"'"$4"'"}}'
+  member resume "$1"
+  member nudge "$1" "case M1: send $3"
 }
-# round_trip KEY TEXT: the message from the coordinator to the worker and
-# the reply back.
+# round_trip FROM TO KEY TEXT: the message from FROM to TO and the reply back.
 round_trip() {
-  send_turn "$1" "$2"
-  waitfor "the coordinator's message $1" 120 mail_sent coordinator "$1"
-  member nudge worker "case M1: a turn that has $1"
-  waitfor "the worker's reply to $1" 120 mail_replied "$1"
-  member nudge coordinator "case M1: a turn that has the reply to $1"
-  waitfor "message $1 in the worker's turn and its reply in the coordinator's" 120 mail_reached "$1" "$2"
+  local name
+  name=$(hubname "$2") || fail "case M1: sim-$2's hub name"
+  send_turn "$1" "hub:$name" "$3" "$4"
+  waitfor "the $1's message $3" 120 mail_sent "$1" "$3"
+  member nudge "$2" "case M1: a turn that has $3"
+  waitfor "the $2's reply to $3" 120 mail_replied "$1" "$2" "$3"
+  member nudge "$1" "case M1: a turn that has the reply to $3"
+  waitfor "message $3 in the $2's turn and its reply in the $1's" 120 mail_reached "$1" "$2" "$3" "$4"
 }
 hubname() { printf '%s.%s' "${AICREW_ROLE[$1]}" "$TEAM" | tr '[:upper:]' '[:lower:]'; }
-# mail_replied KEY: the worker sent a reply after the coordinator's KEY.
+# mail_replied FROM TO KEY: TO sent a reply to FROM's KEY.
 mail_replied() {
   mail_of worker && mail_of coordinator &&
-    python3 "$SIM/mailcheck.py" replied "$CYC/mail-worker.jsonl" "$CYC/mail-coordinator.jsonl" "$1"
+    python3 "$SIM/mailcheck.py" replied "$CYC/mail-$2.jsonl" "$CYC/mail-$1.jsonl" "$3"
 }
 case_m1() {
-  local pid from to rights
+  local pid at way lead
   case_start M1
   waitfor "check's answering service in sim-worker" 60 service_answers worker
-  from=$(hubname coordinator) || fail "case M1: the coordinator's hub name"
-  to=$(hubname worker) || fail "case M1: the worker's hub name"
-  send_turn m1-no-right "A message of case M1 before the right."
-  waitfor "the hub's refusal of the message before the right" 120 mail_refused m1-no-right "$to"
-  maimem worker names hub allow "$to" --from "$from" > "$CYC/allow.txt" || fail "case M1: aimem names hub allow by the worker's hub user"
-  round_trip m1-first "The first message of case M1."
-  rights=$(maimem coordinator names hub rights "$from") || fail "case M1: aimem names hub rights by the coordinator's hub user"
-  [ "$rights" = "no rights" ] || fail "case M1: the worker's reply was to need no right, and $from has: $rights"
+  lead=$(hubname coordinator) || fail "case M1: the coordinator's hub name"
+  way="member:$WORKER_ID (worker) -> coordinator"
+  waitfor "the default direction on the hub" 120 directions mail-default.txt \
+    "coordinator -> all: on (default), applied: 2 rights on the hub"
+  round_trip coordinator worker m1-first "The first message of case M1."
+  send_turn worker "hub:$lead" m1-no-right "The worker's message before its direction is on."
+  waitfor "the hub's refusal of the worker's message" 120 mail_refused worker m1-no-right "$lead"
+  directions mail-on.txt "$way: on, applied: 1 right on the hub" mail-on -set "MEMBER=worker" ||
+    fail "case M1: aicrew team mail on did not say that the hub took the right ($CYC/mail-on.txt)"
+  round_trip worker coordinator m1-worker "The worker's own message of case M1."
+  directions mail-off.txt "$way: off" mail-off -set "MEMBER=worker" ||
+    fail "case M1: aicrew team mail off did not say that the direction is off ($CYC/mail-off.txt)"
+  asserted mail-applied
+  send_turn worker "hub:$lead" m1-off "The worker's message after its direction went off."
+  waitfor "the hub's refusal of the worker's message after off" 120 mail_refused worker m1-off "$lead"
+  at=$(python3 "$SIM/mailcheck.py" address "$CYC/mail-worker.jsonl" m1-worker) || fail "case M1: m1-worker has no address"
+  at=$(python3 "$SIM/mailcheck.py" address "$CYC/mail-coordinator.jsonl" "reply-$at") || fail "case M1: the coordinator's reply to m1-worker has no address"
+  send_turn worker "$at" m1-own "The worker's message in the conversation it opened."
+  waitfor "the hub's refusal of the worker's message in its own conversation" 120 mail_refused worker m1-own "$lead"
+  at=$(python3 "$SIM/mailcheck.py" address "$CYC/mail-coordinator.jsonl" m1-first) || fail "case M1: m1-first has no address"
+  send_turn worker "$at" m1-open "The worker's reply in the coordinator's conversation."
+  waitfor "the worker's reply in the coordinator's conversation" 120 mail_sent worker m1-open
+  hold worker "case M1: its scenario's end"
+  member_scenario worker '{}'
+  member resume worker
   pid=$(service_pid worker)
   [ -n "$pid" ] || fail "case M1: sim-worker's launcher logged no service of its own"
   fault M1 kill_service worker "$pid"
   reach M1 restart 60 "a new local aimem service in sim-worker" new_service worker "$pid"
   waitfor "check's answering service in sim-worker after the restart" 60 service_answers worker
-  round_trip m1-second "The second message of case M1."
+  round_trip coordinator worker m1-second "The second message of case M1."
   hold coordinator "case M1: its scenario's end"
   member_scenario coordinator '{}'
   member resume coordinator
-  ev observation task= what="the hub refused the coordinator's message until the worker's own hub user gave the right; a message between the members' hub names reached the worker's turn and its reply the coordinator's, before and after the worker's local aimem service was killed"
+  ev observation task= what="the coordinator's message reached the worker's turn and its reply the coordinator's by the default direction, with no right given by hand, before and after the worker's local aimem service was killed; the worker's own message passed only while the operator had its direction on, and its reply in the coordinator's conversation passed after"
 }
 
 . "$SIM/faults.sh"

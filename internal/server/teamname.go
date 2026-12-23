@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/BlackVS/aicrew/internal/hubteams"
+	"github.com/BlackVS/aicrew/internal/store"
 )
 
 // A member's hub name (aimem docs/DESIGN-agent-messaging.md, section 10.2;
@@ -14,8 +15,8 @@ import (
 // membership; aicrewd forms the hub's request from the session alone (the
 // team, the agent, the agent's label, the session's role and the redemption
 // that entered or resumed it) and asks the team's hub through team.names.
-// aicrewd writes nothing for it: the hub's ensure is idempotent, so a
-// repeat answers the same name.
+// The hub's ensure is idempotent, so a repeat answers the same name; aicrewd
+// records the name for the team's directions (directions.go).
 
 // TeamNamePath is the ensure, POST {"client"} under the session token. It
 // is not a step and needs no Idempotency-Key.
@@ -93,11 +94,23 @@ func (s *Server) ensureTeamName(w http.ResponseWriter, r *http.Request) {
 	n, err := hub.teams.EnsureTeamName(r.Context(), m.TeamID, m.AgentID, hubteams.TeamNameRequest{
 		RedemptionID: m.RedemptionID, Label: m.Label, Client: client, Role: string(m.Role)})
 	if err != nil {
+		s.holdRights(r.Context(), m.Hub, err)
 		code, message, retryAfter := teamNameRefusal(err)
 		s.log.Warn("ensure a member's hub name", "team", m.TeamID, "agent", m.AgentID, "code", code, "hub", hubteams.Code(err),
 			"reason", hubReason(err))
 		s.refuseSessionSaying(w, r, code, false, retryAfter, message)
 		return
+	}
+	// The directions of the team apply to the name from now on. A failure
+	// here changes nothing for the member; its next ensure records it.
+	if old, err := s.store.RecordTeamName(r.Context(), store.ReconcilerCaller(), m.TeamID, m.AgentID, n.Name); err != nil {
+		s.log.Error("a member's hub name was not recorded", "team", m.TeamID, "agent", m.AgentID, "error", err.Error())
+	} else {
+		if old != "" {
+			s.log.Warn("the hub answers another name for a member; rights to the old name cannot be withdrawn by aicrewd",
+				"team", m.TeamID, "agent", m.AgentID, "old", old, "name", n.Name)
+		}
+		s.kickRights()
 	}
 	writeJSON(w, http.StatusOK, teamNameAnswer{Name: n.Name, Address: n.Address, State: n.State, Created: n.Created})
 }

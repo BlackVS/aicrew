@@ -1409,20 +1409,27 @@ that ends with a client error of its scenario (P3) runs no entry.
 
 The case waits until `aicrew-agent check` says that the worker's service
 answers. The members are different hub users, and the hub lets a name write
-to another user's name only by a right that this user gives. The case shows
-that first: the coordinator's message is refused with the hub's answer `no
-name worker.crew is registered`, which is also its answer for a name without
-the right. Then the worker's own hub user gives the right, as a person would,
-with `aimem names hub allow worker.crew --from coordinator.crew` and the token
-that join stored in the worker's home. This step is there until aicrew gives
-the rights between members' names itself (aicrew task R6), which replaces it.
+first to another user's name only by a right. aicrewd gives these rights by
+the team's table (CREW-CONTRACT.md, "Who may write to whom"), and no step of
+the case gives one by hand. It reads the table with BRING-UP.md's line until
+the default direction, `coordinator -> all`, is applied.
 
-The coordinator's turn then sends a message to the worker's hub name. The
-worker's reply needs no right, and the case checks that the coordinator's
-name has none. No such message wakes a member, so the operator's notes
+The coordinator's turn then sends a message to the worker's hub name, and
+the worker answers. No such message wakes a member, so the operator's notes
 (`aicrew member nudge`) give the turns. `e2e/pilotsim/mailcheck.py` passes when the worker's
 turn had the whole message at `SessionStart`, the worker's reply was in a
-later turn of the coordinator, and every entry exited 0. The fault kills the
+later turn of the coordinator, and every entry exited 0.
+
+The other way is closed until the operator opens it. The worker's own
+message to the coordinator is refused with the hub's answer `no name
+coordinator.crew is registered`, which is also its answer for a name without
+the right. After `aicrew team mail on --from member:worker --to coordinator`
+the worker's next message makes the same round trip. After `off` a new
+message of the worker is refused again, and so is one more in the
+conversation that the worker opened, while its reply in the conversation
+that the coordinator opened is sent.
+
+The fault kills the
 worker's service with SIGKILL, by the process number its launcher logged.
 The launcher must log another service that answers within 60 seconds, `check`
 must say again that it answers, and a second message goes the same way.

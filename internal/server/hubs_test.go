@@ -111,6 +111,12 @@ func (f *fakeHubTeams) CanEnsureNames() bool { return false }
 func (f *fakeHubTeams) EnsureTeamName(context.Context, string, string, hubteams.TeamNameRequest) (hubteams.TeamName, error) {
 	return hubteams.TeamName{}, errors.New("not used")
 }
+func (f *fakeHubTeams) GiveTeamNameRight(context.Context, string, string, string) (hubteams.TeamNameRight, error) {
+	return hubteams.TeamNameRight{}, errors.New("not used")
+}
+func (f *fakeHubTeams) WithdrawTeamNameRight(context.Context, string, string, string) error {
+	return errors.New("not used")
+}
 
 // grantingHub is a hub that grants every team the projects in grants, and
 // answers team reads as team.read does; down makes it unreachable. It
@@ -192,6 +198,12 @@ func (h *grantingHub) ReadTeam(_ context.Context, id string) (hubteams.Team, err
 func (h *grantingHub) CanEnsureNames() bool { return false }
 func (h *grantingHub) EnsureTeamName(context.Context, string, string, hubteams.TeamNameRequest) (hubteams.TeamName, error) {
 	return hubteams.TeamName{}, errors.New("not used")
+}
+func (h *grantingHub) GiveTeamNameRight(context.Context, string, string, string) (hubteams.TeamNameRight, error) {
+	return hubteams.TeamNameRight{}, errors.New("not used")
+}
+func (h *grantingHub) WithdrawTeamNameRight(context.Context, string, string, string) error {
+	return errors.New("not used")
 }
 func (h *grantingHub) ReadTeams(_ context.Context) ([]hubteams.Team, error) {
 	h.mu.Lock()

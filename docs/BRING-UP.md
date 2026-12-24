@@ -382,7 +382,7 @@ Check: <!-- check: invitation-state --> `aicrew invitation list --team-name crew
 ### 5. The tools (member host, as the member's user)
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/BlackVS/aicrew/v0.12.0/boot.sh | bash
+curl -fsSL https://raw.githubusercontent.com/BlackVS/aicrew/v0.13.0/boot.sh | bash
 cd "$(mktemp -d)" && curl -fsSL https://raw.githubusercontent.com/BlackVS/aimem/v0.31.0/boot.sh | AIMEM_VERSION=v0.31.0 bash
 npm install -g @anthropic-ai/claude-code@2.1.286
 ```
@@ -414,7 +414,7 @@ npm install -g @anthropic-ai/claude-code@2.1.286
 Then the person logs the client in: `claude`, and its login flow.
 
 Check: <!-- check: tool-versions --> `aicrew-agent version` <!-- run: agent-version -->, `aimem version` <!-- run: aimem-version --> and `claude --version` <!-- run: client-version --> print
-the versions the lines above install, v0.12.0, v0.31.0 and 2.1.286.
+the versions the lines above install, v0.13.0, v0.31.0 and 2.1.286.
 
 ### 6. Join (member host)
 
@@ -761,8 +761,12 @@ head") is refused by an older aicrewd.
 
 From the release with `aicrew team mail`, aicrewd gives the team's
 coordinator the right to write to each member's hub name. It learns a
-member's name when the member's launcher starts, so in a team that was up
-before, each member is part of it from its launcher's next start.
+member's name when the member's launcher starts, and only once the hub's
+binding carries `team.names`. So in a team that was up before, each member
+is part of it from its launcher's next start after that. Bring the binding
+to it first, or restart the members after it (DEVELOPMENT.md, "Moving a hub
+to one peer credential" and "Adding `team.names` to a peer credential
+issued before aimem 0.28.0").
 
 From the release in which the hub merges (MERGE-RULE.md, "The merge on the
 hub"), a coordinator's launcher merges nothing. The product then merges

@@ -330,7 +330,7 @@ an address; it holds no secret itself:
   01a27602-e8f8): one file holding one credential whose list of operations
   carries every operation aicrewd makes on that hub, `identity.redeem`,
   `reservation.read`, `team.register`, `team.read`, `board.read`,
-  `review.read` and `task.read`. aimem issues it with
+  `review.read`, `task.read` and `team.names`. aimem issues it with
   `aimem identity cred issue SERVICE --operation OP[,OP...]` in a release
   with credential lists. It is checked at start as the other files are, and
   read on every call. A hub block names it alone: with any of
@@ -583,7 +583,44 @@ move that hub first.
 
 The old per-operation credentials are then unused; revoke them on the hub
 when convenient. A later operation is a change of the credential's list on
-the hub (`aimem identity cred operations`), with nothing changed here.
+the hub, as the next section does for `team.names`, with nothing changed
+here.
+
+### Adding `team.names` to a peer credential issued before aimem 0.28.0
+
+`aimem identity peer provision` gives the credential every operation its own
+release knows, and an upgrade of the hub's aimem does not change the list of
+a credential already issued. One that aimem 0.24.0 to 0.27.0 issued therefore
+lacks `team.names`. Until it is added, no member gets a hub name: each
+launcher logs `the member goes on without a hub name` with
+`code=team_names_unsupported`, and `aicrew team mail show` says `not yet
+applied`.
+
+On the hub, once its aimem is 0.28.0 or later (with `--hub-ca-file FILE` too
+where the hub's certificate is from a private CA):
+1. Read the credential's ID and its list:
+
+   ```sh
+   aimem identity cred list aicrew-service --hub https://AIMEM_HOST:AIMEM_PORT --admin-token-file ADMIN_TOKEN_FILE
+   ```
+
+   When the `active` credential's list has `team.names`, nothing is to be
+   done here.
+2. Give the credential the whole new list. `--operation` replaces the list,
+   so an operation left out is taken away:
+
+   ```sh
+   aimem identity cred operations --peer aicrew-service --credential ID \
+     --operation identity.redeem,reservation.read,team.register,team.read,board.read,task.read,review.read,team.names \
+     --hub https://AIMEM_HOST:AIMEM_PORT --admin-token-file ADMIN_TOKEN_FILE
+   ```
+
+   It prints the list before and after, and `the bearer is unchanged`: no
+   file is carried to aicrewd's host, and aicrewd is not restarted.
+3. Restart each member's service, or upgrade the member after this step,
+   which restarts it: a launcher asks for its member's hub name only at a
+   start or a resume (CREW-CONTRACT.md, "A member's hub name").
+4. Check: `aicrew team mail show --team-name TEAM` says `applied`.
 
 ### Installing and upgrading on a hub host: `install-aicrewd.sh`
 

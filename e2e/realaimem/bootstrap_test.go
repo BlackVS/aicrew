@@ -27,11 +27,12 @@ import (
 //  2. the hub, terminating TLS itself;
 //  3. the project (tasks on, process selected, its repository bound);
 //  4. and 5. aicrew provisioned as the identity peer (aimem identity peer
-//     provision): its four aimem credentials (identity.redeem,
-//     reservation.read, team.register, team.read) and the hub's ID in one
-//     directory;
+//     provision): its one peer credential and the hub's ID in one
+//     directory, with the per-operation files of an older provisioning
+//     beside them;
 //  6. aicrewd's configuration by the operator commands, from the 0.2.0
-//     aimem block: aicrewd config migrate -cred-dir, then aicrew hub add;
+//     aimem block: aicrewd config migrate -cred-dir, then aicrew hub add,
+//     which moves the hub to the one peer credential;
 //     aicrewd started on it;
 //  7. the team by aicrew team setup: registered on that hub (team.register),
 //     the grant it prints run by the hub's admin, and setup run again
@@ -98,20 +99,27 @@ func (h *harness) bootstrap(specs ...memberSpec) {
 		"--access", "write")
 
 	// 4 and 5. The peer, provisioned in one command: the hub registers it
-	// and writes its four credentials (identity.redeem, reservation.read,
-	// team.register, team.read) and the hub's ID into one directory, as
-	// aicrew's operator commands read them (aicrew hub add --cred-dir).
+	// and writes its one peer credential, which lists every operation, and
+	// the hub's ID into one directory, as aicrew's operator commands read
+	// them (aicrew hub add --cred-dir).
 	aDir := h.mkdir(filepath.Join(h.root, "aicrewd"))
 	h.storePath = filepath.Join(aDir, "aicrew.db")
 	credDir := filepath.Join(aDir, "aimem-creds")
 	h.must(host, nil, h.identity("peer", "provision", serviceID,
 		"--endpoint", h.aicrewdProxy.url+"/v1/crew/introspect", "--peer-trust-pin", h.aicrewdPin,
 		"--output-dir", credDir, "--expires", "30d")...)
+	h.knowSecretFile(filepath.Join(credDir, "aimem-peer.token"))
+	// The per-operation files a hub provisioned before aimem 0.24.0 left
+	// beside it, which the 0.2.0 block below names and `config migrate`
+	// binds. The pinned aimem's provision writes none, so each is issued.
 	redeem, read := filepath.Join(credDir, "aimem-redeem.token"), filepath.Join(credDir, "aimem-read.token")
-	register, teamRead := filepath.Join(credDir, "aimem-team-register.token"), filepath.Join(credDir, "aimem-team-read.token")
-	board := filepath.Join(credDir, "aimem-board-read.token")
-	for _, file := range []string{redeem, read, register, teamRead, board} {
-		h.knowSecretFile(file)
+	for _, c := range [][2]string{{"identity.redeem", redeem}, {"reservation.read", read},
+		{"team.register", filepath.Join(credDir, "aimem-team-register.token")},
+		{"team.read", filepath.Join(credDir, "aimem-team-read.token")},
+		{"board.read", filepath.Join(credDir, "aimem-board-read.token")},
+		{"review.read", filepath.Join(credDir, "aimem-review-read.token")}} {
+		h.must(host, nil, h.identity("cred", "issue", serviceID, "--operation", c[0], "--expires", "30d", "--output", c[1])...)
+		h.knowSecretFile(c[1])
 	}
 	idFile, err := os.ReadFile(filepath.Join(credDir, "aimem-hub-id"))
 	if err != nil {
@@ -126,8 +134,9 @@ func (h *harness) bootstrap(specs ...memberSpec) {
 	// 6. aicrewd's configuration, by the operator commands, starting from the
 	// shape of 0.2.0 an upgraded hub has: the single aimem block, which
 	// `aicrewd config migrate -cred-dir` moves into aimem_hubs with the hub's
-	// ID and the team credentials from the directory, and which
-	// `aicrew hub add` then binds again in place, after its live team read.
+	// ID and the per-operation credentials from the directory, and which
+	// `aicrew hub add` then moves to the one peer credential, after its live
+	// team read.
 	// aicrewd reaches the hub through the fault proxy too (F6 holds its
 	// reads back), and the proxy presents the hub's own run key. The
 	// operator administers through its API, with `aicrew`, while it runs:
@@ -200,8 +209,8 @@ func (h *harness) bootstrap(specs ...memberSpec) {
 }
 
 // checkBoundHub checks the hub the operator commands bound in cfgPath: one
-// aimem_hubs entry, no aimem block, the hub's ID and all five credential
-// files from credDir.
+// aimem_hubs entry, no aimem block, the hub's ID and the one peer
+// credential from credDir, with no per-operation file beside it.
 func (h *harness) checkBoundHub(cfgPath, credDir string) {
 	h.t.Helper()
 	raw, err := os.ReadFile(cfgPath)
@@ -211,26 +220,19 @@ func (h *harness) checkBoundHub(cfgPath, credDir string) {
 	var c struct {
 		Aimem     json.RawMessage `json:"aimem"`
 		AimemHubs []struct {
-			Name                  string `json:"name"`
-			HubID                 string `json:"hub_id"`
-			RedemptionTokenFile   string `json:"redemption_token_file"`
-			ReadTokenFile         string `json:"read_token_file"`
-			TeamRegisterTokenFile string `json:"team_register_token_file"`
-			TeamReadTokenFile     string `json:"team_read_token_file"`
-			BoardReadTokenFile    string `json:"board_read_token_file"`
-			ReviewReadTokenFile   string `json:"review_read_token_file"`
+			Name                string `json:"name"`
+			HubID               string `json:"hub_id"`
+			PeerTokenFile       string `json:"peer_token_file"`
+			RedemptionTokenFile string `json:"redemption_token_file"`
+			ReadTokenFile       string `json:"read_token_file"`
 		} `json:"aimem_hubs"`
 	}
 	if err := json.Unmarshal(raw, &c); err != nil || c.Aimem != nil || len(c.AimemHubs) != 1 {
 		h.t.Fatalf("aicrewd.json after migrate and hub add (%v):\n%s", err, raw)
 	}
 	hb := c.AimemHubs[0]
-	if hb.Name != hubName || hb.HubID != h.hubID || hb.RedemptionTokenFile != filepath.Join(credDir, "aimem-redeem.token") ||
-		hb.ReadTokenFile != filepath.Join(credDir, "aimem-read.token") ||
-		hb.TeamRegisterTokenFile != filepath.Join(credDir, "aimem-team-register.token") ||
-		hb.TeamReadTokenFile != filepath.Join(credDir, "aimem-team-read.token") ||
-		hb.BoardReadTokenFile != filepath.Join(credDir, "aimem-board-read.token") ||
-		hb.ReviewReadTokenFile != filepath.Join(credDir, "aimem-review-read.token") {
+	if hb.Name != hubName || hb.HubID != h.hubID || hb.PeerTokenFile != filepath.Join(credDir, "aimem-peer.token") ||
+		hb.RedemptionTokenFile != "" || hb.ReadTokenFile != "" {
 		h.t.Fatalf("the bound hub: %+v", hb)
 	}
 }

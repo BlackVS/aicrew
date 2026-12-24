@@ -383,7 +383,7 @@ Check: <!-- check: invitation-state --> `aicrew invitation list --team-name crew
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/BlackVS/aicrew/v0.12.0/boot.sh | bash
-cd "$(mktemp -d)" && curl -fsSL https://raw.githubusercontent.com/BlackVS/aimem/v0.28.0/boot.sh | AIMEM_VERSION=v0.28.0 bash
+cd "$(mktemp -d)" && curl -fsSL https://raw.githubusercontent.com/BlackVS/aimem/v0.31.0/boot.sh | AIMEM_VERSION=v0.31.0 bash
 npm install -g @anthropic-ai/claude-code@2.1.286
 ```
 
@@ -414,7 +414,7 @@ npm install -g @anthropic-ai/claude-code@2.1.286
 Then the person logs the client in: `claude`, and its login flow.
 
 Check: <!-- check: tool-versions --> `aicrew-agent version` <!-- run: agent-version -->, `aimem version` <!-- run: aimem-version --> and `claude --version` <!-- run: client-version --> print
-the versions the lines above install, v0.12.0, v0.28.0 and 2.1.286.
+the versions the lines above install, v0.12.0, v0.31.0 and 2.1.286.
 
 ### 6. Join (member host)
 

@@ -30,7 +30,7 @@ scripts/e2e-real-aimem.sh -aimem-src ../aimem -runs 3
   each run directory.
 - `-skip-faults` runs the skip-the-fault matrix instead (see "Faults").
 
-It needs Go 1.26 or later (aimem v0.21.0 builds with the Go 1.26
+It needs Go 1.26 or later (aimem v0.31.0 builds with the Go 1.26
 toolchain), git, tar, and network access the first time, to download both
 modules' dependencies. Windows is best effort and not wired yet: the
 harness skips there.
@@ -38,9 +38,11 @@ harness skips there.
 ## The pin
 
 `aimemPin` in `e2e/realaimem/harness_test.go` is the aimem commit the
-harness builds: the v0.21.0 release (269c32b), whose team roles and
-review records `TestInternalReview` reads. `internal/agent/supported.json`
-names v0.28.0 as the release a member host is tested with. Its `aimem
+harness builds: the v0.31.0 release (f2f016d), the release
+`internal/agent/supported.json` names as tested. The two move together.
+Its team roles and review records are what `TestInternalReview` reads, which
+the script runs after `TestRealAimem` in each run, on a hub of its own
+(`report-N-review.jsonl`, `run-N-review.log`). Its `aimem
 skills install` acts as the team conversation `AIMEM_TEAM_SESSION` names
 (aimem #404), and a member's join installs its skills with it. The
 minimum is
@@ -57,16 +59,18 @@ there, a 0.11 hub is the hubs' release, and it carries the client fixes of
   triage answers;
 - `aimem identity peer provision`, which registers the peer and writes its
   credentials and the hub's ID (`aimem-hub-id`) into one directory,
-  the directory aicrew's operator commands read;
+  the directory aicrew's operator commands read. Since 0.24.0 it writes one
+  peer credential. The harness also issues the per-operation files an older
+  provisioning left, since it starts aicrewd's configuration from the 0.2.0
+  block, which `aicrewd config migrate` binds to those files; `aicrew hub
+  add` then moves the hub to the one peer credential;
 - the control plane's prerequisites (aimem 0.10.0): the board feed
-  (`board.read`, whose credential peer provision writes as a fifth file,
-  `aimem-board-read.token`), a task's required capability, and team
+  (`board.read`), a task's required capability, and team
   members' `report-*` documents. aicrew reads none of them yet.
 
 The build stamps the commit's `git describe` as aimem's version, as aimem's
-release build stamps the tag. At the pin that is `v0.21.0`, which
-`aicrew-agent`'s dependency check reads as newer than the tested release,
-inside the supported range. The
+release build stamps the tag. At the pin that is `v0.31.0`, which
+`aicrew-agent`'s dependency check reads as the tested release. The
 source clone must hold the commit and the tag (`git fetch --tags`).
 
 ## In CI

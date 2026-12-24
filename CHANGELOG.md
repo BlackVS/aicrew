@@ -50,8 +50,13 @@ In this order:
 
    The option `--wait` is new in this release, so it cannot help in this
    upgrade. A pause stops the member's next turn, not the one it may be
-   running: before going on, wait on each member host until the home's
-   `state/turns.json` has no `running` key. From the next upgrade on,
+   running. So look on each member host before going on: the home's
+   `state/turns.json` has no `running` key, and `logs/turns.jsonl` gains no
+   line over a few seconds. That shows only that no turn runs at that
+   moment: a launcher that read an unpaused state just before the pause can
+   still start one, and no fixed time bounds that. Repeat the check after
+   waiting. Only a stopped service establishes that no turn can start
+   (docs/BRING-UP.md, "Upgrading a member"). From the next upgrade on,
    `--wait` answers this from the operator's side.
 2. **The hub's aimem, to 0.28.0 or later** (tested with 0.31.0), as aimem's
    own release notes say. aimem 0.28.0 is the first release with the

@@ -52,12 +52,13 @@ In this order:
    upgrade. A pause stops the member's next turn, not the one it may be
    running. So look on each member host before going on: the home's
    `state/turns.json` has no `running` key, and `logs/turns.jsonl` gains no
-   line over a few seconds. That shows only that no turn runs at that
-   moment: a launcher that read an unpaused state just before the pause can
-   still start one, and no fixed time bounds that. Repeat the check after
-   waiting. Only a stopped service establishes that no turn can start
-   (docs/BRING-UP.md, "Upgrading a member"). From the next upgrade on,
-   `--wait` answers this from the operator's side.
+   line over a few seconds. Those files show no recorded turn in progress.
+   That is a sign, not proof: a turn does not show there when the launcher
+   could not save its state, and a launcher that read an unpaused state just
+   before the pause can still start a turn, with no fixed time that bounds
+   it. Repeat the check after waiting. Only a stopped service establishes
+   that no turn can start (docs/BRING-UP.md, "Upgrading a member"). From the
+   next upgrade on, `--wait` answers this from the operator's side.
 2. **The hub's aimem, to 0.28.0 or later** (tested with 0.31.0), as aimem's
    own release notes say. aimem 0.28.0 is the first release with the
    `team.names` operation, by which aicrewd gives a member its hub name. The

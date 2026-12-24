@@ -90,5 +90,12 @@ for i in $(seq 1 "$runs"); do
     failed=1
   fi
   grep -E '"type":"(scenario|summary)"' "$out/report-$i.jsonl" || true
+  # The internal review, on a fresh hub of its own.
+  if run "$i-review" 'TestInternalReview$'; then
+    echo "run $i, the internal review: PASS"
+  else
+    echo "run $i, the internal review: FAIL (see $out/run-$i-review.log)"
+    failed=1
+  fi
 done
 exit "$failed"

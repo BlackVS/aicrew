@@ -40,10 +40,9 @@ harness skips there.
 `aimemPin` in `e2e/realaimem/harness_test.go` is the aimem commit the
 harness builds: the v0.31.0 release (f2f016d), the release
 `internal/agent/supported.json` names as tested. The two move together.
-Its team roles and review records are what `TestInternalReview` reads; the
-script and CI do not run that test, so run it by hand when the pin moves
-(`go test -tags realaimem -run 'TestInternalReview$' ./e2e/realaimem/`, with
-`AICREW_E2E_AIMEM_SRC` set to the aimem clone's absolute path). Its `aimem
+Its team roles and review records are what `TestInternalReview` reads, which
+the script runs after `TestRealAimem` in each run, on a hub of its own
+(`report-N-review.jsonl`, `run-N-review.log`). Its `aimem
 skills install` acts as the team conversation `AIMEM_TEAM_SESSION` names
 (aimem #404), and a member's join installs its skills with it. The
 minimum is

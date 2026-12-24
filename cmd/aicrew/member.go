@@ -19,11 +19,13 @@ import (
 // API. pause and resume hold and release the member's turns; nudge writes
 // the operator's note into the member's inbox, which wakes it. --agent is
 // the member's agent ID or its label, as aicrew team state shows them.
+// remove ends the membership (memberremove.go).
 
 const memberUsage = `usage:
   aicrew member pause  (--team TEAM | --team-name NAME) --agent AGENT [--reason TEXT] [--wait [--wait-timeout 35m]]
   aicrew member resume (--team TEAM | --team-name NAME) --agent AGENT
   aicrew member nudge  (--team TEAM | --team-name NAME) --agent AGENT (--note TEXT | --note-file PATH|-)
+  aicrew member remove (--team TEAM | --team-name NAME) --agent AGENT
 ` + connUsage
 
 // maxNoteFile bounds a note read from a file or standard input; aicrewd
@@ -68,7 +70,7 @@ func runMember(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 			(set["wait-timeout"] && (!*wait || !waitTimeoutOK(*waitFor))) {
 			return usage()
 		}
-	case "resume":
+	case "resume", "remove":
 		if !allowedFlags(set, "team", "team-name", "agent") {
 			return usage()
 		}
@@ -93,6 +95,9 @@ func runMember(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	team, err := tf.resolve(ctx, cl)
 	if err != nil {
 		return failed(stderr, err)
+	}
+	if verb == "remove" {
+		return removeMember(ctx, cl, team, *agent, stdout, stderr)
 	}
 	agentID, err := resolveMember(ctx, cl, team, *agent)
 	if err != nil {

@@ -114,6 +114,9 @@ func (f *fakeHubTeams) EnsureTeamName(context.Context, string, string, hubteams.
 func (f *fakeHubTeams) GiveTeamNameRight(context.Context, string, string, string) (hubteams.TeamNameRight, error) {
 	return hubteams.TeamNameRight{}, errors.New("not used")
 }
+func (f *fakeHubTeams) DisableTeamName(context.Context, string, string) (hubteams.TeamName, error) {
+	return hubteams.TeamName{}, errors.New("not used")
+}
 func (f *fakeHubTeams) WithdrawTeamNameRight(context.Context, string, string, string) error {
 	return errors.New("not used")
 }
@@ -201,6 +204,9 @@ func (h *grantingHub) EnsureTeamName(context.Context, string, string, hubteams.T
 }
 func (h *grantingHub) GiveTeamNameRight(context.Context, string, string, string) (hubteams.TeamNameRight, error) {
 	return hubteams.TeamNameRight{}, errors.New("not used")
+}
+func (h *grantingHub) DisableTeamName(context.Context, string, string) (hubteams.TeamName, error) {
+	return hubteams.TeamName{}, errors.New("not used")
 }
 func (h *grantingHub) WithdrawTeamNameRight(context.Context, string, string, string) error {
 	return errors.New("not used")

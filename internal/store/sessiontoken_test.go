@@ -389,7 +389,7 @@ func TestTokenDeath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RemoveMember(ctx, operator(t), "remove", tm.ID, c.ID, m.Revision); err != nil {
+	if err := s.RemoveMember(ctx, operator(t), "remove", tm.ID, c.ID, m.Revision, ""); err != nil {
 		t.Fatal(err)
 	}
 	tokenDead(t, s, sec.Token, "after removal")

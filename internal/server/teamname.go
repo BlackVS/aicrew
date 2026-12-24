@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"time"
@@ -37,6 +38,8 @@ var hubClients = map[string]string{
 // secrets, which this route neither takes nor issues.
 const teamNameRetry = "Repeat the ensure after Retry-After, or after a short wait without one; it takes no key, and a repeat answers the same name."
 
+const completeAfterRepair = "Tell the operator what the message says; after the repair, begin the redemption again."
+
 // routeNextActions are next actions a route answers in place of the shared
 // table's, by route and code, wherever the route's refusal is written (the
 // token check of stepRequestMax included).
@@ -46,6 +49,15 @@ var routeNextActions = map[string]map[string]string{
 		"request_in_progress":  teamNameRetry,
 		"rate_limited":         teamNameRetry,
 		"name_outcome_unknown": teamNameRetry,
+	},
+	// A completion's rebind, refused by the hub's disable (removal.go).
+	http.MethodPost + " " + InvitationCompletePath: {
+		"name_outcome_unknown":            "Complete again with the same Idempotency-Key and a new receipt for the challenge.",
+		"hub_not_configured":              completeAfterRepair,
+		hubteams.CodeNoTeamNames:          completeAfterRepair,
+		hubteams.CodeTeamNamesUnsupported: completeAfterRepair,
+		"hub_peer_refused":                completeAfterRepair,
+		"hub_refused_request":             completeAfterRepair,
 	},
 }
 
@@ -79,6 +91,25 @@ func (s *Server) ensureTeamName(w http.ResponseWriter, r *http.Request) {
 		s.refuseSession(w, r, refusalCode(err), false, 0)
 		return
 	}
+	// A removal or a rebind of the agent that runs now ends this session or
+	// is refused: the ensure waits for it and reads the session again. From
+	// there on the member's hang-up does not stop it, so that the hub's
+	// answer is known before the agent's name is let go.
+	ctx, cancel := nameActContext(r)
+	defer cancel()
+	release, err := s.store.HoldAgentName(ctx, m.AgentID)
+	if err == nil {
+		defer release()
+		m, err = s.store.TeamNameWithToken(ctx, token)
+	}
+	if err != nil {
+		code, message := refusalCode(outOfTime(err)), ""
+		if code == "request_in_progress" {
+			message = "Another ensure, a removal or a rebind of this agent still runs; the hub was not asked."
+		}
+		s.refuseSessionSaying(w, r, code, false, 0, message)
+		return
+	}
 	hub, configured := s.hubs[m.Hub]
 	switch {
 	case m.Hub == "" || !configured:
@@ -91,10 +122,10 @@ func (s *Server) ensureTeamName(w http.ResponseWriter, r *http.Request) {
 		s.refuseSession(w, r, "redemption_absent", false, 0)
 		return
 	}
-	n, err := hub.teams.EnsureTeamName(r.Context(), m.TeamID, m.AgentID, hubteams.TeamNameRequest{
+	n, err := hub.teams.EnsureTeamName(ctx, m.TeamID, m.AgentID, hubteams.TeamNameRequest{
 		RedemptionID: m.RedemptionID, Label: m.Label, Client: client, Role: string(m.Role)})
 	if err != nil {
-		s.holdRights(r.Context(), m.Hub, err)
+		s.holdRights(ctx, m.Hub, err)
 		code, message, retryAfter := teamNameRefusal(err)
 		s.log.Warn("ensure a member's hub name", "team", m.TeamID, "agent", m.AgentID, "code", code, "hub", hubteams.Code(err),
 			"reason", hubReason(err))
@@ -103,7 +134,7 @@ func (s *Server) ensureTeamName(w http.ResponseWriter, r *http.Request) {
 	}
 	// The directions of the team apply to the name from now on. A failure
 	// here changes nothing for the member; its next ensure records it.
-	if old, err := s.store.RecordTeamName(r.Context(), store.ReconcilerCaller(), m.TeamID, m.AgentID, n.Name); err != nil {
+	if old, err := s.store.RecordTeamName(context.WithoutCancel(ctx), store.ReconcilerCaller(), m.TeamID, m.AgentID, n.Name); err != nil {
 		s.log.Error("a member's hub name was not recorded", "team", m.TeamID, "agent", m.AgentID, "error", err.Error())
 	} else {
 		if old != "" {

@@ -362,7 +362,7 @@ func TestMembersComeAndGo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := m.s.RemoveMember(ctx, operator(t), "remove", m.id, ms.AgentID, ms.Revision); err != nil {
+	if err := m.s.RemoveMember(ctx, operator(t), "remove", m.id, ms.AgentID, ms.Revision, ""); err != nil {
 		t.Fatal(err)
 	}
 	m.want("w3 removed", m.drain(), "withdraw w3.crew>lead.crew, withdraw lead.crew>w3.crew")
@@ -376,7 +376,7 @@ func TestMembersComeAndGo(t *testing.T) {
 	if ms, err = getMembership(ctx, m.s.db, m.id, m.agent["w3"]); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.s.RemoveMember(ctx, operator(t), "remove-2", m.id, ms.AgentID, ms.Revision); err != nil {
+	if err := m.s.RemoveMember(ctx, operator(t), "remove-2", m.id, ms.AgentID, ms.Revision, ""); err != nil {
 		t.Fatal(err)
 	}
 	m.must(endMember("w3"), endCoordinator, false) // off reaches a removed member by its label

@@ -161,6 +161,10 @@ func New(cfg Config, st *store.Store, log *slog.Logger, opts ...Option) (*Server
 	for _, o := range opts {
 		o(s)
 	}
+	st.SetNameDisabler(func(ctx context.Context, alias, teamID, agentID string) (string, error) {
+		n, _, err := s.disableName(ctx, alias, teamID, agentID)
+		return n.Name, err
+	})
 	s.challengeLimit = newLimiter(ChallengesPerMinute, time.Minute)
 	s.tokenLimit = newLimiter(ExchangesPerMinute, time.Minute)
 	s.refreshLimit = newLimiter(RefreshesPerMinute, time.Minute)
@@ -458,6 +462,7 @@ type hubTeams interface {
 	CanEnsureNames() bool
 	EnsureTeamName(ctx context.Context, teamID, agentID string, req hubteams.TeamNameRequest) (hubteams.TeamName, error)
 	GiveTeamNameRight(ctx context.Context, teamID, agentID, sender string) (hubteams.TeamNameRight, error)
+	DisableTeamName(ctx context.Context, teamID, agentID string) (hubteams.TeamName, error)
 	WithdrawTeamNameRight(ctx context.Context, teamID, agentID, sender string) error
 }
 

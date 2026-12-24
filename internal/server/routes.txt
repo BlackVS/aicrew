@@ -23,6 +23,7 @@ POST /v1/admin/invitations
 POST /v1/admin/invitations/revoke
 POST /v1/admin/member/nudge
 POST /v1/admin/member/pause
+POST /v1/admin/member/remove
 POST /v1/admin/member/resume
 GET /v1/admin/merges
 GET /v1/admin/team

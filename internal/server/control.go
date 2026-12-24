@@ -24,6 +24,7 @@ func (s *Server) registerControl() {
 	s.handle(http.MethodPost, opapi.MemberPausePath, s.operator("member.pause", s.pauseRoute(true, true)))
 	s.handle(http.MethodPost, opapi.MemberResumePath, s.operator("member.resume", s.pauseRoute(true, false)))
 	s.handle(http.MethodPost, opapi.MemberNudgePath, s.operator("member.nudge", s.nudge))
+	s.handle(http.MethodPost, opapi.MemberRemovePath, s.operator("member.remove", s.removeMember))
 }
 
 // liveness is what the service saw of members' sessions since it started:
@@ -129,7 +130,10 @@ func (s *Server) teamStates(w http.ResponseWriter, r *http.Request, op store.Cal
 // state from its pause and what the service saw of its session.
 func (s *Server) teamStateOf(st store.TeamState, now time.Time) opapi.TeamState {
 	out := opapi.TeamState{TeamID: st.TeamID, TeamName: st.TeamName, Paused: pauseOf(st.Paused),
-		Members: []opapi.MemberState{}, ReadAt: now}
+		Members: []opapi.MemberState{}, Removed: []opapi.RemovedMember{}, ReadAt: now}
+	for _, m := range st.Removed {
+		out.Removed = append(out.Removed, opapi.RemovedMember{AgentID: m.AgentID, Label: m.Label})
+	}
 	for _, m := range st.Members {
 		v := opapi.MemberState{AgentID: m.AgentID, Label: m.Label, Role: string(m.Role),
 			Profile: opapi.MemberProfile{Model: m.Profile.Model, Client: m.Profile.Client, ClientVersion: m.Profile.ClientVersion},

@@ -372,6 +372,14 @@ type TeamState struct {
 	Hub     string        `json:"hub"`
 	Paused  *Pause        `json:"paused,omitempty"`
 	Members []MemberState `json:"members"`
+	// Removed are the agents whose membership was removed and stands so.
+	Removed []RemovedMember `json:"removed"`
+}
+
+// RemovedMember is an agent that was a member of the team.
+type RemovedMember struct {
+	AgentID string `json:"agent_id"`
+	Label   string `json:"label"`
 }
 
 // GetTeamState reads a team's state in one snapshot. The operator only.
@@ -444,6 +452,15 @@ func teamStateIn(ctx context.Context, q querier, teamID string) (TeamState, erro
 	out := TeamState{TeamID: t.ID, TeamName: t.Name, Hub: t.Hub, Members: []MemberState{}}
 	if out.Paused, err = getPause(ctx, q, teamID, ""); err != nil {
 		return TeamState{}, err
+	}
+	if err := eachRow(ctx, q, func(rows *sql.Rows) error {
+		var r RemovedMember
+		err := rows.Scan(&r.AgentID, &r.Label)
+		out.Removed = append(out.Removed, r)
+		return err
+	}, `SELECT a.id, a.label FROM memberships m JOIN agents a ON a.id = m.agent_id
+		WHERE m.team_id = ? AND m.removed = 1 ORDER BY a.label, a.id`, teamID); err != nil {
+		return TeamState{}, fmt.Errorf("list removed members: %w", err)
 	}
 	members, err := listMembers(ctx, q, teamID)
 	if err != nil {

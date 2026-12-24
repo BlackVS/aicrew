@@ -1067,6 +1067,45 @@ anything. aicrewd asks the hub for nothing in the first minute after its
 start, so a change made then says `applying` or `not yet applied`.
 CREW-CONTRACT.md, "Who may write to whom", has the whole rule.
 
+**Removing a member.** The member must have no open work. On its host, stop
+its service first (`aicrew-agent service stop --home HOME`), then remove it:
+
+<!-- run: member-remove -->
+```sh
+aicrew member remove --team-name crew --agent MEMBER
+```
+
+aicrewd first has the hub disable the member's hub name, then removes the
+member and withdraws the rights to and from the name. With open work, or when
+the hub says neither that the name is disabled nor that it has no name for the
+member, the command is refused, says why, and the member stays. When the
+refusal says that the name stays disabled, the member's launcher enables it at
+its next start. Check: <!-- check: member-removed -->
+the command exits 0 and says `the hub answered that the name NAME is
+disabled`, or that it has no name for a member that never got one, and
+`aicrew team state` lists the member under `removed` and no longer under
+`members`.
+
+- To put another agent in its place, give it another label: the hub keeps the
+  name for the removed member.
+- The same member can be invited again under the same aimem user. It then
+  gets the same name back.
+- A request for the name that the hub received before the removal and
+  finishes after it can enable the name again. The removed member could then
+  still write to the coordinator in the conversations that the coordinator
+  opened. The hub's administrator sees the state of the name, without the
+  `hub:` in front, on the hub's host:
+
+<!-- run: hub-name-show -->
+```sh
+aimem names hub show NAME --hub HUB_URL --admin-token-file ADMIN_TOKEN_FILE
+```
+
+  If its `state` line says `active`, repeat the removal with the agent's ID, in
+  the form the first removal printed: it disables the name again.
+
+CREW-CONTRACT.md, "Removing a member and moving an agent", has the whole rule.
+
 **On the forge.** The worker's pull request carries the worker's review,
 the external reviewer's and the coordinator's, each naming the head it
 read, and CI's checks. When all three are `READY_FOR_HUMAN_MERGE` at the

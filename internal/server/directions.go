@@ -18,8 +18,8 @@ import (
 // a direction; one worker, runRights, brings the hub's rights to what the
 // directions ask for. Every call to the hub that gives or withdraws a right
 // is the worker's, one at a time, each read from the store right before it
-// (store.NextRight), so an ensure and a change of a direction only have to
-// wake it. A removal does not: the next minute's pass withdraws its rights.
+// (store.NextRight), so an ensure, a change of a direction, a removal and a
+// rebind only have to wake it.
 
 const (
 	// RightsEvery is how often the worker looks for a call that is due.

@@ -1,6 +1,6 @@
 # shellcheck shell=bash
-# The pilot cases P1 to P5, the escalation case E1, the message case M1 and
-# the fault cases F1 to
+# The pilot cases P1 to P5, the escalation case E1, the message case M1,
+# the removal case R1 and the fault cases F1 to
 # F7 (faults.sh) (docs/DESIGN-PILOT-SIMULATION.md, section 6;
 # docs/E2E-PILOT-SIM.md for E1), sourced by
 # scripts/pilot-sim.sh after its two cycles: each case is one fault, or a
@@ -782,13 +782,13 @@ mail_of() {
   local why rc=0
   dc exec -T -u member "sim-$1" cat "$(mhome "$1")/logs/sim-mail.jsonl" > "$CYC/mail-$1.jsonl" || return 1
   why=$(python3 "$SIM/mailcheck.py" unread "$CYC/mail-$1.jsonl") || rc=$?
-  [ "$rc" != 3 ] || fail "case M1: sim-$1: $why ($CYC/mail-$1.jsonl)"
+  [ "$rc" != 3 ] || fail "case $CYCLE: sim-$1: $why ($CYC/mail-$1.jsonl)"
   return "$rc"
 }
 mail_sent() { mail_of "$1" && python3 "$SIM/mailcheck.py" sent "$CYC/mail-$1.jsonl" "$2"; }
 # mail_reached FROM TO KEY TEXT: the message of FROM to TO made its round trip.
 mail_reached() {
-  mail_of worker && mail_of coordinator &&
+  mail_of "$1" && mail_of "$2" &&
     python3 "$SIM/mailcheck.py" reached "$CYC/mail-$2.jsonl" "$CYC/mail-$1.jsonl" "$3" "$4"
 }
 # mail_refused FROM KEY NAME: the hub refused FROM's message KEY with its
@@ -815,26 +815,26 @@ kill_service() { dc exec -T -u member "sim-$1" sh -c 'kill -9 "$1"' sh "$2"; }
 # hub name, or hub:cN#SEQ for a reply. No message between hub names wakes a
 # member: the operator's notes give the turns.
 send_turn() {
-  hold "$1" "case M1: its message"
+  hold "$1" "case $CYCLE: its message"
   member_scenario "$1" '{"mail":{"to":"'"$2"'","key":"'"$3"'","text":"'"$4"'"}}'
   member resume "$1"
-  member nudge "$1" "case M1: send $3"
+  member nudge "$1" "case $CYCLE: send $3"
 }
 # round_trip FROM TO KEY TEXT: the message from FROM to TO and the reply back.
 round_trip() {
   local name
-  name=$(hubname "$2") || fail "case M1: sim-$2's hub name"
+  name=$(hubname "$2") || fail "case $CYCLE: sim-$2's hub name"
   send_turn "$1" "hub:$name" "$3" "$4"
   waitfor "the $1's message $3" 120 mail_sent "$1" "$3"
-  member nudge "$2" "case M1: a turn that has $3"
+  member nudge "$2" "case $CYCLE: a turn that has $3"
   waitfor "the $2's reply to $3" 120 mail_replied "$1" "$2" "$3"
-  member nudge "$1" "case M1: a turn that has the reply to $3"
+  member nudge "$1" "case $CYCLE: a turn that has the reply to $3"
   waitfor "message $3 in the $2's turn and its reply in the $1's" 120 mail_reached "$1" "$2" "$3" "$4"
 }
 hubname() { printf '%s.%s' "${AICREW_ROLE[$1]}" "$TEAM" | tr '[:upper:]' '[:lower:]'; }
 # mail_replied FROM TO KEY: TO sent a reply to FROM's KEY.
 mail_replied() {
-  mail_of worker && mail_of coordinator &&
+  mail_of "$1" && mail_of "$2" &&
     python3 "$SIM/mailcheck.py" replied "$CYC/mail-$2.jsonl" "$CYC/mail-$1.jsonl" "$3"
 }
 case_m1() {
@@ -878,10 +878,62 @@ case_m1() {
   ev observation task= what="the coordinator's message reached the worker's turn and its reply the coordinator's by the default direction, with no right given by hand, before and after the worker's local aimem service was killed; the worker's own message passed only while the operator had its direction on, and its reply in the coordinator's conversation passed after"
 }
 
+# R1: the operator removes the independent member (BRING-UP.md, "Removing a
+# member"; aicrew task R7). The coordinator and the member exchange a message
+# before; after the removal the hub shows the name disabled, and refuses the
+# coordinator's next message to it, a new one and one in the conversation the
+# coordinator opened. The removal's printed command, run as it stands,
+# disables the name again. The member is gone for the rest of the run.
+# name_shown NAME STATE: the document's line for the hub's administrator
+# prints the state of the name.
+name_shown() {
+  doc hub /home/aimem hub-name-show -set "NAME=$1" -set HUB_URL=https://sim-aimem:8440 \
+    -set ADMIN_TOKEN_FILE=/home/aimem/admin.token > "$CYC/name.txt" && grep -qx " *state: *$2" "$CYC/name.txt"
+}
+remove_indep() {
+  doc op $OPS_HOME member-remove -set MEMBER=independent > "$CYC/remove.json" 2> "$CYC/remove.txt"
+}
+case_r1() {
+  local name at again
+  case_start R1
+  name=$(hubname indep) || fail "case R1: the member's hub name"
+  waitfor "the rights to both members" 120 directions mail-before.txt \
+    "coordinator -> all: on (default), applied: 2 rights on the hub"
+  name_shown "$name" active || fail "case R1: the hub does not show $name active ($CYC/name.txt)"
+  round_trip coordinator indep r1-before "The coordinator's message before the removal."
+  at=$(python3 "$SIM/mailcheck.py" address "$CYC/mail-coordinator.jsonl" r1-before) || fail "case R1: r1-before has no address"
+  at=$(python3 "$SIM/mailcheck.py" address "$CYC/mail-indep.jsonl" "reply-$at") || fail "case R1: the member's reply to r1-before has no address"
+  fault R1 remove_indep
+  reach R1 disabled 60 "the hub showing $name disabled" name_shown "$name" disabled
+  grep -qxF "  the hub answered that the name $name is disabled" "$CYC/remove.txt" ||
+    fail "case R1: the removal does not say that the hub disabled $name ($CYC/remove.txt)"
+  op aicrew team state --team "$TEAM_ID" > "$CYC/state.json"
+  python3 -c 'import json,sys
+d, a = json.load(open(sys.argv[1])), sys.argv[2]
+sys.exit(a in [m["agent_id"] for m in d["members"]] or a not in [m["agent_id"] for m in d["removed"]])' "$CYC/state.json" "$INDEP_ID" ||
+    fail "case R1: the team's state still lists the removed member ($CYC/state.json)"
+  asserted member-removed
+  waitfor "the right to $name withdrawn" 120 directions mail-after.txt \
+    "coordinator -> all: on (default), applied: 1 right on the hub"
+  send_turn coordinator "hub:$name" r1-after "The coordinator's message after the removal."
+  waitfor "the hub's refusal of a message to $name" 120 mail_refused coordinator r1-after "$name"
+  send_turn coordinator "$at" r1-open "The coordinator's reply in its open conversation."
+  waitfor "the hub's refusal of a message to $name in the open conversation" 120 mail_refused coordinator r1-open "$name"
+  again=$(sed -n 's/^    \(aicrew member remove .*\)$/\1/p' "$CYC/remove.txt")
+  [ -n "$again" ] || fail "case R1: the removal printed no command for a repeat ($CYC/remove.txt)"
+  op sh -c "$again" > "$CYC/again.json" 2> "$CYC/again.txt" || fail "case R1: the printed command failed: $again ($CYC/again.txt)"
+  grep -q '"already_removed": true' "$CYC/again.json" || fail "case R1: the repeat removed something ($CYC/again.json)"
+  name_shown "$name" disabled || fail "case R1: the hub does not show $name disabled after the repeat ($CYC/name.txt)"
+  hold coordinator "case R1: its scenario's end"
+  member_scenario coordinator '{}'
+  member resume coordinator
+  ev observation task= what="the removed member's hub name $name was disabled on the hub, the coordinator's messages to it were refused, a new one and one in its open conversation, and the printed command of the removal disabled it again"
+}
+
 . "$SIM/faults.sh"
 
 # A skipped fault runs only its case: F1-claim-request runs F1.
-for c in P2 P5 P4 E2 E1 O1 U1 M1 P1 F1 F2 F3 F4 F5 F6 F7 P3; do
+for c in P2 P5 P4 E2 E1 O1 U1 M1 P1 F1 F2 F3 F4 F5 F6 F7 R1 P3; do
   [ -z "$SKIP" ] || [ "${SKIP%%-*}" = "$c" ] || continue
   "case_${c,,}"
 done
@@ -894,4 +946,4 @@ hub_names
 
 docsteps_verify pilot-sim
 collect
-step "pilot-sim: green: the three members checked, listed and serving; the stubs' fixtures confirmed, refused and released; two cycles from a filed task to DONE with the delivery record; the pilot cases P1 to P5, the operator's own command line E2, the escalation case E1, the operator case O1, the unacknowledged case U1, the message case M1 and the fault cases F1 to F7, expected-to-fail parts in $XFAIL (reports in $OUT)"
+step "pilot-sim: green: the three members checked, listed and serving; the stubs' fixtures confirmed, refused and released; two cycles from a filed task to DONE with the delivery record; the pilot cases P1 to P5, the operator's own command line E2, the escalation case E1, the operator case O1, the unacknowledged case U1, the message case M1, the fault cases F1 to F7 and the removal case R1, expected-to-fail parts in $XFAIL (reports in $OUT)"

@@ -454,6 +454,12 @@ trusts a caller it is given, and a test enforces that.
     `role_conflict` (`409`, role changes are operator operations): ask the
     operator;
   - `work_outstanding` (`409`) for a rebind while the agent has open work;
+  - for a rebind, the refusals of the hub's disable ("Removing a member and
+    moving an agent"): `rate_limited`, `name_outcome_unknown`,
+    `team_names_unsupported`, `team_names_no_credential`,
+    `hub_not_configured`, `hub_peer_refused` and `hub_refused_request`. The
+    message says that the agent was not moved; the same completion can be
+    repeated;
   - `request_in_progress` and `identity_unavailable`, the retryable `503`.
 
   **Limits:** 10 begins and 20 completions a minute per client address,
@@ -1325,7 +1331,14 @@ never part of an answer, a record or a log.
   redemption. No field of the request chooses another membership. It
   asks the team's hub (`PUT .../team-names/{team_id}/members/{agent_id}`)
   with the binding's one peer credential, within the client's call
-  budget, and writes nothing in its own store; a pause changes nothing.
+  budget. It writes only its record of the name and the rights
+  ("Who may write to whom"); a pause changes nothing.
+- One act at a time works on an agent's hub name: an ensure, a removal or a
+  rebind ("Removing a member and moving an agent"). An ensure that waited
+  reads its session again before it asks the hub, so it is refused when the
+  other act ended the session. A member that hangs up does not end the
+  ensure. An ensure that gets no turn in time is refused
+  `request_in_progress`, and the hub was not asked.
 - The answer is the name, its address, its state and `created`, which
   says whether this ensure registered it. A repeat answers the same name:
   the hub keys it by the service, the agent and the team, and reads the
@@ -1550,13 +1563,18 @@ over the team's present members whose hub name aicrewd knows, never a name
 to itself. aicrewd learns a member's name when its launcher ensures it. So
 a member that joins, returns or is removed changes the rights and not the
 table: a direction that names a removed member stays recorded, says so, and
-applies again when the member is added again. Turning one direction off
+applies again when the member is added again; one that has the member's hub
+name as a `name:` sender is turned off by the removal or the rebind instead
+("Removing a member and moving an agent"). A rebind drops aicrewd's record
+of the agent's names, so the rights to and from them are withdrawn.
+Turning one direction off
 withdraws a right only when no other direction that is on asks for it.
 
 **How they reach the hub.** One worker in aicrewd makes every call, one at a
 time, withdrawals first, and reads the table again right before each one. It
-runs at aicrewd's start, after each ensure and each change of a direction,
-and once a minute, but makes no call in the first minute after the start. It
+runs at aicrewd's start, after each ensure, each change of a direction, each
+removal and each rebind, and once a minute, but makes no call in the first
+minute after the start. It
 makes at most 30 calls a minute to one hub, half of what the hub admits for
 the operation, so that the launchers' ensures have the rest; the first
 minute keeps that bound through a restart. A right is recorded in aicrewd's
@@ -1595,8 +1613,9 @@ says whether the hub has taken it.
 - The hub does not say whether a sender's name exists, so a misspelled
   outside name is accepted. A present member's name is refused, for `off` as
   for `on`, since `member:` names the member. An outside name that a member
-  of the team receives later keeps its direction until it is turned off, and
-  is then not turned on again as `name:`; `member:` names it from then on.
+  of the team receives later keeps its direction until it is turned off, or
+  until the member is removed or its agent rebound. While the member has the
+  name, it is not turned on again as `name:`; `member:` names it.
 - A member's hub name changes only by an operator's act outside aicrew's
   commands: another service ID, another hub, or a name removed on the hub.
   The hub's calls name the recipient by its membership, so aicrewd cannot
@@ -1605,6 +1624,95 @@ says whether the hub has taken it.
   name is still active on the hub, the hub's administrator disables it.
 - With an aimem hub older than 0.29.0 a long exchange can be held, and only
   the hub's administrator releases it.
+
+## Removing a member and moving an agent
+
+`aicrew member remove --team-name TEAM --agent MEMBER` (the operator's
+`POST /v1/admin/member/remove`) removes a member. A rebind invitation moves
+an agent to another aimem user (`docs/ONBOARDING-CONTRACT.md`). Both end the
+use of the member's hub name, and both follow one order:
+
+1. **Check.** Open work refuses the act (`work_outstanding`): an attempt the
+   agent works on that is not closed, or, as coordinator, an offer that does
+   not run yet. So does, for a rebind, everything else the store would
+   refuse. The hub is not asked.
+2. **Disable.** aicrewd asks the hub to disable the name of the membership,
+   and goes on only when the hub answers that the name is `disabled`, or that
+   it has no name for the membership. A rebind does this for every
+   membership of the agent in a team that names a hub, memberships removed
+   earlier included. A team without a hub has no name to disable. A rebind to
+   the user the agent already has disables nothing.
+3. **Commit.** One transaction checks the work again, then removes the
+   membership or replaces the link, and ends the sessions. It also turns off
+   every direction of the team whose sender is `name:` with the member's hub
+   name, so that the name's rights do not outlast the membership; the operator
+   can turn one on again. The name is the one the hub answered to the disable
+   and the one aicrewd recorded; when the hub has none and none is recorded,
+   there is nothing to turn off. From here the member's next request is
+   refused.
+4. **Rights.** The worker of "Who may write to whom" withdraws the rights to
+   and from the name.
+
+The hub keeps the disabled name for its membership and gives it to nobody
+else. The name's own ensure enables it: a member added to the team again
+under the same aimem user gets the same name back, enabled, at its launcher's
+next entry. Another agent with the same label in the same team is refused
+`name_taken`, so a replacement needs another label. After a rebind the new
+user's ensure is refused `owner_mismatch`, since the name belongs to the
+earlier user, and the member works without a hub name.
+
+**One act at a time.** aicrewd holds the agent for the whole act, so that an
+ensure either ends before the disable or finds its session ended after the
+commit. Acts on other agents do not wait. A caller that hangs up, the
+operator or the member's join, does not end the act: aicrewd reads the hub's
+answer and commits or refuses as it would have. The hold is in aicrewd's
+memory and ends with it.
+
+**What a refused act leaves.**
+- A hub that answers neither `disabled` nor that it has no name for the
+  membership refuses the act. aicrewd's store is unchanged, except for the
+  time that a refusal gave (`Retry-After`): the member stays, or the link and
+  the invitation stand. The
+  hub may have disabled the name all the same when its answer was lost.
+- Work offered between the disable and the commit refuses the act with
+  `work_outstanding`: the member stays, and its name stays disabled.
+- One refusal refuses the whole rebind. The names it had disabled before stay
+  disabled, also those of the agent's other teams.
+- aicrewd stopped between the disable and the commit leaves the same state.
+
+In each of these, the next ensure by the member's launcher, at its next entry
+or resume in that team, enables the name again, unless the hub's
+administrator has disabled it as well. The act can be repeated at
+any time, and a repeat disables again. The refusal's text says when a name
+stays disabled.
+
+**A repeat for a removed member** changes nothing in aicrewd's store,
+disables the name again and says what the hub answered
+(`already_removed: true`). The route takes agent IDs only. The command also
+takes a label, but only that of one present member while no removed member of
+the team had the same: a repeat by label could otherwise remove a
+replacement.
+
+**A named limit: a late ensure.** aicrewd can stop waiting for an ensure
+that the hub has received and not yet finished. When the hub finishes it
+after the disable, the name is active again although the member is removed.
+No new conversation with the removed member can be opened by a team member,
+since the rights are withdrawn. The removed member can still write, under
+that name, in the conversations that the coordinator opened. The hub's
+administrator sees the name's state with `aimem names hub show`. The repair
+is the removal repeated by the agent's ID, which disables the name again.
+After a rebind it is to remove the member and invite the new user again.
+aicrewd does not repeat the disable by itself.
+
+**A named limit: another team's direction.** A team of the same hub whose
+operator allowed the name as an outside sender keeps that direction and its
+rights: the act changes the member's own team only, and for a rebind the teams
+of the agent. The operator turns it off there with `aicrew team mail off`.
+
+**A team does not move to another hub**: `aicrew team register --hub` with a
+hub other than the team's is refused, so no name is left on an earlier hub.
+aicrew has no command that retires a team; the names of its members are
+disabled by removing the members.
 
 ## Ordering across the two stores
 

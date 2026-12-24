@@ -741,7 +741,7 @@ in `internal/opapi`:
 | `GET /v1/admin/architect-credentials` | list architect credentials (metadata) |
 | `POST /v1/admin/architect-credentials` | issue: `{"label"}`; the answer carries the bearer, once |
 | `POST /v1/admin/architect-credentials/revoke` | revoke: `{"id"}` |
-| `GET /v1/admin/team/state?id=TEAM` | the team's pause and each current member's state ("Team state, pause and nudge", below) |
+| `GET /v1/admin/team/state?id=TEAM` | the team's pause, each current member's state and, as `removed`, the ID and label of each removed one ("Team state, pause and nudge", below) |
 | `GET /v1/admin/team-states?team=TEAM` | the same state for every team, or for one: a list ("The team's state from the architect seat", below); the operator or an architect credential |
 | `GET /v1/admin/attempt/handoff?id=ATTEMPT` | an attempt's handoff as its worker last pushed it, in any state of the attempt ("An attempt's handoff", below); the operator or an architect credential |
 | `GET /v1/admin/team/directions?id=TEAM` | who may write to whom between the members' hub names, and what the hub has taken of it (CREW-CONTRACT.md, "Who may write to whom") |
@@ -750,6 +750,7 @@ in `internal/opapi`:
 | `POST /v1/admin/team/resume` | `{"team_id"}`: resume the team |
 | `POST /v1/admin/member/pause` | `{"team_id", "agent_id", "reason"}`: pause one member |
 | `POST /v1/admin/member/resume` | `{"team_id", "agent_id"}`: resume one member |
+| `POST /v1/admin/member/remove` | `{"team_id", "agent_id"}`: disable the member's hub name, then remove the member; for a removed member, disable the name again. Answers `label`, `already_removed`, `hub_name` (`disabled`, `no_name` or `no_hub`) and `name`; refused `409 work_outstanding` with open work (CREW-CONTRACT.md, "Removing a member and moving an agent") |
 | `POST /v1/admin/member/nudge` | `{"team_id", "agent_id", "note"}`: the operator's note to one member; answers the message's ID |
 
 The credential routes are also served under their names before 0.3.0,
@@ -1679,6 +1680,7 @@ bin/aicrew team pause    --team-name crew [--reason TEXT]
 bin/aicrew team resume   --team-name crew
 bin/aicrew member pause  --team-name crew --agent builder [--reason TEXT]
 bin/aicrew member resume --team-name crew --agent builder
+bin/aicrew member remove --team-name crew --agent builder
 bin/aicrew member nudge  --team-name crew --agent builder --note TEXT
 bin/aicrew member nudge  --team-name crew --agent builder --note-file PATH|-
 ```

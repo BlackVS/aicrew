@@ -1447,6 +1447,26 @@ The member image's `aimem` is a wrapper (`e2e/pilotsim/member/aimem-timed`).
 For `serve` it replaces itself with the real aimem, so that the launcher
 starts, stops and kills aimem itself.
 
+### The removal case
+
+R1 is the check of the removal of a member (aicrew task R7; CREW-CONTRACT.md,
+"Removing a member and moving an agent"). It runs after every case that needs
+the independent member, which it removes with BRING-UP.md's line.
+
+Before the removal the hub shows the member's name active, and the
+coordinator and the member exchange a message and its reply. After it:
+- the command says that the hub answered `disabled`, BRING-UP.md's line for
+  the hub's administrator shows it, and the team's state lists the member as
+  removed;
+- once the table of directions shows that the right is withdrawn, a new
+  message of the coordinator to the name is refused, and so is one in the
+  conversation that the coordinator opened before;
+- the command the removal printed for a repeat, run as it stands, exits 0,
+  removes nothing, and the name is disabled still.
+
+Without the fault (`AICREW_SIM_SKIP_FAULT=R1`) nobody is removed, the name
+stays active, and the run is green at that point.
+
 ### The escalation case
 
 E1 is the check of the architect role's feature

@@ -3,7 +3,7 @@
 package realaimem
 
 // TestInternalReview (aicrew task 01a2607b-34e1) runs the internal review
-// against a real aimem v0.21.0 hub and this tree's aicrewd: the role lines
+// against the pinned aimem's hub and this tree's aicrewd: the role lines
 // of docs/BRING-UP.md as written, records written by the author and by a
 // role holder in their team conversations, and the team state's count at
 // the attempt's pull request's head.
@@ -121,7 +121,7 @@ func TestInternalReview(t *testing.T) {
 	r = add(worker, "READY_FOR_HUMAN_MERGE", head, "--attempt", offer.AttemptID)
 	sc.require("the author records its own review", r.code == 0, r.stdout, r.stderr)
 	a = attemptReview()
-	sc.check("the author's READY does not count", a.State == "none" && a.Records["author"] == 1, a)
+	sc.check("the READY of the author, who holds no role, does not count", a.State == "none" && a.Records["no_role"] == 1, a)
 
 	r = add(indep, "READY_FOR_HUMAN_MERGE", older)
 	sc.require("the holder records a review of an older head", r.code == 0, r.stdout, r.stderr)

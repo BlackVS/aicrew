@@ -1211,7 +1211,7 @@ differs from the upgrade above in three places:
    this exact instruction (`smoke.py below`):
 
    ```text
-   aimem 0.11.0 or later is required. Install aimem v0.28.0 (the release this aicrew is tested with) with its verifying installer, from the aiforge export /opt/aicrew-export: `cd "$(mktemp -d)" && AIMEM_BASE='/opt/aicrew-export' AIMEM_VERSION=v0.28.0 bash '/opt/aicrew-export/aimem/v0.28.0/boot.sh'`; then rerun `aicrew-agent check`
+   aimem 0.11.0 or later is required. Install aimem v0.31.0 (the release this aicrew is tested with) with its verifying installer, from the aiforge export /opt/aicrew-export: `cd "$(mktemp -d)" && AIMEM_BASE='/opt/aicrew-export' AIMEM_VERSION=v0.31.0 bash '/opt/aicrew-export/aimem/v0.31.0/boot.sh'`; then rerun `aicrew-agent check`
    ```
 
 2. After the first cycle reads unchanged (`upgrade-after`), the
@@ -1349,7 +1349,7 @@ point answered:
    runner takes it once `aicrew escalations list --open` lists the
    escalation and the comment is there. aimem takes the comment from the
    coordinator of the team that holds the task from v0.19.0; the
-   simulation runs v0.28.0, the `tested` aimem of
+   simulation runs v0.31.0, the `tested` aimem of
    `internal/agent/supported.json`.
 3. The operator's login ran the three lines of DEVELOPMENT.md (`list
    --open`, `show`, `answer`) under the operator credential. The record's
@@ -1744,7 +1744,7 @@ Each member's launcher ensures the hub name of its membership after its
 entry and every resume, through aicrewd's ensure route (`POST
 /v1/crew/team-name`, CREW-CONTRACT.md, "A member's hub name"), and logs the
 name it got (`internal/agent/teamname.go`). The hub runs the `tested` aimem
-of `internal/agent/supported.json`, 0.28.0, which has the `team.names` peer
+of `internal/agent/supported.json`, 0.31.0, which has the `team.names` peer
 operation. The credential of aicrewd's hub entry carries it because
 `aimem identity peer provision` lists every peer operation of the hub's
 release: the setup's provisioning, and in the upgrade scenario the binding's

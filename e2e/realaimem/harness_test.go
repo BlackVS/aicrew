@@ -41,7 +41,7 @@ import (
 
 // aimemPin is the aimem commit the harness builds: the v0.21.0 release,
 // whose team roles and review records TestInternalReview reads (aicrew
-// task 01a2607b-34e1). internal/agent/supported.json names v0.28.0
+// task 01a2607b-34e1). internal/agent/supported.json names v0.31.0
 // as the release a member host is tested with. Its `aimem skills install` acts as the team
 // conversation AIMEM_TEAM_SESSION names (aimem #404, task 01a1f3a5-e6ed),
 // which a member's join installs its skills with (task 01a1f3a6-77d3). It

@@ -1754,26 +1754,33 @@ kept() {
 # team.names the credential aicrewd's hub entry carries (aimem identity peer
 # provision lists every peer operation). The ordinary run reads every
 # member's log, and resumes no session. The upgrade runs' members start
-# before the binding's move, while it cannot carry team.names: there one
-# member, the worker, shows the once-per-run refusal in its log, and after
-# the move its serve is restarted, as an operator does once the binding
-# carries team.names, and its launcher ensures the name at that start.
+# before the binding's move, while it cannot carry team.names: there each
+# member shows the once-per-run refusal in its log, and aicrewd's store holds
+# no name and no right of the team. After the move each member's serve is
+# restarted, as an operator does once the binding carries team.names, and its
+# launcher ensures the name at that start.
 hub_names() {
   local role name since
   begin team-name 300
   if [ -n "$UPGRADE" ]; then
-    role=worker
-    step "sim-$role's hub name: refused under the per-operation binding, ensured after the move at the restart of its serve"
-    dc logs --no-color "sim-$role" > "$OUT/serve-$role-unmoved.log" 2>&1 || fail "the log of sim-$role"
-    python3 "$SIM/hubname.py" -refused "$OUT/serve-$role-unmoved.log" >/dev/null ||
-      fail "sim-$role's launcher did not log the refusal of its hub name under the per-operation binding ($OUT/serve-$role-unmoved.log)"
-    since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-    dc restart "sim-$role" >/dev/null
-    waitfor "a hub-name answer in sim-$role's log after the restart of its serve" 300 name_answered "sim-$role" "$since"
-    dc logs --no-color --since "$since" "sim-$role" > "$OUT/serve-$role.log" 2>&1 || fail "the log of sim-$role since its restart"
-    name=$(python3 "$SIM/hubname.py" "$OUT/serve-$role.log" "${AICREW_ROLE[$role]}" "$TEAM") ||
-      fail "sim-$role's launcher logged no hub name of its membership after the restart ($OUT/serve-$role.log)"
-    ev observation task= what="sim-$role's launcher logged that it goes on without a hub name (team_names_no_credential) while the binding was the per-operation files, and ensured the hub name $name at the restart of its serve after the move"
+    step "the members' hub names: refused under the per-operation binding, ensured after the move at the restart of each serve"
+    for role in coordinator worker indep; do
+      dc logs --no-color "sim-$role" > "$OUT/serve-$role-unmoved.log" 2>&1 || fail "the log of sim-$role"
+      python3 "$SIM/hubname.py" -refused "$OUT/serve-$role-unmoved.log" >/dev/null ||
+        fail "sim-$role's launcher did not log the refusal of its hub name under the per-operation binding ($OUT/serve-$role-unmoved.log)"
+    done
+    store_copy "$OUT/upgrade-rights/before" || fail "a copy of aicrewd's store before the members' restarts"
+    python3 "$SIM/teamrights.py" none "$OUT/upgrade-rights/before" "$TEAM_ID" ||
+      fail "aicrewd's store holds names or rights of the team before the members' restarts ($OUT/upgrade-rights/before)"
+    for role in coordinator worker indep; do
+      since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+      dc restart "sim-$role" >/dev/null
+      waitfor "a hub-name answer in sim-$role's log after the restart of its serve" 300 name_answered "sim-$role" "$since"
+      dc logs --no-color --since "$since" "sim-$role" > "$OUT/serve-$role.log" 2>&1 || fail "the log of sim-$role since its restart"
+      name=$(python3 "$SIM/hubname.py" "$OUT/serve-$role.log" "${AICREW_ROLE[$role]}" "$TEAM") ||
+        fail "sim-$role's launcher logged no hub name of its membership after the restart ($OUT/serve-$role.log)"
+      ev observation task= what="sim-$role's launcher logged that it goes on without a hub name (team_names_no_credential) while the binding was the per-operation files, and ensured the hub name $name at the restart of its serve after the move"
+    done
   else
     step "the members' hub names, as each member's launcher ensured them"
     for role in coordinator worker indep; do
@@ -1794,6 +1801,30 @@ name_answered() {
   grep -qF -e 'msg="the hub name is ensured"' -e 'msg="the member goes on without a hub name"' <<<"$log"
 }
 
+# team_rights (the upgrade runs, after hub_names): the team was made by a
+# release that knows no directions, and its members have had their next
+# starts. aicrewd gave the default direction's rights with no command of the
+# operator: `aicrew team mail show` says applied, aicrewd's store holds the
+# names and the given rights and no direction the operator changed, and the
+# hub takes the coordinator's message to the worker.
+team_rights() {
+  local lead worker indep
+  begin team-rights 600
+  CYCLE=team-rights CYC=$OUT/upgrade-rights
+  step "the rights of a team from $PREVIOUS after its members' next starts"
+  lead=$(hubname coordinator) && worker=$(hubname worker) && indep=$(hubname indep) || fail "the members' hub names"
+  waitfor "the default direction on the hub" 300 directions mail-default.txt \
+    "coordinator -> all: on (default), applied: 2 rights on the hub"
+  store_copy "$CYC/given" || fail "a copy of aicrewd's store with the rights"
+  python3 "$SIM/teamrights.py" given "$CYC/given" "$TEAM_ID" "$lead" \
+    "$COORD_ID=$lead" "$WORKER_ID=$worker" "$INDEP_ID=$indep" ||
+    fail "aicrewd's store does not hold the default direction's rights ($CYC/given)"
+  round_trip coordinator worker upgrade-first "The first message after the upgrade."
+  ev observation task= what="the team made by $PREVIOUS had no hub name and no right before its members' restarts after the binding's move; after them aicrewd gave the default direction's rights ($lead to $worker and $indep) with no command of the operator, and the coordinator's message to the worker and its reply passed the hub"
+  ev scenario_end name="$SCENARIO" result=PASS
+  SCENARIO=
+}
+
 if [ -n "$QUEUE" ]; then
   # The queue scenario in place of the cycles and the cases (e2e/pilotsim/queue.sh).
   . "$SIM/queue.sh"
@@ -1809,7 +1840,9 @@ elif [ -n "$UPGRADE" ]; then
   AT_REVIEW=
   upgraded_delivery
   kept
+  . "$SIM/mail.sh"
   hub_names
+  team_rights
   docsteps_verify "pilot-sim-upgrade${BELOW:+-below-minimum}"
 elif [ -z "$SKIP" ]; then
   cycle 1

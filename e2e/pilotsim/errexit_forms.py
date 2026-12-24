@@ -661,7 +661,7 @@ def read_baseline(path):
 
 
 # The simulation runner's scripts, which the lint reads when no FILE is given (repository-relative).
-RUNNER = ("scripts/pilot-sim.sh", "e2e/pilotsim/cases.sh", "e2e/pilotsim/faults.sh", "e2e/pilotsim/queue.sh",
+RUNNER = ("scripts/pilot-sim.sh", "e2e/pilotsim/cases.sh", "e2e/pilotsim/mail.sh", "e2e/pilotsim/faults.sh", "e2e/pilotsim/queue.sh",
           "e2e/pilotsim/restart.sh", "e2e/pilotsim/restart_test.sh")
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HEADER = ("# The places errexit_forms.py reports in the simulation runner's scripts that are harmless, one per line:\n"

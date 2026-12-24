@@ -4,10 +4,10 @@
     "architect-init", "architect-credential-here", "architect-credential-file", "architect-credential-list", "architect-file-rights", "architect-handover", "architect-carry", "architect-carried-rights", "architect-carry-gone", "architect-credential-revoke", "architect-status", "architect-no-operator-token", "architect-merges"
   ],
   "pilot-sim-upgrade": [
-    "status", "team-setup", "hub-grant", "team-toolchain", "team-show", "skills-import", "skills-list", "team-pause-bring-up", "member-pause-wait", "user-add", "member-token", "access-list", "invitation-issue", "invitation-list", "agent-version", "aimem-version", "client-version", "preflight", "join", "join-rerun", "join-upgrade", "check", "team-resume"
+    "status", "team-setup", "hub-grant", "team-toolchain", "team-show", "skills-import", "skills-list", "team-pause-bring-up", "member-pause-wait", "user-add", "member-token", "access-list", "invitation-issue", "invitation-list", "agent-version", "aimem-version", "client-version", "preflight", "join", "join-rerun", "join-upgrade", "check", "team-resume", "mail-show"
   ],
   "pilot-sim-upgrade-below-minimum": [
-    "status", "team-setup", "hub-grant", "team-toolchain", "team-show", "skills-import", "skills-list", "team-pause-bring-up", "user-add", "member-token", "access-list", "invitation-issue", "invitation-list", "join-upgrade", "check", "team-resume"
+    "status", "team-setup", "hub-grant", "team-toolchain", "team-show", "skills-import", "skills-list", "team-pause-bring-up", "user-add", "member-token", "access-list", "invitation-issue", "invitation-list", "join-upgrade", "check", "team-resume", "mail-show"
   ],
   "go-test-windows": [
     "architect-init-windows", "architect-carry-windows"

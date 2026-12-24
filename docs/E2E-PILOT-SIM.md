@@ -357,7 +357,7 @@ error there), as the reader does, also when the quote spans lines.
 and the paired quotes with `${ :-}`, `${ #}` and `${ /}`.
 
 Every other place it reports in the runner's scripts (`scripts/pilot-sim.sh`
-and `cases.sh`, `faults.sh`, `queue.sh`, `restart.sh` and
+and `cases.sh`, `mail.sh`, `faults.sh`, `queue.sh`, `restart.sh` and
 `restart_test.sh` in `e2e/pilotsim/`) is in its baseline,
 `e2e/pilotsim/errexit_baseline.tsv`, with the pattern that says why it is
 harmless:
@@ -1247,8 +1247,9 @@ job 14 minutes 49 seconds):
   the export. The first cycle's records read the same, and the second
   cycle and the kept-records check passed.
 
-The scenario `upgrade` is bounded to 15 minutes and `upgrade-kept` to 5;
-the others keep their bounds above. A green run on a 6-vCPU host took 15
+The scenario `upgrade` is bounded to 15 minutes, `upgrade-kept` to 5 and
+`team-rights` ("The members' hub names") to 10; the others keep their bounds
+above. A green run on a 6-vCPU host took 15
 minutes: the setup 2.2, a cycle 5 to 6, the upgrade itself half a minute.
 
 This tree's store schema (40) is one newer than the previous release's
@@ -1768,18 +1769,37 @@ no session, so it does not fence a running launcher.
 
 In the upgrade runs the members' launchers start on this tree's build
 before the binding's move, while the binding is the per-operation files and
-cannot carry `team.names`. The step checks one member, sim-worker. Its log
-until then (`OUT/serve-worker-unmoved.log`) must have at least one line
-"the member goes on without a hub name", every one with
-`code=team_names_no_credential`, and no name ensured (`hubname.py
--refused`). Then the step restarts sim-worker's serve, as an operator does
-once the binding carries `team.names`, and waits up to 300 s for its
-launcher's answer. The log since the restart (`OUT/serve-worker.log`) must
-pass the ordinary run's check, `worker.crew` at `hub:worker.crew`. The step
-runs no command in the home, and the restart is the only start it adds. The
-other members are not checked for a name in these runs. This is the
-launcher's named limit (CREW-CONTRACT.md, "A member's hub name"): a name
-comes at a start or a resume, not when the binding changes.
+cannot carry `team.names`. Each member's log until then
+(`OUT/serve-ROLE-unmoved.log`) must have at least one line "the member goes
+on without a hub name", every one with `code=team_names_no_credential`, and
+no name ensured (`hubname.py -refused`). aicrewd's store
+(`OUT/upgrade-rights/before`) must hold no hub name and no right of the team
+(`teamrights.py none`). Then the step restarts each member's serve, as an
+operator does once the binding carries `team.names`, and waits for its
+launcher's answer. The log since the restart (`OUT/serve-ROLE.log`) must
+pass the ordinary run's check. The step runs no command in the home, and the
+restart is the only start it adds. That a name comes at a start or a resume,
+and not when the binding changes, is the launcher's named limit
+(CREW-CONTRACT.md, "A member's hub name").
+
+**The rights of an existing team** (scenario `team-rights`, bounded to 10
+minutes, in both upgrade runs after the step above). The team was made by a
+release that knows no directions of mail, and its members have now had their
+next starts. The scenario checks that the default direction, `coordinator ->
+all`, reached the hub with no command of the operator:
+1. BRING-UP.md's `aicrew team mail show` says `coordinator -> all: on
+   (default), applied: 2 rights on the hub`.
+2. aicrewd's store (`OUT/upgrade-rights/given`) holds the three members' hub
+   names and exactly the two rights, from the coordinator's name to the
+   worker's and the independent member's, each one given. The team's table of
+   directions has no row, which it would have after `aicrew team mail on` or
+   `off` (`teamrights.py given`, tested by `teamrights_test.py`).
+3. The coordinator sends a message to the worker's hub name, and the
+   worker's reply comes back, by the message case's steps
+   (`e2e/pilotsim/mail.sh`). The hub takes a first message only by a right.
+
+The waits are the runner's ordinary ones: they end a hang and measure
+nothing.
 
 Each member's join ensures its name too, before its launcher first starts
 (CREW-CONTRACT.md, "A member's hub name"): the members join with no session

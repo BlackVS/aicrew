@@ -74,6 +74,7 @@ python3 e2e/pilotsim/errexit_forms_test.py  # the check of failed commands errex
 python3 e2e/pilotsim/bringup_test.py   # the checks of docs/BRING-UP.md's "Check:" sentences on what its lines printed
 python3 e2e/pilotsim/hubname_test.py   # the reading of the members' hub names from their launchers' logs
 python3 e2e/pilotsim/mailcheck_test.py # the message case's reading of the messages in the members' turns
+python3 e2e/pilotsim/teamrights_test.py # the upgrade runs' check of a team's names and rights in aicrewd's store
 python3 e2e/pilotsim/storequeries_test.py  # the simulation's store queries prepare against a store the product creates
 ```
 
@@ -604,8 +605,13 @@ where the hub's certificate is from a private CA):
    aimem identity cred list aicrew-service --hub https://AIMEM_HOST:AIMEM_PORT --admin-token-file ADMIN_TOKEN_FILE
    ```
 
-   When the `active` credential's list has `team.names`, nothing is to be
-   done here.
+   More than one can be `active`, as between a `cred rotate` and the old
+   one's revoke, and the list does not say which one aicrewd uses. Confirm
+   its ID first: the command that issued the file aicrewd reads printed
+   `issued credential ID` with that file. If you are not sure, stop here: a
+   change of the other credential succeeds and leaves aicrewd without
+   `team.names`. When the list of the credential aicrewd uses has
+   `team.names`, nothing is to be done here.
 2. Give the credential the whole new list. `--operation` replaces the list,
    so an operation left out is taken away:
 

@@ -2,7 +2,7 @@
 # The pilot simulation (docs/E2E-PILOT-SIM.md; design
 # docs/DESIGN-PILOT-SIMULATION.md). On Linux with Docker:
 #
-#   [AICREW_SIM_SKIP_FAULT=CASE] [AICREW_SIM_IGNORE_MEMORY=1] [AICREW_SIM_BOUND_MINUTES=N]
+#   [AICREW_SIM_SKIP_FAULT=CASE] [AICREW_SIM_IGNORE_MEMORY=1]
 #   [AICREW_SIM_HANG=SCENARIO[:SECONDS]] scripts/pilot-sim.sh [-keep] [-out DIR]
 #   [PILOTSIM_PREVIOUS=vX.Y.Z] scripts/pilot-sim.sh -upgrade [-below-minimum] [-keep] [-out DIR]
 #
@@ -48,11 +48,10 @@
 # to supported before the second cycle.
 #
 # Every scenario (the setup, the smoke check, the fixtures, each cycle and
-# each case) has a bound, and so has the whole run (AICREW_SIM_BOUND_MINUTES,
-# 90 by default): a watchdog stops the run's commands at either bound, and
-# the run fails. AICREW_SIM_HANG=SCENARIO[:SECONDS] hangs a scenario after
-# the setup, with its bound set to SECONDS if given, to test the bound. Each
-# run writes OUT/report.jsonl from its events (e2e/pilotsim/cmd/simreport)
+# each case) has a bound of its own: a watchdog stops the run's commands
+# there, and the run fails. The whole run has none.
+# AICREW_SIM_HANG=SCENARIO[:SECONDS] hangs a scenario after the setup, with
+# its bound set to SECONDS if given, to test the bound. Each run writes OUT/report.jsonl from its events (e2e/pilotsim/cmd/simreport)
 # and copies the containers' logs and the member homes' docs, logs and
 # state beside it.
 #
@@ -111,10 +110,6 @@ SIM=$ROOT/e2e/pilotsim
 for tool in docker go python3 ps; do
   command -v "$tool" >/dev/null || { echo "pilot-sim: $tool is required" >&2; exit 2; }
 done
-BOUND_MINUTES=${AICREW_SIM_BOUND_MINUTES:-90}
-case $BOUND_MINUTES in
-  '' | *[!0-9]* | 0*) echo "pilot-sim: AICREW_SIM_BOUND_MINUTES is a whole number of minutes" >&2; exit 2 ;;
-esac
 HANG=${AICREW_SIM_HANG:-}
 case $HANG in
   *:*) case ${HANG#*:} in
@@ -424,7 +419,6 @@ memory_check() {
 SCENARIO=
 BOUND=$TOOLS/bound
 STOPPED=$TOOLS/stopped
-RUN_END=$(($(date +%s) + BOUND_MINUTES * 60))
 begin() {
   local name=$1 secs=$2 hang=
   case $HANG in "$name") hang=1 ;; "$name":*) hang=1 secs=${HANG#*:} ;; esac
@@ -446,7 +440,7 @@ descendants() {
     descendants "$c" "$2"
   done
 }
-# watchdog: at the run's bound or the open scenario's, it names the bound in
+# watchdog: at the open scenario's bound, it names the bound in
 # STOPPED and stops the runner's commands; the runner then fails. Compose
 # is left to the runner's teardown, which keeps it under -keep.
 watchdog() {
@@ -456,9 +450,7 @@ watchdog() {
   while sleep 2; do
     kill -0 "$MAIN" 2>/dev/null || exit 0
     now=$(date +%s) why=
-    if [ "$now" -ge "$RUN_END" ]; then
-      why="the run's bound of $BOUND_MINUTES minutes (AICREW_SIM_BOUND_MINUTES)"
-    elif read -r end name secs < "$BOUND" 2>/dev/null && [ "$now" -ge "$end" ]; then
+    if read -r end name secs < "$BOUND" 2>/dev/null && [ "$now" -ge "$end" ]; then
       why="scenario $name's bound of ${secs}s"
     fi
     [ -n "$why" ] || continue
@@ -794,7 +786,7 @@ WATCHDOG=$!
 ev run aicrew_commit="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)" \
   aimem_version="$PILOTSIM_AIMEM_VERSION" aiskills_version="$PILOTSIM_AISKILLS_VERSION" \
   os="$(uname -s)" arch="$(uname -m)" docker="$(docker version --format '{{.Server.Version}}' 2>/dev/null || echo unknown)" \
-  bound_minutes="$BOUND_MINUTES" skip="$SKIP" hang="$HANG" ${UPGRADE:+scenario=upgrade previous_release="$PREVIOUS"} \
+  skip="$SKIP" hang="$HANG" ${UPGRADE:+scenario=upgrade previous_release="$PREVIOUS"} \
   ${BELOW:+member_aimem_version="$PILOTSIM_MEMBER_AIMEM_VERSION"}
 begin setup 1800
 # A stack an earlier -keep run left up would refuse this run's accounts,

@@ -169,9 +169,6 @@ func build(out string, evs []event, red *redaction) ([]record, error) {
 					runRec[k] = v
 				}
 			}
-			if n, err := strconv.Atoi(ev["bound_minutes"]); err == nil {
-				runRec["bound_minutes"] = n
-			}
 			recs = append(recs, runRec)
 		case "scenario_start":
 			closeScenario(t, "PASS", "")
@@ -279,9 +276,6 @@ func build(out string, evs []event, red *redaction) ([]record, error) {
 	sum := record{"type": "summary", "at": end.UTC().Format(time.RFC3339Nano), "scenarios_passed": passed,
 		"scenarios_failed": failed, "steps": steps, "exit_code": code, "green": code == 0,
 		"duration_ms": ms(end.Sub(start))}
-	if runRec != nil {
-		sum["bound_minutes"] = runRec["bound_minutes"]
-	}
 	if failure != "" {
 		sum["failure"] = failure
 	}
@@ -683,14 +677,14 @@ func entries(doc any, list string, key func(map[string]any) any) map[string]reco
 // The documented shape: each type's required fields, and the values a
 // field may take where they are fixed.
 var shape = map[string][]string{
-	"run":          {"aicrew_commit", "aimem_version", "os", "arch", "go", "bound_minutes", "skip"},
+	"run":          {"aicrew_commit", "aimem_version", "os", "arch", "go", "skip"},
 	"scenario":     {"name", "result", "duration_ms", "bound_ms"},
 	"step":         {"scenario", "step", "snapshot", "checks"},
 	"store_diff":   {"scenario", "step", "snapshot", "against", "aicrewd", "aimem_against", "aimem"},
 	"fault":        {"case", "fault", "state"},
 	"observation":  {"scenario", "task", "what"},
 	"skip_verdict": {"case", "verdict", "point", "reasons"},
-	"summary":      {"scenarios_passed", "scenarios_failed", "steps", "exit_code", "green", "duration_ms", "bound_minutes"},
+	"summary":      {"scenarios_passed", "scenarios_failed", "steps", "exit_code", "green", "duration_ms"},
 }
 
 var allowed = map[string]map[string][]string{

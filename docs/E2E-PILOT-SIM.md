@@ -35,7 +35,7 @@ WSL integration switched on for the distribution, but there the run
 competes with everything else on the desktop for memory.
 
 ```sh
-[AICREW_SIM_SKIP_FAULT=CASE] [AICREW_SIM_IGNORE_MEMORY=1] [AICREW_SIM_BOUND_MINUTES=N]
+[AICREW_SIM_SKIP_FAULT=CASE] [AICREW_SIM_IGNORE_MEMORY=1]
 [AICREW_SIM_HANG=SCENARIO[:SECONDS]] scripts/pilot-sim.sh [-keep] [-out DIR]
 [PILOTSIM_PREVIOUS=vX.Y.Z] scripts/pilot-sim.sh -upgrade [-keep] [-out DIR]
 [AICREW_SIM_QUEUE_OFFER_SECONDS=N] [AICREW_SIM_QUEUE_LATE_SECONDS=N] [AICREW_SIM_QUEUE_STRICT=1] scripts/pilot-sim.sh -queue [-keep] [-out DIR]
@@ -65,9 +65,8 @@ competes with everything else on the desktop for memory.
   checks the host's available memory (`MemAvailable` in `/proc/meminfo`)
   against the 4096 MiB a run needs. With less it exits 2, naming both
   amounts. `AICREW_SIM_IGNORE_MEMORY=1` runs it anyway, deliberately.
-- `AICREW_SIM_BOUND_MINUTES=N` is the whole run's bound (90 minutes by
-  default), and `AICREW_SIM_HANG=SCENARIO[:SECONDS]` hangs one scenario to
-  test the bounds (see "The bounds").
+- `AICREW_SIM_HANG=SCENARIO[:SECONDS]` hangs one scenario to test its
+  bound (see "The bounds").
 
 It needs Docker with Compose v2, the Go that `go.mod` declares or later, Python 3, `ps`, and network
 access: the images install aimem from its GitHub release, and the hub
@@ -104,9 +103,8 @@ Gitea 768 MiB, each of the three members 512 MiB, aimem and aicrewd
 256 MiB each, the stubs and sim-ca 128 MiB each, and the four fault
 proxies 64 MiB each, 3.4 GiB in all. The 4096 MiB the script asks for is
 those limits plus the build beside them. A full run
-takes about 61 minutes with the three members (60 min 57 s and 60 min 29 s
-on a 6 vCPU host, 2026-11-12; the nightly runs on GitHub's hosted runner,
-61 min 26 s and 61 min 24 s), well inside the run's 90-minute bound.
+takes about 87 minutes with the three members (86 min 2 s and 87 min 18 s
+on GitHub's hosted runner, 2026-12-23), and each new case adds to it.
 
 **Setup.** On the host, as an ordinary user in the `docker` group:
 - Docker Engine with the Compose v2 plugin (and buildx, which Compose
@@ -184,8 +182,8 @@ record shape (docs/E2E-REAL-AIMEM.md, "The report"), each with its `type`
 and its time `at`:
 
 - `run`: the aicrew commit, the aimem and ai-skills versions, the OS, the
-  architecture, Docker's version, the Go of the report tool, the run's
-  bound in minutes, and the skipped fault or hung scenario if any.
+  architecture, Docker's version, the Go of the report tool, and the
+  skipped fault or hung scenario if any.
 - `scenario`: one per scenario (`setup`, `smoke`, `fixtures`, `cycle-1`,
   `cycle-2`, then `case-P2` and on in the order the cases run), with its
   `result` (`PASS` or `FAIL`), its duration, its bound, and for a failure
@@ -210,7 +208,7 @@ and its time `at`:
   the point where the case's absence showed, or `not_as_expected` with the
   reason.
 - `summary`: the scenarios passed and failed, the steps, the exit code,
-  `green`, the run's duration and bound, the failure if any, and
+  `green`, the run's duration, the failure if any, and
   `secrets_redacted`.
 
 A run is green when its exit code is 0: every scenario `PASS`, and under
@@ -237,13 +235,22 @@ otherwise fails the run.
 
 Every wait has its own timeout. Each scenario has a bound: the setup 30
 minutes (it builds the binaries and the images), the smoke check 15, the
-fixtures 10, each cycle 15, each case 20 and the hub names' check 5. The whole run has a bound of
-its own, `AICREW_SIM_BOUND_MINUTES` (90 by default; it is to be set from
-the first green nightly runs). A watchdog beside the runner checks both
-every 2 seconds. At either bound it stops the runner's commands, a hung
-`docker compose exec` included, and the run fails with the bound it
-crossed; the report and the logs are written as on any failure, and the
-stack is removed unless `-keep` is given.
+fixtures 10, each cycle 15, each case 20 and the hub names' check 5; the
+upgrade and queue scenarios name theirs in their sections. A watchdog
+beside the runner checks the open scenario's bound every 2 seconds. At the
+bound it stops the runner's commands, a hung `docker compose exec`
+included, and the run fails with the bound it crossed; the report and the
+logs are written as on any failure, and the stack is removed unless
+`-keep` is given.
+
+The bounds guard against a hang, not a slow host. A scenario's bound is
+more than twice what the scenario takes in a green run. The whole run has
+no bound of its own: it grows with every case, and a run that goes from
+scenario to scenario is healthy however long it takes. `report.jsonl`
+gives each scenario's duration beside its bound. In CI the job's timeout
+is the backstop, for what no scenario's bound ends, such as a teardown
+that hangs. It is at least about twice what the job takes in a green run, and is
+raised when the job has grown; a job it ends writes no report.
 
 `AICREW_SIM_HANG=SCENARIO[:SECONDS]` tests this: the scenario (any after
 the setup) starts with a command in sim-aicrewd that never returns, and
@@ -385,8 +392,8 @@ changed or a pattern with its reason replaces `NEW`.
 `.github/workflows/pilot-sim.yml` runs the simulation nightly on main, by
 hand (`workflow_dispatch`) on any branch, and on a pull request that
 carries the label `pilot-sim`, the gate the e2e (real aimem) workflow
-uses. It never runs on every push. The job's timeout is 120 minutes, a
-backstop behind the run's own bound. It keeps `DIR` as the artifact
+uses. It never runs on every push. The job's timeout is 180 minutes, the
+backstop of "The bounds". It keeps `DIR` as the artifact
 `pilot-sim` for 14 days: the report, the events, the step snapshots, the
 logs and the homes, without the staged binaries.
 
@@ -394,9 +401,8 @@ A second job, `pilot-sim-upgrade`, runs `scripts/pilot-sim.sh -upgrade`
 on a runner of its own, so the nightly run takes no longer. It runs under
 the same label and has the same not-requested check of its own
 (`pilot-sim-upgrade (not requested)`). Its checkout is the whole history
-with the tags, which the choice of the previous release reads. Its run
-bound is 30 minutes (`AICREW_SIM_BOUND_MINUTES`) and its timeout 45. Its
-artifact is `pilot-sim-upgrade`. On a host of its own, run the two one
+with the tags, which the choice of the previous release reads. Its timeout is
+45 minutes. Its artifact is `pilot-sim-upgrade`. On a host of its own, run the two one
 after the other, never together: each needs the memory above.
 
 A fourth job, `pilot-sim-queue`, runs the queue scenario in strict mode
@@ -405,7 +411,7 @@ on a runner of its own, under the same label and with its own
 not-requested check (`pilot-sim-queue (not requested)`). It fails when the
 second of two READY tasks, or a task filed on an empty board, is not
 offered within the scenario's bound, or when the empty wait was not quiet
-(a member that ran a turn there, or a turn mark that cannot be read). Its run bound and timeout are pilot-sim's, and its
+(a member that ran a turn there, or a turn mark that cannot be read). Its timeout is 120 minutes, and its
 artifact `pilot-sim-queue` holds `queue-two/record.md` and
 `queue-late/record.md` with the rest of the run's output.
 
@@ -968,6 +974,9 @@ cases, in two parts, with no member paused:
   it. The creation time is the hub's own, from the task's ID (aimem's IDs
   are UUIDv7, whose first 48 bits are the milliseconds of their making),
   so the filing request's own latency does not count against the bound.
+
+As scenarios, `queue-two` is bounded to 60 minutes and the offer's 10, and
+`queue-late` to 30 minutes, the wait's 5 and the offer's 10.
 
 A store read that fails is never taken for an offer, and times are
 compared in whole nanoseconds. Each part writes its record before any

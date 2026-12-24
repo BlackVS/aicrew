@@ -329,9 +329,8 @@ own expected failure.
 - **Bounds:**
   - every wait has its own timeout;
   - every scenario has a bound;
-  - the whole run has a hard bound (60 minutes to start with, set from
-    the first green runs), after which the runner stops compose and fails
-    the run.
+  - the whole run has no bound of its own, since it grows with every case;
+    in CI the job's timeout is the backstop.
   - No assertion waits on a sleep without a bound.
 - **Deterministic:**
   - fixed names for users, teams, repositories and tasks;
@@ -346,7 +345,7 @@ own expected failure.
     production pace: the forge poll (60 seconds), the inbox poll
     (3 seconds) and the gap between two turn starts (5 seconds). A cycle
     waits on the forge poll a handful of times, a few minutes in all,
-    which fits inside the run's bound; nothing patches them.
+    which fits inside the cycle's bound; nothing patches them.
 - **Report:** `report.jsonl` in b4's record shape (`run`, `step`,
   `scenario`, `fault`, `observation`, `skip_verdict`, `summary`), plus a
   `store_diff` record per step, with the rows each store gained, lost or

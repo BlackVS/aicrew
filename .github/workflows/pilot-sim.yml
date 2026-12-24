@@ -60,9 +60,10 @@ jobs:
         (contains(github.event.pull_request.labels.*.name, 'pilot-sim') &&
         (github.event.action != 'labeled' || github.event.label.name == 'pilot-sim')) }}
     runs-on: ubuntu-latest
-    # The run's own bound (AICREW_SIM_BOUND_MINUTES, 90 by default) stops
-    # it first and still writes the report; this is the backstop.
-    timeout-minutes: 120
+    # Each scenario's own bound stops a hang first and still writes the
+    # report; this is the backstop, about twice what a green run takes
+    # (docs/E2E-PILOT-SIM.md, "The bounds").
+    timeout-minutes: 180
     steps:
       - name: not requested
         if: env.REQUESTED != 'true'
@@ -118,10 +119,8 @@ jobs:
         ${{ github.event_name != 'pull_request' ||
         (contains(github.event.pull_request.labels.*.name, 'pilot-sim') &&
         (github.event.action != 'labeled' || github.event.label.name == 'pilot-sim')) }}
-      AICREW_SIM_BOUND_MINUTES: '30'
     runs-on: ubuntu-latest
-    # The run's own bound (30 minutes, above) stops it first and still
-    # writes the report; this is the backstop.
+    # The backstop, as in pilot-sim above.
     timeout-minutes: 45
     steps:
       - name: not requested
@@ -170,10 +169,8 @@ jobs:
         ${{ github.event_name != 'pull_request' ||
         (contains(github.event.pull_request.labels.*.name, 'pilot-sim') &&
         (github.event.action != 'labeled' || github.event.label.name == 'pilot-sim')) }}
-      AICREW_SIM_BOUND_MINUTES: '30'
     runs-on: ubuntu-latest
-    # The run's own bound (30 minutes, above) stops it first and still
-    # writes the report; this is the backstop.
+    # The backstop, as in pilot-sim above.
     timeout-minutes: 45
     steps:
       - name: not requested
@@ -227,8 +224,7 @@ jobs:
         (github.event.action != 'labeled' || github.event.label.name == 'pilot-sim')) }}
       AICREW_SIM_QUEUE_STRICT: '1'
     runs-on: ubuntu-latest
-    # The run's own bound (AICREW_SIM_BOUND_MINUTES, 90 by default) stops
-    # it first and still writes the report; this is the backstop.
+    # The backstop, as in pilot-sim above.
     timeout-minutes: 120
     steps:
       - name: not requested

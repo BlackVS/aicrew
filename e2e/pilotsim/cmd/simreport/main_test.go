@@ -151,7 +151,7 @@ func TestWriteRecordedRun(t *testing.T) {
 	}
 	sum := recs[9]
 	if sum["green"] != false || sum["exit_code"] != float64(1) || sum["scenarios_passed"] != float64(1) ||
-		sum["scenarios_failed"] != float64(1) || sum["steps"] != float64(2) || sum["bound_minutes"] != float64(90) ||
+		sum["scenarios_failed"] != float64(1) || sum["steps"] != float64(2) ||
 		sum["duration_ms"] != float64(136880) {
 		t.Errorf("the summary: %v", sum)
 	}
@@ -173,7 +173,7 @@ func TestSkipRunWithoutVerdict(t *testing.T) {
 	out := t.TempDir()
 	now := time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)
 	for i, ev := range [][]string{
-		{"run", "aicrew_commit=x", "aimem_version=0.10.21", "os=linux", "arch=amd64", "bound_minutes=90", "skip=F2-begin"},
+		{"run", "aicrew_commit=x", "aimem_version=0.10.21", "os=linux", "arch=amd64", "skip=F2-begin"},
 		{"scenario_start", "name=case-F2", "bound_seconds=1200"},
 		{"fail", "what=AICREW_SIM_SKIP_FAULT=F2-begin: the case's checks at begin passed without its fault"},
 		{"end", "code=1"},
@@ -201,7 +201,7 @@ func TestRunWithoutEnd(t *testing.T) {
 	out := t.TempDir()
 	now := time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)
 	for _, ev := range [][]string{
-		{"run", "aicrew_commit=x", "aimem_version=0.10.21", "os=linux", "arch=amd64", "bound_minutes=90", "skip="},
+		{"run", "aicrew_commit=x", "aimem_version=0.10.21", "os=linux", "arch=amd64", "skip="},
 		{"scenario_start", "name=setup", "bound_seconds=1800"},
 	} {
 		if err := appendEvent(out, ev[0], ev[1:], now); err != nil {
@@ -233,7 +233,7 @@ func TestUnfinishedSnapshot(t *testing.T) {
 	}
 	now := time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)
 	for _, ev := range [][]string{
-		{"run", "aicrew_commit=x", "aimem_version=0.10.21", "os=linux", "arch=amd64", "bound_minutes=90", "skip="},
+		{"run", "aicrew_commit=x", "aimem_version=0.10.21", "os=linux", "arch=amd64", "skip="},
 		{"scenario_start", "name=cycle-1", "bound_seconds=900"},
 		{"step", "scenario=cycle-1", "step=offer", "snapshot=cycle-1/offer"},
 		{"fail", "what=no stable copy of aicrewd's store for the offer step"},
@@ -282,7 +282,7 @@ func stepsWith(t *testing.T, out, secrets string, snapshots ...string) []record 
 	t.Helper()
 	now := time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)
 	evs := [][]string{
-		{"run", "aicrew_commit=x", "aimem_version=0.10.21", "os=linux", "arch=amd64", "bound_minutes=90", "skip="},
+		{"run", "aicrew_commit=x", "aimem_version=0.10.21", "os=linux", "arch=amd64", "skip="},
 		{"scenario_start", "name=case-F1", "bound_seconds=1200"},
 	}
 	for _, snap := range snapshots {

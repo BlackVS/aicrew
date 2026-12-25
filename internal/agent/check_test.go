@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
@@ -23,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BlackVS/aicrew/internal/exetemp"
 	"github.com/BlackVS/aicrew/internal/store"
 	"github.com/BlackVS/aicrew/internal/version"
 )
@@ -385,8 +387,8 @@ type checkEnv struct {
 func setupCheck(t *testing.T, f fakeTools, tools ...string) *checkEnv {
 	t.Helper()
 	dir := t.TempDir()
-	e := &checkEnv{home: filepath.Join(dir, "agents", "builder"), user: filepath.Join(dir, "user"), bin: filepath.Join(dir, "bin")}
-	for _, d := range []string{e.home, e.user, e.bin} {
+	e := &checkEnv{home: filepath.Join(dir, "agents", "builder"), user: filepath.Join(dir, "user"), bin: exetemp.Dir(t)}
+	for _, d := range []string{e.home, e.user} {
 		os.MkdirAll(d, 0o755)
 	}
 	self, err := os.Executable()
@@ -407,6 +409,7 @@ func setupCheck(t *testing.T, f fakeTools, tools ...string) *checkEnv {
 			}
 		}
 	}
+	unsetAimemVars(t)
 	t.Setenv("PATH", e.bin)
 	// The operator CLI is looked for beside aicrew-agent: here, the
 	// stand-ins' directory.
@@ -434,6 +437,19 @@ func setupCheck(t *testing.T, f fakeTools, tools ...string) *checkEnv {
 	os.MkdirAll(filepath.Join(e.home, ".claude"), 0o755)
 	os.WriteFile(filepath.Join(e.home, ".claude", "settings.json"), []byte(claudeSettings(e.home)), 0o644)
 	return e
+}
+
+// unsetAimemVars takes the AIMEM_* variables of the developer's own shell,
+// such as a session's AIMEM_NAME, out of the test's environment and restores
+// them afterwards.
+func unsetAimemVars(t *testing.T) {
+	t.Helper()
+	for _, kv := range os.Environ() {
+		if k, v, _ := strings.Cut(kv, "="); strings.HasPrefix(strings.ToUpper(k), "AIMEM_") {
+			t.Setenv(k, v) // restored after the test
+			os.Unsetenv(k)
+		}
+	}
 }
 
 // installSkills puts skills at user level, with an installer record when
@@ -698,7 +714,9 @@ func checkEndsTheInitProbe(t *testing.T, atOnce bool) {
 // server keeps failing (the error is kept, as before). The serve wait's
 // ceiling is the test's own and short; the client commands keep a generous
 // one, so a slow runner cannot stop `opencode --version` at the ceiling
-// before the serve step is reached (the Windows CI flake of task 5fed).
+// before the serve step is reached (the Windows CI flake of task 5fed). No
+// server here ever completes, so the step always ends at its ceiling, and it
+// says so wherever the ceiling finds it.
 func TestCheckOpenCodeServeCeilingIsReported(t *testing.T) {
 	const ceiling = time.Second
 	for name, mod := range map[string]func(*fakeTools){
@@ -717,7 +735,35 @@ func TestCheckOpenCodeServeCeilingIsReported(t *testing.T) {
 				t.Fatalf("%+v, %v", rep, err)
 			}
 			if !strings.Contains(out.String(), fmt.Sprintf("  opencode serve: stopped at its %s ceiling\n", ceiling)) {
-				t.Fatalf("the ceiling is not reported:\n%s", out.String())
+				t.Fatalf("the ceiling is not reported:\n%s\n%+v", out.String(), component(rep, "opencode"))
+			}
+		})
+	}
+}
+
+// A ceiling that passed before the server's process was started, as on a
+// loaded machine, is reported as the ceiling too; a server that cannot be
+// started at all stays a failure.
+func TestOpenCodeServeStartAfterItsCeiling(t *testing.T) {
+	e := setupCheck(t, readyTools, "opencode")
+	path, err := exec.LookPath("opencode")
+	if err != nil {
+		t.Fatal(err)
+	}
+	passed, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	for name, tc := range map[string]struct {
+		ctx        context.Context
+		path, want string
+	}{
+		"ceiling passed": {passed, path, "  opencode serve: stopped at its 5m0s ceiling\n"},
+		"no such client": {context.Background(), path + "-missing", "  opencode serve: failed after "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			_, err := opencodeDiscover(tc.ctx, discoveryEnv{env: os.Environ(), timeout: hangGuard, progress: &out}, tc.path, e.home, 2, nil)
+			if err == nil || !strings.HasPrefix(out.String(), tc.want) {
+				t.Fatalf("%v\n%s", err, out.String())
 			}
 		})
 	}

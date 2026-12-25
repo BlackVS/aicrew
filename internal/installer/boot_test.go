@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/BlackVS/aicrew/internal/exetemp"
 )
 
 var (
@@ -184,7 +186,7 @@ func TestBootInstallsAndUpgrades(t *testing.T) {
 	var (
 		run      bootRun
 		ext      string
-		home     = t.TempDir()
+		home     = exetemp.Dir(t)
 		tmp      = t.TempDir()
 		bin      = filepath.Join(home, ".local", "bin")
 		v1       = agentRelease(t, "v0.0.1", "")

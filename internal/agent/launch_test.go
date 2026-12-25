@@ -31,13 +31,22 @@ func selfPath(t *testing.T) string {
 
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(hangGuard)
+	if !comesWithin(hangGuard, cond) {
+		t.Fatalf("timed out waiting for %s", what)
+	}
+}
+
+// comesWithin polls cond until it holds or limit has passed. Unlike waitFor
+// it may be called from any goroutine.
+func comesWithin(limit time.Duration, cond func() bool) bool {
+	deadline := time.Now().Add(limit)
 	for !cond() {
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
+			return false
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	return true
 }
 
 func readReport(t *testing.T, dir string) probeReport {

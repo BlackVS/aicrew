@@ -212,6 +212,7 @@ func TestCheckCarrierMismatch(t *testing.T) {
 // What outside the home names another installation is reported by name,
 // never by value, and does not block.
 func TestCheckForeignInstallation(t *testing.T) {
+	t.Setenv("AIMEM_NAME", "the-developers-session") // the shell's own: setupCheck takes it out
 	e := setupCheck(t, readyTools, "aimem", "claude")
 	e.installSkills(t, "1.26.1", "oh-code-review")
 	t.Setenv("AIMEM_HUB_TOKEN", "secret-value")
@@ -253,12 +254,6 @@ func strconvQuote(s string) string { b, _ := json.Marshal(s); return string(b) }
 // aimem's installer-only knobs are not reported: no aimem process reads
 // them. A variable a member process acts on still is (01a11c7d-1e08).
 func TestCheckIgnoresAimemInstallerKnobs(t *testing.T) {
-	for _, kv := range os.Environ() {
-		if k, v, _ := strings.Cut(kv, "="); strings.HasPrefix(strings.ToUpper(k), "AIMEM_") {
-			t.Setenv(k, v) // restored after the test
-			os.Unsetenv(k)
-		}
-	}
 	e := setupCheck(t, readyTools, "aimem", "claude")
 	e.installSkills(t, "1.26.1", "oh-code-review")
 	t.Setenv(StateDirEnv, AimemDir(e.home))

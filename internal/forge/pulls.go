@@ -166,6 +166,8 @@ func (c *Client) OpenPull(ctx context.Context, host string, k Kind, token, path 
 const (
 	openPullPage     = 20
 	maxOpenPullPages = 25
+	// findLimit bounds FindOpenPull's requests together.
+	findLimit = requestLimit
 )
 
 // FindOpenPull is the open pull request from the branch head of the
@@ -175,8 +177,11 @@ const (
 // one answer. Gitea's own look-up by base and head is not used: it answers
 // an old closed or merged pull request although an open one exists.
 //
-// Every text of the forge in the result is one line of a bounded length.
+// It ends after findLimit, also when each answer came in time. Every text
+// of the forge in the result is one line of a bounded length.
 func (c *Client) FindOpenPull(ctx context.Context, host string, k Kind, token, path, head, base, account string) (Pull, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, findLimit)
+	defer cancel()
 	q := url.Values{}
 	switch k {
 	case GitHub:

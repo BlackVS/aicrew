@@ -143,10 +143,13 @@ type Client struct {
 	Strict bool
 }
 
+// requestLimit bounds one request, its answer's body included.
+const requestLimit = 20 * time.Second
+
 // NewClient is a client with the system roots, a bounded timeout and no
 // redirect to another host.
 func NewClient() *Client {
-	return &Client{HTTP: &http.Client{Timeout: 20 * time.Second}}
+	return &Client{HTTP: &http.Client{Timeout: requestLimit}}
 }
 
 // HubClient is the client every read of the hub's own makes (the gate
@@ -164,7 +167,7 @@ func HubClient(c *Client) *Client {
 func (c *Client) http() *http.Client {
 	base := c.HTTP
 	if base == nil {
-		base = &http.Client{Timeout: 20 * time.Second}
+		base = &http.Client{Timeout: requestLimit}
 	}
 	cl := *base
 	if c.Strict {

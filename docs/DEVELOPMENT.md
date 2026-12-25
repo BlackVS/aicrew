@@ -3977,9 +3977,10 @@ credential.
     beyond the forge's own refusal, at most 300 bytes. A closed or merged
     one, or one into another base, is no reason for the forge to refuse, and
     a new pull request is opened.
-  - It reads at most 25 pages of 20 open pull requests. When the list is
-    longer, or a read fails, the refusal says that it was not found out
-    whether the member's own is open.
+  - It reads at most 25 pages of 20 open pull requests, and takes at most
+    20 seconds for all of its requests together. When the list is longer,
+    the time ends or a read fails, the refusal says that it was not found
+    out whether the member's own is open.
   - An answer cut off while its body was read counts as a forge that could
     not be reached. An answer of more than 1 MiB, or one that is not JSON,
     such as a proxy's page, is named as that; the same advice follows, since

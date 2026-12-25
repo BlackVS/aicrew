@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/BlackVS/aicrew/internal/forge/fakeforge"
 )
@@ -417,5 +420,67 @@ func TestFindOpenPullBoundsTheForgesTexts(t *testing.T) {
 		if len(text) > maxRefusal+len("…") || strings.Contains(text, "\n") || !strings.Contains(text, "a bc") {
 			t.Errorf("the %s is %d bytes: %.40q", name, len(text), text)
 		}
+	}
+}
+
+// slowPages answers a list with other pull requests, the own one on page
+// ownPage (0: on none), and its read by number, each after delay.
+type slowPages struct {
+	delay   time.Duration
+	ownPage string
+	asked   int
+}
+
+func (s *slowPages) RoundTrip(r *http.Request) (*http.Response, error) {
+	s.asked++
+	select {
+	case <-time.After(s.delay):
+	case <-r.Context().Done():
+		return nil, r.Context().Err()
+	}
+	pull := func(author string) string {
+		return fmt.Sprintf(`{"number":1,"state":"open","html_url":"https://forge/1","user":{"login":%q},"base":{"ref":"main"},
+			"head":{"ref":"feat/x","sha":"aa","repo":{"full_name":"team/app"}}}`, author)
+	}
+	body := "[" + pull("somebody") + "]"
+	switch {
+	case !strings.HasSuffix(r.URL.Path, "/pulls"):
+		body = pull("bot")
+	case r.URL.Query().Get("page") == s.ownPage:
+		body = "[" + pull("bot") + "]"
+	}
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+}
+
+// The look-up's requests share one limit: answers that each come in time
+// end it when they pass it together, in the list or at the read. The time
+// is the bubble's, so nothing depends on the machine's speed.
+func TestFindOpenPullLimit(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		delay   time.Duration
+		ownPage string
+		found   bool
+		asked   int
+		took    time.Duration
+	}{
+		{"within the limit", findLimit/2 - time.Second, "1", true, 2, findLimit - 2*time.Second},
+		{"the list passes it", findLimit/2 - time.Second, "", false, 3, findLimit},
+		{"the read passes it", findLimit/2 + time.Second, "1", false, 2, findLimit},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				forge := &slowPages{delay: c.delay, ownPage: c.ownPage}
+				cl := &Client{HTTP: &http.Client{Timeout: requestLimit, Transport: forge}}
+				start := time.Now()
+				_, ok, err := cl.FindOpenPull(context.Background(), "forge", GitHub, "tok", "team/app", "feat/x", "main", "bot")
+				if ok != c.found || (err == nil) != c.found || (err != nil && !errors.Is(err, ErrUnreachable)) {
+					t.Errorf("found %v, %v", ok, err)
+				}
+				if took := time.Since(start); took != c.took || forge.asked != c.asked {
+					t.Errorf("%d requests in %s, not %d in %s", forge.asked, took, c.asked, c.took)
+				}
+			})
+		})
 	}
 }

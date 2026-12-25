@@ -689,6 +689,14 @@ begin needs an `Idempotency-Key`; settle does not.
   - **Pending.** Until then, the answer is `202`, with `settled: false` and
     `Retry-After`, and the client settles again. That includes a
     `committed` report the read scope does not show yet.
+  - **`worker_paused`** is in the answer of a committed offer that still
+    waits (`offered`, not declined and not expired) while a pause holds its worker at
+    that moment: `team` for the team's pause, which wins, or `member` for
+    the worker's own. It is absent otherwise, and in every other step's
+    answer. The operator's reason is not repeated. A pause that comes after
+    the answer is not told. When aicrewd cannot read the pause, the offer
+    is committed all the same: the answer has no `worker_paused`, and
+    aicrewd logs the error. An older client ignores the field.
   - Settling a settled step reports its outcome again.
   - **A work update** has no proof, so it follows coordination.v1's
     proofless rule instead:
@@ -2205,7 +2213,11 @@ start a turn. So:
   project P with no open attempt of the team: T2." Every other project gets
   "A worker of the team, W, is free, ...". A message is visible while the
   team's grants hold its project, so it names nothing of another project:
-  only the worker, a member of the team. Such a close is an offer released
+  only the worker, a member of the team. While a pause holds the worker,
+  its own or the team's, the message does not call it free: the leads are
+  "Attempt A of task T closed (REASON), and its worker W was paused at that
+  moment, ..." and "A worker of the team, W, has no open attempt and was
+  paused at that moment, ...". Such a close is an offer released
   after a withdraw, a decline or its expiry, a stop's release, a finalize,
   or a recovered close. An offer's expiry closes nothing by itself: the
   coordinator's withdraw does. The message never lists the closed attempt's

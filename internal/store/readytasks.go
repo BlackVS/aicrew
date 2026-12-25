@@ -122,14 +122,27 @@ func noticeReadyTasks(ctx context.Context, tx *sql.Tx, teamID string, lead func(
 // not call this. Only the message of the attempt's own project names the
 // attempt, its task and its close reason; another project's says that a
 // worker of the team is free, and names the worker, a member of the team.
+// A worker held by a pause, its own or the team's, is not called free: the
+// lead says that it was paused, in the past tense, since a coordinator held
+// by the same pause reads it after the resume.
 func noticeFreedWorker(ctx context.Context, tx *sql.Tx, a Attempt, now time.Time) error {
 	worker, err := getAgent(ctx, tx, a.WorkerAgentID)
 	if err != nil {
 		return err
 	}
+	paused, err := pauseOf(ctx, tx, a.TeamID, a.WorkerAgentID)
+	if err != nil {
+		return err
+	}
 	own := ProjectRef{HubID: a.Task.HubID, ProjectID: a.Task.ProjectID}
 	lead := func(p ProjectRef) string {
-		if p == own {
+		switch {
+		case paused != nil && p == own:
+			return fmt.Sprintf("Attempt %s of task %s closed (%s), and its worker %s was paused at that moment",
+				a.ID, taskName(a.Task), a.CloseReason, worker.Label)
+		case paused != nil:
+			return fmt.Sprintf("A worker of the team, %s, has no open attempt and was paused at that moment", worker.Label)
+		case p == own:
 			return fmt.Sprintf("Attempt %s of task %s closed (%s), so its worker %s is free", a.ID, taskName(a.Task), a.CloseReason, worker.Label)
 		}
 		return fmt.Sprintf("A worker of the team, %s, is free", worker.Label)

@@ -118,6 +118,10 @@ type StepResult struct {
 	Settled    bool          `json:"settled"`
 	Outcome    string        `json:"outcome,omitempty"`
 	RetryAfter time.Duration `json:"retry_after,omitempty"`
+	// WorkerPaused is Settlement's; TaskID is the step's task, for the
+	// sentence that names it (pausedNote).
+	WorkerPaused string `json:"worker_paused,omitempty"`
+	TaskID       string `json:"-"`
 }
 
 // pendingStep is the durable record of a step in flight. It never holds a
@@ -150,7 +154,17 @@ type Settlement struct {
 	Settled    bool
 	Outcome    string
 	RetryAfter time.Duration
+	// WorkerPaused is whose pause holds the worker of a committed offer,
+	// pausedByTeam or pausedByMember, or "": none, or an aicrewd that does
+	// not say.
+	WorkerPaused string
 }
+
+// Whose pause aicrewd says holds an offer's worker.
+const (
+	pausedByTeam   = "team"
+	pausedByMember = "member"
+)
 
 // TaskDoc is an aimem task as get_task reads it: its revision and its fields.
 type TaskDoc struct {
@@ -418,12 +432,13 @@ func (d *Driver) drive(ctx context.Context, p *pendingStep, fresh bool) (StepRes
 // settle reports the step. A settled step's record is dropped; a pending one
 // is kept for Recover, never waited on here.
 func (d *Driver) settle(ctx context.Context, p *pendingStep) (StepResult, error) {
-	res := StepResult{AttemptID: p.AttemptID, RequestKey: p.Step.RequestKey, Operation: p.Step.Operation, Report: *p.Report}
+	res := StepResult{AttemptID: p.AttemptID, RequestKey: p.Step.RequestKey, Operation: p.Step.Operation, Report: *p.Report,
+		TaskID: p.Request.TaskID}
 	set, err := d.Crew.SettleStep(ctx, d.Session.stepToken(), p.AttemptID, p.Step.RequestKey, *p.Report)
 	if err != nil {
 		return res, err
 	}
-	res.Settled, res.Outcome, res.RetryAfter = set.Settled, set.Outcome, set.RetryAfter
+	res.Settled, res.Outcome, res.RetryAfter, res.WorkerPaused = set.Settled, set.Outcome, set.RetryAfter, set.WorkerPaused
 	if set.Settled && set.Outcome == "committed" {
 		// What a later submit that meets this one compares its link with
 		// (submitmeet.go): written before the step's record is dropped.

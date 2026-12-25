@@ -286,6 +286,8 @@ H2	e2e/pilotsim/faults.sh	faulted F4-second "the independent member claims the o
 H2	e2e/pilotsim/faults.sh	faulted F4-busy "the coordinator offers a second task to the worker, whose offer is open" || must coordinator withdraw busy-free '{}' --attempt "$offered" --task "$first"
 H2	e2e/pilotsim/faults.sh	if ! faulted F4-race "an offer and a claim of one task, at once"; then
 H2	e2e/pilotsim/faults.sh	wait "$pa" "$pb" || true
+H2	e2e/pilotsim/faults.sh	dc exec -T -u member sim-coordinator env "AICREW_AGENT_HOME=$(mhome coordinator)" sh -c "$2" < /dev/null > "$CYC/$1.json" 2> "$CYC/$1.err" || code=$?
+H2	e2e/pilotsim/faults.sh	if faulted O2 "the operator pauses the worker before the offer"; then
 H2	e2e/pilotsim/faults.sh	hubapi GET "/v1/tasks/$TASK" > "$CYC/task-edit.json" || return
 H2	e2e/pilotsim/faults.sh	wait "$pid" || true
 H2	e2e/pilotsim/faults.sh	wait "$pid" || true

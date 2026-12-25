@@ -3970,16 +3970,16 @@ credential.
     what tells them apart. It says "It was open already: nothing was opened, and its title
     and body are unchanged." (`existing` in `--json`), and shows the head
     commit, which follows the branch. Its title, URL and labels are cut to
-    300 bytes each.
+    300 bytes and a mark each.
   - Otherwise the forge's refusal stands: for another account's pull
     request, one from a fork's branch of the same name, or a refusal for
     another reason. Nothing of another account's pull request is printed
-    beyond the forge's own refusal, at most 300 bytes. A closed or merged
+    beyond the forge's own refusal, at most 300 bytes and a mark. A closed or merged
     one, or one into another base, is no reason for the forge to refuse, and
     a new pull request is opened.
   - It reads at most 25 pages of 20 open pull requests, and takes at most
-    20 seconds for all of its requests together. When the list is longer,
-    the time ends or a read fails, the refusal says that it was not found
+    20 seconds for all of its requests together. When it ends at one of
+    these limits, or a read fails, the refusal says that it was not found
     out whether the member's own is open.
   - An answer cut off while its body was read counts as a forge that could
     not be reached. An answer of more than 1 MiB, or one that is not JSON,

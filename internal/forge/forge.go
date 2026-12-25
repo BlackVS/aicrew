@@ -518,18 +518,20 @@ func (c *Client) doURLHeader(ctx context.Context, method, u string, k Kind, toke
 	}
 	lim := &io.LimitedReader{R: resp.Body, N: maxBody + 1}
 	read := &failedRead{r: lim}
-	if err := json.NewDecoder(read).Decode(out); err != nil {
-		switch {
-		case read.err != nil:
-			// The answer did not arrive whole: the limit ended or the
-			// connection broke while its body was read, as for a strict client.
-			return h, fmt.Errorf("%w: %s", ErrUnreachable, reason(read.err))
-		case lim.N == 0:
-			return h, fmt.Errorf("%w: it is longer than %d bytes", ErrNotJSON, maxBody)
-		}
-		return h, fmt.Errorf("%w: %v", ErrNotJSON, err)
+	dec := json.NewDecoder(read)
+	err = dec.Decode(out)
+	switch {
+	case err == nil && dec.InputOffset() <= maxBody:
+		// What follows the value is not read as a part of the answer.
+		return h, nil
+	case lim.N == 0:
+		return h, fmt.Errorf("%w: it is longer than %d bytes", ErrNotJSON, maxBody)
+	case read.err != nil:
+		// The answer did not arrive whole: the limit ended or the connection
+		// broke while its body was read, as for a strict client.
+		return h, fmt.Errorf("%w: %s", ErrUnreachable, reason(read.err))
 	}
-	return h, nil
+	return h, fmt.Errorf("%w: %v", ErrNotJSON, err)
 }
 
 // failedRead keeps the error, other than its end, that reading r met: a

@@ -245,7 +245,7 @@ func (c *Client) FindOpenPull(ctx context.Context, host string, k Kind, token, p
 			return p, true, nil
 		}
 	}
-	return Pull{}, false, fmt.Errorf("the list of open pull requests is longer than %d pages of %d", maxOpenPullPages, openPullPage)
+	return Pull{}, false, fmt.Errorf("the look-up ended at its limit of %d pages of %d open pull requests", maxOpenPullPages, openPullPage)
 }
 
 // GetPull reads pull request n of the repository at path.

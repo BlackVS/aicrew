@@ -260,7 +260,8 @@ func TestFindOpenPull(t *testing.T) {
 }
 
 // The look-up reads maxOpenPullPages pages, also when the forge's pages are
-// shorter than asked for: one more is an error, not "none".
+// shorter than asked for. When the last of them still holds pull requests
+// and none matched, it is not known that there is none: an error.
 func TestFindOpenPullPages(t *testing.T) {
 	ctx := context.Background()
 	for _, k := range []Kind{GitHub, Gitea, GitLab} {
@@ -282,14 +283,22 @@ func TestFindOpenPullPages(t *testing.T) {
 			for n := int64(1); n <= maxOpenPullPages; n++ {
 				open(n)
 			}
-			f.SetPull(1, func(p *fakeforge.Pull) { p.Fork = "" })
+			const limit = "ended at its limit of 25 pages of 20 open pull requests"
+			if ok, err := find(); ok || err == nil || !strings.Contains(err.Error(), limit) {
+				t.Fatalf("no match on 25 pages: %v, %v", ok, err)
+			}
+			f.SetPull(1, func(p *fakeforge.Pull) { p.State = "closed" })
+			if ok, err := find(); ok || err != nil {
+				t.Fatalf("no match on 24 pages, the 25th empty: %v, %v", ok, err)
+			}
+			f.SetPull(1, func(p *fakeforge.Pull) { p.State, p.Fork = "", "" })
 			if ok, err := find(); !ok || err != nil {
 				t.Fatalf("on the last page: %v, %v", ok, err)
 			}
 			f.SetPull(1, func(p *fakeforge.Pull) { p.Fork = "team/fork" })
 			open(maxOpenPullPages + 1)
 			f.SetPull(1, func(p *fakeforge.Pull) { p.Fork = "" })
-			if ok, err := find(); ok || err == nil || !strings.Contains(err.Error(), "longer than 25 pages of 20") {
+			if ok, err := find(); ok || err == nil || !strings.Contains(err.Error(), limit) {
 				t.Fatalf("one page too many: %v, %v", ok, err)
 			}
 		})
@@ -396,6 +405,21 @@ func TestFindOpenPullEmptyAccount(t *testing.T) {
 	}
 }
 
+// A text of maxRefusal bytes is whole; one byte more, and it is cut to
+// maxRefusal bytes, or to the last whole character within them, and marked.
+func TestOneLineAtItsBound(t *testing.T) {
+	whole := strings.Repeat("a", maxRefusal)
+	for text, want := range map[string]string{
+		whole:           whole,
+		whole + "b":     whole + "…",
+		whole[1:] + "é": whole[1:] + "…",
+	} {
+		if got := oneLine(text); got != want {
+			t.Errorf("%d bytes: %d bytes, ends %q", len(text), len(got), got[len(got)-6:])
+		}
+	}
+}
+
 // Every text of the forge in the look-up's answer is one line of at most
 // maxRefusal bytes, and a mark where it was cut.
 func TestFindOpenPullBoundsTheForgesTexts(t *testing.T) {
@@ -456,6 +480,7 @@ func (s *slowPages) RoundTrip(r *http.Request) (*http.Response, error) {
 // end it when they pass it together, in the list or at the read. The time
 // is the bubble's, so nothing depends on the machine's speed.
 func TestFindOpenPullLimit(t *testing.T) {
+	const limit = 20 * time.Second
 	for _, c := range []struct {
 		name    string
 		delay   time.Duration
@@ -464,9 +489,9 @@ func TestFindOpenPullLimit(t *testing.T) {
 		asked   int
 		took    time.Duration
 	}{
-		{"within the limit", findLimit/2 - time.Second, "1", true, 2, findLimit - 2*time.Second},
-		{"the list passes it", findLimit/2 - time.Second, "", false, 3, findLimit},
-		{"the read passes it", findLimit/2 + time.Second, "1", false, 2, findLimit},
+		{"just within the limit", limit/2 - 1, "1", true, 2, limit - 2},
+		{"the list passes it", limit/2 - 1, "", false, 3, limit},
+		{"the read just passes it", limit/2 + 1, "1", false, 2, limit},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

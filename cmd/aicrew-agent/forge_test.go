@@ -402,7 +402,8 @@ func TestForgePROpenDefaultBranchKey(t *testing.T) {
 type spoiled struct {
 	next http.RoundTripper
 	when func(r *http.Request) bool
-	body func() io.Reader // nil: no answer at all
+	// body makes the other body from the forge's own; nil: no answer at all.
+	body func(own []byte) io.Reader
 }
 
 func (s spoiled) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -410,12 +411,40 @@ func (s spoiled) RoundTrip(r *http.Request) (*http.Response, error) {
 	if err != nil || !s.when(r) {
 		return res, err
 	}
+	own, err := io.ReadAll(res.Body)
 	res.Body.Close()
-	if s.body == nil {
+	if s.body == nil || err != nil {
 		return nil, context.DeadlineExceeded
 	}
-	res.Body = io.NopCloser(s.body())
+	res.Body = io.NopCloser(s.body(own))
 	return res, nil
+}
+
+// padded is the forge's own answer with spaces before its last brace, n
+// bytes in all.
+func padded(n int) func(own []byte) io.Reader {
+	return func(own []byte) io.Reader {
+		v := strings.TrimSuffix(strings.TrimSpace(string(own)), "}")
+		return strings.NewReader(v + strings.Repeat(" ", n-len(v)-1) + "}")
+	}
+}
+
+// An open's answer of exactly the bound is a success.
+func TestForgePROpenAnswerAtItsBound(t *testing.T) {
+	for _, kind := range []string{"github", "gitea", "gitlab"} {
+		t.Run(kind, func(t *testing.T) {
+			f := fakeforge.New(t, kind)
+			home := forgeHome(t, f)
+			cl := *f.Client
+			cl.Transport = spoiled{f.Client.Transport, func(r *http.Request) bool { return r.Method == http.MethodPost }, padded(1 << 20)}
+			newPullAPI = func() agent.PullAPI { return &forge.Client{HTTP: &cl} }
+			code, out, errOut := runForge(t, home, "text", "pr", "open", "--repository=https://"+f.Host+"/team/app.git",
+				"--title", "Fix", "--body-file", "-", "--head", "feat/x", "--base", "main")
+			if code != exitOK || !strings.HasPrefix(out, "Pull request 1: ") {
+				t.Fatalf("open: %d\n%s%s", code, out, errOut)
+			}
+		})
+	}
 }
 
 // An open whose answer came too late, or cannot be used, says to run the
@@ -426,15 +455,16 @@ func TestForgePROpenAfterALateAnswer(t *testing.T) {
 	for _, kind := range []string{"github", "gitea", "gitlab"} {
 		for _, c := range []struct {
 			name, want string
-			body       func() io.Reader
+			body       func(own []byte) io.Reader
 		}{
 			{"no answer", unreachable, nil},
-			{"the time ends in the body", unreachable, func() io.Reader { return iotest.ErrReader(context.DeadlineExceeded) }},
-			{"cut short", unreachable, func() io.Reader { return iotest.ErrReader(io.ErrUnexpectedEOF) }},
-			{"too long", notJSON + ": it is longer than 1048576 bytes", func() io.Reader {
+			{"the time ends in the body", unreachable, func([]byte) io.Reader { return iotest.ErrReader(context.DeadlineExceeded) }},
+			{"cut short", unreachable, func([]byte) io.Reader { return iotest.ErrReader(io.ErrUnexpectedEOF) }},
+			{"too long", notJSON + ": it is longer than 1048576 bytes", func([]byte) io.Reader {
 				return strings.NewReader(`{"title":"` + strings.Repeat("a", 1<<20) + `"}`)
 			}},
-			{"a proxy's page", notJSON, func() io.Reader { return strings.NewReader("<html>Sign in</html>") }},
+			{"whole, and one byte too long", notJSON + ": it is longer than 1048576 bytes", padded(1<<20 + 1)},
+			{"a proxy's page", notJSON, func([]byte) io.Reader { return strings.NewReader("<html>Sign in</html>") }},
 		} {
 			t.Run(kind+"/"+c.name, func(t *testing.T) {
 				f := fakeforge.New(t, kind)

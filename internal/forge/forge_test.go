@@ -290,3 +290,45 @@ func TestAnswerBodyCutShort(t *testing.T) {
 		}
 	}
 }
+
+// An answer of exactly the bound is taken, and one byte more is refused,
+// also when it is a whole value. What follows a value that ends within the
+// bound counts for the hub's client only, which takes an answer whole.
+func TestAnswerAtItsBound(t *testing.T) {
+	value := func(n int) string {
+		const head = `{"login":"dev"`
+		return head + strings.Repeat(" ", n-len(head)-1) + "}"
+	}
+	for _, c := range []struct {
+		name, body     string
+		member, strict bool
+	}{
+		{"exactly the bound", value(maxBody), true, true},
+		{"one byte more", value(maxBody + 1), false, false},
+		{"a byte after a value of the bound", value(maxBody) + "\n", true, false},
+	} {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, c.body) }))
+		for strict, good := range map[bool]bool{false: c.member, true: c.strict} {
+			cl := &Client{HTTP: srv.Client(), Strict: strict}
+			var out struct{ Login string }
+			err := cl.get(context.Background(), strings.TrimPrefix(srv.URL, "https://"), GitHub, testToken, "/user", &out)
+			if (err == nil) != good || (good && out.Login != "dev") ||
+				(!good && (!errors.Is(err, ErrNotJSON) || !strings.Contains(err.Error(), "longer than 1048576 bytes"))) {
+				t.Errorf("%s, strict %v: %q, %v", c.name, strict, out.Login, err)
+			}
+		}
+		srv.Close()
+	}
+	// A broken value of exactly the bound is not called too long.
+	broken := strings.TrimSuffix(value(maxBody), "}") + " "
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, broken) }))
+	defer srv.Close()
+	for _, strict := range []bool{false, true} {
+		cl := &Client{HTTP: srv.Client(), Strict: strict}
+		var out struct{ Login string }
+		err := cl.get(context.Background(), strings.TrimPrefix(srv.URL, "https://"), GitHub, testToken, "/user", &out)
+		if !errors.Is(err, ErrNotJSON) || strings.Contains(err.Error(), "longer than") {
+			t.Errorf("a broken value of the bound, strict %v: %v", strict, err)
+		}
+	}
+}

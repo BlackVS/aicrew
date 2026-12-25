@@ -213,3 +213,83 @@ func TestRefusal(t *testing.T) {
 		t.Errorf("a long refusal is %d bytes", len(long))
 	}
 }
+
+// FindOpenPull finds the account's own open pull request from the branch of
+// the repository itself into the base, and nothing else, in each dialect.
+func TestFindOpenPull(t *testing.T) {
+	ctx := context.Background()
+	for _, k := range []Kind{GitHub, Gitea, GitLab} {
+		for _, c := range []struct {
+			name  string
+			set   func(p *fakeforge.Pull)
+			found bool
+		}{
+			{"own and open", func(*fakeforge.Pull) {}, true},
+			{"a newer commit", func(p *fakeforge.Pull) { p.HeadSHA = strings.Repeat("1", 40) }, true},
+			{"closed", func(p *fakeforge.Pull) { p.State = "closed" }, false},
+			{"merged", func(p *fakeforge.Pull) { p.State = "merged" }, false},
+			{"another author", func(p *fakeforge.Pull) { p.Author = "somebody" }, false},
+			{"another base", func(p *fakeforge.Pull) { p.Base = "release" }, false},
+			{"another head", func(p *fakeforge.Pull) { p.Head = "feat/x2" }, false},
+			{"a fork's branch", func(p *fakeforge.Pull) { p.Fork = "team/fork" }, false},
+		} {
+			t.Run(string(k)+"/"+c.name, func(t *testing.T) {
+				f := fakeforge.New(t, string(k))
+				cl := &Client{HTTP: f.Client}
+				if _, err := cl.OpenPull(ctx, f.Host, k, fakeforge.Token, fakeforge.Repo, NewPull{Title: "Fix", Head: "feat/x", Base: "main"}); err != nil {
+					t.Fatal(err)
+				}
+				f.SetPull(1, c.set)
+				p, ok, err := cl.FindOpenPull(ctx, f.Host, k, fakeforge.Token, fakeforge.Repo, "feat/x", "main", strings.ToUpper(fakeforge.Author))
+				if err != nil || ok != c.found || (ok && p.Number != 1) {
+					t.Fatalf("found %v %+v, %v", ok, p, err)
+				}
+				if c.name == "a newer commit" && p.HeadCommit != strings.Repeat("1", 40) {
+					t.Errorf("the head commit is %s", p.HeadCommit)
+				}
+			})
+		}
+	}
+}
+
+// The look-up reads maxOpenPullPages pages, also when the forge's pages are
+// shorter than asked for: one more is an error, not "none". A pull request
+// that closes between the list and its read is not returned.
+func TestFindOpenPullPagesAndRace(t *testing.T) {
+	ctx := context.Background()
+	for _, k := range []Kind{GitHub, Gitea, GitLab} {
+		t.Run(string(k), func(t *testing.T) {
+			f := fakeforge.New(t, string(k))
+			f.ListPage = 1
+			cl := &Client{HTTP: f.Client}
+			find := func() (bool, error) {
+				_, ok, err := cl.FindOpenPull(ctx, f.Host, k, fakeforge.Token, fakeforge.Repo, "feat/x", "main", fakeforge.Author)
+				return ok, err
+			}
+			open := func(n int64) {
+				if _, err := cl.OpenPull(ctx, f.Host, k, fakeforge.Token, fakeforge.Repo, NewPull{Title: "Fix", Head: "feat/x", Base: "main"}); err != nil {
+					t.Fatal(err)
+				}
+				f.SetPull(n, func(p *fakeforge.Pull) { p.Fork = "team/fork" })
+			}
+			// The list is newest first: the own one, number 1, is the last.
+			for n := int64(1); n <= maxOpenPullPages; n++ {
+				open(n)
+			}
+			f.SetPull(1, func(p *fakeforge.Pull) { p.Fork = "" })
+			if ok, err := find(); !ok || err != nil {
+				t.Fatalf("on the last page: %v, %v", ok, err)
+			}
+			f.OnList = func(pulls map[int64]*fakeforge.Pull) { pulls[1].State = "closed" }
+			if ok, err := find(); ok || err != nil {
+				t.Fatalf("closed after the list: %v, %v", ok, err)
+			}
+			f.OnList = nil
+			open(maxOpenPullPages + 1)
+			f.SetPull(1, func(p *fakeforge.Pull) { p.State = "" })
+			if ok, err := find(); ok || err == nil || !strings.Contains(err.Error(), "longer than 25 pages of 20") {
+				t.Fatalf("one page too many: %v, %v", ok, err)
+			}
+		})
+	}
+}

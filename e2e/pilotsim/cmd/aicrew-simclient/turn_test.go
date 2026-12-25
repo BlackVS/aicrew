@@ -65,9 +65,10 @@ type fakeTools struct {
 	gatesGreen string
 	// atVerify is the handoff as it stood when verify-delivery ran.
 	atVerify string
-	// openErrs are what the next calls of `forge pr open` fail with, and
-	// pullRefs what each call of `git ls-remote` answers, in order.
-	openErrs, pullRefs []string
+	// openErrs are what the next calls of `forge pr open` fail with, in
+	// order; openExisting makes the one that succeeds find the pull request.
+	openErrs     []string
+	openExisting bool
 	// onShow runs after forge pr show answered.
 	onShow func()
 }
@@ -179,10 +180,6 @@ func (f *fakeTools) run(_ context.Context, dir, stdin, name string, args ...stri
 			return []byte(tHead + "\n"), 0, nil
 		case args[0] == "status":
 			return []byte(f.gitStatus), 0, nil
-		case args[0] == "ls-remote":
-			refs := f.pullRefs[0]
-			f.pullRefs = f.pullRefs[1:]
-			return []byte(refs), 0, nil
 		}
 		return nil, 0, nil
 	}
@@ -234,7 +231,8 @@ func (f *fakeTools) run(_ context.Context, dir, stdin, name string, args ...stri
 		f.openErrs = f.openErrs[1:]
 		return []byte(msg), 1, nil
 	case args[0] == "forge" && args[2] == "open":
-		out, _ := json.Marshal(agent.PullReport{Pull: forge.Pull{Number: 7, URL: tPull, State: "open", HeadCommit: tHead}})
+		out, _ := json.Marshal(agent.PullReport{Existing: f.openExisting,
+			Pull: forge.Pull{Number: 7, URL: tPull, State: "open", HeadCommit: tHead}})
 		return out, 0, nil
 	case args[0] == "forge" && args[2] == "label" && f.labelFails:
 		return []byte("forge pr label: the forge refused"), 1, nil
@@ -796,35 +794,28 @@ func TestWorkerSubmitsAnyway(t *testing.T) {
 	}
 }
 
-// A forge that does not answer the open in the command's time gets one more
-// try in the same turn, which then goes on with the pull request the forge
-// made, if any. Another failure, or a second one, fails the turn.
+// A forge that does not answer the open in the command's time gets the same
+// command once more in the same turn, which then goes on with the pull
+// request it answers. Another failure, or a second one, fails the turn.
 func TestWorkerTriesATimedOutOpenOnceMore(t *testing.T) {
 	const late = "forge pr open: the forge could not be reached: context deadline exceeded"
-	const cut = "forge pr open: the forge's answer is not JSON: context deadline exceeded (Client.Timeout or context cancellation while reading body)"
-	const short = "forge pr open: the forge's answer is not JSON: unexpected EOF"
-	const exists = "forge pr open: the forge refused the request: pull request already exists for these targets"
-	const other = "0000000000000000000000000000000000000001\trefs/pull/6/head\n"
-	const made = other + tHead + "\trefs/pull/7/head\n"
+	const refused = "forge pr open: the forge answered status 409: pull request already exists for these targets"
 	for _, c := range []struct {
-		name       string
-		errs, refs []string
-		opens      int
-		fails      bool
+		name     string
+		errs     []string
+		existing bool
+		opens    int
+		fails    bool
 	}{
-		{"the forge made it", []string{late}, []string{made}, 1, false},
-		{"the forge made none", []string{late}, []string{other}, 2, false},
-		{"the forge makes it during the second try", []string{late, exists}, []string{other, made}, 2, false},
-		{"no answer twice", []string{late, late}, []string{other, other}, 2, true},
-		{"the limit ended in the answer's body", []string{cut}, []string{made}, 1, false},
-		{"the answer's body is cut short", []string{short}, nil, 1, true},
-		{"refused", []string{exists}, nil, 1, true},
+		{"the forge made it", []string{late}, true, 2, false},
+		{"the forge made none", []string{late}, false, 2, false},
+		{"no answer twice", []string{late, late}, false, 2, true},
+		{"refused", []string{refused}, false, 1, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFake(t)
 			writeSection(t, f.home)
-			f.openErrs, f.pullRefs = c.errs, c.refs
-			f.pull = &agent.PullReport{Pull: forge.Pull{Number: 7, URL: tPull, State: "open", HeadCommit: tHead}}
+			f.openErrs, f.openExisting = c.errs, c.existing
 			var out bytes.Buffer
 			code := turnRun(context.Background(), f.home, strings.NewReader(workerBrief("running", "working")), &out, f.member())
 			opens := 0
@@ -833,12 +824,13 @@ func TestWorkerTriesATimedOutOpenOnceMore(t *testing.T) {
 					opens++
 				}
 			}
-			if (code != 0) != c.fails || opens != c.opens || len(f.pullRefs) != 0 {
+			if (code != 0) != c.fails || opens != c.opens {
 				t.Fatalf("the turn = %d with %d opens: %v\n%s", code, opens, f.calls, out.String())
 			}
 			doc := readHandoff(t, f.home)
 			if (recordedPull(doc) == 7) == c.fails || f.called("aicrew-agent forge pr label add --pr 7") == c.fails ||
-				strings.Contains(doc, "The forge did not answer the open in 0s") != (c.errs[0] == late || c.errs[0] == cut) {
+				strings.Contains(doc, "The forge did not answer the open in 0s") != (c.errs[0] == late) ||
+				strings.Contains(doc, "found the pull request open already") != c.existing {
 				t.Fatalf("calls %v; handoff:\n%s", f.calls, doc)
 			}
 		})

@@ -179,8 +179,17 @@ case_p1() {
   case_done P1
 }
 
+# forge_by_proxy: the worker's sim-gitea is sim-px-forge; forge_direct ends it.
+forge_by_proxy() {
+  local ip
+  ip=$(dc exec -T sim-worker getent hosts sim-px-forge) || return 1
+  dc exec -T -u root sim-worker sh -c 'cp /etc/hosts /tmp/hosts.direct && echo "$1 sim-gitea" >> /etc/hosts' sh "${ip%% *}"
+}
+forge_direct() { dc exec -T -u root sim-worker sh -c 'cat /tmp/hosts.direct > /etc/hosts'; }
+
 # P2: the worker pushes while hands-reviewing is on; the stale review does
-# not count and the request is renewed for the new head.
+# not count and the request is renewed for the new head. Before that, the
+# answer to its open comes too late (part P2-open).
 case_p2() {
   case_start P2
   scenario "{$CASE_SCENARIO}"
@@ -188,8 +197,13 @@ case_p2() {
   fault P2 member_scenario worker '{"push_during_review":true}'
   offered
   hold coordinator "case P2: the submit checks"
+  # P2-open: the forge makes the pull request, and its answer comes after
+  # the 20 seconds the worker's command waits for it.
+  forge_by_proxy || fail "case P2: the worker's forge through sim-px-forge"
+  arm forge P2-open delay_reply POST '^/api/v1/repos/operator/pilot/pulls$' -delay 25s
   member resume worker
   waitfor "the worker's pull request" 300 at 'running/* 1'
+  forge_direct || fail "case P2: the worker's forge without the proxy"
   PULL=$(python3 "$SIM/cycle.py" pull "$CYC/peek" "$TASK")
   # A worker waiting on its gates gets no turn until the review lands: the
   # operator's nudge gives it one while sim-hands reviews.
@@ -198,6 +212,7 @@ case_p2() {
   waitfor "the worker's submit" 600 at 'running/submitted 1'
   hold worker "case P2: the submit checks"
   PULL=$(python3 "$SIM/cycle.py" pull "$CYC/peek" "$TASK")
+  check_case P2-open open
   check_case P2 submit
   member_scenario worker '{}'
   case_done P2

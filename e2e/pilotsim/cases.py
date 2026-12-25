@@ -101,6 +101,17 @@ def p1_unacked(d, q, ids, a, expect):
            [(r["seq"], r["kind"]) for r in rows])
 
 
+def p2_open(d, q, ids, a, expect):
+    opens = [(e["status"], e["outcome"]) for e in proxy_log(d, "forge")
+             if e["method"] == "POST" and e["path"] == "/api/v1/repos/operator/pilot/pulls"]
+    expect(opens == [(201, "delayed_reply"), (409, "forwarded")],
+           "sim-px-forge: the worker's opens are %s, not one made and answered late, then one refused" % opens)
+    note = load(d, "homes/worker/HANDOFF.md", "") or ""
+    expect("The forge did not answer the open in " in note, "worker: the handoff records no late answer")
+    expect("The second open found the pull request open already." in note,
+           "worker: the second open did not answer with the pull request")
+
+
 def p2_submit(d, q, ids, a, expect):
     commits = loadj(d, "forge/commits.json", []) or []
     pr = loadj(d, "forge/pull.json", {})
@@ -794,6 +805,7 @@ def f6_unreachable(d, q, ids, a, expect):
 
 CHECKS = {
     ("P1", "unacked"): p1_unacked,
+    ("P2-open", "open"): p2_open,
     ("P2", "submit"): p2_submit,
     ("P3", "held"): p3_held,
     ("P4", "blocked"): p4_blocked,

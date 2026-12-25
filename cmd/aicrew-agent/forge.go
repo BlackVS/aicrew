@@ -25,8 +25,11 @@ const forgeUsage = `usage: aicrew-agent forge pr open    [--home DIR] [--reposit
   pull request's number and URL. The repository is the current directory's
   origin unless --repository names it; open's head is the current branch
   and its base the repository's default branch unless --head and --base
-  name them. --draft opens a draft: GitHub's draft flag, or the title prefix
-  "WIP: " on Gitea and "Draft: " on GitLab. ready marks it ready once the
+  name them. When your own pull request from that branch into that base is
+  open already, open answers with it and changes nothing: after an open that
+  the forge did not answer in time, run the same command again. --draft
+  opens a draft: GitHub's draft flag, or the title prefix "WIP: " on Gitea
+  and "Draft: " on GitLab. ready marks it ready once the
   gates are green: it drops GitHub's draft flag and, in every dialect, a
   draft title prefix (WIP:, [WIP], Draft:, [Draft], (Draft)). Labels must
   exist already: none is created. show also prints the head commit's checks,
@@ -173,6 +176,9 @@ func forgeCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 func printPull(w io.Writer, rep agent.PullReport) {
 	p := rep.Pull
 	fmt.Fprintf(w, "Pull request %d: %s\n", p.Number, p.URL)
+	if rep.Existing {
+		fmt.Fprintln(w, "It was open already: nothing was opened, and its title and body are unchanged.")
+	}
 	state := p.State
 	if p.Draft {
 		state += ", draft"

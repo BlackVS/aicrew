@@ -513,10 +513,35 @@ func (c *Client) doURLHeader(ctx context.Context, method, u string, k Kind, toke
 		}
 		return h, nil
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(out); err != nil {
+	lim := &io.LimitedReader{R: resp.Body, N: maxBody + 1}
+	read := &failedRead{r: lim}
+	if err := json.NewDecoder(read).Decode(out); err != nil {
+		switch {
+		case read.err != nil:
+			// The answer did not arrive whole: the limit ended or the
+			// connection broke while its body was read, as for a strict client.
+			return h, fmt.Errorf("%w: %s", ErrUnreachable, reason(read.err))
+		case lim.N == 0:
+			return h, fmt.Errorf("%w: it is longer than %d bytes", ErrNotJSON, maxBody)
+		}
 		return h, fmt.Errorf("%w: %v", ErrNotJSON, err)
 	}
 	return h, nil
+}
+
+// failedRead keeps the error, other than its end, that reading r met: a
+// decoder's own error does not say whether the text or the read was bad.
+type failedRead struct {
+	r   io.Reader
+	err error
+}
+
+func (f *failedRead) Read(b []byte) (int, error) {
+	n, err := f.r.Read(b)
+	if err != nil && err != io.EOF {
+		f.err = err
+	}
+	return n, err
 }
 
 // MaxAnswer is the bound of a forge's JSON answer, in bytes.

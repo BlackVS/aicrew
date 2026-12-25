@@ -162,6 +162,13 @@ func TestInstallationToken(t *testing.T) {
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"token":"` + strings.Repeat("a", maxInstallationToken+1) + `"}`))
 		}, ErrNoToken, ""},
+		{"empty", func(w http.ResponseWriter, _ string) { w.WriteHeader(http.StatusCreated) }, ErrNoToken, ""},
+		// Cut off while its body was read: no answer, not one without a token.
+		{"cut short", func(w http.ResponseWriter, _ string) {
+			w.Header().Set("Content-Length", "100")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"token":"ghs_`))
+		}, ErrUnreachable, ""},
 	}
 	for _, c := range cases {
 		cl, host := appForge(t, &key.PublicKey, c.answer)

@@ -589,6 +589,10 @@ func TestAppIdentity(t *testing.T) {
 		}
 		exchanges++
 		switch mode {
+		case "cut-short":
+			w.Header().Set("Content-Length", "100")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"token":"ghs_`))
 		case "echo":
 			w.WriteHeader(http.StatusUnprocessableEntity)
 			// The forge's message is cut at 300 bytes, so the secrets come
@@ -695,6 +699,7 @@ func TestAppIdentity(t *testing.T) {
 		{"token-type", "the forge's answer to the hub's token request carried no usable token"},
 		{"empty", "the forge's answer to the hub's token request carried no usable token"},
 		{"not-json", "the forge's answer to the hub's token request carried no usable token"},
+		{"cut-short", "the forge did not answer the hub's token request"},
 	} {
 		mode = c.mode
 		_, _, err = k.ForgeToken(context.Background(), project, forgeHost)

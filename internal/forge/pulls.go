@@ -160,6 +160,89 @@ func (c *Client) OpenPull(ctx context.Context, host string, k Kind, token, path 
 	return raw.pull(k)
 }
 
+// The open pull requests are listed in pages of openPullPage, at most
+// maxOpenPullPages of them. The page is small because an answer is bounded
+// (maxBody) and Gitea repeats the whole repository twice in each entry.
+const (
+	openPullPage     = 20
+	maxOpenPullPages = 25
+)
+
+// FindOpenPull is the open pull request from the branch head of the
+// repository at path itself, never of a fork, into the branch base, opened
+// by account; false when there is none. The list names a candidate, and
+// the pull request is then read by its number, so what is returned held in
+// one answer. Gitea's own look-up by base and head is not used: it answers
+// an old closed or merged pull request although an open one exists.
+//
+// Every text of the forge in the result is one line of a bounded length.
+func (c *Client) FindOpenPull(ctx context.Context, host string, k Kind, token, path, head, base, account string) (Pull, bool, error) {
+	q := url.Values{}
+	switch k {
+	case GitHub:
+		owner, _, _ := strings.Cut(path, "/")
+		q.Set("state", "open")
+		q.Set("head", owner+":"+head)
+		q.Set("base", base)
+	case Gitea:
+		// Gitea filters by no head branch.
+		q.Set("state", "open")
+		q.Set("base_branch", base)
+	case GitLab:
+		q.Set("state", "opened")
+		q.Set("source_branch", head)
+		q.Set("target_branch", base)
+	default:
+		return Pull{}, false, fmt.Errorf("unknown forge dialect %q", k)
+	}
+	ours := func(p Pull) bool {
+		return p.State == PullOpen && p.Head == head && p.Base == base && account != "" &&
+			strings.EqualFold(p.Author, account) && strings.EqualFold(p.HeadRepository, path)
+	}
+	size := "per_page"
+	if k == Gitea {
+		size = "limit"
+	}
+	q.Set(size, strconv.Itoa(openPullPage))
+	for page := 1; page <= maxOpenPullPages; page++ {
+		q.Set("page", strconv.Itoa(page))
+		var list []json.RawMessage
+		if err := c.get(ctx, host, k, token, pullsPath(k, path)+"?"+q.Encode(), &list); err != nil {
+			return Pull{}, false, err
+		}
+		// Only an empty page is the end: a forge may answer full pages
+		// shorter than the size asked for.
+		if len(list) == 0 {
+			return Pull{}, false, nil
+		}
+		for _, body := range list {
+			var raw wirePull
+			if err := json.Unmarshal(body, &raw); err != nil {
+				return Pull{}, false, fmt.Errorf("%w: an open pull request in the list: %v", ErrNotJSON, err)
+			}
+			p, err := raw.pull(k)
+			if err != nil {
+				return Pull{}, false, err
+			}
+			if p.HeadRepository = headRepository(body, k, path); !ours(p) {
+				continue
+			}
+			if p, err = c.GetPull(ctx, host, k, token, path, p.Number); err != nil {
+				return Pull{}, false, err
+			}
+			if !ours(p) {
+				continue
+			}
+			p.Title, p.URL, p.HeadCommit = oneLine(p.Title), oneLine(p.URL), oneLine(p.HeadCommit)
+			for i, l := range p.Labels {
+				p.Labels[i] = oneLine(l)
+			}
+			return p, true, nil
+		}
+	}
+	return Pull{}, false, fmt.Errorf("the list of open pull requests is longer than %d pages of %d", maxOpenPullPages, openPullPage)
+}
+
 // GetPull reads pull request n of the repository at path.
 func (c *Client) GetPull(ctx context.Context, host string, k Kind, token, path string, n int64) (Pull, error) {
 	p, _, err := c.getPull(ctx, host, k, token, path, n)

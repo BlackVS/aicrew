@@ -166,7 +166,9 @@ var crewCommands = []crewCommand{
 		Body: "Submit the result of attempt $ARGUMENTS.\n\n" +
 			"1. Push your branch, then open its pull request from your worktree with `aicrew-agent forge pr open " +
 			"--title TITLE --body-file FILE`, with `--draft` while a gate is open if the project's process says " +
-			"so. It prints the pull request's number and URL.\n" +
+			"so. It prints the pull request's number and URL. If it says that the forge did not answer or may have " +
+			"opened it all the same, run the same command again: it answers with your pull request when that is " +
+			"open already.\n" +
 			"2. Take it through the gates the project's process requires: `aicrew-agent forge pr show --pr N` " +
 			"reads it, `aicrew-agent forge pr label add|remove --pr N LABEL` labels it, `aicrew-agent forge " +
 			"pr comment --pr N --body-file FILE` comments on it, `aicrew-agent forge pr review --pr N --body-file " +

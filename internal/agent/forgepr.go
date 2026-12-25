@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,6 +27,7 @@ import (
 type PullAPI interface {
 	DefaultBranch(ctx context.Context, host string, k forge.Kind, token, path string) (string, error)
 	OpenPull(ctx context.Context, host string, k forge.Kind, token, path string, p forge.NewPull) (forge.Pull, error)
+	FindOpenPull(ctx context.Context, host string, k forge.Kind, token, path, head, base, account string) (forge.Pull, bool, error)
 	GetPull(ctx context.Context, host string, k forge.Kind, token, path string, n int64) (forge.Pull, error)
 	AddLabels(ctx context.Context, host string, k forge.Kind, token, path string, n int64, labels []string) error
 	RemoveLabels(ctx context.Context, host string, k forge.Kind, token, path string, n int64, labels []string) error
@@ -54,11 +56,14 @@ type ForgePR struct {
 
 // PullReport is what a `forge pr` command did. It never carries a secret.
 type PullReport struct {
-	Host       string         `json:"host"`
-	Repository string         `json:"repository"`
-	Account    string         `json:"account"`
-	Pull       forge.Pull     `json:"pull"`
-	Comment    *forge.Comment `json:"comment,omitempty"`
+	Host       string     `json:"host"`
+	Repository string     `json:"repository"`
+	Account    string     `json:"account"`
+	Pull       forge.Pull `json:"pull"`
+	// Existing says that open opened nothing: Pull was open already, from
+	// the same branch into the same base and by the home's own account.
+	Existing bool           `json:"existing,omitempty"`
+	Comment  *forge.Comment `json:"comment,omitempty"`
 	// Content is the pull request's checks and comments, which show reads.
 	Content *forge.PullContent `json:"content,omitempty"`
 	// Watch says whether the launcher watches the pull request for forge
@@ -227,8 +232,13 @@ type OpenPull struct {
 	Draft bool
 }
 
+// openedAnyway is what an open whose outcome is not known adds to its error.
+const openedAnyway = "; the forge may have opened it all the same: run the same command again, and it answers with that pull request"
+
 // Open opens a pull request from the head branch, which the member pushed,
-// into the base branch.
+// into the base branch. When the forge refuses it because one exists, as
+// after an open whose answer came too late, the member's own open pull
+// request from that branch into that base is the answer, unchanged.
 func (f *ForgePR) Open(ctx context.Context, o OpenPull) (PullReport, error) {
 	if strings.TrimSpace(o.Title) == "" {
 		return PullReport{}, errors.New("--title must not be empty")
@@ -266,10 +276,26 @@ func (f *ForgePR) Open(ctx context.Context, o OpenPull) (PullReport, error) {
 	}
 	p, err := f.API.OpenPull(ctx, t.host, t.kind(), t.token, t.path,
 		forge.NewPull{Title: o.Title, Body: o.Body, Head: o.Head, Base: o.Base, Draft: o.Draft})
+	existing := false
 	if err != nil {
-		return PullReport{}, fmt.Errorf("open a pull request from %s into %s on %s: %w", o.Head, o.Base, t.host, err)
+		err = fmt.Errorf("open a pull request from %s into %s on %s: %w", o.Head, o.Base, t.host, err)
+		var se *forge.StatusError
+		switch {
+		case errors.Is(err, forge.ErrUnreachable) || errors.Is(err, forge.ErrNotJSON):
+			return PullReport{}, fmt.Errorf("%w%s", err, openedAnyway)
+		case !errors.As(err, &se) || (se.Code != http.StatusConflict && se.Code != http.StatusUnprocessableEntity):
+			return PullReport{}, err
+		}
+		var lookErr error
+		if p, existing, lookErr = f.API.FindOpenPull(ctx, t.host, t.kind(), t.token, t.path, o.Head, o.Base, t.entry.Account); lookErr != nil {
+			return PullReport{}, fmt.Errorf("%w; whether your own is open already was not found out: %v", err, lookErr)
+		}
+		if !existing {
+			return PullReport{}, err
+		}
 	}
 	rep := t.report(p)
+	rep.Existing = existing
 	rep.Watch = f.watch(ctx, t, p.Number)
 	return rep, nil
 }

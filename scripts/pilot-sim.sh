@@ -84,7 +84,7 @@ done
 
 # The skip-the-fault cases (docs/E2E-PILOT-SIM.md, "The pilot cases" and
 # "The fault cases").
-SKIP_CASES="P1 P2 P3 P4 P5 E1 O2 U1 M1 R1 F1-claim-request F1-claim-reply F1-transfer-request F1-transfer-reply F1-update-request
+SKIP_CASES="P1 P2 P2-open P3 P4 P5 E1 O2 U1 M1 R1 F1-claim-request F1-claim-reply F1-transfer-request F1-transfer-reply F1-update-request
 F1-update-reply F1-finalize-request F1-finalize-reply F2-begin F2-settle F3-launcher F3-aicrewd F3-hub F4-second
 F4-busy F4-race F4-lost F5-stale F5-replay F5-resume F5-delay F6-release F6-cancel F6-unreachable F7-leak"
 SKIP=${AICREW_SIM_SKIP_FAULT:-}
@@ -798,7 +798,7 @@ stage
 step "building the images"
 dc build --quiet || fail "the images did not build"
 step "starting sim-ca, sim-aimem, sim-aicrewd, sim-gitea and the fault proxies"
-dc up -d --wait --wait-timeout 300 sim-aimem sim-aicrewd sim-gitea sim-px-aimem sim-px-crew sim-px-peer sim-px-hub ||
+dc up -d --wait --wait-timeout 300 sim-aimem sim-aicrewd sim-gitea sim-px-aimem sim-px-crew sim-px-peer sim-px-hub sim-px-forge ||
   fail "the services did not become healthy"
 set -a
 eval "$(hub cat /sim/tls/pins.env | grep -E '^PIN_[A-Z_]+=sha256-[A-Za-z0-9+/]+=*$')"
@@ -1360,7 +1360,7 @@ take() {
 take_proxies() {
   local p
   mkdir -p "$1/proxy"
-  for p in aimem crew peer hub; do
+  for p in aimem crew peer hub forge; do
     px "$p" log > "$1/proxy/$p.jsonl" || fail "sim-px-$p's request log"
   done
 }

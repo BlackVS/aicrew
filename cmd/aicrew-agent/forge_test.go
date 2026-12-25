@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -11,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/BlackVS/aicrew/internal/agent"
 	"github.com/BlackVS/aicrew/internal/forge"
@@ -391,5 +394,126 @@ func TestForgePROpenDefaultBranchKey(t *testing.T) {
 		"--head", "feat/parser")
 	if code != exitFailed || !strings.Contains(errOut, "default branch") || f.Pull(1) != nil {
 		t.Fatalf("open: %d\n%s%s", code, out, errOut)
+	}
+}
+
+// lateAnswer lets the forge do what an open asks and loses its answer: the
+// limit ends before the headers, or while the body is read.
+type lateAnswer struct {
+	next http.RoundTripper
+	body bool
+	lose *bool
+}
+
+func (l lateAnswer) RoundTrip(r *http.Request) (*http.Response, error) {
+	res, err := l.next.RoundTrip(r)
+	if err != nil || r.Method != http.MethodPost || !*l.lose {
+		return res, err
+	}
+	*l.lose = false
+	res.Body.Close()
+	if !l.body {
+		return nil, context.DeadlineExceeded
+	}
+	res.Body = io.NopCloser(iotest.ErrReader(context.DeadlineExceeded))
+	return res, nil
+}
+
+// An open whose answer came too late says to run the same command again,
+// which answers with the pull request the forge made and opens no second.
+func TestForgePROpenAfterALateAnswer(t *testing.T) {
+	for _, kind := range []string{"github", "gitea", "gitlab"} {
+		for _, body := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/body=%v", kind, body), func(t *testing.T) {
+				f := fakeforge.New(t, kind)
+				home := forgeHome(t, f)
+				lose := true
+				cl := *f.Client
+				cl.Transport = lateAnswer{f.Client.Transport, body, &lose}
+				newPullAPI = func() agent.PullAPI { return &forge.Client{HTTP: &cl} }
+				open := []string{"pr", "open", "--repository=https://" + f.Host + "/team/app.git", "--title", "Fix", "--body-file", "-",
+					"--head", "feat/x", "--base", "main"}
+				code, out, errOut := runForge(t, home, "text", open...)
+				if code != exitFailed || out != "" || !strings.Contains(errOut, "the forge could not be reached") ||
+					!strings.Contains(errOut, "may have opened it all the same: run the same command again") {
+					t.Fatalf("the late answer: %d\n%s%s", code, out, errOut)
+				}
+				f.SetPull(1, func(p *fakeforge.Pull) { p.Author = "Example-Bot" })
+				code, out, errOut = runForge(t, home, "text", open...)
+				if code != exitOK || !strings.HasPrefix(out, "Pull request 1: ") || !strings.Contains(out, "It was open already") ||
+					f.Pull(2) != nil {
+					t.Fatalf("the same command again: %d\n%s%s", code, out, errOut)
+				}
+			})
+		}
+	}
+}
+
+// What a second open answers for each state of the first pull request, in
+// each dialect. Another account's title is never printed, and the own
+// one's is one bounded line.
+func TestForgePROpenAgain(t *testing.T) {
+	const title = "THE-FIRST-TITLE"
+	const none = "was not found out"
+	newer := strings.Repeat("1", 40)
+	for _, kind := range []string{"github", "gitea", "gitlab"} {
+		for _, c := range []struct {
+			name     string
+			set      func(p *fakeforge.Pull)
+			forge    func(f *fakeforge.Forge)
+			existing bool   // the first is the answer
+			opens    bool   // a new one is
+			out, not string // what the output has, and has not
+		}{
+			{name: "own", existing: true, out: "title: " + title + "\n"},
+			{name: "own with a newer commit", set: func(p *fakeforge.Pull) { p.HeadSHA = newer }, existing: true, out: "head: feat/x " + newer},
+			{name: "own with a long title", set: func(p *fakeforge.Pull) { p.Title = "a\nstate: merged" + strings.Repeat("b", 5000) },
+				existing: true, out: "title: a state: merged", not: strings.Repeat("b", 301)},
+			{name: "closed", set: func(p *fakeforge.Pull) { p.State = "closed" }, opens: true},
+			{name: "merged", set: func(p *fakeforge.Pull) { p.State = "merged" }, opens: true},
+			{name: "another author", set: func(p *fakeforge.Pull) { p.Author = "somebody" }, out: "already exists", not: title},
+			{name: "another base", set: func(p *fakeforge.Pull) { p.Base = "release" }, opens: true},
+			{name: "a fork's branch", set: func(p *fakeforge.Pull) { p.Fork = "team/fork" }, opens: true},
+			{name: "a fork's branch and another refusal", set: func(p *fakeforge.Pull) { p.Fork = "team/fork" },
+				forge: func(f *fakeforge.Forge) { f.OpenRefusal = "no commits between" }, out: "no commits between", not: title},
+			{name: "another refusal", set: func(p *fakeforge.Pull) { p.State = "closed" },
+				forge: func(f *fakeforge.Forge) { f.OpenRefusal = "no commits between" }, out: "no commits between", not: none},
+			{name: "a failed list", forge: func(f *fakeforge.Forge) { f.ListStatus = 500 }, out: none, not: title},
+		} {
+			t.Run(kind+"/"+c.name, func(t *testing.T) {
+				f := fakeforge.New(t, kind)
+				home := forgeHome(t, f)
+				open := func(title string) (int, string) {
+					code, out, errOut := runForge(t, home, "text", "pr", "open", "--repository=https://"+f.Host+"/team/app.git",
+						"--title", title, "--body-file", "-", "--head", "feat/x", "--base", "main")
+					return code, out + errOut
+				}
+				if code, out := open(title); code != exitOK || strings.Contains(out, "open already") {
+					t.Fatalf("the first open: %d\n%s", code, out)
+				}
+				f.SetPull(1, func(p *fakeforge.Pull) {
+					p.Author = "example-bot"
+					if c.set != nil {
+						c.set(p)
+					}
+				})
+				if c.forge != nil {
+					c.forge(f)
+				}
+				before := *f.Pull(1)
+				code, out := open("Second")
+				if (code == exitOK) != (c.existing || c.opens) || strings.Contains(out, "It was open already") != c.existing ||
+					strings.HasPrefix(out, "Pull request 1: ") != c.existing || strings.HasPrefix(out, "Pull request 2: ") != c.opens ||
+					(f.Pull(2) != nil) != c.opens {
+					t.Fatalf("the second open: %d\n%s", code, out)
+				}
+				if !strings.Contains(out, c.out) || (c.not != "" && strings.Contains(out, c.not)) {
+					t.Errorf("the second open says:\n%s", out)
+				}
+				if p := f.Pull(1); p.Title != before.Title || p.Body != before.Body {
+					t.Errorf("the second open changed the first: %+v", p)
+				}
+			})
+		}
 	}
 }

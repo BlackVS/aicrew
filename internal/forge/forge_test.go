@@ -3,6 +3,7 @@ package forge
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -255,6 +256,37 @@ func TestRepositoryErrorsNeverQuoteTheInput(t *testing.T) {
 	} {
 		if _, _, err := Repository(in); err == nil || strings.Contains(err.Error(), "secret-in-url") {
 			t.Errorf("%q: %v", in, err)
+		}
+	}
+}
+
+// A success answer that does not arrive whole is a forge that could not be
+// reached, for the member's client as for the hub's; one that is too long
+// or is not JSON is named as that.
+func TestAnswerBodyCutShort(t *testing.T) {
+	for _, c := range []struct {
+		name, want string
+		answer     http.HandlerFunc
+		is         error
+	}{
+		{"cut short", "unexpected EOF", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Length", "100")
+			io.WriteString(w, `{"login":`)
+		}, ErrUnreachable},
+		{"too long", "longer than 1048576 bytes", func(w http.ResponseWriter, _ *http.Request) {
+			io.WriteString(w, `{"login":"`+strings.Repeat("a", maxBody)+`"}`)
+		}, ErrNotJSON},
+		{"a proxy's page", "invalid character", func(w http.ResponseWriter, _ *http.Request) {
+			io.WriteString(w, "<html>Sign in</html>")
+		}, ErrNotJSON},
+		{"empty", "EOF", func(http.ResponseWriter, *http.Request) {}, ErrNotJSON},
+	} {
+		srv := httptest.NewTLSServer(c.answer)
+		cl := &Client{HTTP: srv.Client()}
+		_, err := cl.WhoAmI(context.Background(), strings.TrimPrefix(srv.URL, "https://"), GitHub, testToken)
+		srv.Close()
+		if !errors.Is(err, c.is) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", c.name, err)
 		}
 	}
 }

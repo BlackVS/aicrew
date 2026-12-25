@@ -397,52 +397,124 @@ func TestForgePROpenDefaultBranchKey(t *testing.T) {
 	}
 }
 
-// lateAnswer lets the forge do what an open asks and loses its answer: the
-// limit ends before the headers, or while the body is read.
-type lateAnswer struct {
+// spoiled lets the forge do what a request asks, and gives instead of its
+// answer an error, or a success with another body.
+type spoiled struct {
 	next http.RoundTripper
-	body bool
-	lose *bool
+	when func(r *http.Request) bool
+	body func() io.Reader // nil: no answer at all
 }
 
-func (l lateAnswer) RoundTrip(r *http.Request) (*http.Response, error) {
-	res, err := l.next.RoundTrip(r)
-	if err != nil || r.Method != http.MethodPost || !*l.lose {
+func (s spoiled) RoundTrip(r *http.Request) (*http.Response, error) {
+	res, err := s.next.RoundTrip(r)
+	if err != nil || !s.when(r) {
 		return res, err
 	}
-	*l.lose = false
 	res.Body.Close()
-	if !l.body {
+	if s.body == nil {
 		return nil, context.DeadlineExceeded
 	}
-	res.Body = io.NopCloser(iotest.ErrReader(context.DeadlineExceeded))
+	res.Body = io.NopCloser(s.body())
 	return res, nil
 }
 
-// An open whose answer came too late says to run the same command again,
-// which answers with the pull request the forge made and opens no second.
+// An open whose answer came too late, or cannot be used, says to run the
+// same command again, which answers with the pull request the forge made
+// and opens no second.
 func TestForgePROpenAfterALateAnswer(t *testing.T) {
+	const unreachable, notJSON = "the forge could not be reached", "the forge's answer is not JSON"
 	for _, kind := range []string{"github", "gitea", "gitlab"} {
-		for _, body := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/body=%v", kind, body), func(t *testing.T) {
+		for _, c := range []struct {
+			name, want string
+			body       func() io.Reader
+		}{
+			{"no answer", unreachable, nil},
+			{"the time ends in the body", unreachable, func() io.Reader { return iotest.ErrReader(context.DeadlineExceeded) }},
+			{"cut short", unreachable, func() io.Reader { return iotest.ErrReader(io.ErrUnexpectedEOF) }},
+			{"too long", notJSON + ": it is longer than 1048576 bytes", func() io.Reader {
+				return strings.NewReader(`{"title":"` + strings.Repeat("a", 1<<20) + `"}`)
+			}},
+			{"a proxy's page", notJSON, func() io.Reader { return strings.NewReader("<html>Sign in</html>") }},
+		} {
+			t.Run(kind+"/"+c.name, func(t *testing.T) {
 				f := fakeforge.New(t, kind)
 				home := forgeHome(t, f)
-				lose := true
+				spoil := true
 				cl := *f.Client
-				cl.Transport = lateAnswer{f.Client.Transport, body, &lose}
+				cl.Transport = spoiled{f.Client.Transport, func(r *http.Request) bool { return spoil && r.Method == http.MethodPost }, c.body}
 				newPullAPI = func() agent.PullAPI { return &forge.Client{HTTP: &cl} }
 				open := []string{"pr", "open", "--repository=https://" + f.Host + "/team/app.git", "--title", "Fix", "--body-file", "-",
 					"--head", "feat/x", "--base", "main"}
 				code, out, errOut := runForge(t, home, "text", open...)
-				if code != exitFailed || out != "" || !strings.Contains(errOut, "the forge could not be reached") ||
+				if code != exitFailed || out != "" || !strings.Contains(errOut, c.want) ||
 					!strings.Contains(errOut, "may have opened it all the same: run the same command again") {
-					t.Fatalf("the late answer: %d\n%s%s", code, out, errOut)
+					t.Fatalf("the unusable answer: %d\n%s%s", code, out, errOut)
 				}
+				spoil = false
 				f.SetPull(1, func(p *fakeforge.Pull) { p.Author = "Example-Bot" })
 				code, out, errOut = runForge(t, home, "text", open...)
 				if code != exitOK || !strings.HasPrefix(out, "Pull request 1: ") || !strings.Contains(out, "It was open already") ||
 					f.Pull(2) != nil {
 					t.Fatalf("the same command again: %d\n%s%s", code, out, errOut)
+				}
+			})
+		}
+	}
+}
+
+// When the time ends in the look-up, in its list or in its read by number,
+// the refusal stays and says that the look-up was not completed.
+func TestForgePROpenLateLookUp(t *testing.T) {
+	for _, kind := range []string{"github", "gitea", "gitlab"} {
+		for name, read := range map[string]bool{"list": false, "read": true} {
+			t.Run(kind+"/"+name, func(t *testing.T) {
+				f := fakeforge.New(t, kind)
+				home := forgeHome(t, f)
+				cl := *f.Client
+				cl.Transport = spoiled{next: f.Client.Transport, when: func(r *http.Request) bool {
+					return r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/1") == read
+				}}
+				newPullAPI = func() agent.PullAPI { return &forge.Client{HTTP: &cl} }
+				open := []string{"pr", "open", "--repository=https://" + f.Host + "/team/app.git", "--title", "Fix", "--body-file", "-",
+					"--head", "feat/x", "--base", "main"}
+				if code, _, errOut := runForge(t, home, "text", open...); code != exitOK {
+					t.Fatalf("the first open: %d %s", code, errOut)
+				}
+				f.SetPull(1, func(p *fakeforge.Pull) { p.Author = "example-bot" })
+				code, out, errOut := runForge(t, home, "text", open...)
+				if code != exitFailed || out != "" || !strings.Contains(errOut, "already exists") ||
+					!strings.Contains(errOut, "whether your own is open already was not found out: the forge could not be reached") {
+					t.Fatalf("the late look-up: %d\n%s%s", code, out, errOut)
+				}
+			})
+		}
+	}
+}
+
+// Only a refusal with 409 or 422 starts the look-up: another one makes no
+// list call, although the own pull request is open.
+func TestForgePROpenOtherRefusalsAreNotLookedUp(t *testing.T) {
+	for _, kind := range []string{"github", "gitea", "gitlab"} {
+		for status, looked := range map[int]bool{400: false, 401: false, 403: false, 404: false, 409: true, 410: false, 422: true, 500: false} {
+			t.Run(fmt.Sprintf("%s/%d", kind, status), func(t *testing.T) {
+				f := fakeforge.New(t, kind)
+				home := forgeHome(t, f)
+				open := []string{"pr", "open", "--repository=https://" + f.Host + "/team/app.git", "--title", "Fix", "--body-file", "-",
+					"--head", "feat/x", "--base", "main"}
+				if code, _, errOut := runForge(t, home, "text", open...); code != exitOK {
+					t.Fatalf("the first open: %d %s", code, errOut)
+				}
+				f.SetPull(1, func(p *fakeforge.Pull) { p.Author = "example-bot" })
+				f.OpenRefusal, f.OpenStatus = "refused", status
+				code, out, _ := runForge(t, home, "text", open...)
+				lists := 0
+				for _, r := range f.Requests {
+					if strings.HasPrefix(r, "GET ") && (strings.HasSuffix(r, "/pulls") || strings.HasSuffix(r, "/merge_requests")) {
+						lists++
+					}
+				}
+				if (code == exitOK) != looked || strings.Contains(out, "It was open already") != looked || (lists > 0) != looked {
+					t.Fatalf("%d with %d list calls:\n%s", code, lists, out)
 				}
 			})
 		}

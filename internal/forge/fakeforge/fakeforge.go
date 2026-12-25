@@ -79,6 +79,8 @@ type Pull struct {
 	Author, MergedBy string
 	// Fork is the repository the head branch is in, "" for Repo itself.
 	Fork string
+	// NoAuthor makes the forge name no account that opened it.
+	NoAuthor bool
 
 	// meta is each comment's author and time, by index.
 	meta []meta
@@ -175,10 +177,14 @@ type Forge struct {
 	// define, by name, with their IDs.
 	repoLabels, orgLabels map[string]int64
 	// OpenRefusal, when set, is the message every open is refused with, at
-	// the status the forge refuses a second pull request with. ListStatus,
+	// OpenStatus, or when that is 0 at the status the forge refuses a second
+	// pull request with. NoFilters makes the list ignore every filter it is
+	// asked for, as a forge that does not know them would. ListStatus,
 	// when set, is the status the list of pull requests answers; ListPage
 	// caps its pages; OnList runs after each page is served.
 	OpenRefusal          string
+	OpenStatus           int
+	NoFilters            bool
 	ListStatus, ListPage int
 	OnList               func(pulls map[int64]*Pull)
 	// Requests is every request, as "METHOD PATH" (the escaped path, without
@@ -451,6 +457,9 @@ func (f *Forge) open(w http.ResponseWriter, in map[string]any) {
 	p.Draft, _ = in["draft"].(bool)
 	refused := map[string]int{"github": 422, "gitea": 409, "gitlab": 409}[f.Kind]
 	if f.OpenRefusal != "" {
+		if f.OpenStatus != 0 {
+			refused = f.OpenStatus
+		}
 		w.WriteHeader(refused)
 		fmt.Fprintf(w, `{"message":%q}`, f.OpenRefusal)
 		return
@@ -484,6 +493,9 @@ func (f *Forge) list(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	keep := func(p *Pull) bool {
+		if f.NoFilters {
+			return true
+		}
 		if st := q.Get("state"); (st == "open" || st == "opened") && p.State != "" {
 			return false
 		}
@@ -598,6 +610,9 @@ func (f *Forge) wire(p *Pull) map[string]any {
 		if n := p.fileCount(); n >= 0 {
 			out["changed_files"] = n
 		}
+	}
+	if p.NoAuthor {
+		out["user"], out["author"] = nil, nil
 	}
 	return out
 }

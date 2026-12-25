@@ -3959,14 +3959,15 @@ credential.
   `Draft: ` (GitLab), unless the title already has one. A forge's refusal
   is reported with the forge's own message.
 - **`open` again, after an answer that came too late.** The command waits
-  20 seconds for the forge, which can make the pull request and answer
+  20 seconds for each answer of the forge, which can make the pull request and answer
   later. The error then says that the forge may have opened it, and to run
   the same command again. The forge refuses a second pull request for the
   same branches (409 on Gitea and GitLab, 422 on GitHub), and only after
   such a refusal the command looks for the first:
   - It answers with a pull request that is open, from the same branch of
     this repository itself into the same base, and opened by the home's own
-    account. It says "It was open already: nothing was opened, and its title
+    account. Where several members share one forge account, the branch is
+    what tells them apart. It says "It was open already: nothing was opened, and its title
     and body are unchanged." (`existing` in `--json`), and shows the head
     commit, which follows the branch. Its title, URL and labels are cut to
     300 bytes each.

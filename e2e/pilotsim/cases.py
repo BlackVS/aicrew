@@ -689,7 +689,8 @@ def f4_busy(d, q, ids, a, expect):
            "coordinator: the offer to the busy worker was not refused agent_busy at begin: exit %s, %s" % (code, ans))
 
 
-PAUSED = "The worker is paused by the operator, so this offer waits until the resume."
+PAUSED = ("The worker is paused by the operator: it starts no new turn until the resume, so this offer waits "
+          "unless a turn that still runs accepts it.")
 WITHDRAW = re.compile(r"`(aicrew-agent step withdraw --attempt (\S+) --task (\S+))`")
 
 

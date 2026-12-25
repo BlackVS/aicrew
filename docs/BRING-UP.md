@@ -1014,11 +1014,12 @@ What a pause holds, and what it does not:
 - **Held:** new turns. A message or a nudge starts none until the resume.
 - **A turn that runs** goes on to its end. It may still send messages,
   accept an offer and open a pull request.
-- **An offer** to a paused worker is accepted by aicrewd and waits. The
-  coordinator is told in the answer to its offer that the worker or the
-  team is paused, with the command that withdraws the offer, so that it can
-  give the task to another worker. It is not told of a pause that comes
-  after the offer. When an offer expires, that alone releases neither the
+- **An offer** to a paused worker is accepted by aicrewd and waits for the
+  resume, unless a turn that still runs accepts it. The coordinator
+  is told in the answer to its offer that the worker or the team is paused,
+  with the command that withdraws the offer, so that it can give the task
+  to another worker. It is not told of a pause that comes after the offer.
+  When an offer expires, that alone releases neither the
   task nor the worker: the coordinator has to withdraw it.
 - **Messages** to the member wait and arrive after the resume.
 - **Credentials and rights** stay as they are: the member's name on the

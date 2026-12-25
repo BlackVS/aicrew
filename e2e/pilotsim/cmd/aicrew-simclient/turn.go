@@ -621,7 +621,6 @@ func (m *member) openPull(ctx context.Context, b brief, wt string) error {
 	if err := m.commitAndPush(ctx, wt, b.Branch, file, "sim: task "+b.Task); err != nil {
 		return err
 	}
-	var opened agent.PullReport
 	text := "The pilot simulation's change for task " + b.Task + " (attempt " + b.Attempt + ").\n"
 	stdin, body := text, "-"
 	if m.reviewCommand() {
@@ -635,12 +634,82 @@ func (m *member) openPull(ctx context.Context, b brief, wt string) error {
 		}
 		stdin, body = "", path
 	}
-	if err := m.agentJSON(ctx, wt, stdin, &opened, "forge", "pr", "open", "--title", "sim: task "+b.Task,
-		"--body-file", body); err != nil {
-		return err
+	open := func() (rep agent.PullReport, err error) {
+		err = m.agentJSON(ctx, wt, stdin, &rep, "forge", "pr", "open", "--title", "sim: task "+b.Task, "--body-file", body)
+		return rep, err
+	}
+	began := m.now()
+	opened, err := open()
+	if err != nil {
+		if !noAnswer(err) {
+			return err
+		}
+		// A slow host is not the case's failure: the turn tries once more.
+		m.note("The forge did not answer the open in %s; trying once more.", m.now().Sub(began).Round(time.Millisecond))
+		if opened, err = m.reopen(ctx, wt, open); err != nil {
+			return err
+		}
 	}
 	m.note("Pull request #%d: %s, opened at head %s.", opened.Pull.Number, opened.Pull.URL, opened.Pull.HeadCommit)
 	return m.requestReview(ctx, wt, opened.Pull.Number, false)
+}
+
+// noAnswer reports whether a forge command failed for want of an answer: the
+// forge could not be reached in time, or the command's limit ended while it
+// read the answer's body, which the command reports as an answer that is not
+// JSON. Client.Timeout is net/http's own word for that limit; an answer
+// that is not JSON for any other reason is the forge's answer.
+func noAnswer(err error) bool {
+	s := err.Error()
+	return strings.Contains(s, forge.ErrUnreachable.Error()) ||
+		strings.Contains(s, forge.ErrNotJSON.Error()) && strings.Contains(s, "Client.Timeout")
+}
+
+// reopen is the second try of an open that the forge did not answer in the
+// command's time. The forge can have made the pull request all the same, or
+// make it while this one asks, and refuses a second one: so it looks for it
+// before the try and after one that failed.
+func (m *member) reopen(ctx context.Context, wt string, open func() (agent.PullReport, error)) (agent.PullReport, error) {
+	n, err := m.pullAtHead(ctx, wt)
+	if err != nil {
+		return agent.PullReport{}, err
+	}
+	if n == 0 {
+		opened, failed := open()
+		if failed == nil {
+			return opened, nil
+		}
+		if n, err = m.pullAtHead(ctx, wt); err != nil || n == 0 {
+			return agent.PullReport{}, errors.Join(failed, err)
+		}
+	}
+	var shown agent.PullReport
+	err = m.agentJSON(ctx, wt, "", &shown, "forge", "pr", "show", "--pr", fmt.Sprint(n))
+	return shown, err
+}
+
+// pullAtHead is the number of the pull request whose head is the worktree's
+// commit, 0 for none. Gitea keeps each one's head as refs/pull/N/head.
+func (m *member) pullAtHead(ctx context.Context, wt string) (int64, error) {
+	head, code, err := m.run(ctx, wt, "", "git", "rev-parse", "HEAD")
+	if err != nil || code != 0 {
+		return 0, fmt.Errorf("git rev-parse exited %d: %v %s", code, err, strings.TrimSpace(string(head)))
+	}
+	refs, code, err := m.run(ctx, wt, "", "git", "ls-remote", "origin", "refs/pull/*/head")
+	if err != nil || code != 0 {
+		return 0, fmt.Errorf("git ls-remote exited %d: %v %s", code, err, strings.TrimSpace(string(refs)))
+	}
+	for _, line := range strings.Split(string(refs), "\n") {
+		sha, ref, _ := strings.Cut(strings.TrimSpace(line), "\t")
+		if sha != strings.TrimSpace(string(head)) {
+			continue
+		}
+		var n int64
+		if _, err := fmt.Sscanf(ref, "refs/pull/%d/head", &n); err == nil {
+			return n, nil
+		}
+	}
+	return 0, nil
 }
 
 // commitAndPush commits file in the worktree and pushes the branch with the

@@ -1777,7 +1777,8 @@ member:
 - **What it leaves alone.** A pause never touches attempts, reservations or
   sessions. A turn already running ends normally and may still read its
   inbox.
-- **An offer to a paused worker** is accepted and waits for the resume.
+- **An offer to a paused worker** is accepted and waits for the resume,
+  unless a turn that still runs accepts it.
   The settle's answer says `worker_paused` (CREW-CONTRACT.md, "Attempt
   steps"), and `aicrew-agent step offer` prints it as a sentence in
   `next_action`, with the withdraw command.
@@ -3787,8 +3788,9 @@ the step with aimem's reason, and nothing is sent.
   The answer itself has a `next_action` where there is something to do. A
   committed offer has one while a pause holds its worker: it says that the
   worker or the team is paused and that the offer waits until the resume,
-  and names the withdraw command with both IDs. `step recover` says the
-  same of an offer that it finishes. An offer that `run` finishes in the
+  unless a turn that still runs accepts it, and names the
+  withdraw command with both IDs. `step recover` says the same of an offer
+  that it finishes. An offer that `run` finishes in the
   background prints nothing, so its pause is not told; `aicrew-agent
   attempts` shows the offer as open.
 

@@ -247,6 +247,11 @@ for its own documents.
   readable by its owner only, and checks that an existing secret file is
   private (mode bits on Unix, the effective DACL on Windows).
   `privatefiletest` weakens a file for tests only.
+- `internal/exetemp`: for tests only, a temporary directory for executables
+  that a test copies and runs. On Windows a service may still use one when the
+  test ends: the test then passes, logs who used it, and leaves the directory
+  `aicrew-test-exe-*` in the system's temporary directory, where it may be
+  deleted. A process that the test itself left running fails the test.
 - `internal/managedfiles`: the managed-file rerun rule (docs/WORKSPACE.md,
   "Managed files and repeated setup"), shared by `aicrew-agent join` and
   `aicrew architect init`.

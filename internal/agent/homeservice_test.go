@@ -866,13 +866,22 @@ func TestHomeServiceProcess(t *testing.T) {
 	}
 }
 
-func servicePID(t *testing.T, log string) (pid int) {
+func servicePID(t *testing.T, log string) int {
 	t.Helper()
-	i := strings.LastIndex(log, " pid=")
-	if _, err := fmt.Sscanf(log[i:], " pid=%d", &pid); err != nil {
-		t.Fatalf("no pid in the log: %v\n%s", err, log)
+	pid, err := lastPID(log)
+	if err != nil {
+		t.Fatal(err)
 	}
 	return pid
+}
+
+// lastPID is the last pid that log names.
+func lastPID(log string) (pid int, err error) {
+	i := max(strings.LastIndex(log, " pid="), 0)
+	if _, err := fmt.Sscanf(log[i:], " pid=%d", &pid); err != nil {
+		return 0, fmt.Errorf("no pid in the log: %w\n%s", err, log)
+	}
+	return pid, nil
 }
 
 // A service that refuses to start: its last line is logged, cleaned.
@@ -954,16 +963,26 @@ func TestServeHomeStopEndsTheService(t *testing.T) {
 		if !strings.HasPrefix(msg, "stop requested") {
 			return
 		}
+		// This runs in ServeHome's goroutine: a t.Fatal here would end it
+		// before it returns, and the test would wait for it.
 		os.Remove(started)
-		p, err := os.FindProcess(servicePID(t, s.logs.String()))
+		pid, err := lastPID(s.logs.String())
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		p, err := os.FindProcess(pid)
 		if err != nil {
 			t.Error(err)
 			return
 		}
 		_ = p.Kill()
-		waitFor(t, "the service's end", func() bool {
+		if !comesWithin(hangGuard, func() bool {
 			return probeHomeService(context.Background(), s.cfg.Home).state == serviceAbsent
-		})
+		}) {
+			t.Error("timed out waiting for the service's end")
+			return
+		}
 		// The time in which a wrong warning or start would come.
 		time.Sleep(serviceEndHold + 500*time.Millisecond)
 	})
@@ -997,10 +1016,14 @@ func TestServeHomeSessionEndStartsNoService(t *testing.T) {
 			os.Setenv(fakeTurnSleepEnv, (2 * hangGuard).String())
 		case msg == "turn ended":
 			turnEnded.Store(true)
-			pending.Store(!fileExists(filepath.Join(dir, "version-done")))
 			if err := os.WriteFile(filepath.Join(dir, "version-go"), nil, 0o600); err != nil {
 				t.Error(err)
 			}
+			// Only a version check that still runs answers now. One that ran
+			// into its bound was ended by it and never does.
+			pending.Store(comesWithin(serviceVersionTimeout+time.Second, func() bool {
+				return fileExists(filepath.Join(dir, "version-done"))
+			}))
 			// The time in which a wrong start would come.
 			time.Sleep(time.Second)
 		}
@@ -1038,11 +1061,11 @@ func TestServeHomeSessionEndStartsNoService(t *testing.T) {
 	if !turnEnded.Load() {
 		t.Fatalf("no turn ended with the session:\n%s", s.logs.String())
 	}
-	if !pending.Load() {
-		t.Log("the version was asked for longer than its bound, so no start was pending")
-	}
 	if fileExists(filepath.Join(dir, "service-env")) {
 		t.Error("a service was started after the session's end")
+	}
+	if !pending.Load() && !t.Failed() {
+		t.Skip("not tested: the version was asked for longer than its bound, so no start was pending")
 	}
 }
 

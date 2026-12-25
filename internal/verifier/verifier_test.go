@@ -177,6 +177,18 @@ func (f *fakeAimem) client(t *testing.T, fx fixture) *Client {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return patient(t, c)
+}
+
+// patient is c with the hang guard as its call budget, for the tests that
+// expect an answer: the product's own, checked here, is a time a loaded
+// machine can need for one local call.
+func patient(t *testing.T, c *Client) *Client {
+	t.Helper()
+	if c.budget != Budget {
+		t.Fatalf("a new client's budget is %v, want %v", c.budget, Budget)
+	}
+	c.budget = hangGuard
 	return c
 }
 
@@ -505,7 +517,7 @@ func TestTLSTrust(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = cl.Redeem(context.Background(), redeemReq(fx))
+			_, err = patient(t, cl).Redeem(context.Background(), redeemReq(fx))
 			if c.ok {
 				if err != nil {
 					t.Fatal(err)
@@ -606,6 +618,7 @@ func TestBearerFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	patient(t, c)
 
 	// Missing file.
 	_, err = c.Redeem(context.Background(), redeemReq(fx))

@@ -454,7 +454,8 @@ func opencodeServe(ctx context.Context, p discoveryEnv, path, home string, skill
 	pr, pw := io.Pipe()
 	cmd.Stdout, cmd.Stderr = pw, pw
 	if err := cmd.Start(); err != nil {
-		return Discovery{}, false, fmt.Errorf("opencode could not be run: %w", err)
+		// Start refuses once the ceiling has passed: that is the ceiling.
+		return Discovery{}, errors.Is(err, context.DeadlineExceeded), fmt.Errorf("opencode could not be run: %w", err)
 	}
 	defer func() { cancel(); cmd.Wait(); pw.Close() }()
 	pwc := make(chan string, 1)

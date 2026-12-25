@@ -152,6 +152,22 @@ func (s *stub) client(t *testing.T, fx fixture) *Client {
 	if err := c.CheckCredential(); err != nil {
 		t.Fatal(err)
 	}
+	return patient(t, c)
+}
+
+// hangGuard is the one time limit of this package's tests: only a hang
+// reaches it.
+const hangGuard = 300 * time.Second
+
+// patient is c with the hang guard as its call budget, for the tests that
+// expect an answer: the product's own, checked here, is a time a loaded
+// machine can need for one local call.
+func patient(t *testing.T, c *Client) *Client {
+	t.Helper()
+	if c.budget != Budget {
+		t.Fatalf("a new client's budget is %v, want %v", c.budget, Budget)
+	}
+	c.budget = hangGuard
 	return c
 }
 
@@ -385,7 +401,7 @@ func TestTrustAndBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	var e *Error
-	if _, err := call(other, path); !errors.As(err, &e) || e.Reason != "tls_untrusted" || !e.Retryable {
+	if _, err := call(patient(t, other), path); !errors.As(err, &e) || e.Reason != "tls_untrusted" || !e.Retryable {
 		t.Fatalf("a wrong pin: %v", err)
 	}
 	c = s.client(t, fx)

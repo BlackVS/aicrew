@@ -801,6 +801,8 @@ func TestWorkerSubmitsAnyway(t *testing.T) {
 // made, if any. Another failure, or a second one, fails the turn.
 func TestWorkerTriesATimedOutOpenOnceMore(t *testing.T) {
 	const late = "forge pr open: the forge could not be reached: context deadline exceeded"
+	const cut = "forge pr open: the forge's answer is not JSON: context deadline exceeded (Client.Timeout or context cancellation while reading body)"
+	const short = "forge pr open: the forge's answer is not JSON: unexpected EOF"
 	const exists = "forge pr open: the forge refused the request: pull request already exists for these targets"
 	const other = "0000000000000000000000000000000000000001\trefs/pull/6/head\n"
 	const made = other + tHead + "\trefs/pull/7/head\n"
@@ -814,6 +816,8 @@ func TestWorkerTriesATimedOutOpenOnceMore(t *testing.T) {
 		{"the forge made none", []string{late}, []string{other}, 2, false},
 		{"the forge makes it during the second try", []string{late, exists}, []string{other, made}, 2, false},
 		{"no answer twice", []string{late, late}, []string{other, other}, 2, true},
+		{"the limit ended in the answer's body", []string{cut}, []string{made}, 1, false},
+		{"the answer's body is cut short", []string{short}, nil, 1, true},
 		{"refused", []string{exists}, nil, 1, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -834,7 +838,7 @@ func TestWorkerTriesATimedOutOpenOnceMore(t *testing.T) {
 			}
 			doc := readHandoff(t, f.home)
 			if (recordedPull(doc) == 7) == c.fails || f.called("aicrew-agent forge pr label add --pr 7") == c.fails ||
-				strings.Contains(doc, "The forge did not answer the open in 0s") != (c.errs[0] == late) {
+				strings.Contains(doc, "The forge did not answer the open in 0s") != (c.errs[0] == late || c.errs[0] == cut) {
 				t.Fatalf("calls %v; handoff:\n%s", f.calls, doc)
 			}
 		})

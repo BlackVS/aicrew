@@ -641,7 +641,7 @@ func (m *member) openPull(ctx context.Context, b brief, wt string) error {
 	began := m.now()
 	opened, err := open()
 	if err != nil {
-		if !strings.Contains(err.Error(), forge.ErrUnreachable.Error()) {
+		if !noAnswer(err) {
 			return err
 		}
 		// A slow host is not the case's failure: the turn tries once more.
@@ -652,6 +652,17 @@ func (m *member) openPull(ctx context.Context, b brief, wt string) error {
 	}
 	m.note("Pull request #%d: %s, opened at head %s.", opened.Pull.Number, opened.Pull.URL, opened.Pull.HeadCommit)
 	return m.requestReview(ctx, wt, opened.Pull.Number, false)
+}
+
+// noAnswer reports whether a forge command failed for want of an answer: the
+// forge could not be reached in time, or the command's limit ended while it
+// read the answer's body, which the command reports as an answer that is not
+// JSON. Client.Timeout is net/http's own word for that limit; an answer
+// that is not JSON for any other reason is the forge's answer.
+func noAnswer(err error) bool {
+	s := err.Error()
+	return strings.Contains(s, forge.ErrUnreachable.Error()) ||
+		strings.Contains(s, forge.ErrNotJSON.Error()) && strings.Contains(s, "Client.Timeout")
 }
 
 // reopen is the second try of an open that the forge did not answer in the

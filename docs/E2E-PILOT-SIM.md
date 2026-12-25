@@ -798,8 +798,9 @@ nothing to do ends, and the launcher's next message starts the next one.
   seconds, as on a loaded host, the same turn notes the measured time in
   its handoff and tries once more. It first looks for a pull request at its
   commit (`refs/pull/N/head`), since the forge can have made it all the
-  same, and then goes on with that one. A second open without an answer
-  fails the turn, and with it the run. Later turns read the pull request with
+  same, and then goes on with that one. After a second open that fails it
+  looks once more, and goes on with a pull request it finds; with none, the
+  turn fails, and with it the run. Later turns read the pull request with
   `forge pr show` and wait while `review-this` or `hands-reviewing` is on.
   A `RETURN_TO_IMPLEMENTATION` from sim-hands at the head, or failed
   checks once the review is done, gets a new commit, the stale

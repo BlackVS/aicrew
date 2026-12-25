@@ -242,8 +242,9 @@ func (c *Crew) SettleStep(ctx context.Context, token, attemptID, requestKey stri
 		StepReport
 	}{requestKey, report})
 	var reply struct {
-		Settled bool   `json:"settled"`
-		Outcome string `json:"outcome"`
+		Settled      bool   `json:"settled"`
+		Outcome      string `json:"outcome"`
+		WorkerPaused string `json:"worker_paused"`
 	}
 	status, h, err := c.exchange(ctx, http.MethodPost, attemptsPath+"/"+url.PathEscape(attemptID)+"/settle",
 		"application/json", "", token, body, &reply, http.StatusOK, http.StatusAccepted)
@@ -251,6 +252,9 @@ func (c *Crew) SettleStep(ctx context.Context, token, attemptID, requestKey stri
 		return Settlement{}, err
 	}
 	set := Settlement{Settled: status == http.StatusOK && reply.Settled, Outcome: reply.Outcome}
+	if w := reply.WorkerPaused; w == pausedByTeam || w == pausedByMember {
+		set.WorkerPaused = w
+	}
 	if s, err := strconv.Atoi(h.Get("Retry-After")); err == nil && s > 0 {
 		set.RetryAfter = time.Duration(s) * time.Second
 	}

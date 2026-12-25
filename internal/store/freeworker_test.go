@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -51,6 +52,12 @@ func (b *boardFeed) ready(t *testing.T, tasks ...string) {
 func freeText(a Attempt, reason, worker, list string) string {
 	return "Attempt " + a.ID + " of task hub-a/project-a/" + a.Task.TaskID + " closed (" + reason + "), so its worker " +
 		worker + " is free, " + list
+}
+
+// pausedText is freeText for a worker that a pause holds.
+func pausedText(a Attempt, reason, worker, list string) string {
+	return "Attempt " + a.ID + " of task hub-a/project-a/" + a.Task.TaskID + " closed (" + reason + "), and its worker " +
+		worker + " was paused at that moment, " + list
 }
 
 // When an attempt that held a worker closes, the coordinators get the READY
@@ -163,9 +170,9 @@ func TestAFinalizeTellsAStoppedOrPausedCoordinator(t *testing.T) {
 	if err != nil || got.State != AttemptClosed {
 		t.Fatalf("finalize: %+v %v", got, err)
 	}
-	want := freeText(got, "finalized", "builder",
+	want := pausedText(got, "finalized", "builder",
 		"1 task is READY on the board in project project-a with no open attempt of the team: task-2.")
-	if n := freeNotices(t, s, e.tm.ID, e.lead); len(n) != 1 || n[0] != want {
+	if n := readyLists(t, s, e.tm.ID, e.lead); len(n) != 1 || n[0] != want {
 		t.Fatalf("stored for the stopped, paused coordinator: %q", n)
 	}
 	if e.lead.sess, err = s.StartSession(ctx, e.lead.caller, "start-lead-2", e.tm.ID); err != nil {
@@ -333,4 +340,95 @@ func readyLists(t *testing.T, s *Store, teamID string, m crewMember) []string {
 		}
 	}
 	return out
+}
+
+// A close whose worker a pause holds, its own or the team's, still lists
+// the READY tasks, in the attempt's project and in another one, and calls
+// the worker paused, not free. After the resume a close calls it free.
+func TestACloseDoesNotCallAPausedWorkerFree(t *testing.T) {
+	for _, whose := range []string{"member", "team"} {
+		t.Run(whose, func(t *testing.T) {
+			ctx := context.Background()
+			s, _ := openTemp(t)
+			now := clock(s)
+			e := newExecTeam(t, s)
+			rc, op := ReconcilerCaller(), operator(t)
+			a := e.offer(t, "o1", "task-1")
+			*now = now.Add(time.Minute)
+			if _, err := s.RecordTeamGrants(ctx, rc, e.tm.ID, TeamGrantsRead{HubID: "hub-a", State: GrantsEnabled, At: *now,
+				Grants: []TeamGrant{{HubID: "hub-a", ProjectID: "project-a"}, {HubID: "hub-a", ProjectID: "project-b"}}}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.RecordBoardPage(ctx, rc, "hub-a", BoardPage{Cursor: "c1", Changes: []BoardChange{
+				readyChange("task-2", 2, *now),
+				{ProjectID: "project-b", TaskID: "b-1", Revision: 2, From: "BACKLOG", To: "READY", At: *now}}}); err != nil {
+				t.Fatal(err)
+			}
+			held := ""
+			if whose == "member" {
+				held = e.builder.agent.ID
+			}
+			if _, err := s.SetPause(ctx, op, "p1", e.tm.ID, held, true, "looked at"); err != nil {
+				t.Fatal(err)
+			}
+			closed, err := e.release(t, "r1", a)
+			if err != nil || closed.State != AttemptClosed {
+				t.Fatalf("release: %+v %v", closed, err)
+			}
+			ownList := "1 task is READY on the board in project project-a with no open attempt of the team: task-2."
+			otherList := "1 task is READY on the board in project project-b with no open attempt of the team: b-1."
+			want := pausedText(closed, "withdrawn", "builder", ownList) + "\n" +
+				"A worker of the team, builder, has no open attempt and was paused at that moment, " + otherList
+			if got := strings.Join(readyLists(t, s, e.tm.ID, e.lead), "\n"); got != want {
+				t.Fatalf("closed under a pause:\n got %q\nwant %q", got, want)
+			}
+
+			if _, err := s.SetPause(ctx, op, "p2", e.tm.ID, held, false, ""); err != nil {
+				t.Fatal(err)
+			}
+			if closed, err = e.release(t, "r2", e.offer(t, "o2", "task-1")); err != nil {
+				t.Fatal(err)
+			}
+			want += "\n" + freeText(closed, "withdrawn", "builder", ownList) + "\nA worker of the team, builder, is free, " + otherList
+			if got := strings.Join(readyLists(t, s, e.tm.ID, e.lead), "\n"); got != want {
+				t.Fatalf("closed after the resume:\n got %q\nwant %q", got, want)
+			}
+		})
+	}
+}
+
+// With one worker paused, its waiting offer is withdrawn and the task is
+// offered to the other worker, which accepts it while the pause lasts.
+func TestAnOfferTakenBackFromAPausedWorkerGoesToAnother(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	e := newExecTeam(t, s)
+	second := joinCrew(t, s, e.tm.ID, "second", RoleWorker)
+	if _, err := s.SetPause(ctx, operator(t), "p1", e.tm.ID, e.builder.agent.ID, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	first := e.offer(t, "o1", "task-1")
+	if first.State != AttemptOffered {
+		t.Fatalf("the offer to the paused worker: %+v", first)
+	}
+	req := e.offerReq("task-1")
+	req.WorkerAgentID = second.agent.ID
+	if _, err := s.OfferTask(ctx, e.lead.caller, e.port, "o2", req); !errors.Is(err, ErrTaskBusy) {
+		t.Fatalf("a second offer before the withdrawal: %v", err)
+	}
+	if out, err := e.release(t, "r1", first); err != nil || out.State != AttemptClosed || out.CloseReason != "withdrawn" {
+		t.Fatalf("the withdrawal: %+v %v", out, err)
+	}
+	a, err := s.OfferTask(ctx, e.lead.caller, e.port, "o3", req)
+	if err != nil || a.State != AttemptOffered || a.WorkerAgentID != second.agent.ID {
+		t.Fatalf("the offer to the other worker: %+v %v", a, err)
+	}
+	other := e
+	other.builder = second
+	if a = other.accept(t, "a1", a); a.State != AttemptRunning {
+		t.Fatalf("the other worker's accept: %+v", a)
+	}
+	if p, err := s.PauseFor(ctx, e.tm.ID, e.builder.agent.ID); err != nil || p == nil {
+		t.Fatalf("the first worker's pause: %+v %v", p, err)
+	}
 }

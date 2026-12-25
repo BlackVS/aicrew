@@ -492,6 +492,7 @@ func (s *StepServer) handle(ctx context.Context, call StepCall) StepAnswer {
 	ans := done(res)
 	switch {
 	case res.Settled && res.Outcome == "committed":
+		ans.NextAction = pausedNote(res)
 	case res.Settled:
 		ans.OK, ans.Status = false, StepRefused
 		ans.NextAction = "The step did not commit. Begin it again, or reconcile the attempt."
@@ -509,6 +510,22 @@ func (s *StepServer) handle(ctx context.Context, call StepCall) StepAnswer {
 		ans.NextAction = next
 	}
 	return ans
+}
+
+// pausedNote is what a committed offer's answer says when the operator's
+// pause holds its worker, or "". The offer waits, and the coordinator's
+// turn reads this answer alone.
+func pausedNote(r StepResult) string {
+	withdraw := "`aicrew-agent step withdraw --attempt " + r.AttemptID + " --task " + r.TaskID + "`"
+	switch r.WorkerPaused {
+	case pausedByMember:
+		return "The worker is paused by the operator, so this offer waits until the resume. " +
+			"To give the task to another worker, withdraw it with " + withdraw + ", then offer the task again."
+	case pausedByTeam:
+		return "The team is paused by the operator, so this offer waits until the resume, and so would an offer " +
+			"to any other worker. To take it back, use " + withdraw + "."
+	}
+	return ""
 }
 
 // taskNotReady is aimem's refusal of a claim on a task that is not READY.
@@ -572,8 +589,17 @@ func CallStep(ctx context.Context, home string, call StepCall) (StepAnswer, erro
 // recovered answers a recovery by its worst step: failed if one failed,
 // refused if one settled as not committed, pending if one is still pending,
 // and done only when every step committed.
-func recovered(results []StepResult, err error) StepAnswer {
-	ans := done(results)
+func recovered(results []StepResult, err error) (ans StepAnswer) {
+	ans = done(results)
+	defer func() {
+		// An offer recovered here is told of its worker's pause as one
+		// that settled at once is.
+		for _, r := range results {
+			if note := pausedNote(r); note != "" {
+				ans.NextAction = strings.TrimSpace(ans.NextAction + " " + note)
+			}
+		}
+	}()
 	if err != nil {
 		ans.OK, ans.Status, ans.Error = false, StepFailed, answerErr(err).Error
 		return ans

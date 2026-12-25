@@ -494,6 +494,56 @@ case_f4() {
   member resume coordinator
 }
 
+# ---- O2: an offer to a paused worker ----------------------------------------------------
+
+# as_printed NAME COMMAND: COMMAND, a command line an answer printed, run
+# as it stands in sim-coordinator with its home named as a turn's client
+# has it; its answer and exit are the fact NAME.
+as_printed() {
+  local code=0
+  dc exec -T -u member sim-coordinator env "AICREW_AGENT_HOME=$(mhome coordinator)" sh -c "$2" < /dev/null \
+    > "$CYC/$1.json" 2> "$CYC/$1.err" || code=$?
+  echo "$code" > "$CYC/$1.exit"
+  record "$1"
+}
+# O2: the operator pauses the worker; the coordinator's offer to it is
+# accepted, its answer says that the worker is paused and names the command
+# that withdraws it, and that command, run as printed, releases the task
+# and the worker while the pause lasts. After the resume the task is offered
+# to the same worker again: that answer names no pause, and the worker
+# accepts. Without the pause the first answer says nothing.
+case_o2() {
+  case_start O2
+  pinned
+  hold coordinator "case O2: its steps"
+  if faulted O2 "the operator pauses the worker before the offer"; then
+    hold worker "case O2: an offer to a paused worker"
+  else
+    member resume worker
+  fi
+  new_task O2
+  BODY=$(step_body offer) || fail "case $CYCLE: the body of the offer step on task $TASK"
+  must coordinator offer paused-offer "$BODY" --repository "$REPO_URL" --process
+  check_case O2 offer
+  local printed
+  printed=$(python3 "$SIM/cases.py" printed_withdraw "$CYC/facts.json" paused-offer) ||
+    fail "case $CYCLE: the offer's answer names no withdraw command ($CYC/paused-offer.json)"
+  as_printed paused-withdraw "$printed"
+  check_case O2 withdrawn
+  member resume worker
+  BODY=$(step_body offer) || fail "case $CYCLE: the body of the second offer step on task $TASK"
+  must coordinator offer resumed-offer "$BODY" --repository "$REPO_URL" --process
+  waitfor "the resumed worker's accept" 300 at 'running/working *'
+  hold worker "case O2: the accept"
+  check_case O2 accepted
+  close_task o2
+  member resume worker
+  member resume coordinator
+  # The next case, U1, counts the messages a member leaves unacknowledged.
+  waitfor "the team's acknowledgement of the case's messages" 300 team_state acked \
+    'all(v["unacknowledged"] == 0 for v in m.values())'
+}
+
 # ---- F5: stale steps --------------------------------------------------------------------
 
 # edit_status TEXT: the hub's admin edits TASK's next action to TEXT, at its

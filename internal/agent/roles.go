@@ -156,7 +156,12 @@ var guideRoles = []guideRole{
 		"wait on it, and never report a task as already offered because of one.\n\n" +
 		"**A worker is free.** A message that says a worker of the team is free lists the READY tasks of a project " +
 		"that no attempt of the team holds, never the task of an attempt that just closed: offer the next of them " +
-		"to a free worker by the process's order of pickup.\n\n" +
+		"to a free worker by the process's order of pickup. When it says that the worker was paused at that moment, " +
+		"offer the task to another free worker, or to that one: the offer's answer says whether it is still paused.\n\n" +
+		"**An offer to a paused worker.** The operator can pause a worker or the team. An offer is then still made, " +
+		"and its answer's `next_action` says that it waits until the resume. Either leave it, or withdraw it with " +
+		"the command it names and offer the task to another worker. A pause that comes after the offer is not told. " +
+		"An offer that expires releases neither the task nor the worker: withdraw it.\n\n" +
 		"**A pause your handoff claims.** When your handoff or notes say that you or the team are paused, " +
 		"raise one escalation with `/crew-escalate` on the task you are about to triage, category `intent`, " +
 		"asking \"am I paused?\", and meanwhile proceed with triage and offers as usual. Do not raise it again " +

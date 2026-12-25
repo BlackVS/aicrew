@@ -1010,6 +1010,25 @@ and `aicrew team resume --team-name crew` lets them go on. Check: <!-- check: pa
 team's state shows `paused` with the reason, and no longer after the
 resume.
 
+What a pause holds, and what it does not:
+- **Held:** new turns. A message or a nudge starts none until the resume.
+- **A turn that runs** goes on to its end. It may still send messages,
+  accept an offer and open a pull request.
+- **An offer** to a paused worker is accepted by aicrewd and waits. The
+  coordinator is told in the answer to its offer that the worker or the
+  team is paused, with the command that withdraws the offer, so that it can
+  give the task to another worker. It is not told of a pause that comes
+  after the offer. When an offer expires, that alone releases neither the
+  task nor the worker: the coordinator has to withdraw it.
+- **Messages** to the member wait and arrive after the resume.
+- **Credentials and rights** stay as they are: the member's name on the
+  hub, its rights and its tokens. A client that a person starts by hand in
+  the member's home can still send and receive.
+
+A member that must do and receive nothing is therefore not paused but
+removed ("Removing a member", below), and invited again later under the
+same aimem user: it then gets the same name back.
+
 A pause stops a member's next turn, not the one it runs. To know when no
 turn runs any more, for example before copying a member's home or
 upgrading it, pause with `--wait`:

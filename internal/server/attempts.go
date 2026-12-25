@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -473,6 +474,31 @@ type settleReply struct {
 	Settled bool        `json:"settled"`
 	Outcome string      `json:"outcome,omitempty"`
 	Attempt attemptView `json:"attempt"`
+	// WorkerPaused is whose pause holds the worker of an offer that waits:
+	// "team" or "member"; absent when none does.
+	WorkerPaused string `json:"worker_paused,omitempty"`
+}
+
+// offerPaused is settleReply's WorkerPaused, read at the answer: the pause
+// in force for the worker of a committed offer that it can still accept. The
+// offer is committed by then, so a pause that cannot be read is logged and
+// changes nothing in the answer.
+func (s *Server) offerPaused(ctx context.Context, a store.Attempt, set store.Settlement) string {
+	if set.Outcome != string(store.HintCommitted) || a.State != store.AttemptOffered || a.Declined ||
+		!time.Now().Before(a.OfferExpiresAt) {
+		return ""
+	}
+	p, err := s.store.PauseFor(ctx, a.TeamID, a.WorkerAgentID)
+	switch {
+	case err != nil:
+		s.log.Error("read the pause of an offer's worker", "attempt", a.ID, "err", err)
+		return ""
+	case p == nil:
+		return ""
+	case p.AgentID == "":
+		return "team"
+	}
+	return "member"
 }
 
 // stepReadBudget bounds every read-scope lookup of one settle request
@@ -506,7 +532,8 @@ func (s *Server) settle(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		s.refuseSession(w, r, attemptRefusal(err), false, set.RetryAfter)
 	case set.Settled:
-		writeJSON(w, http.StatusOK, settleReply{Settled: true, Outcome: set.Outcome, Attempt: viewOf(a)})
+		writeJSON(w, http.StatusOK, settleReply{Settled: true, Outcome: set.Outcome, Attempt: viewOf(a),
+			WorkerPaused: s.offerPaused(r.Context(), a, set)})
 	default:
 		w.Header().Set("Retry-After", strconv.Itoa(retrySeconds(set.RetryAfter)))
 		writeJSON(w, http.StatusAccepted, settleReply{Attempt: viewOf(a)})

@@ -21,6 +21,7 @@ The direct steps of F2-settle, F3-launcher, F4 and F5 (faults.sh):
     cases.py answer ANSWER_FILE EXIT               (a step's fact: {"exit": EXIT, "answer": the answer or null})
     cases.py succeeded FACTS NAME                  (the step NAME succeeded; a reservation step committed)
     cases.py attempt_id FACTS NAME                 (the attempt the step NAME's answer names)
+    cases.py printed_withdraw FACTS NAME           (O2: the withdraw command the step NAME's answer names)
     cases.py attempt_of STORE_DIR TASK             (the task's latest attempt)
     cases.py pinned STORE_DIR                      (an attempt carries the process pin step_body copies)
     cases.py settled STORE_DIR TASK STATE          (the latest attempt is STATE, with no step pending)
@@ -688,6 +689,49 @@ def f4_busy(d, q, ids, a, expect):
            "coordinator: the offer to the busy worker was not refused agent_busy at begin: exit %s, %s" % (code, ans))
 
 
+PAUSED = "The worker is paused by the operator, so this offer waits until the resume."
+WITHDRAW = re.compile(r"`(aicrew-agent step withdraw --attempt (\S+) --task (\S+))`")
+
+
+def printed_withdraw(ans):
+    """The withdraw command an offer's answer names, as (command, attempt, task), or None."""
+    m = WITHDRAW.search(ans.get("next_action") or "")
+    return m.groups() if m else None
+
+
+def o2_offer(d, q, ids, a, expect):
+    code, ans = answer_of(loadj(d, "facts.json", {}) or {}, "paused-offer")
+    expect(committed(code, ans), "coordinator: the offer to the paused worker did not commit: exit %s, %s" % (code, ans))
+    expect((ans.get("next_action") or "").startswith(PAUSED) and result_of(ans).get("worker_paused") == "member",
+           "coordinator: the offer's answer does not say that the worker is paused: %s" % ans)
+    named = printed_withdraw(ans)
+    expect(a and named and named[1:] == (a["id"], ids["task"]),
+           "coordinator: the offer's answer names %s, not the withdrawal of this offer" % (named,))
+    expect(a and a["state"] == "offered" and a["worker_agent_id"] == ids["worker"],
+           "aicrewd: the offer does not wait with the paused worker: %s" % (dict(a) if a else None))
+
+
+def o2_withdrawn(d, q, ids, a, expect):
+    code, ans = answer_of(loadj(d, "facts.json", {}) or {}, "paused-withdraw")
+    expect(committed(code, ans), "coordinator: the printed command did not withdraw the offer: exit %s, %s" % (code, ans))
+    expect(a and a["state"] == "closed" and a["close_reason"] == "withdrawn",
+           "aicrewd: the offer is not withdrawn: %s" % (dict(a) if a else None))
+    expect(open_work(q, ids["worker"]) == 0, "aicrewd: the paused worker still holds the withdrawn offer")
+    expect(holder_of(d)[0] != "held", "aimem still holds the task of the withdrawn offer")
+    expect(q("SELECT 1 FROM pauses WHERE agent_id = ?", ids["worker"]), "aicrewd: the worker's pause ended before the withdrawal")
+
+
+def o2_accepted(d, q, ids, a, expect):
+    code, ans = answer_of(loadj(d, "facts.json", {}) or {}, "resumed-offer")
+    expect(committed(code, ans) and "next_action" not in ans and "worker_paused" not in result_of(ans),
+           "coordinator: the offer after the resume did not commit, or still names a pause: exit %s, %s" % (code, ans))
+    expect(a and a["id"] == result_of(ans).get("attempt_id") and a["state"] == "running" and
+           a["worker_agent_id"] == ids["worker"],
+           "aicrewd: the resumed worker did not accept the new offer: %s" % (dict(a) if a else None))
+    expect(len(attempts_of(q, ids["task"])) == 2, "aicrewd: the task has %d attempts, not 2" %
+           len(attempts_of(q, ids["task"])))
+
+
 def f4_race(d, q, ids, a, expect):
     facts = loadj(d, "facts.json", {}) or {}
     steps = [answer_of(facts, "race-offer"), answer_of(facts, "race-claim")]
@@ -760,6 +804,9 @@ CHECKS = {
     ("P5", "submit"): p5_submit,
     ("P5", "anyway"): p5_anyway,
     ("P5", "pending"): p5_pending,
+    ("O2", "offer"): o2_offer,
+    ("O2", "withdrawn"): o2_withdrawn,
+    ("O2", "accepted"): o2_accepted,
     ("F2-begin", "begin"): f2_begin,
     ("F3-aicrewd", "restart"): f3_aicrewd,
     ("F3-hub", "restart"): f3_hub,
@@ -902,8 +949,8 @@ def check(case, point, d):
     expect = lambda ok, what: ok or errs.append(what)
     ids = loadj(d, "ids.json")
     q = db_of(os.path.join(d, "store"))
-    # A fault case reads the task's latest attempt: F1's lost claim closed one before it.
-    a = latest(q, ids.get("task", "")) if case.startswith("F") else attempt_of(q, ids.get("task", ""))
+    # These read the task's latest attempt: F1's lost claim and O2's withdrawal closed one before it.
+    a = latest(q, ids.get("task", "")) if case.startswith("F") or case == "O2" else attempt_of(q, ids.get("task", ""))
     if a is None and case != "P3" and not case.startswith(NO_ATTEMPT_NEEDED):
         return ["aicrewd: the task %s has no single attempt" % ids.get("task")]
     CHECKS[(case, point)](d, q, ids, a, expect)
@@ -927,6 +974,11 @@ def main(argv):
             return 0 if result_of(ans).get("attempt_id") else 1
         settles = "settled" in result_of(ans)
         return 0 if code == 0 and ans.get("ok") and (not settles or committed(code, ans)) else 1
+    if len(argv) == 3 and argv[0] == "printed_withdraw":
+        with open(argv[1]) as f:
+            named = printed_withdraw(answer_of(json.load(f), argv[2])[1])
+        print(named[0] if named else "")
+        return 0 if named else 1
     if len(argv) == 3 and argv[0] == "attempt_of":
         a = latest(db_of(argv[1]), argv[2])
         print(a["id"] if a else "")

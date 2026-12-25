@@ -1267,8 +1267,8 @@ it.
 After the two cycles, `e2e/pilotsim/cases.sh` runs the pilot cases of
 [DESIGN-PILOT-SIMULATION.md](DESIGN-PILOT-SIMULATION.md), section 6.2, in
 the order P2, P5, P4, the operator's own command line E2, the escalation
-case E1, the operator case O1, the unacknowledged case U1 (all four below),
-P1 and, after the fault cases
+case E1, the operator cases O1 and O2, the unacknowledged case U1 (all five
+below), P1 and, after the fault cases
 below, P3. Each is one fault on a cycle of its own, set
 through the stubs' scenario or the member's: `/sim/scenario/member.json`
 in each member's container, which only the script writes, and only while
@@ -1369,7 +1369,7 @@ point answered:
 The cycle then ends as every case's does, with the cycle's checks at the
 step done (the one escalation on the task answered by the operator).
 
-### The operator case
+### The operator cases
 
 O1 runs [BRING-UP.md](BRING-UP.md)'s "The operator during a cycle" by
 its own lines, in sim-aicrewd, where the operator's commands run
@@ -1384,6 +1384,22 @@ as every case's does: the coordinator's review, the operator's merge and
 the delivery record, with the cycle's checks at the step done (the one
 escalation on the task answered by the operator). No mirror is posted on
 the task: the document asks none of the operator.
+
+O2 is an offer to a paused worker (BRING-UP.md, "Pause and resume"). With
+both scripted members held, the runner takes the coordinator's steps
+itself ("The direct steps", below): it offers a task of its own to the
+worker, which the operator has paused. At the point `offer`, the offer is
+committed and waits, and its answer says that the worker is paused and
+names the withdraw command with the IDs of this offer. The runner then
+runs that command as it was printed. At the point `withdrawn`, the attempt
+is closed as withdrawn, the worker holds nothing, aimem holds no task, and
+the pause still stands. The operator then resumes the worker, and the
+runner offers the same task to it again. At the point `accepted`, that
+answer names no pause, and the worker's own turn has accepted the offer.
+A new offer to another worker during the pause is a test of the store
+(`TestAnOfferTakenBackFromAPausedWorkerGoesToAnother`), since the simulated
+team has one worker. Without the pause (`AICREW_SIM_SKIP_FAULT=O2`) the
+answer says nothing, and the checks at `offer` must fail.
 
 ### The unacknowledged case
 

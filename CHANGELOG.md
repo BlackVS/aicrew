@@ -12,6 +12,183 @@ of the pull requests merged since the last tag. A release's notes are that
 section, and the release workflow refuses a tag that has none
 (DEVELOPMENT.md, "Releasing").
 
+## [0.13.0] - 2026-12-24
+
+Fifteen pull requests since 0.12.0: #353 to #367. This release is about the
+members' messages. Each member of a team gets a name on the aimem hub, and
+the members write to each other by these names, within the directions the
+operator allows. By default the coordinator may write to every member. The
+operator can also remove a member from a team, and can wait until a paused
+member's turn has ended. aicrewd's store moves to schema 45, so this is a
+minor release.
+
+It is tested with aimem 0.31.0, on the hub and on each member's host,
+ai-skills 1.43.0 and Claude Code 2.1.286. Messages between members need
+aimem 0.28.0 or later on the hub and on each member's host. With an older
+one the members work as before, without messages.
+
+### Upgrade steps
+
+**First, the store: the upgrade is one-way.** aicrewd's store moves from
+schema 43 to 45 at its first start on this release: schema 44 holds the
+redemption of each session, 45 the members' hub names, the directions and
+the rights. An aicrewd of 0.12.0 or earlier refuses the migrated store
+("store schema is newer than this build"). **There is no supported way back
+to 0.12.0 once aicrewd 0.13.0 has started.** Before it swaps anything, the
+installer stops aicrewd and copies the store and the configuration beside
+themselves as `<file>.backup-<UTC time>`, and it keeps the previous binaries
+as `aicrewd.prev` and `aicrew.prev`. When the new release does not come up,
+the installer puts them back by itself.
+
+In this order:
+
+1. **Pause the team's members**, every one:
+
+   ```sh
+   aicrew member pause --team TEAM_ID --agent AGENT_ID --reason "the upgrade"
+   ```
+
+   The option `--wait` is new in this release, so it cannot help in this
+   upgrade. A pause stops the member's next turn, not the one it may be
+   running. So look on each member host before going on: the home's
+   `state/turns.json` has no `running` key, and `logs/turns.jsonl` gains no
+   line over a few seconds. Those files show no recorded turn in progress.
+   That is a sign, not proof: a turn does not show there when the launcher
+   could not save its state, and a launcher that read an unpaused state just
+   before the pause can still start a turn, with no fixed time that bounds
+   it. Repeat the check after waiting. Only a stopped service establishes
+   that no turn can start (docs/BRING-UP.md, "Upgrading a member"). From the
+   next upgrade on, `--wait` answers this from the operator's side.
+2. **The hub's aimem, to 0.28.0 or later** (tested with 0.31.0), as aimem's
+   own release notes say. aimem 0.28.0 is the first release with the
+   `team.names` operation, by which aicrewd gives a member its hub name. The
+   upgrade does not add it to a credential already issued: step 4 does.
+3. **aicrewd, on the hub host.** As root, rerun the installer at the new
+   tag:
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/BlackVS/aicrew/v0.13.0/install-aicrewd.sh | bash
+   ```
+
+   It migrates the store as said above, and also installs the operator's
+   `aicrew` of this release. Upgrade aicrewd before the members.
+4. **The hub's binding must carry `team.names`.** Do the one that applies,
+   before the members' launchers start on this release:
+   - The binding is still the per-operation files: move it to one peer
+     credential (docs/DEVELOPMENT.md, "Moving a hub to one peer
+     credential"). A credential that aimem 0.28.0 or later issues has
+     `team.names`.
+   - The binding is one peer credential that aimem 0.24.0 to 0.27.0 issued,
+     as after the upgrade to 0.12.0: add `team.names` to the credential's
+     list on the hub (docs/DEVELOPMENT.md, "Adding `team.names` to a peer
+     credential issued before aimem 0.28.0"). `aimem identity cred list`
+     shows the credentials with their lists. More than one can be `active`:
+     confirm first which one aicrewd uses, as that section says. The command
+     replaces the whole list, so give all eight operations:
+
+     ```sh
+     aimem identity cred operations --peer aicrew-service --credential ID \
+       --operation identity.redeem,reservation.read,team.register,team.read,board.read,task.read,review.read,team.names \
+       --hub https://AIMEM_HOST:AIMEM_PORT --admin-token-file ADMIN_TOKEN_FILE
+     ```
+
+     The bearer is unchanged: no file is carried to aicrewd's host, and
+     aicrewd is not restarted. A member whose launcher already runs this
+     release is restarted after this step.
+5. **Each member's host:** the member's aimem at the tested 0.31.0 (the
+   aimem line of docs/BRING-UP.md, "5. The tools"), then the three steps of
+   "Upgrading a member", in their order:
+   1. As that user, rerun the member one-liner:
+      - Linux and macOS:
+
+        ```sh
+        curl -fsSL https://raw.githubusercontent.com/BlackVS/aicrew/v0.13.0/boot.sh | bash
+        ```
+
+      - Windows, in a PowerShell window that is already open:
+
+        ```powershell
+        irm https://raw.githubusercontent.com/BlackVS/aicrew/v0.13.0/boot.ps1 | iex
+        ```
+
+      - Windows, from cmd or the Run dialog:
+
+        ```powershell
+        powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/BlackVS/aicrew/v0.13.0/boot.ps1 | iex"
+        ```
+
+      In a closed network, install from the aiforge export instead, as
+      README's closed-network forms show (`AICREW_BASE`).
+   2. Rerun join for each home: `aicrew-agent join --home HOME --json`. This
+      release changes the managed settings: they deny a turn the hub name's
+      key files, deliver the messages and allow the tools `send` and `find`.
+      So the report is `restart_required`, with `update` for
+      `.claude/settings.json` and the turn settings in its `changes`.
+      Without the rerun the launcher makes no key, and the member gets no
+      messages.
+   3. Restart the service: `aicrew-agent service restart --home HOME`. Skip
+      it for a member a person stopped.
+6. **Resume the members** paused in step 1, once each runs this release:
+   `aicrew member resume --team TEAM_ID --agent AGENT_ID`.
+7. **Check:** `aicrew team mail show --team-name TEAM` says
+   `coordinator -> all: on (default), applied: N rights on the hub`, with one
+   right for each member besides the coordinator. In the first minute after
+   aicrewd's start it can still say `applying`.
+
+**A team that is already up.** Each member is part of the table from its
+launcher's next start after the hub's binding carries `team.names`. A
+launcher asks for its member's name only at a start or a resume of its
+session. So do step 4 before step 5, or restart every member's service after
+step 4, the coordinator's too: without the coordinator's name no right is
+due.
+
+**After any later upgrade of a member's aimem,** restart that member's
+service: its launcher runs the home's local aimem service, which keeps the
+old version until then.
+
+### What changes
+
+- **A member's hub name** (#358, #359, #361): aicrewd ensures the name
+  through the hub's `team.names` operation. The launcher asks for it at each
+  start and resume, and join when it enters a session itself. The name's key
+  is made only once the home's settings deny a turn its files.
+  `aicrew-agent check` reports the name. A member without one works as
+  before.
+- **The home's local aimem service** (#362): the member's launcher runs it,
+  and starts it again when it ends, so that messages reach the member's
+  turns. `check` says whether it answers.
+- **Who may write to whom** (#363): `aicrew team mail show`, `on` and `off`.
+  aicrewd gives and withdraws the rights on the hub by the operator's table,
+  and keeps trying when the hub does not answer.
+- **Removing a member** (#364): `aicrew member remove`. A removal, and a
+  rebind to another hub user, first disables the member's hub name. When the
+  hub does not confirm that, the act is refused and can be repeated.
+- **Waiting for a pause** (#356): `aicrew member pause --wait` and `aicrew
+  team pause --wait` answer `idle` only when no turn runs and none can start
+  before a resume, and `unknown` for a member whose launcher does not say
+  so.
+- **Internal reviews in the team state** (#354): the count is unknown, with
+  the reason, when the coordinator accepted another pull request than the
+  one last reported.
+- **The merge job's escalation** (#355) says for each forge which component
+  records a merge a person made.
+- **The release script** (#353) no longer refuses a CHANGELOG section by
+  chance.
+- **The simulation** (#357, #360, #365, #366, #367) runs against aimem
+  0.31.0, has no bound on its whole length, and shows a team of the previous
+  release getting its names and rights.
+
+### Known limits
+
+- A member gets its hub name at a start or a resume, not when the hub's
+  binding changes.
+- After a removal, an ensure that the hub finishes late can leave the name
+  active. No new conversation opens, but the removed member can still write
+  in the ones the coordinator opened. Repeat the removal by the agent's ID,
+  which its answer prints.
+- With a hub's aimem older than 0.29.0 a long exchange can be held, and only
+  the hub's administrator releases it.
+
 ## [0.12.0] - 2026-12-18
 
 Thirty-three pull requests since 0.11.9: #320 to #351, and #284. This

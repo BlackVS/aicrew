@@ -22,11 +22,11 @@ func pausedText(whose, attempt string) string {
 	withdraw := "`aicrew-agent step withdraw --attempt " + attempt + " --task task-1`"
 	switch whose {
 	case "member":
-		return "The worker is paused by the operator, so this offer waits until the resume. To give the task to another " +
-			"worker, withdraw it with " + withdraw + ", then offer the task again."
+		return "The worker is paused by the operator: it starts no new turn until the resume, so this offer waits unless a turn " +
+			"that still runs accepts it. To give the task to another worker, withdraw it with " + withdraw + ", then offer the task again."
 	case "team":
-		return "The team is paused by the operator, so this offer waits until the resume, and so would an offer to any " +
-			"other worker. To take it back, use " + withdraw + "."
+		return "The team is paused by the operator: no member starts a new turn until the resume, so this offer waits unless a " +
+			"turn that still runs accepts it, and so would an offer to any other worker. To take it back, use " + withdraw + "."
 	}
 	return ""
 }

@@ -513,17 +513,18 @@ func (s *StepServer) handle(ctx context.Context, call StepCall) StepAnswer {
 }
 
 // pausedNote is what a committed offer's answer says when the operator's
-// pause holds its worker, or "". The offer waits, and the coordinator's
-// turn reads this answer alone.
+// pause holds its worker, or "". Only a turn that still runs can accept
+// the offer before the resume. The coordinator's turn reads this answer alone.
 func pausedNote(r StepResult) string {
 	withdraw := "`aicrew-agent step withdraw --attempt " + r.AttemptID + " --task " + r.TaskID + "`"
 	switch r.WorkerPaused {
 	case pausedByMember:
-		return "The worker is paused by the operator, so this offer waits until the resume. " +
+		return "The worker is paused by the operator: it starts no new turn until the resume, so this offer waits unless a " +
+			"turn that still runs accepts it. " +
 			"To give the task to another worker, withdraw it with " + withdraw + ", then offer the task again."
 	case pausedByTeam:
-		return "The team is paused by the operator, so this offer waits until the resume, and so would an offer " +
-			"to any other worker. To take it back, use " + withdraw + "."
+		return "The team is paused by the operator: no member starts a new turn until the resume, so this offer waits " +
+			"unless a turn that still runs accepts it, and so would an offer to any other worker. To take it back, use " + withdraw + "."
 	}
 	return ""
 }

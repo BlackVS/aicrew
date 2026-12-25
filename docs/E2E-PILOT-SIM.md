@@ -794,7 +794,12 @@ nothing to do ends, and the launcher's next message starts the next one.
   `--body-file FILE`. On a home whose `docs/ROLES.md` does not name
   `forge pr review` (an earlier release, whose wait counts such a file as
   uncommitted work), it opens the pull request on standard input, as it
-  did then. Later turns read the pull request with
+  did then. When the forge does not answer the open in the command's 20
+  seconds, as on a loaded host, the same turn notes the measured time in
+  its handoff and tries once more. It first looks for a pull request at its
+  commit (`refs/pull/N/head`), since the forge can have made it all the
+  same, and then goes on with that one. A second open without an answer
+  fails the turn, and with it the run. Later turns read the pull request with
   `forge pr show` and wait while `review-this` or `hands-reviewing` is on.
   A `RETURN_TO_IMPLEMENTATION` from sim-hands at the head, or failed
   checks once the review is done, gets a new commit, the stale

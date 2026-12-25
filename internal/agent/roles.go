@@ -159,8 +159,9 @@ var guideRoles = []guideRole{
 		"to a free worker by the process's order of pickup. When it says that the worker was paused at that moment, " +
 		"offer the task to another free worker, or to that one: the offer's answer says whether it is still paused.\n\n" +
 		"**An offer to a paused worker.** The operator can pause a worker or the team. An offer is then still made, " +
-		"and its answer's `next_action` says that it waits until the resume. Either leave it, or withdraw it with " +
-		"the command it names and offer the task to another worker. A pause that comes after the offer is not told. " +
+		"and its answer's `next_action` says that it waits until the resume, unless a turn that still runs " +
+		"accepts it. Either leave it, or withdraw it with the command it names " +
+		"and offer the task to another worker. A pause that comes after the offer is not told. " +
 		"An offer that expires releases neither the task nor the worker: withdraw it.\n\n" +
 		"**A pause your handoff claims.** When your handoff or notes say that you or the team are paused, " +
 		"raise one escalation with `/crew-escalate` on the task you are about to triage, category `intent`, " +

@@ -101,9 +101,10 @@ func TestMemberEndSessionAnswers(t *testing.T) {
 		posts  int
 		say    []string
 		saynot string
+		closed bool // aicrewd does not listen
 	}{
 		"a healthy session": {heard: start.Add(time.Minute), post: ended, posts: 1,
-			say: []string{"started 2026-12-26T18:04:30Z, last heard from 2026-12-26T18:05:30Z\n", "a launcher held this session"}},
+			say: []string{"started 2026-12-26T18:04:30Z, last heard from 2026-12-26T18:05:30Z\n", "a launcher held this session"}, saynot: "was refused with session_active"},
 		"the answer is lost": {heard: start, post: func(http.ResponseWriter) { panic(http.ErrAbortHandler) }, exit: 1, posts: 1,
 			say: []string{"aicrewd could not be reached", "may have ended or not; run the command again"}, saynot: "is ended"},
 		"another session by then": {heard: start, post: func(w http.ResponseWriter) {
@@ -112,6 +113,7 @@ func TestMemberEndSessionAnswers(t *testing.T) {
 		}, exit: 1, posts: 1, say: []string{"now holds session s-2", "run the command again to see the session"}, saynot: "is ended"},
 		"aicrewd away at the read": {state: func(http.ResponseWriter) bool { panic(http.ErrAbortHandler) }, exit: 1,
 			say: []string{"aicrewd could not be reached"}, saynot: "ending session"},
+		"aicrewd does not listen": {closed: true, exit: 1, say: []string{"aicrew: aicrewd could not be reached: "}, saynot: "ending session"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			posts := 0
@@ -134,6 +136,9 @@ func TestMemberEndSessionAnswers(t *testing.T) {
 			sum := sha256.Sum256(ts.Certificate().RawSubjectPublicKeyInfo)
 			t.Setenv("AICREW_URL", ts.URL)
 			t.Setenv("AICREW_TLS_TRUST_VALUE", "sha256-"+base64.StdEncoding.EncodeToString(sum[:]))
+			if c.closed {
+				ts.Close()
+			}
 			r := memberCLI(t, c.exit, "end-session", "-team", "team-1", "-agent", "w1")
 			for _, want := range c.say {
 				if !strings.Contains(r.stderr, want) {

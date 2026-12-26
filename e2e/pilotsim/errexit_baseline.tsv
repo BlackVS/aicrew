@@ -303,6 +303,10 @@ H7	e2e/pilotsim/faults.sh	launcher_log "$1" && python3 "$SIM/cases.py" said "$CY
 H7	e2e/pilotsim/faults.sh	docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(dc ps -q "sim-$1")"
 H2	e2e/pilotsim/faults.sh	if [ -n "$F8_SHORT" ] && launcher_said worker 2 'msg="the hub could not verify the new handle"'; then
 H2	e2e/pilotsim/faults.sh	if [ -n "$F8_LONG" ] && launcher_said indep 1 'msg="the team session is no longer held"'; then
+H2	e2e/pilotsim/faults.sh	f8_watch >/dev/null 2>&1 || true
+H2	e2e/pilotsim/faults.sh	px_logged aimem "$part" dropped_request || fail "AICREW_SIM_SKIP_FAULT=$SKIP: sim-px-aimem dropped no request of $part, so its event had another cause"
+H2	e2e/pilotsim/faults.sh	launcher_log "$role" || fail "case F8: sim-$role's log"
+H2	e2e/pilotsim/faults.sh	python3 "$SIM/cases.py" quiet "$CYC/serve-$role.log" "$CYC/mark-$role" || fail "AICREW_SIM_SKIP_FAULT=$SKIP: sim-$role's log has a failed verification without the case's fault, or cannot be read"
 H2	e2e/pilotsim/faults.sh	launcher_log "$role" || fail "case F8: sim-$role's log"
 H2	e2e/pilotsim/faults.sh	dc exec -T -u member sim-worker cat "$go.waiting" > "$CYC/turn.txt" || fail "case F8: the waiting turn's id"
 H2	e2e/pilotsim/faults.sh	dc exec -T -u member sim-worker sh -c 'cat "$1/logs/turns.jsonl"' sh "$(mhome worker)" > "$CYC/turns-worker.jsonl" || fail "case F8: the worker's turn records"

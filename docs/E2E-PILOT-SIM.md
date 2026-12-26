@@ -1770,7 +1770,11 @@ F6's when the attempt is never closed. Without their faults:
 - F5-delay's coordination answer comes in time;
 - F6-unreachable's hub stays reachable, and the attempt closes during the
   65 seconds;
-- F8's part never logs its event, and the case ends at the point `outage`.
+- F8's part never logs its event, and the case ends at the point `outage`
+  after 780 seconds. The run then reads that member's log and fails if a
+  verification failed there all the same, or if the other part's fault did
+  not show: its event in the member's log, and a request that
+  `sim-px-aimem` dropped for it.
 
 Each such run first runs the parts of its case before the skipped one,
 with their faults.

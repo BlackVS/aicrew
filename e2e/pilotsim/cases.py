@@ -33,6 +33,7 @@ The direct steps of F2-settle, F3-launcher, F4 and F5 (faults.sh):
     cases.py lose FACTS                            (F4-lost: the race's loser answers as a lost step)
     cases.py held DIR                              (the snapshot's task is held in aimem)
     cases.py said LOG MARK N TEXT                  (F8: N or more lines of LOG after line MARK have TEXT)
+    cases.py quiet LOG MARK_FILE                   (F8: LOG after the line MARK_FILE names has no failed verification)
     cases.py recovered DIR VERB                    (F6-unreachable: closed as recovered by VERB)
 
 DIR is the snapshot scripts/pilot-sim.sh takes at the case's POINT, laid out
@@ -829,7 +830,22 @@ def having(lines, text):
 FAILED_TRY = 'msg="the hub could not verify the new handle"'
 VERIFIED = 'msg="the hub verified the new handle"'
 NOT_HELD = 'msg="the team session is no longer held"'
+# What a launcher logs of a failed verification: each try, or the session's
+# end when it does not try again.
+FAILED_VERIFICATION = (FAILED_TRY, NOT_HELD)
 IN_SESSION = re.compile(r'msg="in session" session=(\S+) .*generation=(\d+)')
+
+
+def quiet(path, mark_file):
+    """What says that LOG shows no quiet launcher since the mark: its lines of a failed verification, or a
+    log shorter than it was at the mark."""
+    with open(mark_file, encoding="utf-8") as f:
+        mark = int(f.read())
+    with open(path, encoding="utf-8", errors="replace") as f:
+        lines = f.read().splitlines()
+    if mark < 1 or len(lines) < mark:
+        return ["%s has %d lines, the mark is %d" % (path, len(lines), mark)]
+    return [l for l in lines[mark:] if any(t in l for t in FAILED_VERIFICATION)]
 
 
 def dropped(d, case):
@@ -1058,6 +1074,11 @@ def main(argv):
         return 0 if code == 0 and ans.get("ok") and (not settles or committed(code, ans)) else 1
     if len(argv) == 5 and argv[0] == "said":
         return 0 if len(said(argv[1], argv[2], argv[4])) >= int(argv[3]) else 1
+    if len(argv) == 3 and argv[0] == "quiet":
+        bad = quiet(argv[1], argv[2])
+        for l in bad:
+            print("F8: " + l, file=sys.stderr)
+        return 1 if bad else 0
     if len(argv) == 3 and argv[0] == "printed_withdraw":
         with open(argv[1]) as f:
             named = printed_withdraw(answer_of(json.load(f), argv[2])[1])

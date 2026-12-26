@@ -15,7 +15,7 @@
 # member and stub its input files, and runs the smoke check, the stubs'
 # fixture pull requests, two cycles from a filed task to DONE, checking
 # each step read-only (e2e/pilotsim/cycle.py), the pilot cases P1 to P5,
-# the escalation case E1, the message case M1, the removal case R1 and the fault cases F1 to F7 through the fault
+# the escalation case E1, the message case M1, the removal case R1 and the fault cases F1 to F8 through the fault
 # proxies (e2e/pilotsim/cases.py, faults.sh), each a fault on a cycle of its
 # own. A case the
 # board tracks as a gap is checked expected-to-fail, and its outcome is
@@ -86,7 +86,7 @@ done
 # "The fault cases").
 SKIP_CASES="P1 P2 P2-open P3 P4 P5 E1 O2 U1 M1 R1 F1-claim-request F1-claim-reply F1-transfer-request F1-transfer-reply F1-update-request
 F1-update-reply F1-finalize-request F1-finalize-reply F2-begin F2-settle F3-launcher F3-aicrewd F3-hub F4-second
-F4-busy F4-race F4-lost F5-stale F5-replay F5-resume F5-delay F6-release F6-cancel F6-unreachable F7-leak"
+F4-busy F4-race F4-lost F5-stale F5-replay F5-resume F5-delay F6-release F6-cancel F6-unreachable F8-short F8-long F7-leak"
 SKIP=${AICREW_SIM_SKIP_FAULT:-}
 case " $(echo $SKIP_CASES) " in
   *" $SKIP "*) [ "$SKIP" = "${SKIP%%[[:space:]]*}" ] || { echo "pilot-sim: AICREW_SIM_SKIP_FAULT names one case" >&2; exit 2; } ;;

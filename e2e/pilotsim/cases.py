@@ -32,6 +32,7 @@ The direct steps of F2-settle, F3-launcher, F4 and F5 (faults.sh):
     cases.py pending_key TASK < STEPS              (the request key of a member's recorded step on TASK)
     cases.py lose FACTS                            (F4-lost: the race's loser answers as a lost step)
     cases.py held DIR                              (the snapshot's task is held in aimem)
+    cases.py said LOG MARK N TEXT                  (F8: N or more lines of LOG after line MARK have TEXT)
     cases.py recovered DIR VERB                    (F6-unreachable: closed as recovered by VERB)
 
 DIR is the snapshot scripts/pilot-sim.sh takes at the case's POINT, laid out
@@ -803,6 +804,72 @@ def f6_unreachable(d, q, ids, a, expect):
            (dict(a) if a else None))
 
 
+# ---- F8: the hub away at a session refresh ------------------------------------------
+
+def said(path, mark, text):
+    """The lines of the launcher's log at PATH after its first MARK that have TEXT."""
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return [l for l in f.read().split("\n")[int(mark):] if text in l]
+
+
+def launcher(d, role):
+    """The launcher's lines before the case's mark, and since."""
+    case = os.path.dirname(d)
+    with open(os.path.join(case, "mark-" + role), encoding="utf-8") as f:
+        mark = int(f.read())
+    with open(os.path.join(case, "serve-%s.log" % role), encoding="utf-8", errors="replace") as f:
+        lines = f.read().split("\n")
+    return lines[:mark], lines[mark:]
+
+
+def having(lines, text):
+    return [l for l in lines if text in l]
+
+
+FAILED_TRY = 'msg="the hub could not verify the new handle"'
+VERIFIED = 'msg="the hub verified the new handle"'
+NOT_HELD = 'msg="the team session is no longer held"'
+IN_SESSION = re.compile(r'msg="in session" session=(\S+) .*generation=(\d+)')
+
+
+def dropped(d, case):
+    return [e for e in proxy_log(d, "aimem") if e.get("case") == case and e["outcome"] == "dropped_request"]
+
+
+def f8_short(d, q, ids, a, expect):
+    _, log = launcher(d, "worker")
+    tries = having(log, FAILED_TRY)
+    expect(len(tries) >= 2 and len(dropped(d, "F8-short")) >= 2,
+           "worker: not two failed tries behind two dropped verifications: %s" % tries)
+    expect(len(having(log, VERIFIED)) == 1, "worker: the new handle was not verified on a later try")
+    bad = having(log, "level=ERROR") + having(log, NOT_HELD) + having(log, 'msg="in session"')
+    expect(not bad, "worker: the launcher lost its session or logged an error: %s" % bad)
+    case = os.path.dirname(d)
+    turn = load(case, "turn.txt", "").strip()
+    rows = [json.loads(l) for l in load(case, "turns-worker.jsonl", "").splitlines() if l.strip()]
+    mine = [r for r in rows if turn and r.get("conversation") == turn]
+    expect(len(mine) == 1 and mine[0].get("outcome") == "finished", "worker: the turn that ran through the outage: %s" %
+           [(r.get("conversation"), r.get("outcome"), r.get("error")) for r in mine])
+    order = [i for i, l in enumerate(log) if mine and "turn=%s " % mine[0]["id"] in l and
+             ('msg="turn started"' in l or 'msg="turn ended"' in l) or FAILED_TRY in l or VERIFIED in l]
+    kinds = ["start" if 'msg="turn started"' in log[i] else "end" if 'msg="turn ended"' in log[i] else
+             "failed" if FAILED_TRY in log[i] else "verified" for i in order]
+    expect(kinds[:1] == ["start"] and kinds[-2:] == ["verified", "end"], "worker: the turn did not span the outage: %s" % kinds)
+
+
+def f8_long(d, q, ids, a, expect):
+    before, log = launcher(d, "indep")
+    held = having(log, NOT_HELD)
+    expect(held and "before the old one ended" in held[0] and len(having(log, FAILED_TRY)) >= 2 and
+           dropped(d, "F8-long"), "indep: its session did not end by the hub's absence: %s" % held)
+    stopped = [i for i, l in enumerate(log) if "level=ERROR" in l and "msg=stopped" in l]
+    expect(stopped, "indep: its launcher did not exit with an error")
+    was = [m.groups() for m in map(IN_SESSION.search, before) if m]
+    now = [m.groups() for m in map(IN_SESSION.search, log[stopped[0]:] if stopped else []) if m]
+    expect(was and now and now[-1][0] == was[-1][0] and int(now[-1][1]) > int(was[-1][1]),
+           "indep: the session was not resumed: %s before, %s after" % (was[-1:], now[-1:]))
+
+
 CHECKS = {
     ("P1", "unacked"): p1_unacked,
     ("P2-open", "open"): p2_open,
@@ -836,10 +903,12 @@ CHECKS = {
     ("F5-resume", "resume"): f5_resume,
     ("F5-delay", "delay"): f5_delay,
     ("F6-unreachable", "unreachable"): f6_unreachable,
+    ("F8-short", "survived"): f8_short,
+    ("F8-long", "resumed"): f8_long,
 }
 # The cases whose checks read the steps' answers: their task may have no attempt (F4-busy's offer is
-# refused at its begin).
-NO_ATTEMPT_NEEDED = ("F2-settle", "F3-launcher", "F4-", "F5-")
+# refused at its begin), and F8's have none.
+NO_ATTEMPT_NEEDED = ("F2-settle", "F3-launcher", "F4-", "F5-", "F8-")
 for _op in ("claim", "transfer", "update", "finalize"):
     CHECKS[("F1-%s-request" % _op, "request")] = f1_request("F1-%s-request" % _op, _op)
     CHECKS[("F1-%s-reply" % _op, "reply")] = f1_reply("F1-%s-reply" % _op, _op)
@@ -987,6 +1056,8 @@ def main(argv):
             return 0 if result_of(ans).get("attempt_id") else 1
         settles = "settled" in result_of(ans)
         return 0 if code == 0 and ans.get("ok") and (not settles or committed(code, ans)) else 1
+    if len(argv) == 5 and argv[0] == "said":
+        return 0 if len(said(argv[1], argv[2], argv[4])) >= int(argv[3]) else 1
     if len(argv) == 3 and argv[0] == "printed_withdraw":
         with open(argv[1]) as f:
             named = printed_withdraw(answer_of(json.load(f), argv[2])[1])

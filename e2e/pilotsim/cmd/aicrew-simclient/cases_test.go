@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -96,6 +97,36 @@ func TestScenarioStallLeavesEverything(t *testing.T) {
 	}
 	if len(f.calls) != 0 || readHandoff(t, f.home) != before {
 		t.Fatalf("a stalled turn acted: %v", f.calls)
+	}
+}
+
+// A waiting turn says that it waits, does nothing until its file is there,
+// and then runs its script.
+func TestScenarioWaitFor(t *testing.T) {
+	f := newFake(t)
+	file := filepath.Join(t.TempDir(), "go")
+	m := f.memberWith(scenario{WaitFor: file})
+	m.session = "conv-1"
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := m.waitFor(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a wait whose turn ends: %v", err)
+	}
+	if raw, err := os.ReadFile(file + ".waiting"); err != nil || string(raw) != "conv-1\n" {
+		t.Fatalf("the waiting mark: %q %v", raw, err)
+	}
+	if len(f.calls) != 0 {
+		t.Fatalf("the waiting turn acted: %v", f.calls)
+	}
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if code := turnRun(context.Background(), f.home, strings.NewReader(coordinatorBrief), &out, m); code != 0 {
+		t.Fatalf("turnRun = %d: %s", code, out.String())
+	}
+	if !f.called("aicrew-agent inbox") {
+		t.Fatalf("the turn did not go on: %v", f.calls)
 	}
 }
 

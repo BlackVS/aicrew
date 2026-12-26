@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/BlackVS/aicrew/internal/filelock"
@@ -24,7 +25,9 @@ type Aimem interface {
 	Proof(ctx context.Context, serviceID, hubID, challengeID string) (string, error)
 	// Open binds a new session file to the handle and returns its path.
 	Open(ctx context.Context, serviceID, teamID, sessionID, handle string) (string, error)
-	// Refresh replaces the session file's handle.
+	// Refresh replaces the session file's handle. The error is a
+	// *HubAwayError when the hub could not be asked, or could not answer
+	// then, whether the new handle is valid; the file is as it was.
 	Refresh(ctx context.Context, sessionID, handle string) error
 	// Close drops the session file once aimem's hub confirms the session
 	// has ended; aimem keeps it otherwise and Close fails.
@@ -83,11 +86,60 @@ func (a ExecAimem) run(ctx context.Context, stdin string, args ...string) (strin
 		}
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
-			return "", fmt.Errorf("aimem %s failed: %s", args[0]+" "+args[1], msg)
+			return "", &aimemFailure{command: args[0] + " " + args[1], msg: msg, stderr: stderr.String()}
 		}
 		return "", fmt.Errorf("aimem could not be run: %w", err)
 	}
 	return string(out), nil
+}
+
+// aimemFailure is an aimem command that exited with an error. msg is the
+// bounded text people read; stderr is all of it.
+type aimemFailure struct{ command, msg, stderr string }
+
+func (f *aimemFailure) Error() string { return "aimem " + f.command + " failed: " + f.msg }
+
+// HubAwayError is a handle aimem could not have verified because its hub
+// could not be asked or could not answer then. The hub refused nothing.
+type HubAwayError struct{ err error }
+
+func (e *HubAwayError) Error() string { return e.err.Error() }
+func (e *HubAwayError) Unwrap() error { return e.err }
+
+// notVerified starts aimem's line about a handle its hub did not verify, and
+// hubAwayTexts are what follows it when the hub was away: not reachable, its
+// own two retryable refusals, and a gateway's answer in its place. aimem
+// exits 1 for every failure, so its text is all there is to tell them from a
+// refusal (read at aimem v0.33.0: cmd/aimem/teamsession.go,
+// internal/teamsession/teamsession.go). A text not listed is final.
+const notVerified = "aimem: the handle was not verified: "
+
+var hubAwayTexts = []string{
+	"hub unreachable: ",
+	"context_unavailable: ",
+	"identity_unavailable: ",
+	"the hub answered 502 to the context report",
+	"the hub answered 503 to the context report",
+	"the hub answered 504 to the context report",
+}
+
+// verifyFailure makes err a *HubAwayError when aimem's text says so.
+func verifyFailure(err error) error {
+	var f *aimemFailure
+	if !errors.As(err, &f) {
+		return err
+	}
+	for line := range strings.Lines(f.stderr) {
+		why, ok := strings.CutPrefix(line, notVerified)
+		if !ok {
+			continue
+		}
+		if slices.ContainsFunc(hubAwayTexts, func(t string) bool { return strings.HasPrefix(why, t) }) {
+			return &HubAwayError{err}
+		}
+		return err
+	}
+	return err
 }
 
 func (a ExecAimem) Proof(ctx context.Context, serviceID, hubID, challengeID string) (string, error) {
@@ -118,7 +170,7 @@ func (a ExecAimem) Open(ctx context.Context, serviceID, teamID, sessionID, handl
 
 func (a ExecAimem) Refresh(ctx context.Context, sessionID, handle string) error {
 	_, err := a.run(ctx, handle, "team-session", "refresh", sessionID)
-	return err
+	return verifyFailure(err)
 }
 
 func (a ExecAimem) Close(ctx context.Context, sessionID string) error {

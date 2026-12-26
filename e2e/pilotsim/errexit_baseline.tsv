@@ -299,6 +299,15 @@ H2	e2e/pilotsim/faults.sh	wait "$pid" || true
 H2	e2e/pilotsim/faults.sh	wait "$pid" || true
 H7	e2e/pilotsim/faults.sh	hubapi PUT "/v1/tasks/$TASK" "$(python3 "$SIM/cases.py" cancel_body "$CYC/task-cancel.json")" >/dev/null
 H2	e2e/pilotsim/faults.sh	python3 "$SIM/cases.py" recovered "$D" release || fail "case F6-unreachable: the attempt is not closed as recovered"
+H7	e2e/pilotsim/faults.sh	launcher_log "$1" && python3 "$SIM/cases.py" said "$CYC/serve-$1.log" "$(cat "$CYC/mark-$1")" "$2" "$3"
+H7	e2e/pilotsim/faults.sh	docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(dc ps -q "sim-$1")"
+H2	e2e/pilotsim/faults.sh	if [ -n "$F8_SHORT" ] && launcher_said worker 2 'msg="the hub could not verify the new handle"'; then
+H2	e2e/pilotsim/faults.sh	if [ -n "$F8_LONG" ] && launcher_said indep 1 'msg="the team session is no longer held"'; then
+H2	e2e/pilotsim/faults.sh	launcher_log "$role" || fail "case F8: sim-$role's log"
+H2	e2e/pilotsim/faults.sh	dc exec -T -u member sim-worker cat "$go.waiting" > "$CYC/turn.txt" || fail "case F8: the waiting turn's id"
+H2	e2e/pilotsim/faults.sh	dc exec -T -u member sim-worker sh -c 'cat "$1/logs/turns.jsonl"' sh "$(mhome worker)" > "$CYC/turns-worker.jsonl" || fail "case F8: the worker's turn records"
+H2	e2e/pilotsim/faults.sh	launcher_log worker || fail "case F8: sim-worker's log"
+H2	e2e/pilotsim/faults.sh	launcher_log indep || fail "case F8: sim-indep's log"
 H2	e2e/pilotsim/faults.sh	op sh -c 'test -s "$1" && cat "$1"' sh "$OPS_HOME/$f" >> "$known" || fail "case F7: no $OPS_HOME/$f to know"
 H2	e2e/pilotsim/faults.sh	op test -s "$OPS_HOME/peer/aimem-peer.token" || fail "case F7: no peer credential aimem-peer.token to know"
 H2	e2e/pilotsim/faults.sh	store_copy "$CYC/store" || fail "no stable copy of aicrewd's store for F7"

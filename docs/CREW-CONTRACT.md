@@ -801,7 +801,9 @@ client (`aicrew-agent run`, or `aicrew-agent session start`;
    --session <session_id>` reads the handle from stdin; the client sets
    `AIMEM_TEAM_SESSION` for that agent process only.
 5. Before the handle expires, a refresh exchange returns a new one for
-   `aimem team-session refresh`, on stdin.
+   `aimem team-session refresh`, on stdin. When aimem cannot reach the hub
+   to verify it, the client may give aimem the same new handle again; a
+   further refresh exchange does not extend the old handle's 60 seconds.
 6. To finish, reconcile any open work through aicrew, then
    `POST /v1/crew/session/leave` and `aimem team-session close`.
 

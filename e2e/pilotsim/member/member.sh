@@ -74,8 +74,8 @@ os.replace(p + ".new", p)
 PY
 # serve runs as an installed member's service runs it (internal/service/
 # render.go: Restart=on-failure, RestartSec=10, RestartPreventExitStatus=2):
-# after a failure, such as a session refresh that met the hub stopped in
-# case F6-unreachable, it starts again 10 seconds later; a clean stop ends
+# after a failure, such as the hub away for too long at a session refresh in
+# case F8-long, it starts again 10 seconds later; a clean stop ends
 # the container. After exit 2 the service stays stopped and the host stays
 # up, so check and an instruction still run in the home, as an operator
 # runs them on a host whose service stopped. A stop signal goes to serve,

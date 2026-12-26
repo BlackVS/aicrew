@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,8 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 )
 
 // A turn the launcher did not see end: the launcher was killed or crashed
@@ -130,20 +129,27 @@ func (l *TurnLoop) markedBudget(st turnState) float64 {
 	return limits.TurnBudgetUSD
 }
 
-// loggedTurn is the newest whole record of turn id in the end of the log at
-// path, where the last turn's record is.
-func loggedTurn(path, id string) (TurnRecord, bool) {
-	tail, _, err := readTail(path)
+// loggedTurn is the newest whole record of turn id in the log at path. It
+// reads the whole log, and a line of any length: a coordinator's record
+// names every subject of its messages, so no size bounds one. It runs only
+// at a start that finds a mark.
+func loggedTurn(path, id string) (rec TurnRecord, found bool) {
+	f, err := os.Open(path)
 	if err != nil {
 		return TurnRecord{}, false
 	}
-	for _, line := range slices.Backward(strings.Split(tail, "\n")) {
+	defer func() { _ = f.Close() }()
+	in := bufio.NewReader(f)
+	for {
+		line, err := in.ReadBytes('\n')
 		var r TurnRecord
-		if json.Unmarshal([]byte(line), &r) == nil && r.ID == id {
-			return r, true
+		if json.Unmarshal(line, &r) == nil && r.ID == id {
+			rec, found = r, true
+		}
+		if err != nil {
+			return rec, found
 		}
 	}
-	return TurnRecord{}, false
 }
 
 // endLastLine ends the last line of the file at path when a launcher that

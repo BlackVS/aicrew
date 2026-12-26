@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math"
@@ -357,6 +358,223 @@ func TestTurnRestartWithARecord(t *testing.T) {
 		if len(e.records(t)) != 2 || st.Days[dayOf(r.StartedAt)] != 0.5 || e.hub.turns[r.ID].CostUSD != 0.5 {
 			t.Errorf("days %v, aicrewd %+v; want the newest record's 0.5 once", st.Days, e.hub.turns)
 		}
+	})
+}
+
+// largeEnv is a coordinator whose turns record every subject of large
+// messages, so the product's own record of a turn passes 64 KiB.
+type largeEnv struct {
+	*restartEnv
+	batch int
+}
+
+func newLargeEnv(t *testing.T) *largeEnv {
+	t.Helper()
+	e := &largeEnv{restartEnv: newRestartEnv(t)}
+	e.host.role, e.host.attempt = "coordinator", nil
+	return e
+}
+
+// messages puts two messages of 110 board changes each, and plain ones, in
+// the inbox in place of the last turn's.
+func (e *largeEnv) messages(t *testing.T, plain int) {
+	t.Helper()
+	e.batch++
+	e.host.pending, e.host.inbox = nil, nil
+	id := func(kind, n int) string { return fmt.Sprintf("%08d-0000-7000-%04d-%012d", e.batch, kind, n) }
+	add := func(m inboxMessage) {
+		m.Seq = msgSeq.Add(1)
+		e.host.inbox = append(e.host.inbox, m)
+		e.host.pending = append(e.host.pending, PendingMessage{ID: m.ID, Seq: m.Seq, Kind: m.Kind})
+	}
+	for k := range 2 {
+		subjects := make([]string, 110)
+		for i := range subjects {
+			subjects[i] = fmt.Sprintf(`{"kind":"board","task":{"hub_id":%q,"project_id":%q,"task_id":%q},`+
+				`"board":{"revision":2,"from":"BACKLOG","to":"READY"}}`, id(1, 0), id(2, 0), id(3+k, i))
+		}
+		m := inboxMessage{ID: id(5, k), Kind: "action.needed"}
+		if err := json.Unmarshal([]byte(`{"action":{"subjects":[`+strings.Join(subjects, ",")+`]}}`), &m); err != nil {
+			t.Fatal(err)
+		}
+		add(m)
+	}
+	for i := range plain {
+		add(inboxMessage{ID: id(6, i), Kind: "message"})
+	}
+}
+
+// finishes makes the next turn finish at 0.5 with a summary of n bytes; its
+// stream file holds calls that a lower bound prices at spendPriced.
+func (e *largeEnv) finishes(n int) {
+	e.next = func(spec TurnSpec, _ *fakeHost) TurnResult {
+		_, _ = io.WriteString(spec.Transcript, stream(streamInit, spendCallA, spendCallA, spendCallB))
+		return TurnResult{Outcome: TurnFinished, CostUSD: 0.5, CostSource: CostPriceList, Denials: []string{},
+			Summary: strings.Repeat("s", n)}
+	}
+}
+
+// killAtReport runs a turn and kills the launcher before or after its
+// report arrives. It returns the size of the log's last line.
+func (e *largeEnv) killAtReport(t *testing.T, arrived bool) int {
+	t.Helper()
+	kill := func() { panic(killed{}) }
+	if arrived {
+		e.hub.after = kill
+	} else {
+		e.hub.before = kill
+	}
+	killedAt(t, func() { e.tick(t) })
+	e.hub.before, e.hub.after = nil, nil
+	raw := e.log(t)
+	return len(raw) - 1 - strings.LastIndex(raw[:len(raw)-1], "\n")
+}
+
+func (e *largeEnv) logPath() string { return filepath.Join(e.home, filepath.FromSlash(TurnLogFile)) }
+
+func (e *largeEnv) log(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile(e.logPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// once checks that the log ends with one record of the last turn, with
+// outcome and cost, that n turns were counted at total, and that one more
+// start changes nothing.
+func (e *largeEnv) once(t *testing.T, outcome string, cost float64, n int, total float64) {
+	t.Helper()
+	recs := e.records(t)
+	last := recs[len(recs)-1]
+	if len(recs) != n || last.Outcome != outcome || math.Abs(last.CostUSD-cost) > 1e-9 {
+		t.Fatalf("%d records, the last %s at %v; want %d, %s at %v", len(recs), last.Outcome, last.CostUSD, n, outcome, cost)
+	}
+	st := readTurnState(e.home)
+	if st.Running != nil || math.Abs(st.Days[dayOf(last.StartedAt)]-total) > 1e-9 || len(e.hub.turns) != n ||
+		math.Abs(e.hub.turns[last.ID].CostUSD-cost) > 1e-9 {
+		t.Errorf("counted %v, aicrewd has %d turns, this one at %v; want %v, %d, %v", st.Days, len(e.hub.turns),
+			e.hub.turns[last.ID].CostUSD, total, n, cost)
+	}
+	files, sent := e.files(t), e.hub.sent
+	e.start()
+	if e.files(t) != files || e.hub.sent != sent {
+		t.Error("one more start changed the home or sent a report")
+	}
+}
+
+// A coordinator's record above 64 KiB is found whole, whatever is before it
+// in the log, and a half-written one is not taken for a record.
+func TestTurnRestartWithALargeRecord(t *testing.T) {
+	const kib64 = 64 << 10
+	for _, arrived := range []bool{false, true} {
+		name := "B1 the report had not arrived"
+		if arrived {
+			name = "B2 the report had arrived"
+		}
+		t.Run(name, func(t *testing.T) {
+			e := newLargeEnv(t)
+			e.messages(t, 98)
+			e.finishes(maxTurnSummary)
+			if n := e.killAtReport(t, arrived); n <= kib64 {
+				t.Fatalf("the record is %d bytes, not above 64 KiB", n)
+			}
+			log := e.log(t)
+			e.start()
+			if e.log(t) != log {
+				t.Fatal("the recovery wrote to the log")
+			}
+			e.once(t, TurnFinished, 0.5, 1, 0.5)
+		})
+	}
+	t.Run("B1 at the edge of 64 KiB", func(t *testing.T) {
+		const plain, summary = 80, 1000
+		m := newLargeEnv(t)
+		m.messages(t, plain)
+		m.finishes(summary)
+		base := m.killAtReport(t, false)
+		for _, size := range []int{kib64 - 2, kib64 - 1, kib64, kib64 + 1, kib64 + 2} {
+			e := newLargeEnv(t)
+			e.messages(t, plain)
+			e.finishes(summary + size - base)
+			if n := e.killAtReport(t, false); n != size {
+				t.Fatalf("the record's line is %d bytes, want %d", n, size)
+			}
+			e.start()
+			e.once(t, TurnFinished, 0.5, 1, 0.5)
+		}
+	})
+	t.Run("B1 far above 64 KiB", func(t *testing.T) {
+		e := newLargeEnv(t)
+		e.messages(t, 8000)
+		e.finishes(maxTurnSummary)
+		if n := e.killAtReport(t, false); n <= 8*kib64 {
+			t.Fatalf("the record is %d bytes", n)
+		}
+		e.start()
+		e.once(t, TurnFinished, 0.5, 1, 0.5)
+	})
+	t.Run("B1 after older large records", func(t *testing.T) {
+		e := newLargeEnv(t)
+		e.finishes(maxTurnSummary)
+		for range 3 {
+			e.messages(t, 98)
+			e.tick(t)
+		}
+		e.messages(t, 98)
+		e.killAtReport(t, false)
+		if n := len(e.log(t)); n <= 4*kib64 {
+			t.Fatalf("the log is %d bytes, not four large records", n)
+		}
+		e.start()
+		e.once(t, TurnFinished, 0.5, 4, 2)
+	})
+	t.Run("B3 half the record", func(t *testing.T) {
+		for _, cut := range []int{2, 100, 1000} {
+			e := newLargeEnv(t)
+			e.messages(t, 130)
+			e.finishes(maxTurnSummary)
+			n := e.killAtReport(t, false)
+			if err := os.Truncate(e.logPath(), int64(n-cut)); err != nil {
+				t.Fatal(err)
+			}
+			half := e.log(t)
+			e.start()
+			if n-cut <= kib64 || !strings.HasPrefix(e.log(t), half+"\n{") {
+				t.Fatalf("%d bytes of the record: the new record is not on a line of its own", n-cut)
+			}
+			// The rest of the log is the recovery's record.
+			if err := os.WriteFile(e.logPath(), []byte(e.log(t)[len(half)+1:]), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			e.once(t, TurnInterrupted, spendPriced, 1, spendPriced)
+		}
+	})
+	t.Run("B3 the record without its newline", func(t *testing.T) {
+		e := newLargeEnv(t)
+		e.messages(t, 98)
+		e.finishes(maxTurnSummary)
+		n := e.killAtReport(t, false)
+		if err := os.Truncate(e.logPath(), int64(n-1)); err != nil {
+			t.Fatal(err)
+		}
+		e.start()
+		e.once(t, TurnFinished, 0.5, 1, 0.5)
+	})
+	t.Run("D1 the recovery's own record", func(t *testing.T) {
+		e := newLargeEnv(t)
+		e.messages(t, 130)
+		e.killInTurn(t, stream(streamInit, spendCallA, spendCallA, spendCallB))
+		log := e.loop.Log
+		e.loop.Log = slog.New(killOnRecord{log.Handler()})
+		killedAt(t, e.start)
+		e.loop.Log = log
+		if n := len(e.log(t)); n <= kib64 {
+			t.Fatalf("the record is %d bytes, not above 64 KiB", n)
+		}
+		e.start()
+		e.once(t, TurnInterrupted, spendPriced, 1, spendPriced)
 	})
 }
 

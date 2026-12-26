@@ -158,6 +158,9 @@ type TurnLoop struct {
 	// limitsUnread records a stretch of ticks whose turn limits could not
 	// be read, so the launcher says it once.
 	limitsUnread bool
+	// budgetAbove is the turn budget above the ceiling the launcher last
+	// said, so each value is said once.
+	budgetAbove float64
 	// settingsUnread records a stretch of turns whose toolchain settings
 	// could not be written because agent.json could not be read.
 	settingsUnread bool
@@ -171,6 +174,9 @@ type TurnLoop struct {
 // Loop runs ticks every wakePoll until ctx ends. A turn left running by an
 // earlier loop is recorded and counted first (turnrestart.go).
 func (l *TurnLoop) Loop(ctx context.Context) error {
+	if limits, err := ReadTurnLimits(l.Home); err == nil {
+		l.sayBudget(limits)
+	}
 	st := readTurnState(l.Home)
 	if st.Running != nil {
 		if err := l.recoverTurn(ctx, &st); err != nil {
@@ -188,6 +194,15 @@ func (l *TurnLoop) Loop(ctx context.Context) error {
 		case <-time.After(wakePoll):
 		}
 	}
+}
+
+// sayBudget warns of a turn budget above the ceiling, at the start and when
+// the value changes.
+func (l *TurnLoop) sayBudget(limits TurnLimits) {
+	if s := limits.budgetNotice(); s != "" && limits.TurnBudgetAbove != l.budgetAbove {
+		l.Log.Warn(s)
+	}
+	l.budgetAbove = limits.TurnBudgetAbove
 }
 
 // Tick decides whether the member is due a turn now and runs it.
@@ -291,6 +306,7 @@ func (l *TurnLoop) Tick(ctx context.Context) {
 		l.Log.Info("the turn limits are read again")
 		l.limitsUnread = false
 	}
+	l.sayBudget(limits)
 	var trigger string
 	continuation := false
 	switch {

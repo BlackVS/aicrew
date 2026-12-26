@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -20,8 +21,8 @@ import (
 const (
 	// maxEscalationLine bounds the question's first line in a line.
 	maxEscalationLine = 200
-	// maxLogTail is how much of the end of the turn log and of the
-	// mechanics log the brief reads.
+	// maxLogTail is how much of the end of the mechanics log the brief
+	// reads, and of the turn log at first (lastTurnStart).
 	maxLogTail = 64 << 10
 )
 
@@ -216,20 +217,27 @@ func handledNotice(dropped int, reached bool) string {
 	return "(" + strings.ToUpper(unread[:1]) + unread[1:] + ".)\n"
 }
 
-// lastTurnStart is the start of the turn log's last record.
+// lastTurnStart is the start of the turn log's last whole record. A
+// coordinator's record has no size bound, so more of the log's end is read
+// until it holds one. It runs at every turn, so it does not read a long log
+// for a short record.
 func lastTurnStart(home string) (time.Time, bool) {
-	tail, _, err := readTail(filepath.Join(home, filepath.FromSlash(TurnLogFile)))
-	if err != nil {
-		return time.Time{}, false
-	}
-	lines := strings.Split(strings.TrimRight(tail, "\n"), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		var r TurnRecord
-		if json.Unmarshal([]byte(lines[i]), &r) == nil && !r.StartedAt.IsZero() {
-			return r.StartedAt, true
+	path := filepath.Join(home, filepath.FromSlash(TurnLogFile))
+	for n := int64(maxLogTail); ; n *= 4 {
+		tail, whole, err := readEnd(path, n)
+		if err != nil {
+			return time.Time{}, false
+		}
+		for _, line := range slices.Backward(strings.Split(tail, "\n")) {
+			var r TurnRecord
+			if json.Unmarshal([]byte(line), &r) == nil && !r.StartedAt.IsZero() {
+				return r.StartedAt, true
+			}
+		}
+		if whole {
+			return time.Time{}, false
 		}
 	}
-	return time.Time{}, false
 }
 
 // handledLines are the mechanics log's actions at or after since (every
@@ -308,9 +316,12 @@ func handledLine(e mechanicsEntry) string {
 	return fmt.Sprintf("- %s, %s: %s; %s.", at, result, what, msgs)
 }
 
-// readTail is the last maxLogTail bytes of the file at path, from the first
-// whole line in them; whole says it is the whole file.
-func readTail(path string) (string, bool, error) {
+// readTail is the last maxLogTail bytes of the file at path, as readEnd.
+func readTail(path string) (string, bool, error) { return readEnd(path, maxLogTail) }
+
+// readEnd is the last n bytes of the file at path, from the first whole line
+// in them; whole says it is the whole file.
+func readEnd(path string, n int64) (string, bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", false, err
@@ -320,7 +331,7 @@ func readTail(path string) (string, bool, error) {
 	if err != nil {
 		return "", false, err
 	}
-	off := max(info.Size()-maxLogTail, 0)
+	off := max(info.Size()-n, 0)
 	buf := make([]byte, info.Size()-off)
 	if _, err := f.ReadAt(buf, off); err != nil && !errors.Is(err, io.EOF) {
 		return "", false, err

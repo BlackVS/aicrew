@@ -3370,10 +3370,11 @@ Messages that arrive during a turn wait for the next one.
      delivery confirmed or acknowledged, a stuck set's escalation raised or
      its messages acknowledged), with its messages, set, escalation and
      result, and an action without a completion named as not completed.
-     The last turn's start is the last record of `logs/turns.jsonl`; each
-     log is read from its last 64 KiB. At most 8 KiB, the newest kept,
-     with a line naming the log when older ones were left out; without a
-     readable turn record, the part says it lists the log's last actions;
+     The last turn's start is the last whole record of `logs/turns.jsonl`,
+     of any size; the mechanics log is read from its last 64 KiB. At most
+     8 KiB, the newest kept, with a line naming the log when older ones
+     were left out; without a readable turn record, the part says it lists
+     the log's last actions;
   6. the pull requests as the launcher's forge watch last observed them:
      state, head, labels, checks, comments, the review at the head, the
      failed checks; or that none was observed yet;
@@ -3443,6 +3444,13 @@ Messages that arrive during a turn wait for the next one.
            "unacked_wait": "5m", "allow": ["Bash(go test *)"]}}
 ```
 
+- **The ceiling of a turn budget** is 10,000 USD, the most aicrewd records
+  for one turn. A `turn_budget_usd` above it is used as 10,000: in what the
+  client is given, in the home's count and in the report to aicrewd. No
+  turn waits for it. The launcher's log warns at its start and when the
+  value changes, and `aicrew-agent check` has a notice that names the
+  value and the ceiling. The attempt's and the day's budgets have no
+  ceiling.
 - **Turns that leave their messages unacknowledged** (task 01a1fa19). A
   turn whose only cause is the member's unacknowledged messages (no
   continuation, and no attempt of the member in work) counts as a turn

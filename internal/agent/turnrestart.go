@@ -115,10 +115,11 @@ func (f *failReader) Read(p []byte) (int, error) {
 }
 
 // markedBudget is the budget the marked turn was started with, or, for a
-// mark without one, the budget configured now.
+// mark without one, the budget configured now. An earlier build kept a
+// budget above the ceiling as it was configured.
 func (l *TurnLoop) markedBudget(st turnState) float64 {
 	if st.RunningBudgetUSD > 0 {
-		return st.RunningBudgetUSD
+		return min(st.RunningBudgetUSD, maxTurnBudgetUSD)
 	}
 	limits, err := ReadTurnLimits(l.Home)
 	if err != nil {

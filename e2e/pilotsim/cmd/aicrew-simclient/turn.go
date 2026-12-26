@@ -449,7 +449,7 @@ func (m *member) turn(ctx context.Context, b brief) error {
 		m.note("Left %d message(s) unacknowledged.", len(msgs))
 	case err == nil:
 		handled := msgs
-		if b.Role == "worker" && b.Attempt == "" {
+		if b.Role == "worker" && b.State != "offered" && b.State != "running" {
 			handled = withoutOpenOffers(msgs)
 		}
 		err = m.ack(ctx, handled)
@@ -469,11 +469,13 @@ func (m *member) turn(ctx context.Context, b brief) error {
 // ---- the worker ----------------------------------------------------------------
 
 // withoutOpenOffers is msgs less each offer that no later message ends. A
-// worker whose brief names no attempt leaves such an offer unacknowledged:
-// it came after the brief was written, and starts the next turn, whose brief
-// names it. An ended offer has its release behind it: aicrewd closes the
-// attempt and writes that message, which names the attempt, in one
-// transaction. A message that names no attempt ends no offer.
+// worker leaves such an offer unacknowledged while its brief says neither
+// that the offer is there to accept nor that its attempt runs: the offer came
+// after the brief was written, or a step on it is not settled yet, and a
+// later turn's brief says what it became. An ended offer has its release
+// behind it: aicrewd closes the attempt and writes that message, which names
+// the attempt, in one transaction. A message that names no attempt ends no
+// offer.
 func withoutOpenOffers(msgs []message) []message {
 	var out []message
 	for i, msg := range msgs {

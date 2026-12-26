@@ -104,10 +104,10 @@ func TestWorkerAcceptsTheOfferItsBriefNames(t *testing.T) {
 	}
 }
 
-// A worker whose brief names no attempt accepts nothing. It acknowledges an
-// offer that a later message about the same attempt ends, and leaves any
-// other offer for the turn whose brief names it.
-func TestWorkerWithoutAnAttemptAcceptsNothing(t *testing.T) {
+// A worker accepts only while its brief says "offered". While the brief says
+// neither that nor "running", it acknowledges an offer that a later message
+// about the same attempt ends, and leaves any other offer for a later turn.
+func TestWorkerLeavesAnOfferItsBriefDoesNotOffer(t *testing.T) {
 	const noAttempt = "/crew-turn No open attempt.\n\n## Who and where\n\n- Role: worker; team T1; agent W.\n"
 	const old = "01a00000-0000-7000-8000-000000000000"
 	offer := func(id, attempt string) map[string]any {
@@ -118,11 +118,14 @@ func TestWorkerWithoutAnAttemptAcceptsNothing(t *testing.T) {
 	note := func(id, attempt string) map[string]any {
 		return map[string]any{"id": id, "kind": "lifecycle", "attempt_id": attempt, "text": "The offer of task T to worker was released."}
 	}
+	in := func(state string) string { return strings.Replace(offeredBrief, "offered/offered", state, 1) }
 	type turn struct {
 		brief string
 		inbox []map[string]any
 		acked string // "": none
 	}
+	open := []map[string]any{offer("m1", tAttempt)}
+	released := append(slices.Clone(open), note("m2", tAttempt))
 	withdrawn := []map[string]any{offer("m1", old), note("m2", old)}
 	for name, turns := range map[string][]turn{
 		"a withdrawn offer": {{noAttempt, withdrawn, "m1,m2"}},
@@ -137,6 +140,18 @@ func TestWorkerWithoutAnAttemptAcceptsNothing(t *testing.T) {
 		"later messages that end no offer": {
 			{noAttempt, []map[string]any{note("m0", tAttempt), offer("m1", tAttempt), note("m2", ""), note("m3", old)}, "m0,m2,m3"},
 		},
+		"the offer settles after a brief that says offering": {
+			{in("offering/unknown"), append(slices.Clone(withdrawn), offer("m3", tAttempt)), "m1,m2"},
+			{offeredBrief, []map[string]any{offer("m3", tAttempt)}, "m3"},
+		},
+		"an accept that committed": {{in("accepting/unknown"), open, ""}, {in("running/submitted"), open, "m1"}},
+		"an accept that did not":   {{in("accepting/unknown"), open, ""}, {offeredBrief, open, "m1"}},
+		"a release that committed": {{in("releasing/unknown"), open, ""}, {noAttempt, released, "m1,m2"}},
+		"a release that did not":   {{in("releasing/unknown"), open, ""}, {offeredBrief, open, "m1"}},
+		"a step whose outcome is unknown, then an accept": {
+			{in("accepting/unknown"), open, ""}, {in("reconciling/unknown"), open, ""}, {in("running/submitted"), open, "m1"},
+		},
+		"a step whose outcome is unknown, then a release": {{in("reconciling/unknown"), open, ""}, {noAttempt, released, "m1,m2"}},
 		"another member's offer, the independent member": {
 			{strings.Replace(noAttempt, "Role: worker", "Role: independent", 1), []map[string]any{offer("m1", tAttempt)}, "m1"},
 		},

@@ -41,7 +41,8 @@ func TestRealClaudeArchitectIsTold(t *testing.T) {
 	url, pin := os.Getenv("AICREW_URL"), os.Getenv("AICREW_TLS_TRUST_VALUE")
 
 	// Not t.TempDir: on Windows a wait the session started in the background
-	// may still run the binary for a moment after the session ends.
+	// may still run the binary for a moment after the session ends. Nor
+	// exetemp.Dir, which fails a test whose own process still runs from it.
 	bin, err := os.MkdirTemp("", "aicrew-smoke-bin-")
 	if err != nil {
 		t.Fatal(err)

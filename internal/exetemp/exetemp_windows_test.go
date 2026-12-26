@@ -46,10 +46,10 @@ func (r *recorder) Logf(f string, a ...any)   { r.logs = append(r.logs, fmt.Spri
 func (r *recorder) Errorf(f string, a ...any) { r.errs = append(r.errs, fmt.Sprintf(f, a...)) }
 
 // scratch is a directory with a copy of this program, removed at the end
-// whatever remove did with it.
+// whatever remove did with it: by Dir, since the copy is run.
 func scratch(t *testing.T) (dir, copied string) {
 	t.Helper()
-	dir = t.TempDir()
+	dir = Dir(t)
 	raw, err := os.ReadFile(self(t))
 	if err != nil {
 		t.Fatal(err)

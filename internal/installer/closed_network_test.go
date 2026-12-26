@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/BlackVS/aicrew/internal/exetemp"
 )
 
 // The closed-network install (task 01a1cf0c-3471): each installer reads an
@@ -29,7 +31,7 @@ import (
 // aicrew/<tag>/ holds every file of rel; it returns the export's root.
 func exportOf(t *testing.T, rel, tag string) string {
 	t.Helper()
-	root := t.TempDir()
+	root := exetemp.Dir(t)
 	writeFile(t, filepath.Join(root, "MANIFEST"), "aiforge-export 1\naimem v0.10.23\naicrew "+tag+"\n")
 	dir := filepath.Join(root, "aicrew", tag)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -502,7 +504,7 @@ Install-Agent $source.Tag $source.Src '%s'
 	}
 	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script)
 	cmd.Dir = t.TempDir()
-	tmp := t.TempDir()
+	tmp := exetemp.Dir(t)
 	cmd.Env = append(os.Environ(), "TEMP="+tmp, "TMP="+tmp, "EXPORT="+root, "AICREW_NO_SERVICE=1", serviceEnv(t.TempDir()))
 	cmd.Env = append(cmd.Env, env...)
 	return combined(t, cmd)
@@ -519,32 +521,36 @@ func TestBootPs1InstallsFromAnExport(t *testing.T) {
 	bad := agentRelease(t, "v0.0.2", "aicrew")
 	for _, tc := range []struct {
 		name  string
-		setup func(root string)
+		setup func(t *testing.T, root string)
 		base  func(root string) string
 		env   []string
 		want  string
 	}{
 		{"directory", nil, nil, nil, ""},
-		{"an explicit version wins", func(root string) {
+		{"an explicit version wins", func(t *testing.T, root string) {
 			writeFile(t, filepath.Join(root, "MANIFEST"), "aiforge-export 1\naicrew v0.0.1\n")
 		}, nil, []string{"AICREW_VERSION=v0.0.2"}, ""},
 		{"https", nil, func(string) string { return "https://export.test/root" }, nil, ""},
 		{"relative https redirect", nil, func(string) string { return "https://export.test/hop" }, nil, ""},
 		{"redirect to http", nil, func(string) string { return "https://export.test/down" }, nil,
 			"refusing a redirect to http://export.test/root/MANIFEST, which is not https"},
-		{"missing asset", func(root string) {
-			os.Remove(filepath.Join(root, "aicrew", "v0.0.2", "aicrew-windows-amd64.exe"))
+		{"missing asset", func(t *testing.T, root string) {
+			// Renamed, not removed: Windows allows that also for a program in use.
+			exe := filepath.Join(root, "aicrew", "v0.0.2", "aicrew-windows-amd64.exe")
+			if err := os.Rename(exe, exe+".gone"); err != nil {
+				t.Fatal(err)
+			}
 		}, nil, nil, "aicrew-windows-amd64.exe is missing: the export holds an incomplete copy of aicrew v0.0.2"},
-		{"mismatch", func(root string) {
+		{"mismatch", func(t *testing.T, root string) {
 			b, _ := os.ReadFile(filepath.Join(bad, "SHA256SUMS"))
 			writeFile(t, filepath.Join(root, "aicrew", "v0.0.2", "SHA256SUMS"), string(b))
 		}, nil, nil, "checksum mismatch for "},
-		{"listed only under a longer name", func(root string) {
+		{"listed only under a longer name", func(t *testing.T, root string) {
 			longerName(t, filepath.Join(root, "aicrew", "v0.0.2"), "aicrew-windows-amd64.exe")
 		}, nil, nil, "aicrew-windows-amd64.exe (want absent"},
-		{"no manifest", func(root string) { os.Remove(filepath.Join(root, "MANIFEST")) }, nil, nil,
+		{"no manifest", func(_ *testing.T, root string) { os.Remove(filepath.Join(root, "MANIFEST")) }, nil, nil,
 			"MANIFEST is missing (or set AICREW_VERSION to name the release)"},
-		{"unknown format", func(root string) {
+		{"unknown format", func(t *testing.T, root string) {
 			writeFile(t, filepath.Join(root, "MANIFEST"), "aiforge-export 2\naicrew v0.0.2\n")
 		}, nil, nil, "not a format this installer reads (aiforge-export 1)"},
 		{"plain http", nil, func(string) string { return "http://export.test/root" }, nil,
@@ -555,13 +561,13 @@ func TestBootPs1InstallsFromAnExport(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := exportOf(t, rel, "v0.0.2")
 			if tc.setup != nil {
-				tc.setup(root)
+				tc.setup(t, root)
 			}
 			base := root
 			if tc.base != nil {
 				base = tc.base(root)
 			}
-			bin := t.TempDir()
+			bin := exetemp.Dir(t)
 			requests := filepath.Join(t.TempDir(), "requests.txt")
 			out, code := bootPs1Source(t, root, bin, append([]string{"AICREW_BASE=" + base, "REQUESTS=" + requests}, tc.env...)...)
 			flat := unwrapped(out)

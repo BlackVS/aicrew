@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BlackVS/aicrew/internal/exetemp"
 	"github.com/BlackVS/aicrew/internal/store"
 )
 
@@ -31,7 +32,7 @@ func TestRealClaudeTurns(t *testing.T) {
 	s := setupStepsWith(t, crewOptions{role: store.RoleWorker, steps: true, shortHome: true})
 	home := s.cfg.Home
 
-	bin := t.TempDir()
+	bin := exetemp.Dir(t)
 	exe := filepath.Join(bin, "aicrew-agent")
 	if runtime.GOOS == "windows" {
 		exe += ".exe"

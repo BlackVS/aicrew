@@ -225,6 +225,26 @@ func TestDropReplyPersists(t *testing.T) {
 	}
 }
 
+// A rule for one client lets every other client's request through; one that
+// names no address is refused.
+func TestRuleFromOneClient(t *testing.T) {
+	f := newFixture(t)
+	f.arm(t, rule{Case: "other", Action: dropRequest, Method: "POST", Path: `^/op$`, Persist: true, From: "192.0.2.7"})
+	if _, err := f.post("/op", "1"); err != nil {
+		t.Fatalf("another client's rule: %v", err)
+	}
+	f.arm(t, rule{Case: "mine", Action: dropRequest, Method: "POST", Path: `^/op$`, Persist: true, From: "127.0.0.1"})
+	if _, err := f.post("/op", "2"); err == nil {
+		t.Fatal("the client's own rule did not fire")
+	}
+	if e := f.p.entries(); e[0].Case != "" || e[1].Case != "mine" {
+		t.Errorf("entries %+v", e)
+	}
+	if _, err := f.p.arm(rule{Case: "c", Action: dropRequest, Method: "POST", Path: "x", From: "sim-worker"}); err == nil {
+		t.Error("a name was taken for an address")
+	}
+}
+
 // The delayed answer is logged before it is held, and held for the rule's
 // delay: the test records what the proxy's hold saw, not a clock reading.
 func TestDelayReply(t *testing.T) {

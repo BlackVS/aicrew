@@ -223,6 +223,10 @@ type scenario struct {
 	// the launcher submitted it, as a worker that ignores its guidance
 	// would, and record the answer (01a206f8-24d0).
 	SubmitAnyway bool `json:"submit_anyway"`
+	// WaitFor keeps every turn running, before it does anything, until this
+	// file exists; the turn writes WaitFor+".waiting" when it starts to wait
+	// (F8).
+	WaitFor string `json:"wait_for"`
 	// Mail is a message the member sends in each of its turns (M1).
 	Mail *mail `json:"mail"`
 }
@@ -416,8 +420,40 @@ func (m *member) ack(ctx context.Context, msgs []message) error {
 	return nil
 }
 
+// waitPoll is how often a waiting turn looks for its file.
+const waitPoll = 200 * time.Millisecond
+
+// waitFor waits for the scenario's file; the launcher's own time limit ends
+// a turn whose file never comes.
+func (m *member) waitFor(ctx context.Context) error {
+	if m.sc.WaitFor == "" {
+		return nil
+	}
+	if err := os.WriteFile(m.sc.WaitFor+".waiting", []byte(m.session+"\n"), 0o600); err != nil {
+		return err
+	}
+	for {
+		_, err := os.Stat(m.sc.WaitFor)
+		if err == nil {
+			m.note("Waited for %s.", m.sc.WaitFor)
+			return nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(waitPoll):
+		}
+	}
+}
+
 // turn runs one turn: the role's script, the acks and the handoff.
 func (m *member) turn(ctx context.Context, b brief) error {
+	if err := m.waitFor(ctx); err != nil {
+		return err
+	}
 	if m.sc.Stall && b.Role == "worker" && b.State == "running" && b.Phase == "working" {
 		return nil // no step, no commit, the handoff as it was (P4)
 	}

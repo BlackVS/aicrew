@@ -10,13 +10,15 @@
 //	simproxy serve -listen ADDR -cert F -key F -ca F -target https://HOST:PORT
 //	               [-control 127.0.0.1:7070] [-proofs FILE]
 //	simproxy arm -case C -action drop_request|drop_reply|delay_reply
-//	             -method M -path REGEXP [-delay D] [-persist]     prints the rule's id
+//	             -method M -path REGEXP [-delay D] [-persist] [-from IP]
+//	                                                           prints the rule's id
 //	simproxy disarm ID
 //	simproxy fired ID                                             exit 0 once it fired
 //	simproxy log                                                  the request log, JSON lines
 //
-// A rule fires on the next request whose method and path match, and is
-// removed then unless -persist keeps it until disarm:
+// A rule fires on the next request whose method and path match, from the
+// client address -from when it names one, and is removed then unless
+// -persist keeps it until disarm:
 //   - drop_request: the connection is closed before the request is
 //     forwarded, so the target never sees it;
 //   - drop_reply: the request is forwarded and the whole answer read, then
@@ -54,7 +56,7 @@ func main() {
 }
 
 const usage = `usage: simproxy serve -listen ADDR -cert F -key F -ca F -target URL [-control ADDR] [-proofs FILE]
-       simproxy arm -case C -action drop_request|drop_reply|delay_reply -method M -path RE [-delay D] [-persist]
+       simproxy arm -case C -action drop_request|drop_reply|delay_reply -method M -path RE [-delay D] [-persist] [-from IP]
        simproxy disarm ID | fired ID | log   [-control ADDR]`
 
 const defaultControl = "127.0.0.1:7070"
@@ -93,9 +95,11 @@ type rule struct {
 	Path    string `json:"path"`
 	DelayMS int64  `json:"delay_ms,omitempty"`
 	Persist bool   `json:"persist,omitempty"`
-	Armed   bool   `json:"armed"`
-	Fired   int    `json:"fired"`
-	re      *regexp.Regexp
+	// From is the one client address the rule is for; "" is every client.
+	From  string `json:"from,omitempty"`
+	Armed bool   `json:"armed"`
+	Fired int    `json:"fired"`
+	re    *regexp.Regexp
 }
 
 // entry is one request in the log.
@@ -149,13 +153,16 @@ func (p *proxy) arm(r rule) (int64, error) {
 		return 0, errors.New("a rule names its case and method")
 	case r.Action == delayReply && r.DelayMS <= 0:
 		return 0, errors.New("delay_reply needs a delay")
+	case r.From != "" && net.ParseIP(r.From) == nil:
+		return 0, fmt.Errorf("from %q is not an IP address", r.From)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.nextID++
 	r.ID, r.re, r.Armed, r.Fired = p.nextID, re, true, 0
 	p.rules = append(p.rules, &r)
-	fmt.Fprintf(p.out, "simproxy: armed rule %d (case %s): %s %s %s persist=%t\n", r.ID, r.Case, r.Action, r.Method, r.Path, r.Persist)
+	fmt.Fprintf(p.out, "simproxy: armed rule %d (case %s): %s %s %s persist=%t from=%q\n", r.ID, r.Case, r.Action, r.Method, r.Path, r.Persist,
+		r.From)
 	return r.ID, nil
 }
 
@@ -194,11 +201,14 @@ func (p *proxy) status(id int64) (rule, bool) {
 
 // take is the first armed rule the request matches, counted as fired; a
 // rule without persist is disarmed by it.
-func (p *proxy) take(method, path string) *rule {
+func (p *proxy) take(method, path, remote string) *rule {
+	host, _, _ := net.SplitHostPort(remote)
+	from := net.ParseIP(host)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, r := range p.rules {
-		if r.Armed && r.Method == method && r.re.MatchString(path) {
+		if r.Armed && r.Method == method && r.re.MatchString(path) &&
+			(r.From == "" || net.ParseIP(r.From).Equal(from)) {
 			r.Fired++
 			if !r.Persist {
 				r.Armed = false
@@ -231,7 +241,7 @@ func (p *proxy) entries() []entry {
 
 func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	e := entry{Method: r.Method, Path: r.URL.Path, Outcome: "forwarded"}
-	ru := p.take(r.Method, r.URL.Path)
+	ru := p.take(r.Method, r.URL.Path, r.RemoteAddr)
 	if ru != nil {
 		e.Rule, e.Case = ru.ID, ru.Case
 	}
@@ -471,6 +481,7 @@ func clientCmd(cmd string, args []string, stdout, stderr io.Writer) int {
 		fs.StringVar(&r.Path, "path", "", "a regular expression over the request's path")
 		fs.DurationVar(&delay, "delay", 0, "delay_reply: how long the answer is held")
 		fs.BoolVar(&r.Persist, "persist", false, "keep the rule for every matching request until disarm")
+		fs.StringVar(&r.From, "from", "", "only requests from this client address")
 	}
 	if err := fs.Parse(args); err != nil {
 		return 2

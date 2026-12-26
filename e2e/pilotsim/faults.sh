@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# The fault cases F1 to F7 (docs/DESIGN-PILOT-SIMULATION.md,
+# The fault cases F1 to F8 (docs/DESIGN-PILOT-SIMULATION.md,
 # section 6.1; docs/E2E-PILOT-SIM.md, "The fault cases"), sourced by
 # cases.sh, whose helpers they use. They adapt the b4 harness's cases
 # (e2e/realaimem) to the compose stack: a fault is a rule armed on one of
@@ -755,6 +755,82 @@ case_f6() {
   python3 "$SIM/cases.py" recovered "$D" release || fail "case F6-unreachable: the attempt is not closed as recovered"
   cancel_task
   member resume coordinator
+  member resume worker
+}
+
+# ---- F8: the hub away at a member's session refresh -----------------------------------
+
+# launcher_log ROLE: all the member's launcher has logged, in CYC/serve-ROLE.log.
+launcher_log() { dc logs --no-color --no-log-prefix "sim-$1" > "$CYC/serve-$1.log" 2>&1; }
+# launcher_said ROLE N TEXT: since the case's mark, N or more lines have TEXT.
+launcher_said() {
+  launcher_log "$1" && python3 "$SIM/cases.py" said "$CYC/serve-$1.log" "$(cat "$CYC/mark-$1")" "$2" "$3"
+}
+member_ip() {
+  docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(dc ps -q "sim-$1")"
+}
+# f8_watch: ends each part's fault at its own event, whichever comes first,
+# and is true once both have ended. The worker's hub is back after its
+# launcher's second failed try; the independent's, after its session ended.
+F8_SHORT= F8_LONG=
+f8_watch() {
+  if [ -n "$F8_SHORT" ] && launcher_said worker 2 'msg="the hub could not verify the new handle"'; then
+    RULE=$F8_SHORT RULE_PX=aimem
+    disarm
+    F8_SHORT= F8_SHORT_ENDED=1
+  fi
+  if [ -n "$F8_LONG" ] && launcher_said indep 1 'msg="the team session is no longer held"'; then
+    RULE=$F8_LONG RULE_PX=aimem
+    disarm
+    F8_LONG= F8_LONG_ENDED=1
+  fi
+  [ -n "$F8_SHORT_ENDED" ] && [ -n "$F8_LONG_ENDED" ]
+}
+
+# F8: sim-px-aimem drops a member's verification of its new handle, as a hub
+# that cannot be reached would. The rules name one member's address each,
+# so no other member meets the fault. A launcher refreshes about every 10
+# minutes: the rules wait for it, and both parts wait at once.
+# F8-short: the hub is back after the second failed try, and the worker's
+# running turn survives. F8-long: the hub stays away until the old handle
+# has ended; the launcher exits, starts again and resumes the session.
+case_f8() {
+  local go=/tmp/f8-go role ip
+  case_start F8 1500
+  F8_SHORT_ENDED= F8_LONG_ENDED=
+  hold worker "case F8: its scenario"
+  dc exec -T -u member sim-worker rm -f "$go" "$go.waiting"
+  member_scenario worker "{\"wait_for\":\"$go\"}"
+  for role in worker indep; do
+    launcher_log "$role" || fail "case F8: sim-$role's log"
+    wc -l < "$CYC/serve-$role.log" > "$CYC/mark-$role"
+  done
+  member resume worker
+  member nudge worker "case F8: a turn that runs on"
+  waitfor "the worker's waiting turn" 300 dc exec -T -u member sim-worker test -s "$go.waiting"
+  dc exec -T -u member sim-worker cat "$go.waiting" > "$CYC/turn.txt" || fail "case F8: the waiting turn's id"
+  ip=$(member_ip worker) || fail "case F8: sim-worker's address"
+  [ -n "$ip" ] || fail "case F8: sim-worker has no address"
+  arm aimem F8-short drop_request GET '^/v1/access/identity$' -persist -from "$ip"
+  F8_SHORT=$RULE
+  ip=$(member_ip indep) || fail "case F8: sim-indep's address"
+  [ -n "$ip" ] || fail "case F8: sim-indep has no address"
+  arm aimem F8-long drop_request GET '^/v1/access/identity$' -persist -from "$ip"
+  F8_LONG=$RULE RULE=
+  reach "${SKIP:-F8-short}" outage 780 "the worker's second failed try and the end of the independent's session" f8_watch
+  waitfor "the worker's verified handle" 120 launcher_said worker 1 'msg="the hub verified the new handle"'
+  waitfor "the independent's resumed session" 180 launcher_said indep 1 'msg="in session"'
+  dc exec -T -u member sim-worker touch "$go"
+  waitfor "the end of the worker's waiting turn" 120 launcher_said worker 1 'msg="turn ended"'
+  hold worker "case F8: its scenario's end"
+  dc exec -T -u member sim-worker sh -c 'cat "$1/logs/turns.jsonl"' sh "$(mhome worker)" > "$CYC/turns-worker.jsonl" ||
+    fail "case F8: the worker's turn records"
+  launcher_log worker || fail "case F8: sim-worker's log"
+  launcher_log indep || fail "case F8: sim-indep's log"
+  check_case F8-short survived
+  check_case F8-long resumed
+  member_scenario worker '{}'
+  dc exec -T -u member sim-worker rm -f "$go" "$go.waiting"
   member resume worker
 }
 

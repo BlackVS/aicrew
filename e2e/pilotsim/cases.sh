@@ -122,9 +122,10 @@ nudged_hold() {
     python3 "$SIM/cases.py" hold "$CYC/peek" "$id" "$2"
 }
 
-# case_start CASE: the case's own directory, with no task yet.
+# case_start CASE [SECONDS]: the case's own directory, with no task yet; SECONDS
+# is its scenario's bound.
 case_start() {
-  begin "case-$1" 1200
+  begin "case-$1" "${2:-1200}"
   CYCLE=$1 CYC=$OUT/case-$1 TASK= PULL= MERGE= FIRST=
   rm -rf "$CYC"
   mkdir -p "$CYC"
@@ -895,7 +896,7 @@ sys.exit(a in [m["agent_id"] for m in d["members"]] or a not in [m["agent_id"] f
 . "$SIM/faults.sh"
 
 # A skipped fault runs only its case: F1-claim-request runs F1.
-for c in P2 P5 P4 E2 E1 O1 O2 U1 M1 P1 F1 F2 F3 F4 F5 F6 F7 R1 P3; do
+for c in P2 P5 P4 E2 E1 O1 O2 U1 M1 P1 F1 F2 F3 F4 F5 F6 F8 F7 R1 P3; do
   [ -z "$SKIP" ] || [ "${SKIP%%-*}" = "$c" ] || continue
   "case_${c,,}"
 done
@@ -908,4 +909,4 @@ hub_names
 
 docsteps_verify pilot-sim
 collect
-step "pilot-sim: green: the three members checked, listed and serving; the stubs' fixtures confirmed, refused and released; two cycles from a filed task to DONE with the delivery record; the pilot cases P1 to P5, the operator's own command line E2, the escalation case E1, the operator cases O1 and O2, the unacknowledged case U1, the message case M1, the fault cases F1 to F7 and the removal case R1, expected-to-fail parts in $XFAIL (reports in $OUT)"
+step "pilot-sim: green: the three members checked, listed and serving; the stubs' fixtures confirmed, refused and released; two cycles from a filed task to DONE with the delivery record; the pilot cases P1 to P5, the operator's own command line E2, the escalation case E1, the operator cases O1 and O2, the unacknowledged case U1, the message case M1, the fault cases F1 to F8 and the removal case R1, expected-to-fail parts in $XFAIL (reports in $OUT)"

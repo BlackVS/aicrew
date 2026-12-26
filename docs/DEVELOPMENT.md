@@ -75,6 +75,7 @@ python3 e2e/pilotsim/bringup_test.py   # the checks of docs/BRING-UP.md's "Check
 python3 e2e/pilotsim/hubname_test.py   # the reading of the members' hub names from their launchers' logs
 python3 e2e/pilotsim/mailcheck_test.py # the message case's reading of the messages in the members' turns
 python3 e2e/pilotsim/teamrights_test.py # the upgrade runs' check of a team's names and rights in aicrewd's store
+python3 e2e/pilotsim/outage_test.py    # the checks of case F8, the hub away at a session refresh
 python3 e2e/pilotsim/storequeries_test.py  # the simulation's store queries prepare against a store the product creates
 ```
 
@@ -2254,8 +2255,18 @@ already running when `join` ends, and says so; `join --no-service` or
 A home run without the service needs a supervisor of its own that does
 what the service does: it starts `aicrew-agent serve` again after a
 failure and leaves it stopped after exit 0 or exit 2. serve exits 1 when,
-for example, its team-session refresh fails while the hub is unreachable
-(the pilot simulation's case F6-unreachable).
+for example, the hub stays unreachable at a session refresh for longer
+than the old handle lives, at most 60 seconds (the pilot simulation's case
+F8-long). A running turn ends with it, and the next start resumes the
+session.
+
+A shorter outage costs no turn (case F8-short). aicrewd has issued the new
+handle, but aimem cannot verify it with the hub, so the launcher tries the
+same handle again every 10 seconds while the old one lives. Each failed try
+is one line in its log, "the hub could not verify the new handle", and the
+try that succeeds is "the hub verified the new handle". The launcher does
+not try again when the hub refuses the handle, or when aimem gives a reason
+that the launcher does not know as an outage.
 
 ### The member's service: `aicrew-agent service`
 
@@ -2638,7 +2649,9 @@ no secret; other sections belong to onboarding:
   when aimem already holds the session's file), prints
   `AIMEM_TEAM_SESSION=<path>`, and keeps the session until interrupted: it
   refreshes the handle when a third of its life remains (never later than
-  90 s before it expires) and resumes with a new proof 10 minutes before
+  90 s before it expires), tries again every 10 seconds, for at most 60
+  seconds, when the hub cannot be reached to verify the new handle, and
+  resumes with a new proof 10 minutes before
   the session token's 8-hour ceiling. On SIGINT or SIGTERM it leaves, then
   runs `aimem team-session close`; a second interrupt stops it at once, and
   the next `start` resumes the session.

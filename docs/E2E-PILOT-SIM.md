@@ -542,8 +542,8 @@ member's `/sim/in`, and the script then writes `ready` there. The member
 runs the document's lines there. The member joins with them and removes them, then runs serve. As
 an installed member's service does, the container starts serve again
 10 seconds after a failure, but not after a clean stop or exit 2: a
-member whose session refresh meets the hub stopped (case F6-unreachable)
-comes back once the hub does. A clean stop ends the container. After
+member whose session refresh meets the hub away for longer than its old
+handle lives (case F8-long) comes back once the hub does. A clean stop ends the container. After
 exit 2 the container stays up with serve stopped, as a host stays up when
 its service stops, so check and an instruction still run in the home; the
 smoke check fails at once on member.sh's line for it.
@@ -1599,7 +1599,7 @@ the same host shares with aicrewd.
 ## The fault cases
 
 After P1, `e2e/pilotsim/faults.sh` runs b4's fault cases on the stack, in
-the order F1, F2, F3, F4, F5, F6, F7, before P3. They adapt the b4 harness's
+the order F1, F2, F3, F4, F5, F6, F8, F7, before P3. They adapt the b4 harness's
 (`e2e/realaimem`) cases to the containers: where b4 runs a proxy in the
 test process and kills processes, the simulation arms a rule on a fault
 proxy and kills containers.
@@ -1623,7 +1623,7 @@ forwards each HTTP/1.1 request unchanged. The runner arms a rule with
 `simproxy arm` in the proxy's container, whose control API listens on the
 container's loopback only. A rule fires on the next request that matches
 its method and path, and is then removed, unless `-persist` keeps it until
-`simproxy disarm`:
+`simproxy disarm`. With `-from IP` it fires only on that client's requests:
 - `drop_request` closes the connection before forwarding, so the target
   never sees the request;
 - `drop_reply` forwards the request, reads the whole answer, then closes
@@ -1709,6 +1709,8 @@ with the scenario `submit_itself` and submits before its review, as where
 | F6-release | the hub's admin recovers the running attempt's hold (`aimem reservation recover release`) | recovered | aicrewd closed the attempt as recovered by `recovery_release`, with the closing fence; the task is READY (the operator then cancels it, so that no turn offers it again) |
 | F6-cancel | the same with `recover cancel` | recovered | the same by `recovery_cancel`; the task is CANCELLED |
 | F6-unreachable | after the same release, `sim-px-hub` drops aicrewd's reads of the hub's peers, and `sim-aimem` is stopped for 65 seconds, four of aicrewd's ticks | unreachable | nothing closed the attempt while the hub was unreachable; once the hub is back, aicrewd closes it as recovered |
+| F8-short | while the worker runs a turn, `sim-px-aimem` drops its launcher's verification of a new session handle until the launcher has logged two failed tries | survived | the launcher verified the same handle on a later try; the turn that ran through the outage finished; the launcher logged no error and kept its session and generation |
+| F8-long | the same for `sim-indep`, until its launcher says that the session is no longer held | resumed | the launcher stopped trying when the old handle ended and exited; its next start resumed the same session at a later generation |
 | F7-leak | (the check itself) | scan | none of the run's secrets appears in the containers' logs, the run's reports and snapshots, or aicrewd's audit |
 
 F3-aicrewd and F3-hub restart their service with `dc kill`, then `dc start`
@@ -1742,6 +1744,15 @@ The runner keeps them in `DIR/.known`, owner only, and removes them when
 the run ends. Without its fault, F7 plants every known secret in a
 scanned log, and the scan must find each one there.
 
+F8 runs its two parts at once, since a launcher refreshes only about every
+10 minutes and the case waits for it. No clock places the fault: its rules
+are armed before the refresh, each for one member's address, and each ends
+when that member's launcher logs the event it waits for. A host must end
+the short one within the 60 seconds that the old handle lives. When it
+does not, the launcher ends the session and the check at `survived` fails,
+naming that line. The worker's turn waits because its scenario names a file
+(`wait_for`) that the runner writes after the outage.
+
 Without its fault, a request case fails where the lost request's effect
 never comes; a reply case and F2-begin fail their checks, for want of the
 dropped reply and the recovery; F3's parts fail for want of a restart, and
@@ -1758,7 +1769,8 @@ F6's when the attempt is never closed. Without their faults:
   which aimem accepts (b4's control);
 - F5-delay's coordination answer comes in time;
 - F6-unreachable's hub stays reachable, and the attempt closes during the
-  65 seconds.
+  65 seconds;
+- F8's part never logs its event, and the case ends at the point `outage`.
 
 Each such run first runs the parts of its case before the skipped one,
 with their faults.

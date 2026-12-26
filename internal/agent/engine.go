@@ -24,6 +24,12 @@ const (
 	// refreshes keeps within aicrewd's 6 refreshes a minute.
 	retryBase = 10 * time.Second
 	retryCap  = 60 * time.Second
+	// handleOverlap is how long aicrewd still accepts a handle after it
+	// issued the next one: identity.v1's bound, store.HandleOverlap there.
+	handleOverlap = 60 * time.Second
+	// verifyPause is the time between two verifications of one new handle.
+	// It does not grow: the old handle's overlap leaves time for few.
+	verifyPause = 10 * time.Second
 	// entryRounds bounds how many challenges one entry may use, and
 	// proofRenewals how many fresh proofs one challenge may use after its
 	// proof was refused.
@@ -393,10 +399,17 @@ func (e *Engine) resume(ctx context.Context) error {
 // stays valid for a short overlap. A token that stopped working (a resume
 // by another client, a rotation) is replaced by a resume.
 func (e *Engine) refresh(ctx context.Context) error {
+	// aicrewd does not say when it issued the new handle, and a lost reply
+	// leaves one issued unseen. Counted from before the first request, the
+	// old handle's end is never taken for later than it is.
+	oldEnds := e.Now().Add(handleOverlap)
+	if e.handleEnd.Before(oldEnds) {
+		oldEnds = e.handleEnd
+	}
 	for attempt := 0; ; attempt++ {
 		h, err := e.Crew.Refresh(ctx, newKey("refresh"), e.token, e.hubID)
 		if err == nil {
-			if err := e.Aimem.Refresh(ctx, e.session.ID, h.Value); err != nil {
+			if err := e.giveHandle(ctx, h.Value, oldEnds); err != nil {
 				return err
 			}
 			e.handleAt, e.handleEnd = e.Now(), h.Expires
@@ -416,6 +429,38 @@ func (e *Engine) refresh(ctx context.Context) error {
 		if err := e.Sleep(ctx, backoff(attempt, retryAfter(err))); err != nil {
 			return err
 		}
+	}
+}
+
+// giveHandle gives aimem the new handle, which aimem verifies with the hub.
+// While the hub cannot be asked, the same handle is tried again until the
+// old one, which the session file holds meanwhile, ends at oldEnds: another
+// handle from aicrewd would not extend it. A refusal is final, and so is a
+// failure aimem does not name as the hub's absence.
+func (e *Engine) giveHandle(ctx context.Context, handle string, oldEnds time.Time) error {
+	for try := 1; ; try++ {
+		err := e.Aimem.Refresh(ctx, e.session.ID, handle)
+		var away *HubAwayError
+		switch {
+		case err == nil:
+			if try > 1 {
+				e.Log.Info("the hub verified the new handle", "try", try)
+			}
+			return nil
+		case ctx.Err() != nil || !errors.As(err, &away):
+			return err
+		}
+		e.Log.Info("the hub could not verify the new handle", "try", try, "reason", err.Error())
+		if e.Now().Add(verifyPause).Before(oldEnds) {
+			if err := e.Sleep(ctx, verifyPause); err != nil {
+				return err
+			}
+			// The sleep can last longer than asked.
+			if e.Now().Before(oldEnds) {
+				continue
+			}
+		}
+		return fmt.Errorf("the hub could not verify the new handle before the old one ended (tries: %d): %w", try, err)
 	}
 }
 

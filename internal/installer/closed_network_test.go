@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/BlackVS/aicrew/internal/exetemp"
 )
 
 // The closed-network install (task 01a1cf0c-3471): each installer reads an
@@ -29,7 +31,7 @@ import (
 // aicrew/<tag>/ holds every file of rel; it returns the export's root.
 func exportOf(t *testing.T, rel, tag string) string {
 	t.Helper()
-	root := t.TempDir()
+	root := exetemp.Dir(t)
 	writeFile(t, filepath.Join(root, "MANIFEST"), "aiforge-export 1\naimem v0.10.23\naicrew "+tag+"\n")
 	dir := filepath.Join(root, "aicrew", tag)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -502,7 +504,7 @@ Install-Agent $source.Tag $source.Src '%s'
 	}
 	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script)
 	cmd.Dir = t.TempDir()
-	tmp := t.TempDir()
+	tmp := exetemp.Dir(t)
 	cmd.Env = append(os.Environ(), "TEMP="+tmp, "TMP="+tmp, "EXPORT="+root, "AICREW_NO_SERVICE=1", serviceEnv(t.TempDir()))
 	cmd.Env = append(cmd.Env, env...)
 	return combined(t, cmd)
@@ -533,7 +535,11 @@ func TestBootPs1InstallsFromAnExport(t *testing.T) {
 		{"redirect to http", nil, func(string) string { return "https://export.test/down" }, nil,
 			"refusing a redirect to http://export.test/root/MANIFEST, which is not https"},
 		{"missing asset", func(root string) {
-			os.Remove(filepath.Join(root, "aicrew", "v0.0.2", "aicrew-windows-amd64.exe"))
+			// Renamed, not removed: Windows allows that also for a program in use.
+			exe := filepath.Join(root, "aicrew", "v0.0.2", "aicrew-windows-amd64.exe")
+			if err := os.Rename(exe, exe+".gone"); err != nil {
+				t.Fatal(err)
+			}
 		}, nil, nil, "aicrew-windows-amd64.exe is missing: the export holds an incomplete copy of aicrew v0.0.2"},
 		{"mismatch", func(root string) {
 			b, _ := os.ReadFile(filepath.Join(bad, "SHA256SUMS"))
@@ -561,7 +567,7 @@ func TestBootPs1InstallsFromAnExport(t *testing.T) {
 			if tc.base != nil {
 				base = tc.base(root)
 			}
-			bin := t.TempDir()
+			bin := exetemp.Dir(t)
 			requests := filepath.Join(t.TempDir(), "requests.txt")
 			out, code := bootPs1Source(t, root, bin, append([]string{"AICREW_BASE=" + base, "REQUESTS=" + requests}, tc.env...)...)
 			flat := unwrapped(out)

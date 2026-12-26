@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BlackVS/aicrew/internal/exetemp"
 	"github.com/BlackVS/aicrew/internal/optoken"
 )
 
@@ -156,7 +157,7 @@ func TestCredentialOutputRealPipe(t *testing.T) {
 // revoked.
 func TestCredentialOutputPipedProcess(t *testing.T) {
 	s := serve(t)
-	bin := filepath.Join(t.TempDir(), "aicrew")
+	bin := filepath.Join(exetemp.Dir(t), "aicrew")
 	if runtime.GOOS == "windows" {
 		bin += ".exe"
 	}

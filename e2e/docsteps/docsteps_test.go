@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/BlackVS/aicrew/internal/exetemp"
 )
 
 const docPath = "../../docs/BRING-UP.md"
@@ -272,7 +274,7 @@ func exe() string {
 // buildCLIs builds aicrew and aicrew-agent from this tree, once per run.
 func buildCLIs(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir := exetemp.Dir(t)
 	cmd := exec.Command("go", "build", "-o", dir+string(filepath.Separator), "../../cmd/aicrew", "../../cmd/aicrew-agent")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)

@@ -14,6 +14,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/BlackVS/aicrew/internal/exetemp"
 )
 
 // argvLogEnv names the file the test binary, run as aicrew-agent by a
@@ -49,11 +51,7 @@ func Main() {
 // package's TestMain must call Main.
 func ParseBack(t *testing.T, lines []string) [][]string {
 	t.Helper()
-	dir := t.TempDir()
-	bin := filepath.Join(dir, "bin")
-	if err := os.Mkdir(bin, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	dir, bin := t.TempDir(), exetemp.Dir(t)
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

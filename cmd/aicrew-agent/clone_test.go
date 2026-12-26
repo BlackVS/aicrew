@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BlackVS/aicrew/internal/exetemp"
 	"github.com/BlackVS/aicrew/internal/privatefile"
 )
 
@@ -22,7 +23,7 @@ func TestGitCredentialThroughGit(t *testing.T) {
 		t.Skip("git is not installed")
 	}
 	dir := t.TempDir()
-	bin := filepath.Join(dir, "aicrew-agent")
+	bin := filepath.Join(exetemp.Dir(t), "aicrew-agent")
 	if runtime.GOOS == "windows" {
 		bin += ".exe"
 	}

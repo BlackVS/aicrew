@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -47,7 +48,7 @@ func agentRelease(t *testing.T, version, badSum string) string {
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("no go toolchain to build the binaries under test")
 	}
-	dir := t.TempDir()
+	dir := exetemp.Dir(t)
 	var sums strings.Builder
 	for _, binary := range memberBinaries {
 		key := binary + "@" + version
@@ -187,7 +188,7 @@ func TestBootInstallsAndUpgrades(t *testing.T) {
 		run      bootRun
 		ext      string
 		home     = exetemp.Dir(t)
-		tmp      = t.TempDir()
+		tmp      = exetemp.Dir(t)
 		bin      = filepath.Join(home, ".local", "bin")
 		v1       = agentRelease(t, "v0.0.1", "")
 		v2badCLI = agentRelease(t, "v0.0.2", "aicrew")
@@ -294,7 +295,14 @@ func TestBootInstallsAndUpgrades(t *testing.T) {
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("files under the home: %v, want %v", got, want)
 	}
-	if left := files(t, tmp); len(left) != 0 {
+	left := files(t, tmp)
+	if runtime.GOOS == "windows" {
+		// boot.ps1 ran the new agent from there, and its removal passes over
+		// a program that a service still uses. Without the removal
+		// SHA256SUMS would be left too.
+		left = slices.DeleteFunc(left, func(f string) bool { return strings.HasSuffix(f, ".exe") })
+	}
+	if len(left) != 0 {
 		t.Fatalf("the temporary directory keeps %v", left)
 	}
 }
@@ -328,7 +336,7 @@ func TestBootPs1VersionRead(t *testing.T) {
 	if _, err := exec.LookPath("powershell.exe"); err != nil {
 		t.Skip("no powershell.exe")
 	}
-	stub := filepath.Join(t.TempDir(), "lingerversion.exe")
+	stub := filepath.Join(exetemp.Dir(t), "lingerversion.exe")
 	build := exec.Command("go", "build", "-o", stub, "./internal/installer/testdata/lingerversion")
 	build.Dir = repoRoot
 	if out, err := build.CombinedOutput(); err != nil {
@@ -530,7 +538,7 @@ func stubRelease(t *testing.T, version string) string {
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("no go toolchain to build the stub")
 	}
-	built := filepath.Join(t.TempDir(), "stubagent")
+	built := filepath.Join(exetemp.Dir(t), "stubagent")
 	cmd := exec.Command("go", "build", "-o", built, "-ldflags", "-X main.version="+version,
 		"./internal/installer/testdata/stubagent")
 	cmd.Dir = repoRoot
@@ -542,7 +550,7 @@ func stubRelease(t *testing.T, version string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
+	dir := exetemp.Dir(t)
 	h := sha256.Sum256(b)
 	var sums strings.Builder
 	for _, binary := range memberBinaries {
@@ -565,7 +573,7 @@ func stubRelease(t *testing.T, version string) string {
 // are started then, also by a run that finds both binaries current.
 // AICREW_NO_SERVICE=1 leaves them alone.
 func TestBootRestartsTheServices(t *testing.T) {
-	home, tmp := t.TempDir(), t.TempDir()
+	home, tmp := exetemp.Dir(t), exetemp.Dir(t)
 	bin := filepath.Join(home, "bin")
 	stubLog := filepath.Join(t.TempDir(), "service.log")
 	var boot func(home, binDir, tmp string, env ...string) bootRun
@@ -632,7 +640,7 @@ func TestBootRestartsTheServices(t *testing.T) {
 // add a file to: the copy beside the target on Linux and macOS, the
 // rename aside on Windows, as a locked file would.
 func TestBootStartsWhatItStoppedAfterAFailedSwap(t *testing.T) {
-	home, tmp := t.TempDir(), t.TempDir()
+	home, tmp := exetemp.Dir(t), exetemp.Dir(t)
 	bin := filepath.Join(home, "bin")
 	stubLog := filepath.Join(t.TempDir(), "service.log")
 	var boot func(home, binDir, tmp string, env ...string) bootRun

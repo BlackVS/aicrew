@@ -17,6 +17,7 @@ import (
 
 	"github.com/BlackVS/aicrew/internal/automation"
 	"github.com/BlackVS/aicrew/internal/events"
+	"github.com/BlackVS/aicrew/internal/exetemp"
 	"github.com/BlackVS/aicrew/internal/forge"
 	"github.com/BlackVS/aicrew/internal/store"
 )
@@ -1030,9 +1031,8 @@ func TestPointCutByShutdown(t *testing.T) {
 	marker := filepath.ToSlash(filepath.Join(dir, "started"))
 	// The test binary on PATH as aicrew-agent, which the turn's allow list
 	// admits by name: a declared command is a bare command name.
-	bin := filepath.Join(dir, "bin")
-	os.MkdirAll(bin, 0o755)
-	self, dst := selfPath(t), filepath.Join(dir, "bin", "aicrew-agent")
+	bin := exetemp.Dir(t)
+	self, dst := selfPath(t), filepath.Join(bin, "aicrew-agent")
 	if runtime.GOOS == "windows" {
 		dst += ".exe"
 	}

@@ -25,6 +25,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BlackVS/aicrew/internal/exetemp"
 	"github.com/BlackVS/aicrew/internal/tlstrust"
 )
 
@@ -288,7 +289,7 @@ func TestPreflightLoginIgnoresProviderVariables(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
+	dir := exetemp.Dir(t)
 	name := "claude"
 	if runtime.GOOS == "windows" {
 		name += ".exe"

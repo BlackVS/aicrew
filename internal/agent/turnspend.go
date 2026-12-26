@@ -120,12 +120,13 @@ func object(raw json.RawMessage) map[string]json.RawMessage {
 	return m
 }
 
-// tokenCount is raw as a count of tokens. A value that is absent, not a
-// number, negative or over maxCallTokens counts 0, so a sum stays a lower
-// bound.
+// tokenCount is raw as a count of tokens: a whole number in plain decimal
+// digits, at most maxCallTokens. Anything else, such as a value that is
+// absent or has a sign, a fraction or an exponent, counts 0, so a sum stays
+// a lower bound.
 func tokenCount(raw json.RawMessage) int64 {
-	n, err := strconv.ParseFloat(string(raw), 64)
-	if err != nil || !(n >= 0 && n <= maxCallTokens) {
+	n, err := strconv.ParseUint(string(raw), 10, 64)
+	if err != nil || n > maxCallTokens {
 		return 0
 	}
 	return int64(n)
@@ -164,7 +165,7 @@ func (s *turnSpend) into(res *TurnResult, refused bool) {
 			continue
 		}
 		listed = true
-		usd, kinds := listFloor(model, u)
+		usd, kinds := listSum(model, u)
 		res.CostUSD += usd
 		for _, k := range kinds {
 			unpriced = append(unpriced, k+" of "+model)
@@ -175,7 +176,7 @@ func (s *turnSpend) into(res *TurnResult, refused bool) {
 		res.CostUSD, res.CostSource = 0, CostNotKnown
 		return
 	}
-	res.CostSource = CostLowerBound
+	res.CostUSD, res.CostSource = roundDown(res.CostUSD), CostLowerBound
 	if len(unpriced) > 0 {
 		slices.Sort(unpriced)
 		res.CostNote = "not priced: " + strings.Join(slices.Compact(unpriced), ", ")
@@ -198,14 +199,32 @@ func (u TurnUsage) plus(o TurnUsage) TurnUsage {
 		CacheWrite1h: u.CacheWrite1h + o.CacheWrite1h}
 }
 
+// roundDown is usd, a sum of floats, as a lower bound is recorded: in whole
+// millionths of a dollar and never above the exact sum. The margin is far
+// larger than the sum's error, which grows with the sum, so an exact whole
+// millionth may be recorded one lower.
+func roundDown(usd float64) float64 {
+	micros := usd * 1e6
+	return max(0, math.Floor(micros-1e-6-micros*1e-12)) / 1e6
+}
+
+// wholeMicros is the most whole millionths of a dollar that are not above
+// usd.
+func wholeMicros(usd float64) int64 {
+	n := int64(usd*1e6) + 1
+	for float64(n)/1e6 > usd {
+		n--
+	}
+	return n
+}
+
 // costWords is a turn's cost as a ledger line says it. A lower bound is
-// rounded down: rounded up it would be false.
+// rounded down to the cent: rounded up it would be false.
 func costWords(usd float64, source, note string) string {
 	switch source {
 	case CostLowerBound:
-		// The addend keeps a whole cent that binary fractions put just
-		// below itself.
-		s := fmt.Sprintf("at least $%.2f", math.Floor(usd*100+1e-6)/100)
+		cents := wholeMicros(usd) / 10_000
+		s := fmt.Sprintf("at least $%d.%02d", cents/100, cents%100)
 		if note != "" {
 			s += " (" + note + ")"
 		}

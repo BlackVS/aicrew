@@ -50,16 +50,16 @@ func listCost(model string, u TurnUsage) (float64, bool) {
 	if _, ok := PriceList[model]; !ok {
 		return 0, false
 	}
-	usd, unpriced := listFloor(model, u)
+	usd, unpriced := listSum(model, u)
 	if len(unpriced) > 0 {
 		return 0, false
 	}
-	return usd, true
+	return math.Round(usd*1e6) / 1e6, true
 }
 
-// listFloor is the cost of the kinds of token in u that the list prices for
-// model, and the kinds it does not price.
-func listFloor(model string, u TurnUsage) (float64, []string) {
+// listSum is the cost of the kinds of token in u that the list prices for
+// model, not rounded, and the kinds it does not price.
+func listSum(model string, u TurnUsage) (float64, []string) {
 	p := PriceList[model]
 	usd := 0.0
 	var unpriced []string
@@ -82,5 +82,5 @@ func listFloor(model string, u TurnUsage) (float64, []string) {
 		}
 		usd += float64(k.n) * k.price / 1e6
 	}
-	return math.Round(usd*1e6) / 1e6, unpriced
+	return usd, unpriced
 }

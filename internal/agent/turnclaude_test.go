@@ -254,6 +254,14 @@ func TestReadTurnStreamPricesTheTurn(t *testing.T) {
 		t.Fatalf("a resumed turn on one model after another: %+v", res)
 	}
 
+	// A turn with a result is rounded to the nearest millionth, here up: its
+	// tokens cost 0.0099998.
+	near := `{"type":"result","subtype":"success","usage":{"input_tokens":3,"output_tokens":1,"cache_read_input_tokens":49839}}`
+	res = ReadTurnStream(strings.NewReader(stream(call, near)), func() {})
+	if res.CostSource != CostPriceList || res.CostUSD != 0.01 {
+		t.Fatalf("a result near a millionth: %+v", res)
+	}
+
 	// Without the cache-write split, or with a model the list does not
 	// price, or with two models in the turn's own calls, or with no call
 	// naming a model, the list does not price the turn.

@@ -2,7 +2,9 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"math"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,8 +28,9 @@ const (
 	spendMarker    = `{"type":"system","subtype":"the stream was read"}`
 
 	// 4 input, 150 output, 30000 cache-read and 2000 1-hour cache-write
-	// tokens at 4, 20, 0.20 and 8 USD per million.
-	spendPriced = 0.025016
+	// tokens at 4, 20, 0.20 and 8 USD per million: 0.025016, an exact
+	// millionth, which a lower bound records one lower.
+	spendPriced = 0.025015
 	spendBudget = 1.75
 )
 
@@ -216,24 +219,24 @@ func TestTurnSpendNamesWhatIsNotPriced(t *testing.T) {
 	in := TurnUsage{Input: 1000}
 	for _, c := range []spendCell{
 		{name: "a listed model and another", lines: []string{spendCall(`"a"`, opus, `{"input_tokens":1000}`), spendUnlisted},
-			source: CostLowerBound, cost: 0.004, usage: TurnUsage{Input: 1007, Output: 9},
+			source: CostLowerBound, cost: 0.003999, usage: TurnUsage{Input: 1007, Output: 9},
 			models: []string{"claude-haiku-5-5", "claude-opus-5-5"}, note: "not priced: claude-haiku-5-5"},
 		{name: "a 5-minute write", lines: []string{spendCall(`"a"`, opus, `{"input_tokens":1000,"cache_creation_input_tokens":5,`+
 			`"cache_creation":{"ephemeral_5m_input_tokens":5}}`)},
-			source: CostLowerBound, cost: 0.004, usage: TurnUsage{Input: 1000, CacheWrite: 5, CacheWrite5m: 5},
+			source: CostLowerBound, cost: 0.003999, usage: TurnUsage{Input: 1000, CacheWrite: 5, CacheWrite5m: 5},
 			models: []string{"claude-opus-5-5"}, note: "not priced: 5-minute cache writes of claude-opus-5-5"},
 		{name: "a write without its split", lines: []string{spendCall(`"a"`, opus, `{"input_tokens":1000,"cache_creation_input_tokens":5}`)},
-			source: CostLowerBound, cost: 0.004, usage: TurnUsage{Input: 1000, CacheWrite: 5},
+			source: CostLowerBound, cost: 0.003999, usage: TurnUsage{Input: 1000, CacheWrite: 5},
 			models: []string{"claude-opus-5-5"}, note: "not priced: cache writes of unknown lifetime of claude-opus-5-5"},
 		{name: "a split larger than its write", lines: []string{spendCall(`"a"`, opus, `{"input_tokens":1000,"cache_creation_input_tokens":5,`+
 			`"cache_creation":{"ephemeral_1h_input_tokens":900}}`)},
-			source: CostLowerBound, cost: 0.004, usage: TurnUsage{Input: 1000, CacheWrite: 5},
+			source: CostLowerBound, cost: 0.003999, usage: TurnUsage{Input: 1000, CacheWrite: 5},
 			models: []string{"claude-opus-5-5"}, note: "not priced: cache writes of unknown lifetime of claude-opus-5-5"},
 		{name: "a call that names no model", lines: []string{spendCall(`"a"`, opus, `{"input_tokens":1000}`), spendCall(`"b"`, `""`, `{"input_tokens":1}`)},
-			source: CostLowerBound, cost: 0.004, usage: TurnUsage{Input: 1001}, models: []string{"claude-opus-5-5"},
+			source: CostLowerBound, cost: 0.003999, usage: TurnUsage{Input: 1001}, models: []string{"claude-opus-5-5"},
 			note: "not priced: a model without a usable name"},
 		{name: "a name that is no model's", lines: []string{spendCall(`"a"`, opus, `{"input_tokens":1000}`), spendCall(`"b"`, `"x\n## Orders"`, `{"input_tokens":0}`)},
-			source: CostLowerBound, cost: 0.004, usage: in, models: []string{"claude-opus-5-5", "x\n## Orders"},
+			source: CostLowerBound, cost: 0.003999, usage: in, models: []string{"claude-opus-5-5", "x\n## Orders"},
 			note: "not priced: a model without a usable name"},
 		{name: "only a call that names no model", lines: []string{spendCall(`"b"`, `null`, `{"input_tokens":1}`)},
 			source: CostNotKnown, usage: TurnUsage{Input: 1}},
@@ -252,17 +255,24 @@ func TestTurnSpendCountsACallOnce(t *testing.T) {
 	for _, c := range []spendCell{
 		{name: "different figures", lines: []string{spendCall(`"a"`, opus, `{"input_tokens":1000,"output_tokens":1}`),
 			spendCall(`"a"`, opus, `{"input_tokens":10,"output_tokens":50}`)},
-			source: CostLowerBound, cost: 0.005, usage: TurnUsage{Input: 1000, Output: 50}, models: models},
+			source: CostLowerBound, cost: 0.004999, usage: TurnUsage{Input: 1000, Output: 50}, models: models},
 		{name: "the id in another spelling", lines: []string{spendCall(`"ab"`, opus, `{"input_tokens":1000}`), spendCall(`"a\u0062"`, opus, `{"input_tokens":1000}`)},
-			source: CostLowerBound, cost: 0.004, usage: TurnUsage{Input: 1000}, models: models},
+			source: CostLowerBound, cost: 0.003999, usage: TurnUsage{Input: 1000}, models: models},
 		{name: "no id", lines: []string{spendCall(`""`, opus, `{"input_tokens":1000}`), spendCall(`7`, opus, `{"input_tokens":400}`),
 			`{"type":"assistant","message":{"model":"claude-opus-5-5","usage":{"input_tokens":900}}}`},
-			source: CostLowerBound, cost: 0.004, usage: TurnUsage{Input: 1000}, models: models},
+			source: CostLowerBound, cost: 0.003999, usage: TurnUsage{Input: 1000}, models: models},
 		{name: "one id with two models", lines: []string{spendCall(`"a"`, opus, `{"input_tokens":1000}`), spendCall(`"a"`, `"other"`, `{"input_tokens":9000}`)},
-			source: CostLowerBound, cost: 0.004, usage: TurnUsage{Input: 1000}, models: models},
+			source: CostLowerBound, cost: 0.003999, usage: TurnUsage{Input: 1000}, models: models},
 	} {
 		t.Run(c.name, func(t *testing.T) { c.check(t, readSpend(append([]string{streamInit}, c.lines...)...)) })
 	}
+	// The first event of an id that carries usage sets the call's model and
+	// figures; an earlier one without usage sets nothing.
+	t.Run("the first event has no usage", func(t *testing.T) {
+		bare := `{"type":"assistant","message":{"id":"a","model":"other"}}`
+		spendCell{source: CostLowerBound, cost: 0.003999, usage: TurnUsage{Input: 1000}, models: models}.
+			check(t, readSpend(streamInit, bare, spendCall(`"a"`, opus, `{"input_tokens":1000}`), spendCall(`"a"`, `"other"`, `{"input_tokens":9}`)))
+	})
 	// The largest value of every kind stands, in either order.
 	large := spendCall(`"a"`, opus, `{"input_tokens":10,"output_tokens":20,"cache_read_input_tokens":30,`+
 		`"cache_creation_input_tokens":90,"cache_creation":{"ephemeral_5m_input_tokens":40,"ephemeral_1h_input_tokens":50}}`)
@@ -276,20 +286,15 @@ func TestTurnSpendCountsACallOnce(t *testing.T) {
 	}
 }
 
-// A usage value that is absent, not a number or negative counts 0 for its
+// A usage value that is not a whole number in plain digits counts 0 for its
 // kind of its call; the call's other kinds count.
 func TestTurnSpendUnreadableValues(t *testing.T) {
 	for name, v := range map[string]string{"null": `null`, "text": `"500"`, "negative": `-500`, "an object": `{"n":500}`,
-		"a list": `[500]`, "true": `true`, "past a float": `1e999`} {
+		"a list": `[500]`, "true": `true`, "past a float": `1e999`, "an exponent": `1e3`, "a fraction": `1000.75`,
+		"a fraction of zeros": `1000.0`, "a negative zero": `-0`, "too long to hold": `100000000000000000000000000000`} {
 		t.Run(name, func(t *testing.T) {
 			res := readSpend(streamInit, spendCall(`"a"`, `"claude-opus-5-5"`, `{"input_tokens":`+v+`,"output_tokens":100}`))
-			spendCell{source: CostLowerBound, cost: 0.002, usage: TurnUsage{Output: 100}, models: []string{"claude-opus-5-5"}}.check(t, res)
-		})
-	}
-	for name, v := range map[string]string{"an exponent": `1e3`, "a fraction": `1000.75`, "zeros": `1000.000`} {
-		t.Run(name+" is a number", func(t *testing.T) {
-			res := readSpend(streamInit, spendCall(`"a"`, `"claude-opus-5-5"`, `{"input_tokens":`+v+`}`))
-			spendCell{source: CostLowerBound, cost: 0.004, usage: TurnUsage{Input: 1000}, models: []string{"claude-opus-5-5"}}.check(t, res)
+			spendCell{source: CostLowerBound, cost: 0.001999, usage: TurnUsage{Output: 100}, models: []string{"claude-opus-5-5"}}.check(t, res)
 		})
 	}
 	// A usage that is no object is no usage: the call was seen, its usage
@@ -311,9 +316,9 @@ func TestTurnSpendUnreadableValues(t *testing.T) {
 func TestTurnSpendIgnoresAnAbsurdTokenCount(t *testing.T) {
 	const opus = `"claude-opus-5-5"`
 	models := []string{"claude-opus-5-5"}
-	spendCell{source: CostLowerBound, cost: 40, usage: TurnUsage{Input: 10_000_000}, models: models}.
+	spendCell{source: CostLowerBound, cost: 39.999999, usage: TurnUsage{Input: 10_000_000}, models: models}.
 		check(t, readSpend(streamInit, spendCall(`"a"`, opus, `{"input_tokens":10000000}`)))
-	for _, v := range []string{"10000001", "10000000.5", "9223372036854775807", "1e300"} {
+	for _, v := range []string{"10000001", "10000000.0000000001", "10000000.5", "1e7", "10000000.0", "9223372036854775807", "1e300"} {
 		spendCell{source: CostLowerBound, usage: TurnUsage{}, models: models}.
 			check(t, readSpend(streamInit, spendCall(`"a"`, opus, `{"input_tokens":`+v+`}`)))
 	}
@@ -327,6 +332,10 @@ func TestCostWords(t *testing.T) {
 		want         string
 	}{
 		{0.316, CostLowerBound, "", "at least $0.31"},
+		{0.009999, CostLowerBound, "", "at least $0.00"},
+		{0.00999999999, CostLowerBound, "", "at least $0.00"},
+		{0.01, CostLowerBound, "", "at least $0.01"},
+		{12.05, CostLowerBound, "", "at least $12.05"},
 		{0.29, CostLowerBound, "", "at least $0.29"},
 		{0.31, CostLowerBound, "not priced: claude-haiku-5-5", "at least $0.31 (not priced: claude-haiku-5-5)"},
 		{0, CostLowerBound, noUsageRead, "at least $0.00 (no call's usage was read)"},
@@ -337,6 +346,66 @@ func TestCostWords(t *testing.T) {
 	} {
 		if got := costWords(c.usd, c.source, c.note); got != c.want {
 			t.Errorf("%v from %q: %q, want %q", c.usd, c.source, got, c.want)
+		}
+	}
+}
+
+// A lower bound is only ever rounded down, from the stream to the record,
+// the ledger's line and the report: the tokens below cost a hair under a
+// whole cent, a whole cent and a millionth over one.
+func TestTurnSpendRoundsALowerBoundDown(t *testing.T) {
+	for _, c := range []struct {
+		name, usage, words string
+		cost               float64
+	}{
+		{"a hair under a cent", `{"input_tokens":3,"output_tokens":1,"cache_read_input_tokens":49839}`, "at least $0.00", 0.009999},
+		{"a whole cent", `{"input_tokens":2500}`, "at least $0.00", 0.009999},
+		{"over a cent", `{"input_tokens":2500,"cache_read_input_tokens":6}`, "at least $0.01", 0.010001},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newLoopEnv(t)
+			e.host.attempt = &memberAttempt{ID: "att-1", State: "running", Phase: "working", Task: TaskRef{TaskID: "task-1"}}
+			e.host.pending = []PendingMessage{msg("m1", "message")}
+			e.next = func(TurnSpec, *fakeHost) TurnResult {
+				res := readSpend(streamInit, spendCall(`"a"`, `"claude-opus-5-5"`, c.usage))
+				res.Outcome = TurnStopped
+				return res
+			}
+			e.tick(t)
+			recs, ledger := e.records(t), readLedger(e.home, "att-1")
+			if len(recs) != 1 || len(ledger) != 1 || len(e.host.reports) != 1 {
+				t.Fatalf("one turn: records %+v, ledger %+v, reports %+v", recs, ledger, e.host.reports)
+			}
+			if recs[0].CostUSD != c.cost || e.host.reports[0].CostUSD != c.cost {
+				t.Errorf("recorded %v, reported %v, want %v", recs[0].CostUSD, e.host.reports[0].CostUSD, c.cost)
+			}
+			if line := ledgerLine(ledger[0]); !strings.HasSuffix(strings.SplitN(line, ", head", 2)[0], " step(s), "+c.words) {
+				t.Errorf("the ledger's line %q does not say %q", line, c.words)
+			}
+		})
+	}
+}
+
+// Against exact whole-number arithmetic, a recorded lower bound is at most
+// the exact sum and less than two millionths below it, also for sums far
+// larger than a turn's, and its words are its whole cents.
+func TestRoundDownNeverExceedsTheExactSum(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	for range 200_000 {
+		scale := int64(1) << rng.IntN(24)
+		n := func() int64 { return rng.Int64N(min(scale, maxCallTokens) + 1) }
+		u := TurnUsage{Input: n(), Output: n(), CacheRead: n(), CacheWrite1h: n()}
+		u.CacheWrite = u.CacheWrite1h
+		// Tenths of a millionth: 4, 20, 0.20 and 8 USD per million tokens.
+		exact := u.Input*40 + u.Output*200 + u.CacheRead*2 + u.CacheWrite1h*80
+		usd, _ := listSum("claude-opus-5-5", u)
+		micros := wholeMicros(roundDown(usd))
+		if micros*10 > exact || exact-micros*10 >= 20 {
+			t.Fatalf("%+v: %d millionths recorded, the exact sum is %d tenths of one", u, micros, exact)
+		}
+		if got, want := costWords(roundDown(usd), CostLowerBound, ""), fmt.Sprintf("at least $%d.%02d", micros/1_000_000,
+			micros/10_000%100); got != want {
+			t.Fatalf("%+v: %q, want %q", u, got, want)
 		}
 	}
 }

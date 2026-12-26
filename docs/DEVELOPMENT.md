@@ -3687,9 +3687,12 @@ aicrewd.
     | `no_call` | the client did not start, sent no `init` event, or was refused its authentication before any call | 0, the turn's cost |
 
     `cost_note` says what a lower bound leaves out: `no call's usage was
-    read`, or the models and kinds of token without a price. A usage value
-    that is absent, not a number, negative or over 10 million counts 0. The
-    ledger says the same in words, such as `at least $0.31` or `cost not
+    read`, or the models and kinds of token without a price. A token
+    count is a whole number in plain digits, at most 10 million; any other
+    value, one with a sign, a fraction or an exponent included, counts 0. A
+    lower bound is only ever rounded down: to a whole millionth of a dollar
+    in the record, where an exact millionth may read one lower, and to a
+    whole cent in words. The ledger says the same in words, such as `at least $0.31` or `cost not
     known (counted as $2.00)`. A turn found running at a restart of the
     launcher is not counted at all.
   - **The client's figure** is kept, never summed, as `client_total_usd`.

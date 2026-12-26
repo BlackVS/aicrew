@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -24,8 +25,13 @@ import (
 type TurnLimits struct {
 	// TurnTimeout ends a turn as stopped (default 30 minutes).
 	TurnTimeout time.Duration
-	// TurnBudgetUSD is passed to Claude Code as --max-budget-usd.
+	// TurnBudgetUSD is passed to Claude Code as --max-budget-usd, and
+	// counted for a turn whose cost is not known. It is at most
+	// maxTurnBudgetUSD.
 	TurnBudgetUSD float64
+	// TurnBudgetAbove is the configured turn budget when it is above
+	// maxTurnBudgetUSD, which is then used in its place, else 0.
+	TurnBudgetAbove float64
 	// AttemptBudgetUSD and DailyBudgetUSD are checked before a turn: a
 	// spent budget gives no turn until the operator raises it or the day
 	// turns.
@@ -43,8 +49,12 @@ type TurnLimits struct {
 
 // The design's defaults (3.1) and fixed rules (1.3, 1.7, 1.8).
 const (
-	defaultTurnTimeout      = 30 * time.Minute
-	defaultTurnBudgetUSD    = 2
+	defaultTurnTimeout   = 30 * time.Minute
+	defaultTurnBudgetUSD = 2
+	// maxTurnBudgetUSD is the most aicrewd records for one turn
+	// (store.MaxTurnCostUSD): a budget above it would be counted here and
+	// refused there.
+	maxTurnBudgetUSD        = 10_000
 	defaultAttemptBudgetUSD = 20
 	defaultDailyBudgetUSD   = 50
 	defaultMaxContinuations = 20
@@ -104,6 +114,9 @@ func (d agentDoc) turnLimits() TurnLimits {
 			*f.out = *f.in
 		}
 	}
+	if l.TurnBudgetUSD > maxTurnBudgetUSD {
+		l.TurnBudgetUSD, l.TurnBudgetAbove = maxTurnBudgetUSD, l.TurnBudgetUSD
+	}
 	if t.MaxContinuations != nil && *t.MaxContinuations >= 0 {
 		l.MaxContinuations = *t.MaxContinuations
 	}
@@ -111,6 +124,16 @@ func (d agentDoc) turnLimits() TurnLimits {
 		l.Model = t.Model
 	}
 	return l
+}
+
+// budgetNotice says that the configured turn budget is above the ceiling, or
+// is "".
+func (l TurnLimits) budgetNotice() string {
+	if l.TurnBudgetAbove == 0 {
+		return ""
+	}
+	return fmt.Sprintf("turns.turn_budget_usd in agent.json is %v USD, above %d USD, the most aicrewd records for one "+
+		"turn: %d USD is used", l.TurnBudgetAbove, maxTurnBudgetUSD, maxTurnBudgetUSD)
 }
 
 // modelShape is a model name or alias the client takes.

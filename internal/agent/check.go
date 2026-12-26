@@ -324,6 +324,7 @@ func runCheck(ctx context.Context, o CheckOptions, doc *agentDoc, newHome bool) 
 	}
 	c.checkForgeCreds(ctx)
 	c.checkToolchains()
+	c.checkTurnBudget()
 
 	c.rep.Instructions = c.blockers
 	switch {
@@ -603,6 +604,17 @@ func approvalNotice(home string) string {
 	}
 	return fmt.Sprintf("Claude Code asks at an interactive start in this home (`%s`) to trust the folder and to "+
 		"approve the project MCP server aimem: the person who starts it so accepts both", startCommand("claude", ShellArg(home)))
+}
+
+// checkTurnBudget says that a turns home's turn budget is above the ceiling
+// and what is used in its place. It never blocks.
+func (c *checker) checkTurnBudget() {
+	if c.doc.wakeSettings().Mode != WakeTurns {
+		return
+	}
+	if s := c.doc.turnLimits().budgetNotice(); s != "" {
+		c.notice(s)
+	}
 }
 
 // checkTurnModel probes the turn model of a turns home (modelprobe.go). The

@@ -67,6 +67,9 @@ func TestMemberEndSessionCommand(t *testing.T) {
 		", not heard from since"; !strings.HasPrefix(r.stderr, want) || strings.Contains(r.stderr, "a launcher held this session") {
 		t.Fatalf("what the command says: %s\nwant %s", r.stderr, want)
 	}
+	if want := "within about 10 minutes: restart its service"; !strings.Contains(r.stderr, want) {
+		t.Fatalf("no %q for a session a launcher may hold after aicrewd's restart: %s", want, r.stderr)
+	}
 	if got, err := s.store.GetSession(ctx, sess.ID); err != nil || got.State != store.SessionStopped {
 		t.Fatalf("the session: %+v %v", got, err)
 	}

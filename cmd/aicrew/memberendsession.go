@@ -44,7 +44,8 @@ func endMemberSession(ctx context.Context, cl *opclient.Client, team, agent stri
 	}
 	fmt.Fprintln(stderr, "aicrew: the session is ended; the member stays in the team, and an attempt it works on stays open")
 	if !heardAfterStart(m.Session) {
-		fmt.Fprintln(stderr, "  a launcher that was refused with session_active enters at its next try")
+		fmt.Fprintln(stderr, "  a launcher that was refused with session_active enters at its next try;")
+		fmt.Fprintln(stderr, "  one that held this session after all finds out within about 10 minutes: restart its service to have that at once")
 	} else {
 		fmt.Fprintln(stderr, "  a launcher held this session: it ends its running turn when it next renews the session, within about 10 minutes,")
 		fmt.Fprintln(stderr, "  and enters anew when its service starts it again; restart the service to have that at once")

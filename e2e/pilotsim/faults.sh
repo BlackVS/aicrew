@@ -789,9 +789,11 @@ f8_watch() {
 # f8_left_out: the end of a run without the fault of one part. It waits as
 # long as the case does, while the other part's fault runs its course; then
 # the log of the member that met no fault must have no failed verification.
+# The other part's event alone does not prove its fault, since a session can
+# end for another reason: sim-px-aimem must have dropped its request too.
 f8_left_out() {
-  local role=worker other end=$((SECONDS + 780))
-  [ "$SKIP" = F8-short ] || role=indep
+  local role=worker part=F8-long other end=$((SECONDS + 780))
+  [ "$SKIP" = F8-short ] || { role=indep part=F8-short; }
   while [ "$SECONDS" -lt "$end" ]; do
     f8_watch >/dev/null 2>&1 || true
     sleep 2
@@ -799,6 +801,8 @@ f8_left_out() {
   other=$F8_LONG_ENDED
   [ "$SKIP" = F8-short ] || other=$F8_SHORT_ENDED
   [ -n "$other" ] || fail "AICREW_SIM_SKIP_FAULT=$SKIP: the other part's fault did not show within 780s"
+  px_logged aimem "$part" dropped_request ||
+    fail "AICREW_SIM_SKIP_FAULT=$SKIP: sim-px-aimem dropped no request of $part, so its event had another cause"
   launcher_log "$role" || fail "case F8: sim-$role's log"
   python3 "$SIM/cases.py" quiet "$CYC/serve-$role.log" "$CYC/mark-$role" ||
     fail "AICREW_SIM_SKIP_FAULT=$SKIP: sim-$role's log has a failed verification without the case's fault, or cannot be read"

@@ -4,6 +4,7 @@ package shelltest
 
 import (
 	"bufio"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -38,9 +39,11 @@ func TestParseBackPassesWithItsProgramInUse(t *testing.T) {
 		}
 		exe = strings.TrimSpace(strings.TrimPrefix(string(raw), "\ufeff"))
 		// Until the end of the outer test, after the sub-test's clean-up.
-		holdOpen(t, exe)
+		if err := holdOpen(t, exe); err != nil {
+			sub.Fatal(err)
+		}
 	})
-	if !passed {
+	if !passed || exe == "" { // failed, or left out by -skip
 		return
 	}
 	dir := filepath.Dir(exe)
@@ -54,21 +57,20 @@ func TestParseBackPassesWithItsProgramInUse(t *testing.T) {
 
 // holdOpen has another process hold path open, so that it cannot be deleted,
 // until t ends; then it removes path's directory.
-func holdOpen(t *testing.T, path string) {
-	t.Helper()
+func holdOpen(t *testing.T, path string) error {
 	cmd := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command",
 		"$f = [IO.File]::Open($env:HELD, 'Open', 'Read', 'Read'); 'holding'; [void][Console]::In.ReadLine(); $f.Close()")
 	cmd.Env = append(os.Environ(), "HELD="+path)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
+		return err
 	}
 	t.Cleanup(func() {
 		stdin.Close()
@@ -76,6 +78,7 @@ func holdOpen(t *testing.T, path string) {
 		_ = os.RemoveAll(filepath.Dir(path))
 	})
 	if line, err := bufio.NewReader(stdout).ReadString('\n'); err != nil || strings.TrimSpace(line) != "holding" {
-		t.Fatalf("the holder said %q, %v", line, err)
+		return fmt.Errorf("the holder said %q, %v", line, err)
 	}
+	return nil
 }

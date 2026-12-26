@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // killed is the panic that ends the launcher in a test: nothing after the
@@ -33,12 +34,28 @@ func killedAt(t *testing.T, f func()) {
 }
 
 // hubHost is aicrewd as a turn's report meets it: a turn counts once by its
-// id. before and after run around a report's arrival.
+// id, on the day its report arrives. before and after run around a report's
+// arrival.
 type hubHost struct {
 	*fakeHost
 	before, after func()
 	sent          int
 	turns         map[string]turnReport
+	now           func() time.Time
+	arrived       map[string]string
+}
+
+func (h *hubHost) TurnTotals(_ context.Context, attemptID string) (turnTotals, error) {
+	t := turnTotals{Day: dayOf(h.now())}
+	for id, r := range h.turns {
+		if h.arrived[id] == t.Day {
+			t.DayUSD += r.CostUSD
+		}
+		if attemptID != "" && r.AttemptID == attemptID {
+			t.AttemptUSD += r.CostUSD
+		}
+	}
+	return t, nil
 }
 
 func (h *hubHost) ReportTurn(_ context.Context, r turnReport) error {
@@ -50,7 +67,7 @@ func (h *hubHost) ReportTurn(_ context.Context, r turnReport) error {
 		return h.reportErr
 	}
 	if _, ok := h.turns[r.ID]; !ok {
-		h.turns[r.ID] = r
+		h.turns[r.ID], h.arrived[r.ID] = r, dayOf(h.now())
 	}
 	if h.after != nil {
 		h.after()
@@ -80,7 +97,8 @@ type restartEnv struct {
 func newRestartEnv(t *testing.T) *restartEnv {
 	t.Helper()
 	e := &restartEnv{loopEnv: newLoopEnv(t)}
-	e.hub = &hubHost{fakeHost: e.host, turns: map[string]turnReport{}}
+	e.hub = &hubHost{fakeHost: e.host, turns: map[string]turnReport{}, arrived: map[string]string{},
+		now: func() time.Time { return e.clock }}
 	e.loop.Host = e.hub
 	writeAgentDoc(t, e.home, map[string]any{"turns": map[string]any{"turn_budget_usd": restartBudget}})
 	e.host.attempt = &memberAttempt{ID: "att-1", State: "open", Phase: "working"}
@@ -357,6 +375,93 @@ func TestTurnRestartAfterAnEarlierTurn(t *testing.T) {
 	want := 0.5 + spendPriced
 	if math.Abs(st.Days[dayOf(e.clock)]-want) > 1e-9 || math.Abs(st.attempt("att-1").CostUSD-want) > 1e-9 {
 		t.Errorf("counted %v and %+v, want %v", st.Days, st.attempt("att-1"), want)
+	}
+}
+
+// A restart on a later day: the home counts the turn on the day it started,
+// and aicrewd on the day its report arrives. The home has no figure for the
+// new day, so the next admission takes aicrewd's: the turn is in it once
+// its report arrived, and the attempt has it once.
+func TestTurnRestartOnALaterDay(t *testing.T) {
+	near := func(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
+	for _, c := range []struct {
+		name    string
+		outcome string
+		source  string
+		cost    float64
+		kill    func(t *testing.T, e *restartEnv)
+	}{
+		{"without a record", TurnInterrupted, CostLowerBound, spendPriced, func(t *testing.T, e *restartEnv) {
+			e.killInTurn(t, stream(streamInit, spendCallA, spendCallA, spendCallB))
+		}},
+		{"with a record", TurnFinished, CostPriceList, 0.5, func(t *testing.T, e *restartEnv) {
+			e.next = func(TurnSpec, *fakeHost) TurnResult {
+				return TurnResult{Outcome: TurnFinished, CostUSD: 0.5, CostSource: CostPriceList, Denials: []string{}}
+			}
+			e.hub.before = func() { panic(killed{}) }
+			killedAt(t, func() { e.tick(t) })
+			e.hub.before = nil
+		}},
+	} {
+		setup := func(t *testing.T) (e *restartEnv, started, today string) {
+			t.Helper()
+			e = newRestartEnv(t)
+			c.kill(t, e)
+			started = dayOf(e.clock)
+			e.clock = e.clock.Add(24 * time.Hour)
+			return e, started, dayOf(e.clock)
+		}
+		// admit runs the next turn and returns the home's figure for today
+		// as the turn's admission left it.
+		admit := func(t *testing.T, e *restartEnv, today string) float64 {
+			t.Helper()
+			ran, admitted := false, 0.0
+			e.next = func(TurnSpec, *fakeHost) TurnResult {
+				ran, admitted = true, readTurnState(e.home).Days[today]
+				return TurnResult{Outcome: TurnFinished, Denials: []string{}}
+			}
+			e.host.pending = []PendingMessage{msg("m2", "message")}
+			e.tick(t)
+			if !ran {
+				t.Fatal("no turn ran")
+			}
+			return admitted
+		}
+		t.Run(c.name, func(t *testing.T) {
+			e, started, today := setup(t)
+			e.start()
+			e.counted(t, c.outcome, c.source, c.cost)
+			st := readTurnState(e.home)
+			if _, ok := st.Days[today]; ok || !near(st.Days[started], c.cost) {
+				t.Fatalf("counted on %v, want %v on %s alone", st.Days, c.cost, started)
+			}
+			if got := admit(t, e, today); !near(got, c.cost) {
+				t.Errorf("the admission has %v for today, want aicrewd's %v", got, c.cost)
+			}
+			if st = readTurnState(e.home); !near(st.Days[started], c.cost) || !near(st.attempt("att-1").CostUSD, c.cost) {
+				t.Errorf("after the next turn: %v, the attempt %v", st.Days, st.attempt("att-1").CostUSD)
+			}
+		})
+		t.Run(c.name+", the report arrives before the next turn", func(t *testing.T) {
+			e, _, today := setup(t)
+			e.host.reportErr = errors.New("aicrewd is away")
+			e.start()
+			e.host.reportErr = nil
+			if got := admit(t, e, today); !near(got, c.cost) {
+				t.Errorf("the admission has %v for today, want aicrewd's %v", got, c.cost)
+			}
+		})
+		t.Run(c.name+", the report does not arrive", func(t *testing.T) {
+			e, started, today := setup(t)
+			e.host.reportErr = errors.New("the report is refused for now")
+			e.start()
+			if got := admit(t, e, today); got != 0 {
+				t.Errorf("the admission has %v for today, want 0", got)
+			}
+			if st := readTurnState(e.home); !near(st.Days[started], c.cost) || !near(st.attempt("att-1").CostUSD, c.cost) {
+				t.Errorf("counted %v, the attempt %v; want %v on %s", st.Days, st.attempt("att-1").CostUSD, c.cost, started)
+			}
+		})
 	}
 }
 

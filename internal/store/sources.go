@@ -146,13 +146,16 @@ type memberEvent struct {
 	Generation int64  `json:"generation"`
 	// Change is started, resumed, or the state the session ended in.
 	Change string `json:"change"`
+	// Actor is who stopped the session (change stopped), absent otherwise.
+	Actor string `json:"actor,omitempty"`
 }
 
 // journalMemberChange journals a change of sess.
-func journalMemberChange(ctx context.Context, tx *sql.Tx, sess Session, change string, now time.Time) error {
+func journalMemberChange(ctx context.Context, tx *sql.Tx, sess Session, change, actor string, now time.Time) error {
 	key := fmt.Sprintf("session/%s/%d/%s", sess.ID, sess.Generation, change)
 	_, _, err := journal(ctx, tx, sourceAicrewd, key, memberSubject(sess.AgentID), events.KindMemberChanged,
-		memberEvent{AgentID: sess.AgentID, Role: sess.Role, SessionID: sess.ID, Generation: sess.Generation, Change: change},
+		memberEvent{AgentID: sess.AgentID, Role: sess.Role, SessionID: sess.ID, Generation: sess.Generation, Change: change,
+			Actor: actor},
 		now, now, matches(events.KindMemberChanged, sess.TeamID, events.Facts{}))
 	return err
 }

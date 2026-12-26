@@ -1091,6 +1091,27 @@ anything. aicrewd asks the hub for nothing in the first minute after its
 start, so a change made then says `applying` or `not yet applied`.
 CREW-CONTRACT.md, "Who may write to whom", has the whole rule.
 
+**A member that stays out.** When a member's launcher cannot start and its log
+repeats `session_active`, aicrewd holds a session that the member's home does
+not know: the answer to an entry was lost. The state shows the member as
+`working` at first, and `aicrew-agent check` does not see it. First make sure
+that no other launcher of this member runs. Then end the session:
+
+<!-- run: member-end-session -->
+```sh
+aicrew member end-session --team-name crew --agent MEMBER
+```
+
+The command prints the session it ends, with its start and when aicrewd last
+heard from it. The launcher's service tries again by itself and enters; a
+launcher that you start by hand, you start again. The member keeps its place,
+its name and an attempt it works on; an offer it had not accepted is offered
+again by the coordinator. If a launcher did hold the session, restart its
+service. Check: <!-- check: session-ended --> the command exits 0 and prints
+`"ended": true`, and after the launcher's next start `aicrew team state` shows
+the member with another session. CREW-CONTRACT.md, "Ending a member's
+session", has the whole rule.
+
 **Removing a member.** The member must have no open work. On its host, stop
 its service first (`aicrew-agent service stop --home HOME`), then remove it:
 

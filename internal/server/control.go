@@ -25,6 +25,27 @@ func (s *Server) registerControl() {
 	s.handle(http.MethodPost, opapi.MemberResumePath, s.operator("member.resume", s.pauseRoute(true, false)))
 	s.handle(http.MethodPost, opapi.MemberNudgePath, s.operator("member.nudge", s.nudge))
 	s.handle(http.MethodPost, opapi.MemberRemovePath, s.operator("member.remove", s.removeMember))
+	s.handle(http.MethodPost, opapi.MemberEndSessionPath, s.operator("member.end-session", s.endMemberSession))
+}
+
+// endMemberSession is POST /v1/admin/member/end-session: it ends the named
+// session of the named member (CREW-CONTRACT.md, "Ending a member's
+// session").
+func (s *Server) endMemberSession(w http.ResponseWriter, r *http.Request, op store.Caller) (string, string) {
+	var req opapi.MemberEndSessionRequest
+	if !adminBody(w, r, &req) {
+		return opapi.CodeInvalid, ""
+	}
+	if req.TeamID == "" || req.AgentID == "" || req.SessionID == "" {
+		adminRefuse(w, http.StatusBadRequest, opapi.CodeInvalid, "the body names the team, the agent and the session by ID")
+		return opapi.CodeInvalid, ""
+	}
+	_, ended, err := s.store.StopMemberSession(r.Context(), op, commandKey(), req.TeamID, req.AgentID, req.SessionID)
+	if err != nil {
+		return adminFail(w, err), ""
+	}
+	writeJSON(w, http.StatusOK, opapi.MemberSessionEnd{TeamID: req.TeamID, AgentID: req.AgentID, SessionID: req.SessionID, Ended: ended})
+	return "ok", req.SessionID
 }
 
 // liveness is what the service saw of members' sessions since it started:

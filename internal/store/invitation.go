@@ -265,7 +265,7 @@ func endAgentSessions(ctx context.Context, tx *sql.Tx, agentID string, now time.
 		return err
 	}
 	for _, sess := range active {
-		if err := endSession(ctx, tx, sess, SessionEnded, now); err != nil {
+		if err := endSession(ctx, tx, sess, SessionEnded, "", now); err != nil {
 			return err
 		}
 	}

@@ -800,6 +800,7 @@ in `internal/opapi`:
 | `POST /v1/admin/member/pause` | `{"team_id", "agent_id", "reason"}`: pause one member |
 | `POST /v1/admin/member/resume` | `{"team_id", "agent_id"}`: resume one member |
 | `POST /v1/admin/member/remove` | `{"team_id", "agent_id"}`: disable the member's hub name, then remove the member; for a removed member, disable the name again. Answers `label`, `already_removed`, `hub_name` (`disabled`, `no_name` or `no_hub`) and `name`; refused `409 work_outstanding` with open work (CREW-CONTRACT.md, "Removing a member and moving an agent") |
+| `POST /v1/admin/member/end-session` | `{"team_id", "agent_id", "session_id"}`: end that session of the member. Answers `ended`, false when it had ended before and the member holds no other; refused `409 revision_conflict` when the member holds another one (CREW-CONTRACT.md, "Ending a member's session") |
 | `POST /v1/admin/member/nudge` | `{"team_id", "agent_id", "note"}`: the operator's note to one member; answers the message's ID |
 
 The credential routes are also served under their names before 0.3.0,
@@ -1101,7 +1102,8 @@ event is data; the bus is core.
     report's reason, at most 4 KiB of it, is in the event; the attempt
     keeps the whole of it until it leaves the blocked phase.
   - `member.changed`: a member's session started, resumed, or ended (left,
-    stopped or ended).
+    stopped or ended). For `stopped`, the operator's `aicrew member
+    end-session`, its payload names the `actor`.
   - `attempt.answered`: the team's current coordinator answered a
     worker's blocked report (`aicrew-agent step answer`, CREW-CONTRACT.md,
     "Answer"), keyed by the request's idempotency key. Its payload is the
@@ -1730,6 +1732,7 @@ bin/aicrew team resume   --team-name crew
 bin/aicrew member pause  --team-name crew --agent builder [--reason TEXT]
 bin/aicrew member resume --team-name crew --agent builder
 bin/aicrew member remove --team-name crew --agent builder
+bin/aicrew member end-session --team-name crew --agent builder
 bin/aicrew member nudge  --team-name crew --agent builder --note TEXT
 bin/aicrew member nudge  --team-name crew --agent builder --note-file PATH|-
 ```

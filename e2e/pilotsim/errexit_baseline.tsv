@@ -258,6 +258,11 @@ H2	e2e/pilotsim/cases.sh	mcheck "$1" > "$CYC/check-$1.json" && python3 -c 'impor
 H2	e2e/pilotsim/cases.sh	directions mail-on.txt "$way: on, applied: 1 right on the hub" mail-on -set "MEMBER=worker" || fail "case M1: aicrew team mail on did not say that the hub took the right ($CYC/mail-on.txt)"
 H2	e2e/pilotsim/cases.sh	directions mail-off.txt "$way: off" mail-off -set "MEMBER=worker" || fail "case M1: aicrew team mail off did not say that the direction is off ($CYC/mail-off.txt)"
 H2	e2e/pilotsim/cases.sh	doc hub /home/aimem hub-name-show -set "NAME=$1" -set HUB_URL=https://sim-aimem:8440 -set ADMIN_TOKEN_FILE=/home/aimem/admin.token > "$CYC/name.txt" && grep -qx " *state: *$2" "$CYC/name.txt"
+H2	e2e/pilotsim/cases.sh	op aicrew team state --team "$TEAM_ID" > "$1" && python3 -c 'import json,sys d = json.load(open(sys.argv[1])) print([(m.get("session") or {}).get("id", "") for m in d["members"] if m["agent_id"] == sys.argv[2]][0])' "$1" "$INDEP_ID"
+H2	e2e/pilotsim/cases.sh	other_session() { local now; now=$(indep_session "$CYC/state-again.json") && [ -n "$now" ] && [ "$now" != "$1" ]; }
+H2	e2e/pilotsim/cases.sh	held=$(indep_session "$CYC/state-held.json") && [ -n "$held" ] || fail "case R1: the independent member has no session"
+H2	e2e/pilotsim/cases.sh	doc op $OPS_HOME member-end-session -set MEMBER=independent > "$CYC/end.json" 2> "$CYC/end.txt" || fail "case R1: aicrew member end-session ($CYC/end.txt)"
+H2	e2e/pilotsim/cases.sh	python3 -c 'import json,sys d = json.load(open(sys.argv[1])) sys.exit(d["ended"] is not True or d["session_id"] != sys.argv[2])' "$CYC/end.json" "$held" || fail "case R1: the command did not end the member's session $held ($CYC/end.json)"
 H2	e2e/pilotsim/cases.sh	name_shown "$name" active || fail "case R1: the hub does not show $name active ($CYC/name.txt)"
 H2	e2e/pilotsim/cases.sh	grep -qxF " the hub answered that the name $name is disabled" "$CYC/remove.txt" || fail "case R1: the removal does not say that the hub disabled $name ($CYC/remove.txt)"
 H2	e2e/pilotsim/cases.sh	python3 -c 'import json,sys d, a = json.load(open(sys.argv[1])), sys.argv[2] sys.exit(a in [m["agent_id"] for m in d["members"]] or a not in [m["agent_id"] for m in d["removed"]])' "$CYC/state.json" "$INDEP_ID" || fail "case R1: the team's state still lists the removed member ($CYC/state.json)"

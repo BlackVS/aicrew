@@ -1486,6 +1486,13 @@ R1 is the check of the removal of a member (aicrew task R7; CREW-CONTRACT.md,
 "Removing a member and moving an agent"). It runs after every case that needs
 the independent member, which it removes with BRING-UP.md's line.
 
+First the operator ends the independent member's session with BRING-UP.md's
+line ("A member that stays out"). The command must answer `ended: true` for
+the session the team's state showed. The member's service is then restarted,
+and the team's state must show the member with another session. Here a launcher
+held the session; the member locked out by a lost answer is not a case of the
+simulation, since it takes longer than 5 minutes to make.
+
 Before the removal the hub shows the member's name active, and the
 coordinator and the member exchange a message and its reply. After it:
 - the command says that the hub answered `disabled`, BRING-UP.md's line for

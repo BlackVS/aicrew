@@ -853,12 +853,37 @@ name_shown() {
   doc hub /home/aimem hub-name-show -set "NAME=$1" -set HUB_URL=https://sim-aimem:8440 \
     -set ADMIN_TOKEN_FILE=/home/aimem/admin.token > "$CYC/name.txt" && grep -qx " *state: *$2" "$CYC/name.txt"
 }
+# indep_session FILE: the ID of the independent member's active session, ""
+# for none.
+indep_session() {
+  op aicrew team state --team "$TEAM_ID" > "$1" && python3 -c 'import json,sys
+d = json.load(open(sys.argv[1]))
+print([(m.get("session") or {}).get("id", "") for m in d["members"] if m["agent_id"] == sys.argv[2]][0])' "$1" "$INDEP_ID"
+}
+other_session() { local now; now=$(indep_session "$CYC/state-again.json") && [ -n "$now" ] && [ "$now" != "$1" ]; }
+# end_session_indep: the operator ends the independent member's session
+# (BRING-UP.md, "A member that stays out"), here one its launcher holds; the
+# launcher's service is restarted, and the member enters anew.
+end_session_indep() {
+  local held
+  held=$(indep_session "$CYC/state-held.json") && [ -n "$held" ] || fail "case R1: the independent member has no session"
+  doc op $OPS_HOME member-end-session -set MEMBER=independent > "$CYC/end.json" 2> "$CYC/end.txt" ||
+    fail "case R1: aicrew member end-session ($CYC/end.txt)"
+  python3 -c 'import json,sys
+d = json.load(open(sys.argv[1]))
+sys.exit(d["ended"] is not True or d["session_id"] != sys.argv[2])' "$CYC/end.json" "$held" ||
+    fail "case R1: the command did not end the member's session $held ($CYC/end.json)"
+  dc restart sim-indep >/dev/null
+  waitfor "the independent member's next session" 180 other_session "$held"
+  asserted session-ended
+}
 remove_indep() {
   doc op $OPS_HOME member-remove -set MEMBER=independent > "$CYC/remove.json" 2> "$CYC/remove.txt"
 }
 case_r1() {
   local name at again
   case_start R1
+  end_session_indep
   name=$(hubname indep) || fail "case R1: the member's hub name"
   waitfor "the rights to both members" 120 directions mail-before.txt \
     "coordinator -> all: on (default), applied: 2 rights on the hub"

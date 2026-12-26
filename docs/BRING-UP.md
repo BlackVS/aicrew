@@ -1107,7 +1107,9 @@ heard from it. The launcher's service tries again by itself and enters; a
 launcher that you start by hand, you start again. The member keeps its place,
 its name and an attempt it works on; an offer it had not accepted is offered
 again by the coordinator. If a launcher did hold the session, restart its
-service. Check: <!-- check: session-ended --> the command exits 0 and prints
+service. If the command fails, look at `aicrew team state` before you run it
+again: a repeat ends the session the member holds then, also one it has just
+entered. Check: <!-- check: session-ended --> the command exits 0 and prints
 `"ended": true`, and after the launcher's next start `aicrew team state` shows
 the member with another session. CREW-CONTRACT.md, "Ending a member's
 session", has the whole rule.

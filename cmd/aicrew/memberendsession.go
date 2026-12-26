@@ -28,10 +28,14 @@ func endMemberSession(ctx context.Context, cl *opclient.Client, team, agent stri
 			code := failed(stderr, err)
 			switch opclient.Code(err) {
 			case "":
-				fmt.Fprintln(stderr, "aicrew: the session may have ended or not; run the command again, it never ends another session than the one it shows")
+				fmt.Fprintf(stderr, "aicrew: session %s may have ended or not\n", m.Session.ID)
 			case opapi.CodeRevisionConflict:
-				fmt.Fprintln(stderr, "aicrew: run the command again to see the session the member holds now")
+				fmt.Fprintf(stderr, "aicrew: session %s had ended before, and the member entered again\n", m.Session.ID)
+			default:
+				return code
 			}
+			fmt.Fprintln(stderr, "  look first: aicrew team state shows the member's session, compare its ID with that one;")
+			fmt.Fprintln(stderr, "  running this command again ends the session the member holds then, also one it has just entered")
 			return code
 		}
 	}

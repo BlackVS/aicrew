@@ -96,6 +96,8 @@ func TestMemberEndSessionAnswers(t *testing.T) {
 	ended := func(w http.ResponseWriter) {
 		_ = json.NewEncoder(w).Encode(opapi.MemberSessionEnd{TeamID: "team-1", AgentID: "id-1", SessionID: "s-1", Ended: true})
 	}
+	const look = "  look first: aicrew team state shows the member's session, compare its ID with that one;\n" +
+		"  running this command again ends the session the member holds then, also one it has just entered\n"
 	for name, c := range map[string]struct {
 		heard  time.Time
 		state  func(http.ResponseWriter) bool // false: answer the team state
@@ -109,11 +111,11 @@ func TestMemberEndSessionAnswers(t *testing.T) {
 		"a healthy session": {heard: start.Add(time.Minute), post: ended, posts: 1,
 			say: []string{"started 2026-12-26T18:04:30Z, last heard from 2026-12-26T18:05:30Z\n", "a launcher held this session"}, saynot: "was refused with session_active"},
 		"the answer is lost": {heard: start, post: func(http.ResponseWriter) { panic(http.ErrAbortHandler) }, exit: 1, posts: 1,
-			say: []string{"aicrewd could not be reached", "may have ended or not; run the command again"}, saynot: "is ended"},
+			say: []string{"aicrewd could not be reached", "aicrew: session s-1 may have ended or not\n", look}, saynot: "is ended"},
 		"another session by then": {heard: start, post: func(w http.ResponseWriter) {
 			w.WriteHeader(http.StatusConflict)
 			_ = json.NewEncoder(w).Encode(opapi.Error{Code: opapi.CodeRevisionConflict, Message: "the member now holds session s-2"})
-		}, exit: 1, posts: 1, say: []string{"now holds session s-2", "run the command again to see the session"}, saynot: "is ended"},
+		}, exit: 1, posts: 1, say: []string{"now holds session s-2", "aicrew: session s-1 had ended before, and the member entered again\n", look}, saynot: "is ended"},
 		"aicrewd away at the read": {state: func(http.ResponseWriter) bool { panic(http.ErrAbortHandler) }, exit: 1,
 			say: []string{"aicrewd could not be reached"}, saynot: "ending session"},
 		"aicrewd does not listen": {closed: true, exit: 1, say: []string{"aicrew: aicrewd could not be reached: "}, saynot: "ending session"},

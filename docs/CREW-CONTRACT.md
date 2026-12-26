@@ -1670,7 +1670,11 @@ sends that ID. The route ends the session it is given and never chooses one:
 | is unknown, or another member's or team's; the agent is no present member | `404 not_found` |
 | is absent, empty or `null` | `400 invalid_request` |
 
-So the command can be repeated when its answer was lost. An end is the event
+One run ends only the session it showed. A repeat reads the state anew and ends
+the session the member holds then, which can be one it has just entered. So
+after a lost answer or a conflict, look first: `aicrew team state` shows the
+member's session. Repeat the command only if its ID is still the one to end.
+An end is the event
 `member.changed` with the change `stopped`; its `actor` is the operator
 credential, which does not say which person used it.
 
@@ -1689,7 +1693,9 @@ restart of the service does the same at once.
   of its session: the coordinator withdraws it and offers the task again.
 - Ending a coordinator's session makes its open offers stale. The workers'
   running attempts go on.
-- A step on its way to the hub is refused there and settles as refused.
+- A step on its way to the hub is refused there and settles as refused. A work
+  update that the hub refused without moving anything stays pending until its
+  holder supersedes it ("Superseding a stuck update").
 
 **What it is not.** Removing the member also ends the session, but the member
 is then out of the team until it is invited again.

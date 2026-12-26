@@ -3974,17 +3974,17 @@ credential.
   - Otherwise the forge's refusal stands: for another account's pull
     request, one from a fork's branch of the same name, or a refusal for
     another reason. Nothing of another account's pull request is printed
-    beyond the forge's own refusal, at most 300 bytes and a mark. A closed or merged
-    one, or one into another base, is no reason for the forge to refuse, and
-    a new pull request is opened.
+    beyond the forge's own refusal, at most 300 bytes and a mark. After a
+    closed or merged one, or beside one into another base, a new pull request
+    is opened; where the forge refuses it all the same, its refusal stands.
   - It reads at most 25 pages of 20 open pull requests, and takes at most
     20 seconds for all of its requests together. When it ends at one of
     these limits, or a read fails, the refusal says that it was not found
     out whether the member's own is open.
   - An answer cut off while its body was read counts as a forge that could
-    not be reached. An answer of more than 1 MiB, or one that is not JSON,
-    such as a proxy's page, is named as that; the same advice follows, since
-    the forge may have done its part.
+    not be reached. An answer whose JSON value is longer than 1 MiB, or one
+    that is not JSON, such as a proxy's page, is named as that; the same
+    advice follows, since the forge may have done its part.
 - **`label`** adds or removes labels the repository, or on Gitea and GitLab
   its organization or group, already defines. It never creates a label:
   GitHub and GitLab would create an unknown one, so each is read first, and

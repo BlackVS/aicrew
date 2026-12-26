@@ -448,7 +448,11 @@ func (m *member) turn(ctx context.Context, b brief) error {
 	case err == nil && m.sc.NeverAck && len(msgs) > 0:
 		m.note("Left %d message(s) unacknowledged.", len(msgs))
 	case err == nil:
-		err = m.ack(ctx, msgs)
+		handled := msgs
+		if b.Role == "worker" && b.Attempt == "" {
+			handled = withoutOpenOffers(msgs)
+		}
+		err = m.ack(ctx, handled)
 	}
 	if err == nil && len(m.did) == 0 {
 		m.note("Nothing to do.")
@@ -464,13 +468,35 @@ func (m *member) turn(ctx context.Context, b brief) error {
 
 // ---- the worker ----------------------------------------------------------------
 
+// withoutOpenOffers is msgs less each offer that no later message ends. A
+// worker whose brief names no attempt leaves such an offer unacknowledged:
+// it came after the brief was written, and starts the next turn, whose brief
+// names it. An ended offer has its release behind it: aicrewd closes the
+// attempt and writes that message, which names the attempt, in one
+// transaction. A message that names no attempt ends no offer.
+func withoutOpenOffers(msgs []message) []message {
+	var out []message
+	for i, msg := range msgs {
+		if msg.Offer != nil && !slices.ContainsFunc(msgs[i+1:], func(later message) bool {
+			return later.AttemptID != "" && later.AttemptID == msg.AttemptID
+		}) {
+			continue
+		}
+		out = append(out, msg)
+	}
+	return out
+}
+
 func (m *member) worker(ctx context.Context, b brief, msgs []message) error {
-	if b.Attempt == "" || b.State == "offered" {
+	if b.Attempt == "" {
+		return nil
+	}
+	if b.State == "offered" {
 		// The brief names the offer that is open: older offers in the
 		// inbox were withdrawn or closed since (the fault cases leave
 		// such offers behind while the worker is held).
 		for _, msg := range msgs {
-			if msg.Offer == nil || msg.AttemptID == "" || msg.Task == nil || (b.Attempt != "" && msg.AttemptID != b.Attempt) {
+			if msg.Offer == nil || msg.AttemptID != b.Attempt || msg.Task == nil {
 				continue
 			}
 			if _, err := m.step(ctx, "accept", msg.AttemptID, msg.Task.TaskID,

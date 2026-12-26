@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -99,6 +101,69 @@ func TestWorkerAcceptsTheOfferItsBriefNames(t *testing.T) {
 	}
 	if h := readHandoff(t, f.home); !strings.Contains(h, "Accepted the offer of attempt "+tAttempt+" ") {
 		t.Fatalf("calls %v\n%s", f.calls, h)
+	}
+}
+
+// A worker whose brief names no attempt accepts nothing. It acknowledges an
+// offer that a later message about the same attempt ends, and leaves any
+// other offer for the turn whose brief names it.
+func TestWorkerWithoutAnAttemptAcceptsNothing(t *testing.T) {
+	const noAttempt = "/crew-turn No open attempt.\n\n## Who and where\n\n- Role: worker; team T1; agent W.\n"
+	const old = "01a00000-0000-7000-8000-000000000000"
+	offer := func(id, attempt string) map[string]any {
+		o := offerInbox()[0]
+		o["id"], o["attempt_id"] = id, attempt
+		return o
+	}
+	note := func(id, attempt string) map[string]any {
+		return map[string]any{"id": id, "kind": "lifecycle", "attempt_id": attempt, "text": "The offer of task T to worker was released."}
+	}
+	type turn struct {
+		brief string
+		inbox []map[string]any
+		acked string // "": none
+	}
+	withdrawn := []map[string]any{offer("m1", old), note("m2", old)}
+	for name, turns := range map[string][]turn{
+		"a withdrawn offer": {{noAttempt, withdrawn, "m1,m2"}},
+		"a new offer behind a withdrawn one": {
+			{noAttempt, append(slices.Clone(withdrawn), offer("m3", tAttempt)), "m1,m2"},
+			{offeredBrief, []map[string]any{offer("m3", tAttempt)}, "m3"},
+		},
+		"the release comes in the next turn": {
+			{noAttempt, []map[string]any{offer("m1", old)}, ""},
+			{noAttempt, withdrawn, "m1,m2"},
+		},
+		"later messages that end no offer": {
+			{noAttempt, []map[string]any{note("m0", tAttempt), offer("m1", tAttempt), note("m2", ""), note("m3", old)}, "m0,m2,m3"},
+		},
+		"another member's offer, the independent member": {
+			{strings.Replace(noAttempt, "Role: worker", "Role: independent", 1), []map[string]any{offer("m1", tAttempt)}, "m1"},
+		},
+		"an offer without an attempt": {{noAttempt, []map[string]any{offer("m1", ""), note("m2", "")}, "m2"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t)
+			for i, turn := range turns {
+				f.calls, f.inbox = nil, turn.inbox
+				var out bytes.Buffer
+				if code := turnRun(context.Background(), f.home, strings.NewReader(turn.brief), &out, f.member()); code != 0 {
+					t.Fatalf("turn %d = %d: %s", i+1, code, out.String())
+				}
+				if got, want := f.called("aicrew-agent step accept"), turn.brief == offeredBrief; got != want {
+					t.Errorf("turn %d accepted: %v, want %v", i+1, got, want)
+				}
+				acked := ""
+				for _, call := range f.calls {
+					if ids, ok := strings.CutPrefix(fmt.Sprint(call), "aicrew-agent inbox --ack "); ok {
+						acked = ids
+					}
+				}
+				if acked != turn.acked {
+					t.Errorf("turn %d acknowledged %q, want %q", i+1, acked, turn.acked)
+				}
+			}
+		})
 	}
 }
 

@@ -564,7 +564,8 @@ func (l *TurnLoop) turn(ctx context.Context, st *turnState, status memberStatus,
 		rec.Model = strings.Join(res.Models, ",")
 	}
 	rec.CostUSD, rec.CostSource = l.turnCost(res)
-	if rec.CostSource == CostPriceList {
+	rec.CostNote = res.CostNote
+	if rec.CostSource == CostPriceList || (rec.CostSource == CostLowerBound && len(res.Models) > 0) {
 		rec.PriceList = PriceListVersion
 	}
 	if res.Denials != nil {
@@ -607,7 +608,8 @@ func (l *TurnLoop) turn(ctx context.Context, st *turnState, status memberStatus,
 	if err := appendTurnRecord(l.Home, rec); err != nil {
 		l.Log.Warn("record the turn", "error", err.Error())
 	}
-	l.Log.Info("turn ended", "turn", rec.ID, "outcome", rec.Outcome, "cost_usd", rec.CostUSD, "steps", rec.Steps,
+	l.Log.Info("turn ended", "turn", rec.ID, "outcome", rec.Outcome, "cost_usd", rec.CostUSD,
+		"cost_source", rec.CostSource, "cost_note", rec.CostNote, "steps", rec.Steps,
 		"denials", len(rec.Denials))
 
 	st.Running = nil

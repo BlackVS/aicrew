@@ -135,6 +135,9 @@ func validSummary(s string) bool {
 type MemberHold struct {
 	HoldReport
 	Since time.Time `json:"since"`
+	// SpentNote says, for a budget's hold, which of the turns counted in
+	// it have no exact cost; "" when all have.
+	SpentNote string `json:"spent_note,omitempty"`
 }
 
 // HoldResult answers a hold's report: the member's hold after it, none
@@ -356,8 +359,16 @@ func announceHold(ctx context.Context, tx *sql.Tx, b TokenBinding, r HoldReport,
 	if err != nil {
 		return err
 	}
+	note, err := spentNote(ctx, tx, b.TeamID, b.AgentID, r, now)
+	if err != nil {
+		return err
+	}
+	text := holdText(agent.Label, b.AgentID, r)
+	if note != "" {
+		text += " " + note
+	}
 	_, err = insertMessage(ctx, tx, Message{TeamID: b.TeamID, Kind: KindLifecycle, SenderAgentID: b.AgentID,
-		SenderProfile: agent.Profile, Task: task, AttemptID: r.AttemptID, Text: holdText(agent.Label, b.AgentID, r)}, to, now)
+		SenderProfile: agent.Profile, Task: task, AttemptID: r.AttemptID, Text: text}, to, now)
 	return err
 }
 
@@ -433,6 +444,9 @@ func memberHold(ctx context.Context, q querier, teamID, agentID string) (*Member
 		if h.StuckSince, err = parseTime(stuckSince); err != nil {
 			return nil, fmt.Errorf("read the hold's count start: %w", err)
 		}
+	}
+	if h.SpentNote, err = spentNote(ctx, q, teamID, agentID, h.HoldReport, h.Since); err != nil {
+		return nil, err
 	}
 	return &h, nil
 }

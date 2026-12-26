@@ -56,7 +56,7 @@ func lostEntry(err error) string {
 		return ""
 	}
 	return ". An entry got no answer: if aicrewd took it, it holds a session this home does not record, " +
-		"and refuses this agent's later entries with session_active; the operator then ends that session: " +
+		"and may refuse this agent's later entries with session_active; if it does, the operator can end that session: " +
 		"aicrew member end-session --team-name TEAM --agent AGENT"
 }
 

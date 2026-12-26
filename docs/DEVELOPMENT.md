@@ -3956,9 +3956,35 @@ credential.
   and the base is the repository's default branch unless `--base` names
   one. `--draft` sets GitHub's draft flag. Gitea and GitLab take no draft
   flag on create, so there it prefixes the title with `WIP: ` (Gitea) or
-  `Draft: ` (GitLab), unless the title already has one. A forge's refusal,
-  such as a pull request that already exists for the head, is reported
-  with the forge's own message.
+  `Draft: ` (GitLab), unless the title already has one. A forge's refusal
+  is reported with the forge's own message.
+- **`open` again, after an answer that came too late.** The command waits
+  20 seconds for each answer of the forge, which can make the pull request and answer
+  later. The error then says that the forge may have opened it, and to run
+  the same command again. The forge refuses a second pull request for the
+  same branches (409 on Gitea and GitLab, 422 on GitHub), and only after
+  such a refusal the command looks for the first:
+  - It answers with a pull request that is open, from the same branch of
+    this repository itself into the same base, and opened by the home's own
+    account. Where several members share one forge account, the branch is
+    what tells them apart. It says "It was open already: nothing was opened, and its title
+    and body are unchanged." (`existing` in `--json`), and shows the head
+    commit, which follows the branch. Its title, URL and labels are cut to
+    300 bytes and a mark each.
+  - Otherwise the forge's refusal stands: for another account's pull
+    request, one from a fork's branch of the same name, or a refusal for
+    another reason. Nothing of another account's pull request is printed
+    beyond the forge's own refusal, at most 300 bytes and a mark. A closed or merged
+    one, or one into another base, is no reason for the forge to refuse, and
+    a new pull request is opened.
+  - It reads at most 25 pages of 20 open pull requests, and takes at most
+    20 seconds for all of its requests together. When it ends at one of
+    these limits, or a read fails, the refusal says that it was not found
+    out whether the member's own is open.
+  - An answer cut off while its body was read counts as a forge that could
+    not be reached. An answer of more than 1 MiB, or one that is not JSON,
+    such as a proxy's page, is named as that; the same advice follows, since
+    the forge may have done its part.
 - **`label`** adds or removes labels the repository, or on Gitea and GitLab
   its organization or group, already defines. It never creates a label:
   GitHub and GitLab would create an unknown one, so each is read first, and

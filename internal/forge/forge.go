@@ -143,10 +143,13 @@ type Client struct {
 	Strict bool
 }
 
+// requestLimit bounds one request, its answer's body included.
+const requestLimit = 20 * time.Second
+
 // NewClient is a client with the system roots, a bounded timeout and no
 // redirect to another host.
 func NewClient() *Client {
-	return &Client{HTTP: &http.Client{Timeout: 20 * time.Second}}
+	return &Client{HTTP: &http.Client{Timeout: requestLimit}}
 }
 
 // HubClient is the client every read of the hub's own makes (the gate
@@ -164,7 +167,7 @@ func HubClient(c *Client) *Client {
 func (c *Client) http() *http.Client {
 	base := c.HTTP
 	if base == nil {
-		base = &http.Client{Timeout: 20 * time.Second}
+		base = &http.Client{Timeout: requestLimit}
 	}
 	cl := *base
 	if c.Strict {
@@ -513,10 +516,37 @@ func (c *Client) doURLHeader(ctx context.Context, method, u string, k Kind, toke
 		}
 		return h, nil
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(out); err != nil {
-		return h, fmt.Errorf("%w: %v", ErrNotJSON, err)
+	lim := &io.LimitedReader{R: resp.Body, N: maxBody + 1}
+	read := &failedRead{r: lim}
+	dec := json.NewDecoder(read)
+	err = dec.Decode(out)
+	switch {
+	case err == nil && dec.InputOffset() <= maxBody:
+		// What follows the value is not read as a part of the answer.
+		return h, nil
+	case lim.N == 0:
+		return h, fmt.Errorf("%w: it is longer than %d bytes", ErrNotJSON, maxBody)
+	case read.err != nil:
+		// The answer did not arrive whole: the limit ended or the connection
+		// broke while its body was read, as for a strict client.
+		return h, fmt.Errorf("%w: %s", ErrUnreachable, reason(read.err))
 	}
-	return h, nil
+	return h, fmt.Errorf("%w: %v", ErrNotJSON, err)
+}
+
+// failedRead keeps the error, other than its end, that reading r met: a
+// decoder's own error does not say whether the text or the read was bad.
+type failedRead struct {
+	r   io.Reader
+	err error
+}
+
+func (f *failedRead) Read(b []byte) (int, error) {
+	n, err := f.r.Read(b)
+	if err != nil && err != io.EOF {
+		f.err = err
+	}
+	return n, err
 }
 
 // MaxAnswer is the bound of a forge's JSON answer, in bytes.

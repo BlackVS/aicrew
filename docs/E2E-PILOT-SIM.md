@@ -426,7 +426,7 @@ artifact `pilot-sim-queue` holds `queue-two/record.md` and
 | `sim-aicrewd` | `aicrewd -config …` | `install-aicrewd.sh` with `AICREW_NO_SERVICE=1` and `AICREW_PREBUILT_DIR`, from this tree's binaries; the container runs the command it prints |
 | `sim-gitea` | Gitea 1.27 with TLS from the run's CA | the pinned image, configured by its own CLI and API |
 | `sim-hands`, `sim-ci` | the stub reviewer and the stub CI ([below](#the-stub-reviewer-and-the-stub-ci)) | `simstub` (`e2e/pilotsim/cmd/simstub`) in one image, `e2e/pilotsim/stub/` |
-| `sim-px-aimem`, `sim-px-crew`, `sim-px-peer`, `sim-px-hub` | the fault proxies ([below](#the-fault-cases)) | `simproxy` (`e2e/pilotsim/cmd/simproxy`) in one image, `e2e/pilotsim/proxy/` |
+| `sim-px-aimem`, `sim-px-crew`, `sim-px-peer`, `sim-px-hub`, `sim-px-forge` | the fault proxies ([below](#the-fault-cases)) | `simproxy` (`e2e/pilotsim/cmd/simproxy`) in one image, `e2e/pilotsim/proxy/` |
 | `sim-coordinator`, `sim-worker`, `sim-indep` | one member home each, `aicrew-agent serve`; `sim-indep` is an independent member, whose steps the fault cases drive ([below](#the-direct-steps)) | `boot.sh` with `AICREW_PREBUILT_DIR`; aimem's verifying boot script taken at the tested tag, as `aicrew-agent check` instructs; no ai-skills; then docs/BRING-UP.md's preflight and join (member.sh, [below](#where-the-simulation-differs-from-the-document)), which installs the skills from the hub inside the team's conversation, as on a person's hosts (BRING-UP.md, step 6). Only the upgrade scenario's previous release, which has no such path, installs ai-skills from its release archive checked against `SHA256SUMS`, as that release's homes had them |
 
 The member's client is `aicrew-simclient` (`e2e/pilotsim/cmd/aicrew-simclient`),
@@ -796,12 +796,11 @@ nothing to do ends, and the launcher's next message starts the next one.
   uncommitted work), it opens the pull request on standard input, as it
   did then. When the forge does not answer the open in the command's 20
   seconds, as on a loaded host, the same turn notes the measured time in
-  its handoff and tries once more. It first looks for a pull request at its
-  commit (`refs/pull/N/head`), since the forge can have made it all the
-  same, and then goes on with that one. After a second open that fails it
-  looks once more, and goes on with a pull request it finds; with none, the
-  turn fails, and with it the run. Later turns read the pull request with
-  `forge pr show` and wait while `review-this` or `hands-reviewing` is on.
+  its handoff and runs the same command once more, as the worker's guidance
+  says. That answers with the pull request the forge made all the same, or
+  opens one. A second failure fails the turn, and with it the run. Later
+  turns read the pull request with `forge pr show` and wait while
+  `review-this` or `hands-reviewing` is on.
   A `RETURN_TO_IMPLEMENTATION` from sim-hands at the head, or failed
   checks once the review is done, gets a new commit, the stale
   `hands-reviewed` taken off and a new `review-this`. Once sim-hands's
@@ -1296,6 +1295,7 @@ cycle's checks at the step done, without the plain cycle's external RETURN.
 
 | Case | Fault | Point | What it shows |
 | --- | --- | --- | --- |
+| P2 | part `P2-open`: `sim-px-forge` holds the forge's answer to the worker's open for 25 seconds, past the 20 the command waits | open | the forge got one open that it answered with 201 and one that it refused with 409; the worker's second `forge pr open` answered with the pull request of the first, in the same turn |
 | P2 | the worker pushes while `hands-reviewing` is on; a worker waiting on its gates gets no turn, so the operator's nudge gives it one during the review | submit | two commits; no review of the first head counts; sim-hands's READY at the second head after the renewed request |
 | P5 | sim-ci fails the first head | submit | the worker reworked for the failed checks; READY and CI success at the second head, the head aicrewd watches |
 | P5 | the worker submits once more after its launcher's submit (scenario `submit_anyway`, given a turn by the operator's nudge) | anyway | the step answered `done`, that the attempt is submitted already with the same result and there is nothing to submit; aicrewd holds one result; the launcher's record holds its own committed submit |
@@ -1331,11 +1331,12 @@ gap is closed and the run fails until the case is updated.
 
 `AICREW_SIM_SKIP_FAULT=CASE` runs the stack and that case only, without its
 fault. The run is green only when the case then fails where its absence
-should show: P2 and P1 at their first check, and P5, P4, E1, U1 and P3 when the
-first head's CI failure, the block or the hold never comes. A case that passes without its
-fault fails the run. The snapshots stay in `DIR/case-<case>/<point>/`, or
-`DIR/case-<case>/<subcase>/` for a subcase such as F1-claim-request: no
-snapshot is taken twice, so the report's diff of each step is its own.
+should show: P2, its part P2-open and P1 at their first check, and P5, P4,
+E1, U1 and P3 when the first head's CI failure, the block or the hold never
+comes. A case that passes without its fault fails the run. The snapshots
+stay in `DIR/case-<case>/<point>/`, or `DIR/case-<case>/<subcase>/` for a
+subcase such as F1-claim-request: no snapshot is taken twice, so the
+report's diff of each step is its own.
 
 ### The operator's own command line
 
@@ -1605,7 +1606,7 @@ proxy and kills containers.
 
 ### The fault proxies
 
-`simproxy` (`e2e/pilotsim/cmd/simproxy`) stands on four of the TLS links
+`simproxy` (`e2e/pilotsim/cmd/simproxy`) stands on five of the TLS links
 of [DESIGN-PILOT-SIMULATION.md](DESIGN-PILOT-SIMULATION.md), section 6.1:
 
 | Proxy | The link | Its certificate |
@@ -1614,6 +1615,7 @@ of [DESIGN-PILOT-SIMULATION.md](DESIGN-PILOT-SIMULATION.md), section 6.1:
 | `sim-px-crew` | the members to aicrewd | aicrewd's, its name among the leaf's; sim-indep pins it by key, the others trust it by `ca_dns` |
 | `sim-px-peer` | the hub to aicrewd, its peer endpoint | aicrewd's, which the hub pins by key |
 | `sim-px-hub` | aicrewd to the hub, its peer lookups | the hub's, also issued for `sim-px-hub`: aicrewd's hub binding names it, and aicrewd pins the hub by key |
+| `sim-px-forge` | the worker to Gitea, from its accept to its pull request in case P2 only: the case writes the proxy's address for `sim-gitea` into the worker's `/etc/hosts` and takes it out again | Gitea's |
 
 Each terminates its clients' TLS with its target's own certificate and
 key, opens its own TLS to the target trusting only the run's CA, and
@@ -1630,7 +1632,7 @@ its method and path, and is then removed, unless `-persist` keeps it until
 
 `simproxy fired` says whether a rule fired, and `simproxy log` prints the
 request log: method, path, the target's status and what the proxy did,
-never a header, query or body. Each snapshot keeps the four logs in
+never a header, query or body. Each snapshot keeps the five logs in
 `proxy/`. `sim-px-crew` also keeps the coordination proofs it sees, owner
 only, for F7.
 

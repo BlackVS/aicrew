@@ -3,6 +3,7 @@ package forge
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -255,6 +256,79 @@ func TestRepositoryErrorsNeverQuoteTheInput(t *testing.T) {
 	} {
 		if _, _, err := Repository(in); err == nil || strings.Contains(err.Error(), "secret-in-url") {
 			t.Errorf("%q: %v", in, err)
+		}
+	}
+}
+
+// A success answer that does not arrive whole is a forge that could not be
+// reached, for the member's client as for the hub's; one that is too long
+// or is not JSON is named as that.
+func TestAnswerBodyCutShort(t *testing.T) {
+	for _, c := range []struct {
+		name, want string
+		answer     http.HandlerFunc
+		is         error
+	}{
+		{"cut short", "unexpected EOF", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Length", "100")
+			io.WriteString(w, `{"login":`)
+		}, ErrUnreachable},
+		{"too long", "longer than 1048576 bytes", func(w http.ResponseWriter, _ *http.Request) {
+			io.WriteString(w, `{"login":"`+strings.Repeat("a", maxBody)+`"}`)
+		}, ErrNotJSON},
+		{"a proxy's page", "invalid character", func(w http.ResponseWriter, _ *http.Request) {
+			io.WriteString(w, "<html>Sign in</html>")
+		}, ErrNotJSON},
+		{"empty", "EOF", func(http.ResponseWriter, *http.Request) {}, ErrNotJSON},
+	} {
+		srv := httptest.NewTLSServer(c.answer)
+		cl := &Client{HTTP: srv.Client()}
+		_, err := cl.WhoAmI(context.Background(), strings.TrimPrefix(srv.URL, "https://"), GitHub, testToken)
+		srv.Close()
+		if !errors.Is(err, c.is) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+}
+
+// An answer of exactly the bound is taken, and one byte more is refused,
+// also when it is a whole value. What follows a value that ends within the
+// bound counts for the hub's client only, which takes an answer whole.
+func TestAnswerAtItsBound(t *testing.T) {
+	value := func(n int) string {
+		const head = `{"login":"dev"`
+		return head + strings.Repeat(" ", n-len(head)-1) + "}"
+	}
+	for _, c := range []struct {
+		name, body     string
+		member, strict bool
+	}{
+		{"exactly the bound", value(maxBody), true, true},
+		{"one byte more", value(maxBody + 1), false, false},
+		{"a byte after a value of the bound", value(maxBody) + "\n", true, false},
+	} {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, c.body) }))
+		for strict, good := range map[bool]bool{false: c.member, true: c.strict} {
+			cl := &Client{HTTP: srv.Client(), Strict: strict}
+			var out struct{ Login string }
+			err := cl.get(context.Background(), strings.TrimPrefix(srv.URL, "https://"), GitHub, testToken, "/user", &out)
+			if (err == nil) != good || (good && out.Login != "dev") ||
+				(!good && (!errors.Is(err, ErrNotJSON) || !strings.Contains(err.Error(), "longer than 1048576 bytes"))) {
+				t.Errorf("%s, strict %v: %q, %v", c.name, strict, out.Login, err)
+			}
+		}
+		srv.Close()
+	}
+	// A broken value of exactly the bound is not called too long.
+	broken := strings.TrimSuffix(value(maxBody), "}") + " "
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, broken) }))
+	defer srv.Close()
+	for _, strict := range []bool{false, true} {
+		cl := &Client{HTTP: srv.Client(), Strict: strict}
+		var out struct{ Login string }
+		err := cl.get(context.Background(), strings.TrimPrefix(srv.URL, "https://"), GitHub, testToken, "/user", &out)
+		if !errors.Is(err, ErrNotJSON) || strings.Contains(err.Error(), "longer than") {
+			t.Errorf("a broken value of the bound, strict %v: %v", strict, err)
 		}
 	}
 }

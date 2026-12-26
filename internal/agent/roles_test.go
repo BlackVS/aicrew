@@ -441,6 +441,9 @@ func TestGuidancePullRequestsUseForgePR(t *testing.T) {
 		!strings.Contains(submit, "`aicrew-agent forge pr ready --pr N`") {
 		t.Errorf("/crew-submit does not open the pull request with forge pr before submitting: %s", submit)
 	}
+	if !strings.Contains(submit, "run the same command again: it answers with your pull request when that is open already") {
+		t.Errorf("/crew-submit does not say what to do after an open without an answer: %s", submit)
+	}
 	// A member's review carries the one header the gates read, which the
 	// review command writes (01a1fa07-5db2): the worker's submit, the
 	// coordinator's review and every member's rule say so.

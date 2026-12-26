@@ -82,7 +82,7 @@ H2	scripts/pilot-sim.sh	"$DOCSTEP" asserted -checks "$ROOT/e2e/docsteps/checks.j
 H6	scripts/pilot-sim.sh	ev run aicrew_commit="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)" aimem_version="$PILOTSIM_AIMEM_VERSION" aiskills_version="$PILOTSIM_AISKILLS_VERSION" os="$(uname -s)" arch="$(uname -m)" docker="$(docker version --format '{{.Server.Version}}' 2>/dev/null || echo unknown)" skip="$SKIP" hang="$HANG" ${UPGRADE:+scenario=upgrade previous_release="$PREVIOUS"} ${BELOW:+member_aimem_version="$PILOTSIM_MEMBER_AIMEM_VERSION"}
 H4	scripts/pilot-sim.sh	dc down -v --remove-orphans >/dev/null 2>&1 || true
 H2	scripts/pilot-sim.sh	dc build --quiet || fail "the images did not build"
-H2	scripts/pilot-sim.sh	dc up -d --wait --wait-timeout 300 sim-aimem sim-aicrewd sim-gitea sim-px-aimem sim-px-crew sim-px-peer sim-px-hub || fail "the services did not become healthy"
+H2	scripts/pilot-sim.sh	dc up -d --wait --wait-timeout 300 sim-aimem sim-aicrewd sim-gitea sim-px-aimem sim-px-crew sim-px-peer sim-px-hub sim-px-forge || fail "the services did not become healthy"
 H7	scripts/pilot-sim.sh	eval "$(hub cat /sim/tls/pins.env | grep -E '^PIN_[A-Z_]+=sha256-[A-Za-z0-9+/]+=*$')"
 H2	scripts/pilot-sim.sh	doc hub /home/aimem/aiskills skills-import >/dev/null || fail "aimem skills import on the hub's host"
 H2	scripts/pilot-sim.sh	doc hub /home/aimem skills-list > "$OUT/skills-list.txt" || fail "aimem skills list --hub"
@@ -194,6 +194,8 @@ H2	e2e/pilotsim/cases.sh	blocked_report() { store_copy "$CYC/peek" && python3 "$
 H2	e2e/pilotsim/cases.sh	member nudge "$1" "pilot case $CYCLE" && sleep 6 && store_copy "$CYC/peek" && python3 "$SIM/cases.py" hold "$CYC/peek" "$id" "$2"
 H2	e2e/pilotsim/cases.sh	arch sh -c "$merges" > "$CYC/merges-waiting.json" || fail "case E1: aicrew merges from the seat"
 H2	e2e/pilotsim/cases.sh	python3 "$SIM/bringup.py" merges "$CYC/merges-waiting.json" "$TASK" "https://sim-gitea:3000/operator/pilot/pulls/$PULL" || fail "case E1: the seat's merges list does not name the attempt that waits ($CYC/merges-waiting.json)"
+H2	e2e/pilotsim/cases.sh	forge_by_proxy || fail "case P2: the worker's forge through sim-px-forge"
+H2	e2e/pilotsim/cases.sh	forge_direct || fail "case P2: the worker's forge without the proxy"
 H2	e2e/pilotsim/cases.sh	"$runner" sh -c "$line" || return
 H2	e2e/pilotsim/cases.sh	archhost sh -c 'install -d -m 700 ~/.ssh && rm -f ~/.ssh/id_ed25519* && ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519' || fail "case E1: the architect machine's SSH key"
 H2	e2e/pilotsim/cases.sh	archhost cat .ssh/id_ed25519.pub | oplogin sh -c 'install -d -m 700 ~/.ssh && cat > ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys' || fail "case E1: the operator login's authorized key"

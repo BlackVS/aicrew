@@ -75,6 +75,12 @@ services:
     <<: *proxy
     command: [-listen, ":8440", -cert, /sim/tls/sim-aimem.pem, -key, /sim/tls/sim-aimem.key, -target, "https://sim-aimem:8440"]
 
+  # The worker to Gitea, in case P2 only, which points the worker's
+  # sim-gitea here for its open (part P2-open).
+  sim-px-forge:
+    <<: *proxy
+    command: [-listen, ":3000", -cert, /sim/tls/sim-gitea.pem, -key, /sim/tls/sim-gitea.key, -target, "https://sim-gitea:3000"]
+
   sim-ca:
     build: ${PILOTSIM_STAGE:?}/ca
     mem_limit: 128m

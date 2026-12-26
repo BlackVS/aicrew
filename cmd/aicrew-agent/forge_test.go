@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -11,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/BlackVS/aicrew/internal/agent"
 	"github.com/BlackVS/aicrew/internal/forge"
@@ -391,5 +394,228 @@ func TestForgePROpenDefaultBranchKey(t *testing.T) {
 		"--head", "feat/parser")
 	if code != exitFailed || !strings.Contains(errOut, "default branch") || f.Pull(1) != nil {
 		t.Fatalf("open: %d\n%s%s", code, out, errOut)
+	}
+}
+
+// spoiled lets the forge do what a request asks, and gives instead of its
+// answer an error, or a success with another body.
+type spoiled struct {
+	next http.RoundTripper
+	when func(r *http.Request) bool
+	// body makes the other body from the forge's own; nil: no answer at all.
+	body func(own []byte) io.Reader
+}
+
+func (s spoiled) RoundTrip(r *http.Request) (*http.Response, error) {
+	res, err := s.next.RoundTrip(r)
+	if err != nil || !s.when(r) {
+		return res, err
+	}
+	own, err := io.ReadAll(res.Body)
+	res.Body.Close()
+	if s.body == nil || err != nil {
+		return nil, context.DeadlineExceeded
+	}
+	res.Body = io.NopCloser(s.body(own))
+	return res, nil
+}
+
+// padded is the forge's own answer with spaces before its last brace, n
+// bytes in all.
+func padded(n int) func(own []byte) io.Reader {
+	return func(own []byte) io.Reader {
+		v := strings.TrimSuffix(strings.TrimSpace(string(own)), "}")
+		return strings.NewReader(v + strings.Repeat(" ", n-len(v)-1) + "}")
+	}
+}
+
+// An open's answer of exactly the bound is a success.
+func TestForgePROpenAnswerAtItsBound(t *testing.T) {
+	for _, kind := range []string{"github", "gitea", "gitlab"} {
+		t.Run(kind, func(t *testing.T) {
+			f := fakeforge.New(t, kind)
+			home := forgeHome(t, f)
+			cl := *f.Client
+			cl.Transport = spoiled{f.Client.Transport, func(r *http.Request) bool { return r.Method == http.MethodPost }, padded(1 << 20)}
+			newPullAPI = func() agent.PullAPI { return &forge.Client{HTTP: &cl} }
+			code, out, errOut := runForge(t, home, "text", "pr", "open", "--repository=https://"+f.Host+"/team/app.git",
+				"--title", "Fix", "--body-file", "-", "--head", "feat/x", "--base", "main")
+			if code != exitOK || !strings.HasPrefix(out, "Pull request 1: ") {
+				t.Fatalf("open: %d\n%s%s", code, out, errOut)
+			}
+		})
+	}
+}
+
+// An open whose answer came too late, or cannot be used, says to run the
+// same command again, which answers with the pull request the forge made
+// and opens no second.
+func TestForgePROpenAfterALateAnswer(t *testing.T) {
+	const unreachable, notJSON = "the forge could not be reached", "the forge's answer is not JSON"
+	for _, kind := range []string{"github", "gitea", "gitlab"} {
+		for _, c := range []struct {
+			name, want string
+			body       func(own []byte) io.Reader
+		}{
+			{"no answer", unreachable, nil},
+			{"the time ends in the body", unreachable, func([]byte) io.Reader { return iotest.ErrReader(context.DeadlineExceeded) }},
+			{"cut short", unreachable, func([]byte) io.Reader { return iotest.ErrReader(io.ErrUnexpectedEOF) }},
+			{"too long", notJSON + ": it is longer than 1048576 bytes", func([]byte) io.Reader {
+				return strings.NewReader(`{"title":"` + strings.Repeat("a", 1<<20) + `"}`)
+			}},
+			{"whole, and one byte too long", notJSON + ": it is longer than 1048576 bytes", padded(1<<20 + 1)},
+			{"a proxy's page", notJSON, func([]byte) io.Reader { return strings.NewReader("<html>Sign in</html>") }},
+		} {
+			t.Run(kind+"/"+c.name, func(t *testing.T) {
+				f := fakeforge.New(t, kind)
+				home := forgeHome(t, f)
+				spoil := true
+				cl := *f.Client
+				cl.Transport = spoiled{f.Client.Transport, func(r *http.Request) bool { return spoil && r.Method == http.MethodPost }, c.body}
+				newPullAPI = func() agent.PullAPI { return &forge.Client{HTTP: &cl} }
+				open := []string{"pr", "open", "--repository=https://" + f.Host + "/team/app.git", "--title", "Fix", "--body-file", "-",
+					"--head", "feat/x", "--base", "main"}
+				code, out, errOut := runForge(t, home, "text", open...)
+				if code != exitFailed || out != "" || !strings.Contains(errOut, c.want) ||
+					!strings.Contains(errOut, "may have opened it all the same: run the same command again") {
+					t.Fatalf("the unusable answer: %d\n%s%s", code, out, errOut)
+				}
+				spoil = false
+				f.SetPull(1, func(p *fakeforge.Pull) { p.Author = "Example-Bot" })
+				code, out, errOut = runForge(t, home, "text", open...)
+				if code != exitOK || !strings.HasPrefix(out, "Pull request 1: ") || !strings.Contains(out, "It was open already") ||
+					f.Pull(2) != nil {
+					t.Fatalf("the same command again: %d\n%s%s", code, out, errOut)
+				}
+			})
+		}
+	}
+}
+
+// When the time ends in the look-up, in its list or in its read by number,
+// the refusal stays and says that the look-up was not completed.
+func TestForgePROpenLateLookUp(t *testing.T) {
+	for _, kind := range []string{"github", "gitea", "gitlab"} {
+		for name, read := range map[string]bool{"list": false, "read": true} {
+			t.Run(kind+"/"+name, func(t *testing.T) {
+				f := fakeforge.New(t, kind)
+				home := forgeHome(t, f)
+				cl := *f.Client
+				cl.Transport = spoiled{next: f.Client.Transport, when: func(r *http.Request) bool {
+					return r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/1") == read
+				}}
+				newPullAPI = func() agent.PullAPI { return &forge.Client{HTTP: &cl} }
+				open := []string{"pr", "open", "--repository=https://" + f.Host + "/team/app.git", "--title", "Fix", "--body-file", "-",
+					"--head", "feat/x", "--base", "main"}
+				if code, _, errOut := runForge(t, home, "text", open...); code != exitOK {
+					t.Fatalf("the first open: %d %s", code, errOut)
+				}
+				f.SetPull(1, func(p *fakeforge.Pull) { p.Author = "example-bot" })
+				code, out, errOut := runForge(t, home, "text", open...)
+				if code != exitFailed || out != "" || !strings.Contains(errOut, "already exists") ||
+					!strings.Contains(errOut, "whether your own is open already was not found out: the forge could not be reached") {
+					t.Fatalf("the late look-up: %d\n%s%s", code, out, errOut)
+				}
+			})
+		}
+	}
+}
+
+// Only a refusal with 409 or 422 starts the look-up: another one makes no
+// list call, although the own pull request is open.
+func TestForgePROpenOtherRefusalsAreNotLookedUp(t *testing.T) {
+	for _, kind := range []string{"github", "gitea", "gitlab"} {
+		for status, looked := range map[int]bool{400: false, 401: false, 403: false, 404: false, 409: true, 410: false, 422: true, 500: false} {
+			t.Run(fmt.Sprintf("%s/%d", kind, status), func(t *testing.T) {
+				f := fakeforge.New(t, kind)
+				home := forgeHome(t, f)
+				open := []string{"pr", "open", "--repository=https://" + f.Host + "/team/app.git", "--title", "Fix", "--body-file", "-",
+					"--head", "feat/x", "--base", "main"}
+				if code, _, errOut := runForge(t, home, "text", open...); code != exitOK {
+					t.Fatalf("the first open: %d %s", code, errOut)
+				}
+				f.SetPull(1, func(p *fakeforge.Pull) { p.Author = "example-bot" })
+				f.OpenRefusal, f.OpenStatus = "refused", status
+				code, out, _ := runForge(t, home, "text", open...)
+				lists := 0
+				for _, r := range f.Requests {
+					if strings.HasPrefix(r, "GET ") && (strings.HasSuffix(r, "/pulls") || strings.HasSuffix(r, "/merge_requests")) {
+						lists++
+					}
+				}
+				if (code == exitOK) != looked || strings.Contains(out, "It was open already") != looked || (lists > 0) != looked {
+					t.Fatalf("%d with %d list calls:\n%s", code, lists, out)
+				}
+			})
+		}
+	}
+}
+
+// What a second open answers for each state of the first pull request, in
+// each dialect. Another account's title is never printed, and the own
+// one's is one bounded line.
+func TestForgePROpenAgain(t *testing.T) {
+	const title = "THE-FIRST-TITLE"
+	const none = "was not found out"
+	newer := strings.Repeat("1", 40)
+	for _, kind := range []string{"github", "gitea", "gitlab"} {
+		for _, c := range []struct {
+			name     string
+			set      func(p *fakeforge.Pull)
+			forge    func(f *fakeforge.Forge)
+			existing bool   // the first is the answer
+			opens    bool   // a new one is
+			out, not string // what the output has, and has not
+		}{
+			{name: "own", existing: true, out: "title: " + title + "\n"},
+			{name: "own with a newer commit", set: func(p *fakeforge.Pull) { p.HeadSHA = newer }, existing: true, out: "head: feat/x " + newer},
+			{name: "own with a long title", set: func(p *fakeforge.Pull) { p.Title = "a\nstate: merged" + strings.Repeat("b", 5000) },
+				existing: true, out: "title: a state: merged", not: strings.Repeat("b", 301)},
+			{name: "closed", set: func(p *fakeforge.Pull) { p.State = "closed" }, opens: true},
+			{name: "merged", set: func(p *fakeforge.Pull) { p.State = "merged" }, opens: true},
+			{name: "another author", set: func(p *fakeforge.Pull) { p.Author = "somebody" }, out: "already exists", not: title},
+			{name: "another base", set: func(p *fakeforge.Pull) { p.Base = "release" }, opens: true},
+			{name: "a fork's branch", set: func(p *fakeforge.Pull) { p.Fork = "team/fork" }, opens: true},
+			{name: "a fork's branch and another refusal", set: func(p *fakeforge.Pull) { p.Fork = "team/fork" },
+				forge: func(f *fakeforge.Forge) { f.OpenRefusal = "no commits between" }, out: "no commits between", not: title},
+			{name: "another refusal", set: func(p *fakeforge.Pull) { p.State = "closed" },
+				forge: func(f *fakeforge.Forge) { f.OpenRefusal = "no commits between" }, out: "no commits between", not: none},
+			{name: "a failed list", forge: func(f *fakeforge.Forge) { f.ListStatus = 500 }, out: none, not: title},
+		} {
+			t.Run(kind+"/"+c.name, func(t *testing.T) {
+				f := fakeforge.New(t, kind)
+				home := forgeHome(t, f)
+				open := func(title string) (int, string) {
+					code, out, errOut := runForge(t, home, "text", "pr", "open", "--repository=https://"+f.Host+"/team/app.git",
+						"--title", title, "--body-file", "-", "--head", "feat/x", "--base", "main")
+					return code, out + errOut
+				}
+				if code, out := open(title); code != exitOK || strings.Contains(out, "open already") {
+					t.Fatalf("the first open: %d\n%s", code, out)
+				}
+				f.SetPull(1, func(p *fakeforge.Pull) {
+					p.Author = "example-bot"
+					if c.set != nil {
+						c.set(p)
+					}
+				})
+				if c.forge != nil {
+					c.forge(f)
+				}
+				before := *f.Pull(1)
+				code, out := open("Second")
+				if (code == exitOK) != (c.existing || c.opens) || strings.Contains(out, "It was open already") != c.existing ||
+					strings.HasPrefix(out, "Pull request 1: ") != c.existing || strings.HasPrefix(out, "Pull request 2: ") != c.opens ||
+					(f.Pull(2) != nil) != c.opens {
+					t.Fatalf("the second open: %d\n%s", code, out)
+				}
+				if !strings.Contains(out, c.out) || (c.not != "" && strings.Contains(out, c.not)) {
+					t.Errorf("the second open says:\n%s", out)
+				}
+				if p := f.Pull(1); p.Title != before.Title || p.Body != before.Body {
+					t.Errorf("the second open changed the first: %+v", p)
+				}
+			})
+		}
 	}
 }

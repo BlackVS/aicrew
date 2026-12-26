@@ -77,6 +77,10 @@ type Pull struct {
 	// (the package's constant); MergedBy is the account that merged it,
 	// which a merge through the API sets to Merger.
 	Author, MergedBy string
+	// Fork is the repository the head branch is in, "" for Repo itself.
+	Fork string
+	// NoAuthor makes the forge name no account that opened it.
+	NoAuthor bool
 
 	// meta is each comment's author and time, by index.
 	meta []meta
@@ -172,6 +176,17 @@ type Forge struct {
 	// repoLabels and orgLabels are the labels the repository and its owner
 	// define, by name, with their IDs.
 	repoLabels, orgLabels map[string]int64
+	// OpenRefusal, when set, is the message every open is refused with, at
+	// OpenStatus, or when that is 0 at the status the forge refuses a second
+	// pull request with. NoFilters makes the list ignore every filter it is
+	// asked for, as a forge that does not know them would. ListStatus,
+	// when set, is the status the list of pull requests answers; ListPage
+	// caps its pages; OnList runs after each page is served.
+	OpenRefusal          string
+	OpenStatus           int
+	NoFilters            bool
+	ListStatus, ListPage int
+	OnList               func(pulls map[int64]*Pull)
 	// Requests is every request, as "METHOD PATH" (the escaped path, without
 	// the query).
 	Requests []string
@@ -398,6 +413,8 @@ func (f *Forge) serve(w http.ResponseWriter, r *http.Request) {
 		f.writeLabelList(w, r, f.repoLabels)
 	case (rest == "/pulls" || rest == "/merge_requests") && r.Method == http.MethodPost:
 		f.open(w, in)
+	case (rest == "/pulls" || rest == "/merge_requests") && r.Method == http.MethodGet:
+		f.list(w, r)
 	case strings.HasPrefix(rest, "/pulls/") || strings.HasPrefix(rest, "/merge_requests/"):
 		f.pullRoute(w, r, numRe.FindStringSubmatch(strings.TrimPrefix(strings.TrimPrefix(rest, "/pulls"), "/merge_requests")), in)
 	case strings.HasPrefix(rest, "/commits/") && r.Method == http.MethodGet && f.Kind != "gitlab":
@@ -438,9 +455,18 @@ func (f *Forge) open(w http.ResponseWriter, in map[string]any) {
 		p.Body, p.Head, p.Base = str(in, "description"), str(in, "source_branch"), str(in, "target_branch")
 	}
 	p.Draft, _ = in["draft"].(bool)
+	refused := map[string]int{"github": 422, "gitea": 409, "gitlab": 409}[f.Kind]
+	if f.OpenRefusal != "" {
+		if f.OpenStatus != 0 {
+			refused = f.OpenStatus
+		}
+		w.WriteHeader(refused)
+		fmt.Fprintf(w, `{"message":%q}`, f.OpenRefusal)
+		return
+	}
 	for _, q := range f.pulls {
-		if q.Head == p.Head {
-			w.WriteHeader(map[string]int{"github": 422, "gitea": 409, "gitlab": 409}[f.Kind])
+		if q.Head == p.Head && q.Base == p.Base && q.State == "" && q.Fork == "" {
+			w.WriteHeader(refused)
 			switch f.Kind {
 			case "github":
 				fmt.Fprintf(w, `{"message":"Validation Failed","errors":[{"message":"A pull request already exists for team:%s."}]}`, p.Head)
@@ -458,6 +484,60 @@ func (f *Forge) open(w http.ResponseWriter, in map[string]any) {
 	f.writePull(w, p)
 }
 
+// list serves the pull requests, newest first, with the filters each forge
+// documents: Gitea has none for the head branch.
+func (f *Forge) list(w http.ResponseWriter, r *http.Request) {
+	if f.ListStatus != 0 {
+		w.WriteHeader(f.ListStatus)
+		return
+	}
+	q := r.URL.Query()
+	keep := func(p *Pull) bool {
+		if f.NoFilters {
+			return true
+		}
+		if st := q.Get("state"); (st == "open" || st == "opened") && p.State != "" {
+			return false
+		}
+		owner, _, _ := strings.Cut(first(p.Fork, Repo), "/")
+		for name, v := range map[string]string{"github head": owner + ":" + p.Head, "github base": p.Base,
+			"gitea base_branch": p.Base, "gitlab source_branch": p.Head, "gitlab target_branch": p.Base} {
+			kind, key, _ := strings.Cut(name, " ")
+			if kind == f.Kind && q.Get(key) != "" && q.Get(key) != v {
+				return false
+			}
+		}
+		return true
+	}
+	size, _ := strconv.Atoi(first(q.Get("limit"), q.Get("per_page")))
+	page, _ := strconv.Atoi(q.Get("page"))
+	if f.ListPage > 0 {
+		size = min(size, f.ListPage)
+	}
+	var kept []*Pull
+	for n := int64(len(f.pulls)); n > 0; n-- {
+		if p := f.pulls[n]; p != nil && keep(p) {
+			kept = append(kept, p)
+		}
+	}
+	from := min((page-1)*size, len(kept))
+	out := []any{}
+	for _, p := range kept[from:min(from+size, len(kept))] {
+		out = append(out, f.wire(p))
+	}
+	json.NewEncoder(w).Encode(out)
+	if f.OnList != nil {
+		f.OnList(f.pulls)
+	}
+}
+
+func first(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
 func (f *Forge) pullURL(p *Pull) string {
 	if f.Kind == "gitlab" {
 		return fmt.Sprintf("https://%s/%s/-/merge_requests/%d", f.Host, Repo, p.Number)
@@ -468,7 +548,10 @@ func (f *Forge) pullURL(p *Pull) string {
 	return fmt.Sprintf("https://%s/%s/pull/%d", f.Host, Repo, p.Number)
 }
 
-func (f *Forge) writePull(w http.ResponseWriter, p *Pull) {
+func (f *Forge) writePull(w http.ResponseWriter, p *Pull) { json.NewEncoder(w).Encode(f.wire(p)) }
+
+// wire is p as the forge's dialect writes it.
+func (f *Forge) wire(p *Pull) map[string]any {
 	var out map[string]any
 	switch f.Kind {
 	case "gitlab":
@@ -477,7 +560,10 @@ func (f *Forge) writePull(w http.ResponseWriter, p *Pull) {
 			"state": state, "draft": strings.HasPrefix(p.Title, "Draft: "), "source_branch": p.Head,
 			"target_branch": p.Base, "sha": p.head(), "labels": append([]string{}, p.Labels...),
 			"user_notes_count": len(p.Comments), "merge_status": "can_be_merged",
-			"author": map[string]any{"username": p.author()}}
+			"author": map[string]any{"username": p.author()}, "source_project_id": 7, "target_project_id": 7}
+		if p.Fork != "" {
+			out["source_project_id"] = 8
+		}
 		if p.MergedBy != "" {
 			out["merge_user"] = map[string]any{"username": p.MergedBy}
 		}
@@ -504,7 +590,8 @@ func (f *Forge) writePull(w http.ResponseWriter, p *Pull) {
 			state = "closed"
 		}
 		out = map[string]any{"number": p.Number, "html_url": f.pullURL(p), "title": p.Title, "state": state,
-			"merged": p.State == "merged", "head": map[string]any{"ref": p.Head, "sha": p.head()},
+			"merged": p.State == "merged", "head": map[string]any{"ref": p.Head, "sha": p.head(),
+				"repo": map[string]any{"full_name": first(p.Fork, Repo)}},
 			"base": map[string]any{"ref": p.Base}, "labels": labels, "comments": len(p.Comments), "mergeable": !p.Conflict,
 			"user": map[string]any{"login": p.author()}}
 		if p.MergedBy != "" {
@@ -524,7 +611,10 @@ func (f *Forge) writePull(w http.ResponseWriter, p *Pull) {
 			out["changed_files"] = n
 		}
 	}
-	json.NewEncoder(w).Encode(out)
+	if p.NoAuthor {
+		out["user"], out["author"] = nil, nil
+	}
+	return out
 }
 
 func (f *Forge) labelID(name string) int64 {

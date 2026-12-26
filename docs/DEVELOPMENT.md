@@ -2260,13 +2260,21 @@ than the old handle lives, at most 60 seconds (the pilot simulation's case
 F8-long). A running turn ends with it, and the next start resumes the
 session.
 
-A shorter outage costs no turn (case F8-short). aicrewd has issued the new
-handle, but aimem cannot verify it with the hub, so the launcher tries the
-same handle again every 10 seconds while the old one lives. Each failed try
-is one line in its log, "the hub could not verify the new handle", and the
-try that succeeds is "the hub verified the new handle". The launcher does
-not try again when the hub refuses the handle, or when aimem gives a reason
-that the launcher does not know as an outage.
+A running turn survives a shorter outage when a verification that started
+while the old handle lived succeeds (case F8-short). aicrewd has issued the
+new handle, but aimem cannot verify it with the hub, so the launcher tries
+the same handle again, 10 seconds after each failed try. It does so only
+when more than 10 seconds of the old handle's life are left at the failure;
+otherwise that try was the last. An outage that ends after the last try
+costs the turn, even if the old handle still lives. When each try fails at
+once, the tries start at about 0, 10, 20, 30, 40 and 50 seconds, so a hub
+that returns after 55 seconds is too late.
+
+Each failed try is one line in the launcher's log, "the hub could not
+verify the new handle", and the try that succeeds is "the hub verified the
+new handle". The launcher does not try again when the hub refuses the
+handle, or when aimem gives a reason that the launcher does not know as an
+outage.
 
 ### The member's service: `aicrew-agent service`
 

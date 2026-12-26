@@ -786,6 +786,24 @@ f8_watch() {
   fi
   [ -n "$F8_SHORT_ENDED" ] && [ -n "$F8_LONG_ENDED" ]
 }
+# f8_left_out: the end of a run without the fault of one part. It waits as
+# long as the case does, while the other part's fault runs its course; then
+# the log of the member that met no fault must have no failed verification.
+f8_left_out() {
+  local role=worker other end=$((SECONDS + 780))
+  [ "$SKIP" = F8-short ] || role=indep
+  while [ "$SECONDS" -lt "$end" ]; do
+    f8_watch >/dev/null 2>&1 || true
+    sleep 2
+  done
+  other=$F8_LONG_ENDED
+  [ "$SKIP" = F8-short ] || other=$F8_SHORT_ENDED
+  [ -n "$other" ] || fail "AICREW_SIM_SKIP_FAULT=$SKIP: the other part's fault did not show within 780s"
+  launcher_log "$role" || fail "case F8: sim-$role's log"
+  python3 "$SIM/cases.py" quiet "$CYC/serve-$role.log" "$CYC/mark-$role" ||
+    fail "AICREW_SIM_SKIP_FAULT=$SKIP: sim-$role's log has a failed verification without the case's fault, or cannot be read"
+  skipped "$SKIP" outage
+}
 
 # F8: sim-px-aimem drops a member's verification of its new handle, as a hub
 # that cannot be reached would. The rules name one member's address each,
@@ -817,7 +835,8 @@ case_f8() {
   [ -n "$ip" ] || fail "case F8: sim-indep has no address"
   arm aimem F8-long drop_request GET '^/v1/access/identity$' -persist -from "$ip"
   F8_LONG=$RULE RULE=
-  reach "${SKIP:-F8-short}" outage 780 "the worker's second failed try and the end of the independent's session" f8_watch
+  if [ -n "$SKIP" ]; then f8_left_out; fi
+  reach F8-short outage 780 "the worker's second failed try and the end of the independent's session" f8_watch
   waitfor "the worker's verified handle" 120 launcher_said worker 1 'msg="the hub verified the new handle"'
   waitfor "the independent's resumed session" 180 launcher_said indep 1 'msg="in session"'
   dc exec -T -u member sim-worker touch "$go"

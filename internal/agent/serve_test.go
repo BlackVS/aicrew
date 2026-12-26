@@ -406,6 +406,7 @@ func (e *loopEnv) records(t *testing.T) []TurnRecord {
 	defer f.Close()
 	var out []TurnRecord
 	sc := bufio.NewScanner(f)
+	sc.Buffer(nil, 4<<20) // a coordinator's record can pass the default 64 KiB
 	for sc.Scan() {
 		var r TurnRecord
 		if err := json.Unmarshal(sc.Bytes(), &r); err != nil {

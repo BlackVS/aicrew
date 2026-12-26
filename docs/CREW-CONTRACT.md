@@ -1052,7 +1052,8 @@ with the fields the budgets need.
   attempt's total. The launcher reads it only when its home's state has no
   figure for the day or for the attempt.
 
-The launcher reports a turn after it ends. A report that does not reach
+The launcher reports a turn after it ends, and one that it did not see end
+(it was killed or crashed) when it starts again. A report that does not reach
 aicrewd stays in the home's `state/turns.json` and is sent again before
 the next turn; the home keeps the last 50 such reports and drops older
 ones with a log line. A report refused with `invalid_request` or

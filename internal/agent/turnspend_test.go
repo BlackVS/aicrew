@@ -200,6 +200,12 @@ func TestTurnSpendWithoutAResult(t *testing.T) {
 			if res.ClientTotalUSD != 0.5 {
 				t.Errorf("the client's total: %+v", res)
 			}
+			// Column B: no model call between init and the result.
+			res = run(t, []string{streamInit, result}, "", end, false)
+			spendCell{source: CostClientTotal, usage: TurnUsage{Input: 1000}}.check(t, res)
+			if res.ClientTotalUSD != 0.5 {
+				t.Errorf("the client's total without a call: %+v", res)
+			}
 		})
 	}
 }

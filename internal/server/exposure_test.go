@@ -140,6 +140,8 @@ var (
 		"GetTeamDirections": true, "SetDirection": true,
 		// The removal of a member (R7).
 		"MemberToRemove": true, "RemoveMember": true,
+		// The end of a member's session, by its ID.
+		"StopMemberSession": true,
 	}
 	// wrapperOps are the *store.Store operations only the wrapper calls.
 	wrapperOps = map[string]bool{"AuthenticateArchitect": true}

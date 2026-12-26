@@ -3431,7 +3431,8 @@ Messages that arrive during a turn wait for the next one.
     doubling up to 8 hours. It stays in the launcher: a login or a
     provider limit reaches aicrewd as the member's hold, this does not;
   - `stopped`: the turn's time limit, or the loop's stop;
-  - `interrupted`: a turn the loop found running when it started again.
+  - `interrupted`: a turn the loop found running when it started again
+    (counted as "A turn the launcher did not see end" says, below).
 
 **Limits,** from `agent.json`'s `turns` object until the provider profile
 (A5) exists, with the design's defaults:
@@ -3693,8 +3694,25 @@ aicrewd.
     lower bound is only ever rounded down: to a whole millionth of a dollar
     in the record, where an exact millionth may read one lower, and to a
     whole cent in words. The ledger says the same in words, such as `at least $0.31` or `cost not
-    known (counted as $2.00)`. A turn found running at a restart of the
-    launcher is not counted at all.
+    known (counted as $2.00)`.
+  - **A turn the launcher did not see end** (the launcher was killed or
+    crashed) is counted once, at the launcher's next start. If the turn's
+    record is already in `logs/turns.jsonl`, that record's cost counts.
+    Otherwise the turn is recorded as `interrupted`, with the cost its raw
+    stream shows, by the table above, with two differences. A stream
+    without an `init` event is a `lower_bound` of 0, because nobody saw the
+    client end; only a turn without a stream file is `no_call`, since the
+    client starts after the file is created. And a stream file that could
+    not be created or read is `not_known`. The budget counted for
+    `not_known` is the one the turn was started with. aicrewd gets the
+    report at that start, or before the next turn. Limits:
+    - On macOS nothing ends the client with its launcher, so it may go on
+      and spend. The record then says "at least" the cost up to the last
+      line the launcher copied, and nothing says how much came after.
+    - A turn that opened its attempt and was cut before its record counts
+      on the day and not on the attempt.
+    - The attempt's ledger in the next brief has no line for such a turn, so
+      the worker does not see its cost there. The budgets count it.
   - **The client's figure** is kept, never summed, as `client_total_usd`.
   - **The sums:** the attempt's and the day's spend add up the turns' own
     costs.

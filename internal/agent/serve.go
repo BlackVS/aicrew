@@ -169,29 +169,11 @@ type TurnLoop struct {
 }
 
 // Loop runs ticks every wakePoll until ctx ends. A turn left running by an
-// earlier loop is recorded as interrupted first.
+// earlier loop is recorded and counted first (turnrestart.go).
 func (l *TurnLoop) Loop(ctx context.Context) error {
 	st := readTurnState(l.Home)
 	if st.Running != nil {
-		r := *st.Running
-		r.EndedAt, r.Error = l.Now(), "the turn loop restarted while the turn ran"
-		r.end(TurnInterrupted)
-		if r.Role == "coordinator" && r.ChangedNothing == nil {
-			// Section 5.1's condition 2: the turn did not end. Its steps
-			// are unknown, so they are left out; the turn before's are
-			// known when it was on the same messages.
-			ids := make([]string, len(r.Causes))
-			for i, c := range r.Causes {
-				ids[i] = c.Message
-			}
-			r.ChangedNothing = &changedNothing{Why: whyNotEnded,
-				StepsBefore: stepsBefore(st.Unacked, sameMessages(st.Unacked, ids))}
-		}
-		if err := appendTurnRecord(l.Home, r); err != nil {
-			l.Log.Warn("record the interrupted turn", "error", err.Error())
-		}
-		st.Running = nil
-		if err := writeTurnState(l.Home, st); err != nil {
+		if err := l.recoverTurn(ctx, &st); err != nil {
 			return err
 		}
 	}
@@ -476,7 +458,7 @@ func (l *TurnLoop) turn(ctx context.Context, st *turnState, status memberStatus,
 		task := attempt.Task
 		rec.AttemptID, rec.Task = attempt.ID, &task
 	}
-	st.Running = &rec
+	st.Running, st.RunningBudgetUSD, st.RunningNoStream = &rec, limits.TurnBudgetUSD, false
 	if err := writeTurnState(l.Home, *st); err != nil {
 		l.Log.Warn("record the turn state", "error", err.Error())
 	}
@@ -533,6 +515,14 @@ func (l *TurnLoop) turn(ctx context.Context, st *turnState, status memberStatus,
 	l.Log.Info("turn started", "turn", rec.ID, "trigger", trigger, "conversation", rec.Conversation,
 		"brief_bytes", len(brief))
 	transcript, closeTranscript := openTranscript(l.Home, rec.ID)
+	if transcript == nil {
+		// Without this a restart would take the missing file for a client
+		// that never started.
+		st.RunningNoStream = true
+		if err := writeTurnState(l.Home, *st); err != nil {
+			l.Log.Warn("record the turn state", "error", err.Error())
+		}
+	}
 	res := l.Run(ctx, TurnSpec{Client: l.Client, Home: l.Home, Env: l.Env, Prompt: TurnPrompt(brief),
 		Settings: l.settingsFile(status.Session.Role), Conversation: rec.Conversation, Model: limits.Model,
 		BudgetUSD: limits.TurnBudgetUSD, Timeout: limits.TurnTimeout, Transcript: transcript})
@@ -559,15 +549,8 @@ func (l *TurnLoop) turn(ctx context.Context, st *turnState, status memberStatus,
 	rec.DurationMS = rec.EndedAt.Sub(rec.StartedAt).Milliseconds()
 	rec.Error, rec.LimitKind, rec.ResetAt = res.Error, res.LimitKind, res.ResetAt
 	rec.end(res.Outcome)
-	rec.Usage, rec.CostBasis, rec.Summary, rec.ClientTotalUSD = res.Usage, res.CostBasis, res.Summary, res.ClientTotalUSD
-	if len(res.Models) > 0 {
-		rec.Model = strings.Join(res.Models, ",")
-	}
-	rec.CostUSD, rec.CostSource = l.turnCost(res)
-	rec.CostNote = res.CostNote
-	if rec.CostSource == CostPriceList || (rec.CostSource == CostLowerBound && len(res.Models) > 0) {
-		rec.PriceList = PriceListVersion
-	}
+	rec.Summary = res.Summary
+	l.priceRecord(&rec, res)
 	if res.Denials != nil {
 		rec.Denials = res.Denials
 	}
@@ -612,7 +595,7 @@ func (l *TurnLoop) turn(ctx context.Context, st *turnState, status memberStatus,
 		"cost_source", rec.CostSource, "cost_note", rec.CostNote, "steps", rec.Steps,
 		"denials", len(rec.Denials))
 
-	st.Running = nil
+	st.Running, st.RunningBudgetUSD, st.RunningNoStream = nil, 0, false
 	attemptID := ""
 	if attempt != nil {
 		attemptID = attempt.ID
@@ -1093,6 +1076,19 @@ func serveModel(ctx context.Context, client, home string, env []string, model st
 		log.Warn("the turn model could not be verified; the loop starts", "model", model, "detail", rep.Detail)
 	}
 	return nil
+}
+
+// priceRecord sets rec's tokens, models and cost to what res says.
+func (l *TurnLoop) priceRecord(rec *TurnRecord, res TurnResult) {
+	rec.Usage, rec.CostBasis, rec.ClientTotalUSD = res.Usage, res.CostBasis, res.ClientTotalUSD
+	if len(res.Models) > 0 {
+		rec.Model = strings.Join(res.Models, ",")
+	}
+	rec.CostUSD, rec.CostSource = l.turnCost(res)
+	rec.CostNote = res.CostNote
+	if rec.CostSource == CostPriceList || (rec.CostSource == CostLowerBound && len(res.Models) > 0) {
+		rec.PriceList = PriceListVersion
+	}
 }
 
 // turnCost is a turn's own cost and its source (pricing.go). Every turn is

@@ -146,9 +146,13 @@ type turnState struct {
 	// (turncosts.go); Unreported is the turns' costs not yet reported to it.
 	Days       map[string]float64 `json:"days"`
 	Unreported []turnReport       `json:"unreported,omitempty"`
-	// Running is the turn in progress, so a restart records it as
-	// interrupted.
-	Running *TurnRecord `json:"running,omitempty"`
+	// Running is the turn in progress, so a restart records and counts it
+	// (turnrestart.go). RunningBudgetUSD is the budget it was started with,
+	// absent in a state an older launcher wrote, and RunningNoStream says
+	// its stream file could not be created.
+	Running          *TurnRecord `json:"running,omitempty"`
+	RunningBudgetUSD float64     `json:"running_budget_usd,omitempty"`
+	RunningNoStream  bool        `json:"running_no_stream,omitempty"`
 	// HoldUntil is when the member may next have a turn, after a limit, a
 	// login failure or failed turns; Hold says why.
 	HoldUntil time.Time     `json:"hold_until,omitzero"`

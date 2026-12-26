@@ -58,6 +58,14 @@ func TestStopMemberSession(t *testing.T) {
 	refused("an unknown session", ErrNotFound, op, e.tm.ID, b.agent.ID, "nope")
 	refused("another member's session", ErrNotFound, op, e.tm.ID, b.agent.ID, e.lead.sess.ID)
 	refused("another team", ErrNotFound, op, "nope", b.agent.ID, b.sess.ID)
+	other, err := s.CreateTeam(ctx, op, "other", NewTeam{Name: "other"})
+	if err == nil {
+		_, err = s.AddMember(ctx, op, "other member", other.ID, b.agent.ID, RoleWorker)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused("the agent's session of another team", ErrNotFound, op, other.ID, b.agent.ID, b.sess.ID)
 	refused("an unknown agent", ErrNotFound, op, e.tm.ID, "nope", b.sess.ID)
 	for _, id := range []string{b.sess.ID, e.lead.sess.ID} {
 		if sess, err := s.GetSession(ctx, id); err != nil || sess.State != SessionActive {

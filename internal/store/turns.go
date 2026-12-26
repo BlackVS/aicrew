@@ -167,3 +167,47 @@ func (s *Store) TurnTotalsWithToken(ctx context.Context, token, attemptID string
 	}
 	return t, nil
 }
+
+// The cost sources of a turn whose cost is not exact, as the launcher names
+// them (internal/agent/turnspend.go). costUnpriced is an older launcher's,
+// with a cost of 0.
+const (
+	costLowerBound = "lower_bound"
+	costNotKnown   = "not_known"
+	costUnpriced   = "unpriced"
+)
+
+// spentNote says which of the turns a budget's hold counts have no exact
+// cost: those of its attempt, or of the member's day at. It is "" when all
+// have one, and for a hold that is no budget's.
+func spentNote(ctx context.Context, q querier, teamID, agentID string, r HoldReport, at time.Time) (string, error) {
+	column, value := "attempt_id", r.AttemptID
+	switch r.Kind {
+	case HoldAttemptBudget:
+	case HoldDailyBudget:
+		column, value = "day", dayKey(at)
+	default:
+		return "", nil
+	}
+	var turns, atLeast, unknown int
+	var counted float64
+	if err := q.QueryRowContext(ctx,
+		`SELECT COUNT(*), COALESCE(SUM(cost_source = ?), 0), COALESCE(SUM(cost_source IN (?, ?)), 0),
+		   COALESCE(SUM(CASE WHEN cost_source IN (?, ?) THEN cost_usd END), 0)
+		 FROM turn_reports WHERE team_id = ? AND agent_id = ? AND `+column+` = ?`,
+		costLowerBound, costNotKnown, costUnpriced, costNotKnown, costUnpriced, teamID, agentID, value).
+		Scan(&turns, &atLeast, &unknown, &counted); err != nil {
+		return "", fmt.Errorf("read the turns' cost sources: %w", err)
+	}
+	if atLeast == 0 && unknown == 0 {
+		return "", nil
+	}
+	note := fmt.Sprintf("Turns reported for it: %d", turns)
+	if atLeast > 0 {
+		note += fmt.Sprintf("; that cost at least what is counted: %d", atLeast)
+	}
+	if unknown > 0 {
+		note += fmt.Sprintf("; whose cost is not known: %d, counted as %.2f USD in all", unknown, counted)
+	}
+	return note + ".", nil
+}

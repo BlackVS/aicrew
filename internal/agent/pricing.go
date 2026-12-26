@@ -10,7 +10,8 @@ import "math"
 // priced here, otherwise the difference of the client's running total
 // since the conversation's previous turn.
 
-// The cost sources a turn record names.
+// The cost sources a record names of a turn that ended with the client's
+// result; turnspend.go has those of a turn that ended without one.
 const (
 	// CostPriceList: the turn's own tokens at PriceList's prices.
 	CostPriceList = "price_list"
@@ -46,23 +47,40 @@ var PriceList = map[string]modelPrice{
 // every kind of token u holds. A cache write is priced only when its split
 // between the 5-minute and the 1-hour cache is known.
 func listCost(model string, u TurnUsage) (float64, bool) {
-	p, ok := PriceList[model]
-	if !ok || u.CacheWrite != u.CacheWrite5m+u.CacheWrite1h {
+	if _, ok := PriceList[model]; !ok {
 		return 0, false
 	}
+	usd, unpriced := listFloor(model, u)
+	if len(unpriced) > 0 {
+		return 0, false
+	}
+	return usd, true
+}
+
+// listFloor is the cost of the kinds of token in u that the list prices for
+// model, and the kinds it does not price.
+func listFloor(model string, u TurnUsage) (float64, []string) {
+	p := PriceList[model]
 	usd := 0.0
+	var unpriced []string
+	if u.CacheWrite != u.CacheWrite5m+u.CacheWrite1h {
+		unpriced = append(unpriced, "cache writes of unknown lifetime")
+	}
 	for _, k := range []struct {
+		name  string
 		n     int64
 		price float64
-	}{{u.Input, p.Input}, {u.Output, p.Output}, {u.CacheRead, p.CacheRead},
-		{u.CacheWrite5m, p.CacheWrite5m}, {u.CacheWrite1h, p.CacheWrite1h}} {
+	}{{"input", u.Input, p.Input}, {"output", u.Output, p.Output}, {"cache reads", u.CacheRead, p.CacheRead},
+		{"5-minute cache writes", u.CacheWrite5m, p.CacheWrite5m},
+		{"1-hour cache writes", u.CacheWrite1h, p.CacheWrite1h}} {
 		if k.n == 0 {
 			continue
 		}
 		if k.price == 0 {
-			return 0, false
+			unpriced = append(unpriced, k.name)
+			continue
 		}
 		usd += float64(k.n) * k.price / 1e6
 	}
-	return math.Round(usd*1e6) / 1e6, true
+	return math.Round(usd*1e6) / 1e6, unpriced
 }

@@ -552,9 +552,12 @@ type MemberState struct {
 
 // MemberHold is a member's hold in the team state.
 type MemberHold struct {
-	Kind      string    `json:"kind"`
-	AttemptID string    `json:"attempt_id,omitempty"`
-	SpentUSD  float64   `json:"spent_usd,omitempty"`
+	Kind      string  `json:"kind"`
+	AttemptID string  `json:"attempt_id,omitempty"`
+	SpentUSD  float64 `json:"spent_usd,omitempty"`
+	// SpentNote says which of the turns counted in SpentUSD have no exact
+	// cost, in words; absent when all have.
+	SpentNote string    `json:"spent_note,omitempty"`
 	LimitUSD  float64   `json:"limit_usd,omitempty"`
 	NextCheck time.Time `json:"next_check"`
 	ResetAt   time.Time `json:"reset_at,omitzero"`

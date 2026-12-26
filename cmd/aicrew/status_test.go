@@ -13,7 +13,8 @@ import (
 )
 
 // aicrew status shows a member's hold as its launcher reported it: the
-// kind, the amount spent, the limit and the next check.
+// kind, the amount spent, the limit and the next check, and in words which
+// of the turns counted have no exact cost.
 func TestStatusShowsHold(t *testing.T) {
 	s := serve(t)
 	ctx := context.Background()
@@ -48,6 +49,11 @@ func TestStatusShowsHold(t *testing.T) {
 		next.Add(-time.Hour).Format(layout)); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.Exec(`INSERT INTO turn_reports (id, team_id, agent_id, attempt_id, day, cost_usd, cost_source, session_id,
+		received_at) VALUES ('turn-1', ?, ?, '', '2026-10-23', 2, 'not_known', 's', ?)`, team.ID, a.ID,
+		next.Add(-time.Hour).Format(layout)); err != nil {
+		t.Fatal(err)
+	}
 	var out, errb bytes.Buffer
 	if code := run(ctx, []string{"status", "--team", team.ID}, &out, &errb); code != 0 {
 		t.Fatalf("status: %d %s", code, errb.String())
@@ -59,5 +65,8 @@ func TestStatusShowsHold(t *testing.T) {
 	h := list[0].Members[0].Hold
 	if h == nil || h.Kind != "daily_budget" || h.SpentUSD != 26.5 || h.LimitUSD != 25 || !h.NextCheck.Equal(next) {
 		t.Fatalf("the hold: %s", out.String())
+	}
+	if want := "Turns reported for it: 1; whose cost is not known: 1, counted as 2.00 USD in all."; h.SpentNote != want {
+		t.Fatalf("the hold's note is %q, want %q", h.SpentNote, want)
 	}
 }

@@ -56,10 +56,13 @@ type TurnResult struct {
 	// the price list cannot price has CostSource CostClientTotal and no
 	// CostUSD: the loop takes the difference of ClientTotalUSD since the
 	// conversation's previous turn (pricing.go). Another client's adapter
-	// reports its turn's own cost with an empty CostSource.
+	// reports its turn's own cost with an empty CostSource. A turn that
+	// ended without a result has one of turnspend.go's sources.
 	CostUSD    float64
 	CostSource string
-	CostBasis  string
+	// CostNote says what a CostLowerBound leaves out, in words.
+	CostNote  string
+	CostBasis string
 	// ClientTotalUSD is the client's own running total of the
 	// conversation, as it reported it.
 	ClientTotalUSD float64
@@ -108,11 +111,11 @@ func RunClaudeTurn(ctx context.Context, spec TurnSpec) TurnResult {
 	cmd.Stderr = &limitedWriter{w: &stderr, n: 8 << 10}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return TurnResult{Outcome: TurnFailed, Error: err.Error()}
+		return TurnResult{Outcome: TurnFailed, Error: err.Error(), CostSource: CostNoCall}
 	}
 	bindToLauncher(cmd)
 	if err := cmd.Start(); err != nil {
-		return TurnResult{Outcome: TurnFailed, Error: "start the client: " + err.Error()}
+		return TurnResult{Outcome: TurnFailed, Error: "start the client: " + err.Error(), CostSource: CostNoCall}
 	}
 	release, _ := afterStart(cmd)
 	defer release()
@@ -135,6 +138,9 @@ func RunClaudeTurn(ctx context.Context, spec TurnSpec) TurnResult {
 	_, _ = io.Copy(io.Discard, stream)
 	werr := cmd.Wait()
 	close(ended)
+	if res.CostSource == CostNotKnown {
+		res.CostUSD = spec.BudgetUSD
+	}
 	switch {
 	case res.Outcome == TurnNeedsLogin:
 	case errors.Is(tctx.Err(), context.DeadlineExceeded):
@@ -218,7 +224,8 @@ type streamEvent struct {
 const maxStreamLine = 4 << 20
 
 // ReadTurnStream reads a turn's stream-json events until the result event or
-// the end of the stream. abort is called once when the turn must end at
+// the end of the stream; without a result, the usage, models and cost are
+// what the calls read say (turnspend.go). abort is called once when the turn must end at
 // once: the client's first authentication retry, which it would otherwise
 // repeat for minutes (TURN-PROBE).
 func ReadTurnStream(r io.Reader, abort func()) TurnResult {
@@ -230,12 +237,15 @@ func ReadTurnStream(r io.Reader, abort func()) TurnResult {
 		aborted  bool
 		noModel  bool
 		models   []string
+		spend    turnSpend
 	)
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), maxStreamLine)
 	for sc.Scan() {
 		var ev streamEvent
-		if json.Unmarshal(sc.Bytes(), &ev) != nil {
+		err := json.Unmarshal(sc.Bytes(), &ev)
+		spend.read(ev, sc.Bytes())
+		if err != nil {
 			continue
 		}
 		switch {
@@ -245,6 +255,7 @@ func ReadTurnStream(r io.Reader, abort func()) TurnResult {
 				aborted = true
 				abort()
 			}
+			spend.into(&res, true)
 			return res
 		case ev.Type == "rate_limit_event" && ev.RateLimitInfo != nil:
 			// The latest event stands. Only "rejected" refuses requests:
@@ -291,6 +302,7 @@ func ReadTurnStream(r io.Reader, abort func()) TurnResult {
 			return res
 		}
 	}
+	spend.into(&res, false)
 	return res
 }
 

@@ -1036,7 +1036,10 @@ with the fields the budgets need.
   turn outside an attempt, and must otherwise name an attempt the member
   is the worker of, in any state; any other is answered `no_attempt`.
   `cost_usd` is from 0 to 10000, and `cost_source` a short lower-case
-  word such as `price_list`. The reply is the turn as recorded. A report
+  word such as `price_list`. Three words say that a turn ended without the
+  client's result: `lower_bound` (it cost at least `cost_usd`), `not_known`
+  (`cost_usd` is the turn's budget, counted in place of a cost that is not
+  known) and `no_call` (no model call, so 0). The reply is the turn as recorded. A report
   is idempotent by the turn's id: a report of a turn already recorded for
   the member is answered with the recorded turn and counts nothing; one
   recorded for another member is refused with `invalid_request`. A report
@@ -1121,7 +1124,13 @@ in the team state and tells the team's coordinators.
 - **The team state** (`GET /v1/admin/team-states`, `aicrew status`) shows
   a member's current hold as `hold: {kind, attempt_id, spent_usd,
   limit_usd, next_check, reset_at, command, messages, turns, summary,
-  stuck_since, since}`; a cleared hold is not shown. The output is JSON,
+  stuck_since, since, spent_note}`; a cleared hold is not shown.
+  `spent_note` is a budget's hold's: how many of the turns reported for its
+  attempt, or for the member's day, cost at least what is counted, and how
+  many have a cost that is not known, with what is counted for them. It is
+  absent when every cost is exact. The hold's message to the coordinators
+  ends with the same sentence. aicrewd works it out from the turns'
+  `cost_source`; the launcher does not send it. The output is JSON,
   so a summary reaches the terminal escaped.
 
 The launcher reports a hold when it changes, and clears it when it admits

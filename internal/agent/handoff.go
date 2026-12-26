@@ -328,6 +328,7 @@ func (l *TurnLoop) handoffAfterTurn(ctx context.Context, attemptID string, a *at
 		a.Unchanged = 0
 	}
 	l.appendLedger(attemptID, ledgerEntry{Turn: rec.ID, Start: rec.StartedAt, Outcome: rec.Outcome, CostUSD: rec.CostUSD,
+		CostSource: rec.CostSource, CostNote: rec.CostNote,
 		HeadBefore: headBefore, HeadAfter: headAfter, Steps: rec.Steps, Summary: rec.Summary, HandoffNotUpdated: unchanged})
 	if unchanged {
 		l.Log.Warn("handoff not updated: the turn left the CURRENT ATTEMPT section of docs/HANDOFF.md unchanged",
@@ -412,6 +413,8 @@ type ledgerEntry struct {
 	Start      time.Time `json:"start"`
 	Outcome    string    `json:"outcome"`
 	CostUSD    float64   `json:"cost_usd"`
+	CostSource string    `json:"cost_source,omitempty"`
+	CostNote   string    `json:"cost_note,omitempty"`
 	HeadBefore string    `json:"head_before,omitempty"`
 	HeadAfter  string    `json:"head_after,omitempty"`
 	Steps      int       `json:"steps"`
@@ -483,8 +486,8 @@ func readLedger(home, attemptID string) []ledgerEntry {
 // ledgerLine is a ledger entry as the brief carries it.
 func ledgerLine(e ledgerEntry) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "- %s turn %s: %s, %d step(s), $%.2f", e.Start.UTC().Format(time.RFC3339), shortID(e.Turn),
-		orUnknown(e.Outcome), e.Steps, e.CostUSD)
+	fmt.Fprintf(&b, "- %s turn %s: %s, %d step(s), %s", e.Start.UTC().Format(time.RFC3339), shortID(e.Turn),
+		orUnknown(e.Outcome), e.Steps, costWords(e.CostUSD, e.CostSource, e.CostNote))
 	switch {
 	case e.HeadAfter != "" && e.HeadAfter != e.HeadBefore:
 		fmt.Fprintf(&b, ", head %s to %s", shortID(orUnknown(e.HeadBefore)), shortID(e.HeadAfter))

@@ -308,12 +308,14 @@ type TurnRecord struct {
 	ResetAt   time.Time `json:"reset_at,omitzero"`
 	Usage     TurnUsage `json:"usage"`
 	// CostUSD is the turn's own cost, derived as CostSource says
-	// (pricing.go); PriceList is the price list's version when it priced
+	// (pricing.go, turnspend.go); PriceList is the price list's version when it priced
 	// it. Records written before these fields existed carry the client's
 	// running total of the conversation in cost_usd instead.
 	CostUSD    float64 `json:"cost_usd"`
 	CostSource string  `json:"cost_source,omitempty"`
 	PriceList  string  `json:"price_list,omitempty"`
+	// CostNote says what a lower_bound cost leaves out (turnspend.go).
+	CostNote string `json:"cost_note,omitempty"`
 	// CostBasis is "list" for a subscription's notional list price.
 	CostBasis string `json:"cost_basis,omitempty"`
 	// ClientTotalUSD is the client's own total for the turn's conversation,

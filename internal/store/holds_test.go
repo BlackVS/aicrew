@@ -271,3 +271,82 @@ func TestHoldIdentity(t *testing.T) {
 		t.Fatal("an attempt's budget is one hold whatever the day")
 	}
 }
+
+// A budget's hold says in words which of the turns it counts have no exact
+// cost, in the coordinator's message and in the team state: those of its
+// attempt, or of the member's day. A budget whose turns all have one, and a
+// hold that is no budget's, say nothing.
+func TestHoldNamesTurnsWithoutAnExactCost(t *testing.T) {
+	ctx := context.Background()
+	e := newClaimStopEnv(t)
+	a, _ := e.runningClaim(t, "task-1")
+	next := e.now.Add(time.Hour)
+	turns := 0
+	turn := func(tok, attempt, source string, usd float64) {
+		t.Helper()
+		turns++
+		if _, err := e.s.ReportTurnWithToken(ctx, tok, TurnReport{ID: fmt.Sprintf("turn-%d", turns), AttemptID: attempt,
+			CostUSD: usd, CostSource: source}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(name string, r HoldReport, want string) {
+		t.Helper()
+		if _, err := e.s.ReportHoldWithToken(ctx, e.indepTk, r); err != nil {
+			t.Fatal(err)
+		}
+		op, _ := OperatorCaller("op")
+		states, err := e.s.TeamStates(ctx, op, e.teamID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range states[0].Members {
+			if m.AgentID == e.indep && (m.Hold == nil || m.Hold.SpentNote != want) {
+				t.Errorf("%s: the team state's hold %+v, want the note %q", name, m.Hold, want)
+			}
+		}
+	}
+	message := func() string {
+		t.Helper()
+		var text string
+		if err := e.s.db.QueryRowContext(ctx, `SELECT text FROM messages WHERE kind = 'lifecycle' AND text LIKE '%is held%'
+			ORDER BY seq DESC LIMIT 1`).Scan(&text); err != nil {
+			t.Fatal(err)
+		}
+		return text
+	}
+	attempt := HoldReport{Kind: HoldAttemptBudget, AttemptID: a.ID, SpentUSD: 10, LimitUSD: 10, NextCheck: next}
+	turn(e.indepTk, a.ID, "price_list", 1)
+	turn(e.indepTk, a.ID, "no_call", 0)
+	turn(e.workerTok, "", "not_known", 7) // another member's
+	check("every cost exact", attempt, "")
+	if text := message(); strings.Contains(text, "Turns reported") {
+		t.Errorf("the message of exact costs: %q", text)
+	}
+
+	turn(e.indepTk, a.ID, "lower_bound", 0.5)
+	check("a lower bound", attempt, "Turns reported for it: 3; that cost at least what is counted: 1.")
+	turn(e.indepTk, "", "not_known", 2)
+	turn(e.indepTk, "", "unpriced", 0) // an older launcher's
+	turn(e.indepTk, "", "client_total", 3)
+	check("the attempt's turns alone", attempt, "Turns reported for it: 3; that cost at least what is counted: 1.")
+	const day = "Turns reported for it: 6; that cost at least what is counted: 1; whose cost is not known: 2, counted as 2.00 USD in all."
+	daily := HoldReport{Kind: HoldDailyBudget, SpentUSD: 50, LimitUSD: 50, NextCheck: next}
+	check("a provider's limit", HoldReport{Kind: HoldProviderLimit, AttemptID: a.ID, NextCheck: next}, "")
+	check("the day", daily, day)
+	if text := message(); !strings.HasSuffix(text, " "+day) {
+		t.Errorf("the message of the day's hold: %q", text)
+	}
+	// Seen the next day, the hold still names the day it began on.
+	*e.now = e.now.Add(24 * time.Hour)
+	op, _ := OperatorCaller("op")
+	states, err := e.s.TeamStates(ctx, op, e.teamID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range states[0].Members {
+		if m.AgentID == e.indep && (m.Hold == nil || m.Hold.SpentNote != day) {
+			t.Errorf("the hold a day later: %+v", m.Hold)
+		}
+	}
+}

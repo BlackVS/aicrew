@@ -3670,7 +3670,28 @@ aicrewd.
     turn.
   - **Unpriced:** records of those releases carry `cost_source: unpriced`
     with a cost of 0 for a turn that resumed a conversation whose previous
-    total was not kept. No turn is unpriced now.
+    total was not kept. Releases up to 0.13.0 also reported a turn that
+    ended without a result to aicrewd as `unpriced`, with a cost of 0.
+  - **A turn that ended without the client's result** (the launcher's stop,
+    the time limit, a client that exited, a stream cut short) is priced
+    from the usage of the model calls in its stream, each call counted once
+    by its message id. Input and cache tokens are then exact for the calls
+    read; output tokens are too low, never too high. The record holds these
+    tokens and the calls' models, and `cost_source` is one of:
+
+    | `cost_source` | When | `cost_usd`, as the budgets count it |
+    | --- | --- | --- |
+    | `lower_bound` | at least one model of the turn is in the price list | those calls' tokens at the list prices; the turn cost at least this |
+    | `lower_bound` | the client started, and no call's usage was read | 0; the turn cost at least this |
+    | `not_known` | calls were read, and no model of them is in the price list | the turn's budget, `turn_budget_usd`, in place of the cost |
+    | `no_call` | the client did not start, sent no `init` event, or was refused its authentication before any call | 0, the turn's cost |
+
+    `cost_note` says what a lower bound leaves out: `no call's usage was
+    read`, or the models and kinds of token without a price. A usage value
+    that is absent, not a number, negative or over 10 million counts 0. The
+    ledger says the same in words, such as `at least $0.31` or `cost not
+    known (counted as $2.00)`. A turn found running at a restart of the
+    launcher is not counted at all.
   - **The client's figure** is kept, never summed, as `client_total_usd`.
   - **The sums:** the attempt's and the day's spend add up the turns' own
     costs.

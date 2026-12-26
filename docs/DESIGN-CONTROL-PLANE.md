@@ -840,7 +840,7 @@ once this document is reviewed READY.
 | A4 | **Turn reports:** a member-session route that records turns and accounting on aicrewd, with `aicrew turns` and `aicrew costs`. | A3 | yes |
 | A5 | **The provider profile** on aicrewd, API keys through `apiKeyHelper`, and `needs_login` and `limit_reached` handling. | A4 | yes |
 | A6 | **Forge events:** the turn loop (the runner from B2 on) polls the PRs of its members' attempts (check conclusions, review comments) with the member's own forge credential and reports them; aicrewd sends `forge.event` to the attempt's worker and coordinator. A minimal A6 ships first, without A4: the launcher reads the watched pull requests while the member waits under the Stop hook (CREW-CONTRACT, "Forge events"). | A4 (none for the minimal one) | yes |
-| A7 | **The Codex and OpenCode turn adapters,** one PR each. | A2, A3 | none |
+| A7 | **The Codex and OpenCode turn adapters,** one PR each. A turn that ends without its client's result is recorded as Claude Code's is (DEVELOPMENT.md, "A turn that ended without the client's result"): a lower bound, or a cost that is not known, never a bare 0. | A2, A3 | none |
 | B1 | **Runner enrolment:** the `runner` invitation purpose, the runner credential, `poll` and `events`, and `aicrew runner invite\|list\|revoke\|rotate`. | A4 | yes |
 | B2 | **The scheduler moves to aicrewd:** `adopt`, `run-turn`, `stop-turn` and `report`, member states and `offline`, leases, and the journal across a lost connection. | B1, A5 | yes |
 | B3 | **`ensure-home` and `refresh-home`,** and installing the runner as a user service from the one-liners. | B2 | yes |

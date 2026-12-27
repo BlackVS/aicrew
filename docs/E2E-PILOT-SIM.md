@@ -1078,7 +1078,11 @@ ended:
    aicrewd is stopped as the installer's install-only upgrade asks, and
    then starts aicrewd. The installer keeps a backup of the store and of
    the configuration and the old binaries as `.prev`; the runner checks
-   that they are there and that aicrewd runs this tree's build.
+   that they are there and that aicrewd runs this tree's build. The members
+   still run the previous release. The independent member's container is then
+   restarted: its old launcher leaves and enters the new aicrewd, and the
+   team's state must show another session of it that is not `unconfirmed`
+   (CREW-CONTRACT.md, "A session is confirmed by its token").
 3. For each member, this tree's files are copied into its running
    container, `boot.sh` runs as the member, and the container restarts.
    The runner checks the new `aicrew-agent`'s digest, waits for serve's
@@ -1480,6 +1484,29 @@ The member image's `aimem` is a wrapper (`e2e/pilotsim/member/aimem-timed`).
 For `serve` it replaces itself with the real aimem, so that the launcher
 starts, stops and kills aimem itself.
 
+### The lost-entry case
+
+L1 is the check that a member is not kept out by a lost answer (aicrew task
+01a2b39b; CREW-CONTRACT.md, "A session is confirmed by its token"). The
+independent member's container is restarted while the proxy in front of aicrewd
+drops every answer to its entries. aicrewd makes the session and the launcher
+never hears of it. The team's state must show the member as `unconfirmed`.
+
+- **Part a:** the answers stay lost for 330 seconds from then, longer than the
+  challenge's 5 minutes, with aicrewd up. The member must still show
+  `unconfirmed` at the end.
+- **Part b:** the same start, but aicrewd is stopped as soon as the session is
+  there, and started again after 330 seconds.
+
+After each part the link is whole and nobody does anything: the member must be
+in another session within 180 seconds, and the state must show it at work. The
+case's observation records the time. It takes about 13 minutes, and it runs
+before R1, which removes the member.
+
+Without the fault (`AICREW_SIM_SKIP_FAULT=L1`) the member confirms its session
+at once, so the state never keeps it `unconfirmed`, and the run is green at
+that point.
+
 ### The removal case
 
 R1 is the check of the removal of a member (aicrew task R7; CREW-CONTRACT.md,
@@ -1490,8 +1517,7 @@ First the operator ends the independent member's session with BRING-UP.md's
 line ("A member that stays out"). The command must answer `ended: true` for
 the session the team's state showed. The member's service is then restarted,
 and the team's state must show the member with another session. Here a launcher
-held the session; the member locked out by a lost answer is not a case of the
-simulation, since it takes longer than 5 minutes to make.
+held the session; L1 is the case of a session that nobody holds.
 
 Before the removal the hub shows the member's name active, and the
 coordinator and the member exchange a message and its reply. After it:

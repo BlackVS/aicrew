@@ -292,6 +292,7 @@ func (e *lifeEnv) enter(t *testing.T, agent, user, team string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	confirmToken(t, e.store, secrets.Token.Reveal())
 	return secrets.Token.Reveal()
 }
 

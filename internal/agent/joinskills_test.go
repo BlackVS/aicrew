@@ -597,7 +597,7 @@ func TestJoinCloseKeepsAMembersNewRecord(t *testing.T) {
 			t.Errorf("aimem was closed before aicrewd's leave: %s", sess.State)
 		}
 		st.SessionID, st.AimemFile = "member-session", "/run/aimem/member-session.json"
-		if err := SaveState(c.cfg.Home, st); err != nil {
+		if err := putRecord(c.cfg.Home, st); err != nil {
 			t.Error(err)
 		}
 	}}
@@ -645,7 +645,7 @@ func TestJoinCloseNeverHidesAMembersRecord(t *testing.T) {
 	var recorded atomic.Bool
 	j.Aimem = closeThen{Aimem: j.Aimem, then: func() {
 		st.SessionID, st.AimemFile = "member-session", "/run/aimem/member-session.json"
-		if err := SaveState(c.cfg.Home, st); err != nil {
+		if err := putRecord(c.cfg.Home, st); err != nil {
 			t.Error(err)
 		}
 		recorded.Store(true)
@@ -693,17 +693,17 @@ func TestJoinCloseNeverHidesAMembersRecord(t *testing.T) {
 }
 
 // A writer that meets the record's lock waits for it, then writes.
-func TestSaveStateWaitsForTheRecordsLock(t *testing.T) {
+func TestRecordWriterWaitsForTheRecordsLock(t *testing.T) {
 	home := t.TempDir()
 	unlock, err := lockRecord(home)
 	if err != nil {
 		t.Fatal(err)
 	}
 	wrote := make(chan error, 1)
-	go func() { wrote <- SaveState(home, State{AgentID: "a1", SessionID: "s1"}) }()
+	go func() { wrote <- putRecord(home, State{AgentID: "a1", SessionID: "s1"}) }()
 	select {
 	case err := <-wrote:
-		t.Fatalf("SaveState wrote while the lock was held: %v", err)
+		t.Fatalf("the writer wrote while the lock was held: %v", err)
 	case <-time.After(200 * time.Millisecond):
 	}
 	unlock()
@@ -715,9 +715,10 @@ func TestSaveStateWaitsForTheRecordsLock(t *testing.T) {
 	}
 }
 
-// ClearStateOf removes join's own record, keeps any other, and releases the
-// lock on every return, an error included.
-func TestClearStateOf(t *testing.T) {
+// The record is changed only while it names the session its writer knows:
+// join's own record is removed, any other is kept and named, and the lock is
+// released on every return, an error included.
+func TestChangeRecordKeepsAnothersRecord(t *testing.T) {
 	home := t.TempDir()
 	free := func(what string) {
 		t.Helper()
@@ -727,44 +728,58 @@ func TestClearStateOf(t *testing.T) {
 		}
 		unlock()
 	}
-	if err := ClearStateOf(home, "join"); err != nil {
+	if err := changeRecord(home, "join", nil); err != nil {
 		t.Fatalf("a home without state: %v", err)
 	}
-	if err := SaveState(home, State{AgentID: "a1", SessionID: "join"}); err != nil {
+	if err := putRecord(home, State{AgentID: "a1", SessionID: "join"}); err != nil {
 		t.Fatal(err)
 	}
-	free("SaveState")
-	if err := ClearStateOf(home, "join"); err != nil {
+	free("the write")
+	if err := changeRecord(home, "join", nil); err != nil {
 		t.Fatal(err)
 	}
 	free("removing join's record")
 	if _, ok, _ := LoadState(home); ok {
-		t.Fatal("join's record outlived ClearStateOf")
+		t.Fatal("join's record outlived its removal")
 	}
-	if err := SaveState(home, State{AgentID: "a1", SessionID: "member"}); err != nil {
+	if err := putRecord(home, State{AgentID: "a1", SessionID: "member"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := ClearStateOf(home, "join"); err != nil {
-		t.Fatal(err)
+	for what, next := range map[string]*State{"removal": nil, "write": {AgentID: "a1", SessionID: "join"}} {
+		for _, known := range []string{"join", ""} {
+			var taken *RecordTaken
+			if err := changeRecord(home, known, next); !errors.As(err, &taken) || taken.Session != "member" {
+				t.Fatalf("a %s that knows %q beside the member's record: %v", what, known, err)
+			}
+			free("keeping the member's record")
+		}
 	}
-	free("keeping the member's record")
 	if st, ok, _ := LoadState(home); !ok || st.SessionID != "member" {
 		t.Fatalf("the member's record: %+v %v", st, ok)
 	}
 	if err := os.WriteFile(statePath(home), []byte("not a record"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := ClearStateOf(home, "join"); err == nil {
+	if err := changeRecord(home, "join", nil); err == nil {
 		t.Fatal("an unreadable record was not reported")
+	}
+	if err := changeRecord(home, "join", &State{SessionID: "join"}); err == nil {
+		t.Fatal("a write over an unreadable record was not reported")
 	}
 	free("an unreadable record")
 	if _, err := os.Stat(statePath(home)); err != nil {
 		t.Fatalf("an unreadable record was removed: %v", err)
 	}
-	if err := ClearState(home); err != nil {
+	if err := os.Remove(statePath(home)); err != nil {
 		t.Fatal(err)
 	}
-	free("ClearState")
+	// A missing record is nobody's: whoever knew one may write it again.
+	if err := changeRecord(home, "gone", &State{AgentID: "a1", SessionID: "again"}); err != nil {
+		t.Fatalf("a write where the record is missing: %v", err)
+	}
+	if err := changeRecord(home, "again", nil); err != nil {
+		t.Fatal(err)
+	}
 	entries, _ := os.ReadDir(filepath.Join(home, "state"))
 	for _, e := range entries {
 		if e.Name() != "aicrew-session.lock" {
@@ -784,7 +799,7 @@ func TestRecordLockTimeoutNamesTheLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer unlock()
-	err = SaveState(home, State{AgentID: "a1", SessionID: "s1"})
+	err = putRecord(home, State{AgentID: "a1", SessionID: "s1"})
 	if err == nil || !strings.Contains(err.Error(), recordLockPath(home)) ||
 		!strings.Contains(err.Error(), "another aicrew process has held the home's session record") {
 		t.Fatalf("the error: %v", err)
@@ -796,13 +811,13 @@ func TestRecordLockTimeoutNamesTheLock(t *testing.T) {
 // unlocked read made the writer's rename fail with "Access is denied".
 func TestRecordReaderAndWriterOverlap(t *testing.T) {
 	home := t.TempDir()
-	if err := SaveState(home, State{AgentID: "a1", SessionID: "s0"}); err != nil {
+	if err := putRecord(home, State{AgentID: "a1", SessionID: "s0"}); err != nil {
 		t.Fatal(err)
 	}
 	errs := make(chan error, 2)
 	go func() {
 		for i := 0; i < 200; i++ {
-			if err := SaveState(home, State{AgentID: "a1", SessionID: fmt.Sprintf("s%d", i)}); err != nil {
+			if err := putRecord(home, State{AgentID: "a1", SessionID: fmt.Sprintf("s%d", i)}); err != nil {
 				errs <- fmt.Errorf("write %d: %w", i, err)
 				return
 			}

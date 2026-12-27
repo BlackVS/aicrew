@@ -370,6 +370,7 @@ const (
 	StateLimitReached = "limit_reached"
 	StatePaused       = "paused"
 	StateOffline      = "offline"
+	StateUnconfirmed  = "unconfirmed" // in session, but the session's token was never used
 )
 
 // PauseRequest pauses or resumes a team, or one of its members when AgentID
@@ -608,6 +609,10 @@ type MemberSession struct {
 	StartedAt    time.Time `json:"started_at"`
 	LastSeenAt   time.Time `json:"last_seen_at,omitzero"`
 	LastWaitedAt time.Time `json:"last_waited_at,omitzero"`
+	// Unconfirmed is set while no request has carried the session's token:
+	// its entry's answer may be lost, and the member's next entry replaces
+	// it. An older aicrewd never sets it.
+	Unconfirmed bool `json:"unconfirmed,omitempty"`
 }
 
 // MemberAttempt is the newest attempt the member works on that is not

@@ -164,6 +164,8 @@ H7	scripts/pilot-sim.sh	[ "$(installed "$svc" member /home/member/.local/bin/aic
 H2	scripts/pilot-sim.sh	mcheck "$role" > "$OUT/upgrade-check-$role.json" || fail "aicrew-agent check is not green in $svc after the upgrade ($OUT/upgrade-check-$role.json)"
 H2	scripts/pilot-sim.sh	python3 "$SIM/smoke.py" check "$OUT/upgrade-check-$role.json" "$PILOTSIM_AISKILLS_VERSION" || fail "$svc's check report after the upgrade ($OUT/upgrade-check-$role.json)"
 H2	scripts/pilot-sim.sh	python3 "$SIM/bringup.py" denyrules "$OUT/upgrade-check-$role.json" || fail "$svc's check after the rerun and the restart says that managed deny rules are missing ($OUT/upgrade-check-$role.json)"
+H2	scripts/pilot-sim.sh	entered_anew() { local now; now=$(indep_held) && [ "$now" != "$before" ]; }
+H2	scripts/pilot-sim.sh	op aicrew team state --team "$TEAM_ID" > "$OUT/upgrade-state.json" && python3 -c 'import json,sys s = [m.get("session") for m in json.load(open(sys.argv[1]))["members"] if m["label"] == "independent"][0] sys.exit(1) if not s or s.get("unconfirmed") else print(s["id"])' "$OUT/upgrade-state.json"
 H2	scripts/pilot-sim.sh	cur=$(dc logs --no-color --since "$2" "$svc" 2>&1 || true)
 H2	scripts/pilot-sim.sh	if [ "$probe" != "no probe line" ] && grep -q -e 'msg="the turn loop runs"' -e 'member.sh: serve exited' <<<"$log"; then
 H6	scripts/pilot-sim.sh	echo "serve's log since the restart says the turn loop runs: $(grep -q 'msg="the turn loop runs"' <<<"$log" && echo yes || echo no) (the loop's line or serve's exit within 120 s: $settled)"
@@ -263,12 +265,18 @@ H2	e2e/pilotsim/cases.sh	other_session() { local now; now=$(indep_session "$CYC/
 H2	e2e/pilotsim/cases.sh	held=$(indep_session "$CYC/state-held.json") && [ -n "$held" ] || fail "case R1: the independent member has no session"
 H2	e2e/pilotsim/cases.sh	doc op $OPS_HOME member-end-session -set MEMBER=independent > "$CYC/end.json" 2> "$CYC/end.txt" || fail "case R1: aicrew member end-session ($CYC/end.txt)"
 H2	e2e/pilotsim/cases.sh	python3 -c 'import json,sys d = json.load(open(sys.argv[1])) sys.exit(d["ended"] is not True or d["session_id"] != sys.argv[2])' "$CYC/end.json" "$held" || fail "case R1: the command did not end the member's session $held ($CYC/end.json)"
+H2	e2e/pilotsim/cases.sh	directions mail-after.txt "coordinator -> all: on (default), applied: 1 right on the hub" && ! grep -qE "^the hub may still let .* write to ${1//./\\.}([:;]|\$)" "$CYC/mail-after.txt"
 H2	e2e/pilotsim/cases.sh	name_shown "$name" active || fail "case R1: the hub does not show $name active ($CYC/name.txt)"
 H2	e2e/pilotsim/cases.sh	grep -qxF " the hub answered that the name $name is disabled" "$CYC/remove.txt" || fail "case R1: the removal does not say that the hub disabled $name ($CYC/remove.txt)"
 H2	e2e/pilotsim/cases.sh	python3 -c 'import json,sys d, a = json.load(open(sys.argv[1])), sys.argv[2] sys.exit(a in [m["agent_id"] for m in d["members"]] or a not in [m["agent_id"] for m in d["removed"]])' "$CYC/state.json" "$INDEP_ID" || fail "case R1: the team's state still lists the removed member ($CYC/state.json)"
 H2	e2e/pilotsim/cases.sh	op sh -c "$again" > "$CYC/again.json" 2> "$CYC/again.txt" || fail "case R1: the printed command failed: $again ($CYC/again.txt)"
 H2	e2e/pilotsim/cases.sh	grep -q '"already_removed": true' "$CYC/again.json" || fail "case R1: the repeat removed something ($CYC/again.json)"
 H2	e2e/pilotsim/cases.sh	name_shown "$name" disabled || fail "case R1: the hub does not show $name disabled after the repeat ($CYC/name.txt)"
+H2	e2e/pilotsim/cases.sh	team_state back 'm["independent"]["state"] in ("working", "waiting")' && now=$(indep_session "$CYC/state-again.json") && [ -n "$now" ] && [ "$now" != "$1" ]
+H7	e2e/pilotsim/cases.sh	[ "$(member_ip indep)" = "$ip" ] || fail "case L1: sim-indep has another address"
+H2	e2e/pilotsim/cases.sh	fired || fail "case L1: part $1: no answer was dropped"
+H2	e2e/pilotsim/cases.sh	LOST=$(indep_session "$CYC/state-lost-$1.json") && [ -n "$LOST" ] || fail "case L1: part $1: the lost session"
+H2	e2e/pilotsim/cases.sh	lost_entry || fail "case L1: part a: the member is not shown as unconfirmed at the end of the outage"
 H2	e2e/pilotsim/mail.sh	dc exec -T -u member "sim-$1" cat "$(mhome "$1")/logs/sim-mail.jsonl" > "$CYC/mail-$1.jsonl" || return 1
 H2	e2e/pilotsim/mail.sh	mail_sent() { mail_of "$1" && python3 "$SIM/mailcheck.py" sent "$CYC/mail-$1.jsonl" "$2"; }
 H2	e2e/pilotsim/mail.sh	mail_of "$1" && mail_of "$2" && python3 "$SIM/mailcheck.py" reached "$CYC/mail-$2.jsonl" "$CYC/mail-$1.jsonl" "$3" "$4"

@@ -880,6 +880,17 @@ sys.exit(d["ended"] is not True or d["session_id"] != sys.argv[2])' "$CYC/end.js
 remove_indep() {
   doc op $OPS_HOME member-remove -set MEMBER=independent > "$CYC/remove.json" 2> "$CYC/remove.txt"
 }
+# right_withdrawn NAME: the directions count one right, and the hub has taken
+# the withdrawal of every right to NAME. The count alone is there at once:
+# until aicrewd's call it stands beside "the hub may still let", and the hub
+# then answers a message with another refusal. L1 ends with a start of aicrewd,
+# which makes no such call for its first 60 s and then looks once a minute. So
+# 120 s hold: the call comes within 60 s of the removal, or, where that one
+# look misses, within 120 s of the start, which is before the removal.
+right_withdrawn() {
+  directions mail-after.txt "coordinator -> all: on (default), applied: 1 right on the hub" &&
+    ! grep -qE "^the hub may still let .* write to ${1//./\\.}([:;]|\$)" "$CYC/mail-after.txt"
+}
 case_r1() {
   local name at again
   case_start R1
@@ -901,8 +912,8 @@ d, a = json.load(open(sys.argv[1])), sys.argv[2]
 sys.exit(a in [m["agent_id"] for m in d["members"]] or a not in [m["agent_id"] for m in d["removed"]])' "$CYC/state.json" "$INDEP_ID" ||
     fail "case R1: the team's state still lists the removed member ($CYC/state.json)"
   asserted member-removed
-  waitfor "the right to $name withdrawn" 120 directions mail-after.txt \
-    "coordinator -> all: on (default), applied: 1 right on the hub"
+  waitfor "aicrew team mail show without its line 'the hub may still let ... write to $name' ($CYC/mail-after.txt)" 120 \
+    right_withdrawn "$name"
   send_turn coordinator "hub:$name" r1-after "The coordinator's message after the removal."
   waitfor "the hub's refusal of a message to $name" 120 mail_refused coordinator r1-after "$name"
   send_turn coordinator "$at" r1-open "The coordinator's reply in its open conversation."
@@ -918,10 +929,58 @@ sys.exit(a in [m["agent_id"] for m in d["members"]] or a not in [m["agent_id"] f
   ev observation task= what="the removed member's hub name $name was disabled on the hub, the coordinator's messages to it were refused, a new one and one in its open conversation, and the printed command of the removal disabled it again"
 }
 
+# L1: the answers to a member's entry are lost for longer than the challenge
+# lives, twice: with aicrewd reachable (part a), and with aicrewd gone after
+# the first of them (part b). aicrewd then holds a session nobody has. The
+# member is back by itself, in another session (CREW-CONTRACT.md, "A session
+# is confirmed by its token"), and the time it took is recorded.
+LOST_FOR=330 # seconds from the first lost answer; the challenge lives 300
+lost_entry() { team_state lost 'm["independent"]["state"] == "unconfirmed" and m["independent"]["session"]["unconfirmed"] is True'; }
+back_in_session() {
+  local now
+  team_state back 'm["independent"]["state"] in ("working", "waiting")' &&
+    now=$(indep_session "$CYC/state-again.json") && [ -n "$now" ] && [ "$now" != "$1" ]
+}
+# lose_entry PART: sim-indep starts anew and the answers to its entry are
+# lost; LOST is the session they leave, LOST_AT when it showed.
+LOST= LOST_AT=
+lose_entry() {
+  local ip
+  ip=$(member_ip indep) || fail "case L1: sim-indep's address"
+  arm crew L1 drop_reply POST '^/v1/crew/token$' -persist -from "$ip"
+  dc restart -t 30 sim-indep >/dev/null
+  [ "$(member_ip indep)" = "$ip" ] || fail "case L1: sim-indep has another address"
+  reach L1 unconfirmed 180 "part $1: a session of the member that nobody confirmed" lost_entry
+  fired || fail "case L1: part $1: no answer was dropped"
+  LOST=$(indep_session "$CYC/state-lost-$1.json") && [ -n "$LOST" ] || fail "case L1: part $1: the lost session"
+  LOST_AT=$SECONDS
+}
+# regained PART: from here the link is whole; the member is back by itself.
+regained() {
+  local since=$SECONDS
+  waitfor "part $1: the member in another session, by itself" 180 back_in_session "$LOST"
+  ev observation task= what="part $1: the answers to the member's entry were lost for $((since - LOST_AT)) s, and the member was in session again $((SECONDS - since)) s after the link was whole, with nobody acting"
+}
+case_l1() {
+  case_start L1 1500
+  lose_entry a
+  while [ $((SECONDS - LOST_AT)) -lt "$LOST_FOR" ]; do sleep 2; done
+  lost_entry || fail "case L1: part a: the member is not shown as unconfirmed at the end of the outage"
+  disarm
+  regained a
+  lose_entry b
+  dc stop sim-aicrewd >/dev/null
+  while [ $((SECONDS - LOST_AT)) -lt "$LOST_FOR" ]; do sleep 2; done
+  disarm
+  dc start sim-aicrewd >/dev/null
+  waitfor "aicrewd healthy" 120 healthy sim-aicrewd
+  regained b
+}
+
 . "$SIM/faults.sh"
 
 # A skipped fault runs only its case: F1-claim-request runs F1.
-for c in P2 P5 P4 E2 E1 O1 O2 U1 M1 P1 F1 F2 F3 F4 F5 F6 F8 F7 R1 P3; do
+for c in P2 P5 P4 E2 E1 O1 O2 U1 M1 P1 F1 F2 F3 F4 F5 F6 F8 F7 L1 R1 P3; do
   [ -z "$SKIP" ] || [ "${SKIP%%-*}" = "$c" ] || continue
   "case_${c,,}"
 done
@@ -934,4 +993,4 @@ hub_names
 
 docsteps_verify pilot-sim
 collect
-step "pilot-sim: green: the three members checked, listed and serving; the stubs' fixtures confirmed, refused and released; two cycles from a filed task to DONE with the delivery record; the pilot cases P1 to P5, the operator's own command line E2, the escalation case E1, the operator cases O1 and O2, the unacknowledged case U1, the message case M1, the fault cases F1 to F8 and the removal case R1, expected-to-fail parts in $XFAIL (reports in $OUT)"
+step "pilot-sim: green: the three members checked, listed and serving; the stubs' fixtures confirmed, refused and released; two cycles from a filed task to DONE with the delivery record; the pilot cases P1 to P5, the operator's own command line E2, the escalation case E1, the operator cases O1 and O2, the unacknowledged case U1, the message case M1, the fault cases F1 to F8, the lost-entry case L1 and the removal case R1, expected-to-fail parts in $XFAIL (reports in $OUT)"

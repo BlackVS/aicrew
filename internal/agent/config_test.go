@@ -49,7 +49,7 @@ func TestLoadConfig(t *testing.T) {
 
 func TestStateHoldsNoSecretFields(t *testing.T) {
 	home := t.TempDir()
-	if err := SaveState(home, State{AgentID: "a", TeamID: "t", ServiceID: "s", HubID: "h", SessionID: "sess"}); err != nil {
+	if err := putRecord(home, State{AgentID: "a", TeamID: "t", ServiceID: "s", HubID: "h", SessionID: "sess"}); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(statePath(home))
@@ -65,7 +65,7 @@ func TestStateHoldsNoSecretFields(t *testing.T) {
 	if err != nil || !ok || st.SessionID != "sess" || st.Version != 1 {
 		t.Fatalf("round trip: %+v %v %v", st, ok, err)
 	}
-	if err := ClearState(home); err != nil {
+	if err := changeRecord(home, "sess", nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok, _ := LoadState(home); ok {

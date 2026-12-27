@@ -1028,7 +1028,10 @@ func ServeHome(ctx context.Context, e *Engine, client string, signals <-chan os.
 	if err := start(ctx, e, signals); err != nil {
 		return err
 	}
-	steps := serveSteps(e)
+	steps, err := startSteps(e)
+	if err != nil {
+		return err
+	}
 	if steps == nil {
 		return errors.Join(errors.New("the step channel is not served, so no turn can act"),
 			e.Leave(context.WithoutCancel(ctx)))

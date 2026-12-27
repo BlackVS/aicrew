@@ -615,7 +615,7 @@ func (c *crewEnv) seedOpenWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	now := time.Now().UTC().Format(time.RFC3339Nano)
+	now := time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z07:00") // as the store writes it
 	if _, err := db.Exec(`INSERT INTO attempts (id, team_id, task_hub_id, task_project_id, task_id, worker_agent_id, origin,
 		coordinator_session_id, coordinator_generation, state, base_commit, branch, process_repository, process_commit,
 		process_manifest, instruction_digest, offer_expires_at, task_revision, revision, created_at, updated_at, phase)

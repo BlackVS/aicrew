@@ -21,6 +21,9 @@ func TestTeamNameWithToken(t *testing.T) {
 	p := newProver(t, s)
 	read := func(token Secret) (TeamNameMember, error) {
 		t.Helper()
+		if err := s.ConfirmToken(ctx, token.Reveal()); err != nil {
+			return TeamNameMember{}, err
+		}
 		return s.TeamNameWithToken(ctx, token.Reveal())
 	}
 

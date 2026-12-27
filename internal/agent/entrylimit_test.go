@@ -224,8 +224,8 @@ func TestLaunchersEntryHasNoLimit(t *testing.T) {
 }
 
 // join and the skills' conversation enter under the limit. join goes on as
-// before R5 and says why. An entry whose answer was lost gives the warning
-// alone; every other gives the rerun and no warning.
+// before R5, says why and gives the rerun. An entry whose answer was lost adds
+// what becomes of it.
 func TestJoinEntryEndsAtItsLimit(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -255,9 +255,9 @@ func TestJoinEntryEndsAtItsLimit(t *testing.T) {
 				} else if rep.Reason != SkillsConversation {
 					t.Fatalf("join %s/%s", rep.Status, rep.Reason)
 				}
-				if !strings.Contains(said, "the entry was not made within 1m0s: ") || strings.Contains(said, "rerun") == tc.lost ||
-					strings.Contains(said, joinRerun(env.opts().Home)) == tc.lost || strings.Contains(said, "next start") == (tc.lost || !installed) ||
-					strings.Contains(said, "it holds a session this home does not record") != tc.lost {
+				if !strings.Contains(said, "the entry was not made within 1m0s: ") || !strings.Contains(said, "rerun") ||
+					!strings.Contains(said, joinRerun(env.opts().Home)) || strings.Contains(said, "next start") != installed ||
+					strings.Contains(said, "this agent's next entry replaces the session it made") != tc.lost {
 					t.Fatalf("said %q", said)
 				}
 			})

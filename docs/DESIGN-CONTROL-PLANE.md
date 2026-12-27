@@ -213,6 +213,8 @@ It holds no secret and no transcript.
 - `needs_login`;
 - `limit_reached`;
 - `paused`;
+- `unconfirmed`: it entered, and its session was never used (CREW-CONTRACT.md,
+  "A session is confirmed by its token");
 - `offline`: the runner is not polling.
 
 ### 1.7 Fresh turns

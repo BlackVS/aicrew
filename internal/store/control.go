@@ -570,6 +570,9 @@ const (
 	StateLimitReached = "limit_reached"
 	StatePaused       = "paused"
 	StateOffline      = "offline"
+	// StateUnconfirmed is a member whose session's token was never used: its
+	// entry's answer may be lost (confirmed.go).
+	StateUnconfirmed = "unconfirmed"
 )
 
 // Until the turns and the runner exist, the state follows from what aicrewd
@@ -584,17 +587,20 @@ const (
 )
 
 // DeriveState is a member's state: paused while the team or the member is
-// paused; offline without an active session or when nothing was heard from
-// it within WorkingWindow; waiting when its wake read the pending list
+// paused; offline without an active session; unconfirmed, however long, while
+// the session was never confirmed; offline when nothing was heard from it
+// within WorkingWindow; waiting when its wake read the pending list
 // within WaitingWindow; working otherwise. lastSeen is the latest time the
 // session was heard from, lastWaited its latest pending read; either may be
 // zero.
-func DeriveState(paused, session bool, lastSeen, lastWaited, now time.Time) string {
+func DeriveState(paused bool, session *Session, lastSeen, lastWaited, now time.Time) string {
 	switch {
 	case paused:
 		return StatePaused
-	case !session:
+	case session == nil:
 		return StateOffline
+	case !session.Confirmed:
+		return StateUnconfirmed
 	case !lastWaited.IsZero() && now.Sub(lastWaited) <= WaitingWindow:
 		return StateWaiting
 	case lastSeen.IsZero() || now.Sub(lastSeen) > WorkingWindow:
@@ -612,7 +618,7 @@ const StallWindow = 2 * WorkingWindow
 // LooksStalled reports whether a member in state, whose open attempt is in
 // phase and last changed at attemptUpdated (zero without an open attempt),
 // looks stalled at now: working or waiting, with an open attempt unchanged
-// for longer than StallWindow. A paused or offline member is not stalled:
+// for longer than StallWindow. A paused, offline or unconfirmed member is not stalled:
 // its state says why it does nothing. Nor is one whose attempt waits on
 // someone else with a channel of its own: an accepted result waits for the
 // human merge (the merges list), a blocked one for an escalation's answer,

@@ -63,6 +63,9 @@ func endMemberSession(ctx context.Context, cl *opclient.Client, team, agent stri
 func heardAfterStart(s *opapi.MemberSession) bool { return s.LastSeenAt.After(s.StartedAt) }
 
 func heardFrom(s *opapi.MemberSession) string {
+	if s.Unconfirmed {
+		return "its token never used (the member's next entry replaces such a session by itself)"
+	}
 	if !heardAfterStart(s) {
 		return "not heard from since (aicrewd forgets what it heard when it restarts)"
 	}

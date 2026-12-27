@@ -143,7 +143,7 @@ func (j *joiner) installSkills(ctx context.Context, crep CheckReport) (rep Skill
 			next = ". A member of this home holds a session in the team: rerun `" + joinRerun(home) +
 				"` when it has started, and join then installs inside that session"
 		case lostEntry(err) != "":
-			next = lostEntry(err)
+			next = lostEntry(err) + rerun
 		}
 		return SkillsReport{}, &skillsFailure{SkillsConversation, "the team's conversation for the skills could not be " +
 			"opened: " + tail(err.Error(), 300) + next}
@@ -392,7 +392,9 @@ const joinEntryLimit = 60 * time.Second
 // conversation is join's from the moment aicrewd let it in: the engine
 // records the session before aimem binds it, so a failure after the entry
 // (the binding, the projects) leaves the session again, and says how to
-// end it when that fails too.
+// end it when that fails too. A session that the home could not record is
+// the exception: the engine has dropped it with its token (unrecorded), and
+// the agent's next entry replaces it.
 func enterConversation(ctx context.Context, home, hub string, e *Engine, crew SessionReader) (Conversation, error) {
 	abandon := func(err error) (Conversation, error) {
 		if e.SessionID() == "" {
@@ -504,7 +506,7 @@ func joinLeave(e *Engine) func(context.Context) error {
 		e.token = ""
 		e.live.Unlock()
 		// Only while the record still names join's session: a member that
-		// started during the close has recorded its own (state.go).
-		return ClearStateOf(e.Cfg.Home, e.session.ID)
+		// started during the close has recorded its own (changeRecord).
+		return e.forgetLeft()
 	}
 }

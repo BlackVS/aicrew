@@ -239,6 +239,13 @@ func TestJoinReportNamesTheService(t *testing.T) {
 		!strings.Contains(b.String(), "start the member with: aicrew-agent service install --home /h/sol\n") {
 		t.Errorf("a failed install:\n%s", b.String())
 	}
+	// A start would be refused as the last entry was.
+	b.Reset()
+	rep.Status = agent.JoinEntryRefused
+	printJoinReport(&b, joinOutput{JoinReport: rep})
+	if strings.Contains(b.String(), "start the member with") {
+		t.Errorf("a refused member is told to start:\n%s", b.String())
+	}
 }
 
 // check reports the service of a turns home, with what to do about it, and

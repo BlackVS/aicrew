@@ -118,6 +118,7 @@ func TestJoinEnsuresTheHubName(t *testing.T) {
 			if r.opened != tc.opened || r.closed != tc.closed || len(r.installs) != 0 {
 				t.Fatalf("opened %d, closed %d, installs %q; want %d, %d", r.opened, r.closed, r.installs, tc.opened, tc.closed)
 			}
+			r.saysMade(t, rep)
 			// A conversation join did not open gets no ensure: no proof of
 			// join's is used beside a member's session.
 			if r.held && r.named != 0 {

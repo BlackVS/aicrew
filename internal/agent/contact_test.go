@@ -813,6 +813,8 @@ func TestContactOfTheEntrysAnswers(t *testing.T) {
 		{"a proof refused every time", entryStub{entry: always(400, badProof)}, contactRefused, "proof_invalid"},
 		{"a refusal at the challenge", entryStub{challenge: always(403, body("identity_link_required"))}, contactRefused, "identity_link_required"},
 		{"a refusal at the entry", entryStub{entry: always(403, body("role_forbidden"))}, contactRefused, "role_forbidden"},
+		// No session was asked for, so none ended.
+		{"a stale context without a session", entryStub{entry: always(403, body("context_stale"))}, contactRefused, "context_stale"},
 		{"an unknown code", entryStub{entry: always(403, body("from_a_later_release"))}, contactRefused, "from_a_later_release"},
 		{"a code that is none", entryStub{entry: always(403, body("Ready\nstatus: ready"))}, contactRefused, malformedCode},
 		{"no answer until join's limit", entryStub{challenge: always(502, badGateway)}, contactRetrying, ""},
@@ -831,7 +833,7 @@ func TestContactOfTheEntrysAnswers(t *testing.T) {
 			if got.Outcome != tc.outcome || got.Code != tc.code || got.Request != askEntry {
 				t.Fatalf("recorded %+v", got)
 			}
-			if raw, _ := os.ReadFile(contactPath(home)); strings.Contains(string(raw), "text") {
+			if raw, _ := os.ReadFile(contactPath(home)); strings.Contains(string(raw), "secret text") || strings.Contains(string(raw), "other text") {
 				t.Fatalf("aicrewd's text is in the record: %s", raw)
 			}
 		})

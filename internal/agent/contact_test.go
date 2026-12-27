@@ -80,7 +80,7 @@ func TestContactFields(t *testing.T) {
 		{"a b", malformedCode}, {"a\nstatus: ready", malformedCode}, {"\x1b[2J", malformedCode}, {"é", malformedCode},
 	} {
 		home := t.TempDir()
-		if err := saveContact(home, "", time.Now, Contact{At: at, Outcome: contactRefused, Request: askEntry, Code: tc.code}); err != nil {
+		if err := saveContact(home, "", time.Time{}, time.Now, Contact{At: at, Outcome: contactRefused, Request: askEntry, Code: tc.code}); err != nil {
 			t.Fatalf("%q: %v", tc.code, err)
 		}
 		if c := lastContact(t, home); c.Code != tc.want {
@@ -125,7 +125,7 @@ func TestContactFields(t *testing.T) {
 				t.Fatalf("read %+v", c)
 			}
 			// The next write replaces whatever is there.
-			if err := saveContact(home, "", func() time.Time { return at.Add(time.Second) }, Contact{At: at.Add(time.Second), Outcome: contactLeft, Request: askLeave}); err != nil {
+			if err := saveContact(home, "", time.Time{}, func() time.Time { return at.Add(time.Second) }, Contact{At: at.Add(time.Second), Outcome: contactLeft, Request: askLeave}); err != nil {
 				t.Fatal(err)
 			}
 			if c := lastContact(t, home); c.Outcome != contactLeft {
@@ -134,7 +134,7 @@ func TestContactFields(t *testing.T) {
 		})
 	}
 	home := t.TempDir()
-	if err := saveContact(home, "", time.Now, Contact{At: at, Outcome: contactRefused, Request: askEntry}); err == nil {
+	if err := saveContact(home, "", time.Time{}, time.Now, Contact{At: at, Outcome: contactRefused, Request: askEntry}); err == nil {
 		t.Fatal("a line that no reader takes was written")
 	}
 	if err := os.MkdirAll(filepath.Join(contactPath(home), "x"), 0o700); err != nil {
@@ -226,7 +226,7 @@ func TestEntryReport(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
 			if tc.contact != nil {
-				if err := saveContact(home, "", time.Now, *tc.contact); err != nil {
+				if err := saveContact(home, "", time.Time{}, time.Now, *tc.contact); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -852,7 +852,7 @@ func TestContactOfTheEntrysAnswers(t *testing.T) {
 func TestContactWriteAndTheRecordsLock(t *testing.T) {
 	left := Contact{At: time.Now(), Outcome: contactLeft, Request: askLeave}
 	home := t.TempDir()
-	if err := saveContact(home, "", time.Now, left); err != nil {
+	if err := saveContact(home, "", time.Time{}, time.Now, left); err != nil {
 		t.Fatal(err)
 	}
 	unlock, err := lockRecord(home)
@@ -862,7 +862,7 @@ func TestContactWriteAndTheRecordsLock(t *testing.T) {
 	pauses := 0
 	defer swap(&contactPause, func() { pauses++ })()
 	refused := Contact{At: time.Now(), Outcome: contactRefused, Request: askEntry, Code: "role_forbidden"}
-	if err := saveContact(home, "", time.Now, refused); !errors.Is(err, filelock.ErrBusy) || pauses != contactTries-1 {
+	if err := saveContact(home, "", time.Time{}, time.Now, refused); !errors.Is(err, filelock.ErrBusy) || pauses != contactTries-1 {
 		t.Fatalf("a held lock: %v after %d pauses", err, pauses)
 	}
 	pauses = 0
@@ -871,7 +871,7 @@ func TestContactWriteAndTheRecordsLock(t *testing.T) {
 			unlock()
 		}
 	}
-	if err := saveContact(home, "", time.Now, refused); err != nil || pauses != 3 {
+	if err := saveContact(home, "", time.Time{}, time.Now, refused); err != nil || pauses != 3 {
 		t.Fatalf("a lock released in time: %v after %d pauses", err, pauses)
 	}
 	if got := lastContact(t, home); got.Outcome != contactRefused {
@@ -895,7 +895,7 @@ func TestContactWriteAndTheRecordsLock(t *testing.T) {
 		}
 	}
 	// The home records a session by now, so the line of none is another's.
-	if err := saveContact(home, "", time.Now, refused); !errors.Is(err, errContactOther) || pauses != 1 {
+	if err := saveContact(home, "", time.Time{}, time.Now, refused); !errors.Is(err, errContactOther) || pauses != 1 {
 		t.Fatalf("a session recorded meanwhile: %v after %d pauses", err, pauses)
 	}
 }
@@ -935,7 +935,7 @@ func TestCheckSendsAicrewdNoRequest(t *testing.T) {
 		{Outcome: contactRetrying, Request: askEntry},
 	} {
 		c.At = time.Now()
-		if err := saveContact(e.home, "", time.Now, c); err != nil {
+		if err := saveContact(e.home, "", time.Time{}, time.Now, c); err != nil {
 			t.Fatal(err)
 		}
 		if rep := e.check(t, "claude"); rep.Entry == nil || rep.Entry.Outcome != c.Outcome {

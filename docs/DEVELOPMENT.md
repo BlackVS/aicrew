@@ -2709,9 +2709,9 @@ no secret; other sections belong to onboarding:
   - Each write replaces the line, under the session record's lock and only
     while the home records no other launcher's session. The record does not go
     back in time: a line is not written over a later one, unless that one is
-    ahead of this host's clock. A request answered
-    `invalid_token` writes nothing: another start of the agent holds the
-    session, and its launcher reports it.
+    the launcher's own last line or ahead of this host's clock. A request
+    answered `invalid_token` writes nothing: another start of the agent holds
+    the session, and its launcher reports it.
   - The write is tried 50 times, 20 ms apart, while the lock or the file is
     in use, and holds the lock in no pause. One that fails is logged once and
     changes nothing else in the start.

@@ -141,19 +141,19 @@ var (
 func contactInUse(err error) bool { return errors.Is(err, filelock.ErrBusy) || docInUse(err) }
 
 // saveContact replaces the record with c. known is the session the writer
-// last read or wrote in the home's session record, empty for none, and now
-// is this host's clock.
+// last read or wrote in the home's session record, empty for none, own the
+// time of the last line it wrote itself, and now is this host's clock.
 //
 // The session record's lock is held for one try and never across a pause,
 // so a writer of the session record waits no longer for this one than for
 // another writer of that record.
-func saveContact(home, known string, now func() time.Time, c Contact) error {
+func saveContact(home, known string, own time.Time, now func() time.Time, c Contact) error {
 	c.Version = 1
 	c = c.bounded()
 	if !c.valid() {
 		return errors.New("the line is not one of the record's")
 	}
-	w := contactWrite{home: home, known: known, now: now, line: c}
+	w := contactWrite{home: home, known: known, own: own, now: now, line: c}
 	w.tmp, w.failed = stageContact(filepath.Dir(contactPath(home)), c)
 	defer os.Remove(w.tmp) // gone after the rename
 	for try := 1; ; try++ {
@@ -186,6 +186,7 @@ func stageContact(dir string, c Contact) (string, error) {
 // contactWrite is one write of the record.
 type contactWrite struct {
 	home, known string
+	own         time.Time
 	now         func() time.Time
 	line        Contact
 	tmp         string // the staged line
@@ -197,8 +198,9 @@ type contactWrite struct {
 //
 // A home that records any session but known or the line's own keeps its
 // record, and so does one whose record is later than the line: the record
-// does not go back in time. A record ahead of this host's clock counts for
-// nothing there, or a clock that was set back would freeze it.
+// does not go back in time. The writer's own last line counts for nothing
+// there, and neither does a record ahead of this host's clock, or a clock
+// that was set back would keep it.
 //
 // A line that is given up takes the record away when that would be read as
 // in session although the line says otherwise.
@@ -216,7 +218,7 @@ func (w *contactWrite) replaceContact(last bool) (done bool, err error) {
 		return true, errContactOther
 	}
 	there, found, _ := loadContact(w.home) // one that cannot be read is replaced
-	if found && there.At.After(w.line.At) && !there.At.After(w.now()) {
+	if found && there.At.After(w.line.At) && !there.At.Equal(w.own) && !there.At.After(w.now()) {
 		return true, errContactLater
 	}
 	if w.failed == nil {
@@ -282,7 +284,10 @@ func (e *Engine) contact(c Contact) {
 			c.Due = last
 		}
 	}
-	err := saveContact(e.Cfg.Home, e.recorded, e.Now, c)
+	err := saveContact(e.Cfg.Home, e.recorded, e.contacted, e.Now, c)
+	if err == nil {
+		e.contacted = c.At
+	}
 	if err == nil || errors.Is(err, errContactOther) || errors.Is(err, errContactLater) {
 		return
 	}

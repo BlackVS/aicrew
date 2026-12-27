@@ -93,6 +93,8 @@ type Engine struct {
 	// read or wrote it; empty for no record. Every change of the record
 	// compares with it (changeRecord).
 	recorded string
+	// contacted is the time of the last contact this engine recorded.
+	contacted time.Time
 	// pendingHandle is an entry's handle until bind gives it to aimem.
 	pendingHandle string
 	// asking is the entry or resume under way, as the contact's record

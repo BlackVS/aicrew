@@ -119,7 +119,7 @@ func TestContactThatCannotBeWritten(t *testing.T) {
 						}
 					}
 					if there.line != nil {
-						if err := saveContact(home, there.session, func() time.Time { return now }, *there.line); err != nil {
+						if err := saveContact(home, there.session, time.Time{}, func() time.Time { return now }, *there.line); err != nil {
 							t.Fatal(err)
 						}
 					}
@@ -135,7 +135,7 @@ func TestContactThatCannotBeWritten(t *testing.T) {
 					// The clock goes on while the line is written.
 					clock := func() time.Time { return now.Add(2 * time.Second) }
 					end := f.begin(t, home)
-					err := saveContact(home, "s1", clock, line)
+					err := saveContact(home, "s1", time.Time{}, clock, line)
 					end()
 					if err == nil || pauses > f.pauses {
 						t.Fatalf("the write: %v after %d pauses, want at most %d", err, pauses, f.pauses)
@@ -165,7 +165,7 @@ func TestContactThatCannotBeWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	last := entered("s1", ago(time.Minute))
-	if err := saveContact(home, "s1", func() time.Time { return now }, *last); err != nil {
+	if err := saveContact(home, "s1", time.Time{}, func() time.Time { return now }, *last); err != nil {
 		t.Fatal(err)
 	}
 	for d, want := range map[time.Duration]string{dueSlack: JoinReady, dueSlack + time.Second: JoinEntryUnknown} {
@@ -183,7 +183,7 @@ func TestContactRemovedOnceItIsFree(t *testing.T) {
 	if err := putRecord(home, State{AgentID: "a1", TeamID: "t1", SessionID: "s1"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := saveContact(home, "s1", time.Now, Contact{At: now, Outcome: contactEntered, Request: askEntry, Session: "s1", Due: now.Add(time.Minute)}); err != nil {
+	if err := saveContact(home, "s1", time.Time{}, time.Now, Contact{At: now, Outcome: contactEntered, Request: askEntry, Session: "s1", Due: now.Add(time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
 	pauses, renames := 0, 0
@@ -195,7 +195,7 @@ func TestContactRemovedOnceItIsFree(t *testing.T) {
 		}
 		return os.Remove(p)
 	})()
-	err := saveContact(home, "s1", time.Now, Contact{At: time.Now(), Outcome: contactRetrying, Request: askRefresh, Session: "s1"})
+	err := saveContact(home, "s1", time.Time{}, time.Now, Contact{At: time.Now(), Outcome: contactRetrying, Request: askRefresh, Session: "s1"})
 	if !errors.Is(err, errNoSpace) || pauses != 3 || renames != 1 {
 		t.Fatalf("the write: %v after %d pauses and %d replaces", err, pauses, renames)
 	}
@@ -262,6 +262,7 @@ func TestContactDoesNotGoBack(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		there   time.Time
+		own     time.Time // the writer's last line
 		raw     string
 		written bool
 	}{
@@ -269,6 +270,8 @@ func TestContactDoesNotGoBack(t *testing.T) {
 		{name: "equal", there: at, written: true},
 		{name: "later", there: at.Add(time.Nanosecond)},
 		{name: "later, this moment", there: now},
+		{name: "later, and the writer's own", there: at.Add(time.Nanosecond), own: at.Add(time.Nanosecond), written: true},
+		{name: "later, another launcher's after the writer's own", there: at.Add(2 * time.Nanosecond), own: at.Add(time.Nanosecond)},
 		{name: "ahead of the clock", there: now.Add(time.Nanosecond), written: true},
 		{name: "ahead of the clock by hours", there: now.Add(3 * time.Hour), written: true},
 		{name: "unreadable", raw: `{"version":1,"at":"2026-12-27T12:00:30Z"`, written: true},
@@ -283,7 +286,7 @@ func TestContactDoesNotGoBack(t *testing.T) {
 			if !tc.there.IsZero() {
 				rawContact(t, home, fmt.Sprintf(`{"version":1,"at":%q,"outcome":"left","request":"leave"}`, tc.there.Format(time.RFC3339Nano)))
 			}
-			err := saveContact(home, "", func() time.Time { return now }, line)
+			err := saveContact(home, "", tc.own, func() time.Time { return now }, line)
 			if tc.written != (err == nil) || !tc.written && !errors.Is(err, errContactLater) {
 				t.Fatalf("the write: %v", err)
 			}
@@ -382,6 +385,57 @@ func TestContactOfALateLauncher(t *testing.T) {
 	}
 }
 
+// The host's clock is set back between two contacts of one launcher, and is
+// past the first one's time again when the second is written: the refusal
+// takes the place of the launcher's own older line, or takes it away; where
+// neither can be done, the next contact does.
+func TestContactOfALauncherWhoseClockIsSetBack(t *testing.T) {
+	refused := &Refusal{Status: 403, Code: "role_forbidden"}
+	for _, tc := range []struct {
+		name            string
+		fails, both     bool
+		status, outcome string
+	}{
+		{"written", false, false, JoinEntryRefused, contactRefused},
+		{"it cannot be written", true, false, JoinEntryUnknown, entryUnreported},
+		{"nor can the older line be removed", true, true, JoinReady, contactEntered},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := setupCrew(t)
+			var clock time.Duration
+			e := ahead(c.engine(t), &clock)
+			if err := e.Start(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			e.Crew = &failingCrew{Crew: e.Crew.(*Crew), at: "refresh", errs: []error{refused, refused}}
+			clock = -time.Minute
+			whole := func() {}
+			atTheWrite(t, func() {
+				clock = time.Second
+				if tc.fails {
+					whole = swap(&contactRename, func(string, string) error { return errNoSpace })
+				}
+				if tc.both {
+					rename, remove := whole, swap(&contactRemove, func(string) error { return errNoSpace })
+					whole = func() { rename(); remove() }
+				}
+			})
+			defer func() { whole() }()
+			if err := e.refresh(context.Background()); codeOf(err) != "role_forbidden" {
+				t.Fatalf("the refresh: %v", err)
+			}
+			c.says(t, tc.status, tc.outcome)
+			whole()
+			clock = -time.Minute
+			atTheWrite(t, func() { clock = time.Second })
+			if err := e.refresh(context.Background()); codeOf(err) != "role_forbidden" {
+				t.Fatalf("the next refresh: %v", err)
+			}
+			c.says(t, JoinEntryRefused, contactRefused)
+		})
+	}
+}
+
 // join's limit passes during the entry's own steps. A proof that aicrewd
 // refused is a try, and is recorded before the limit is looked at; a
 // challenge or a proof that came too late is none, and the older line, that
@@ -411,7 +465,7 @@ func TestContactAtJoinsLimit(t *testing.T) {
 			}
 			e := tc.stub.engine(t, home)
 			e.EntryLimit = joinEntryLimit
-			if err := saveContact(home, "", e.Now, Contact{At: tc.stub.begin.Add(-time.Hour), Outcome: contactLeft, Request: askLeave, Session: "s-0"}); err != nil {
+			if err := saveContact(home, "", time.Time{}, e.Now, Contact{At: tc.stub.begin.Add(-time.Hour), Outcome: contactLeft, Request: askLeave, Session: "s-0"}); err != nil {
 				t.Fatal(err)
 			}
 			err := e.enter(context.Background(), "")

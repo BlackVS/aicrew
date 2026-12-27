@@ -135,7 +135,7 @@ func TestToolchainLinesOfARefusedMember(t *testing.T) {
 			e.installSkills(t, "1.26.1", "oh-code-review")
 			e.check(t, "claude") // the wiring
 			team(t, e.home)
-			if err := saveContact(e.home, "", time.Now, Contact{At: time.Now(), Outcome: contactRefused, Request: askEntry, Code: refused.Code}); err != nil {
+			if err := saveContact(e.home, "", time.Time{}, time.Now, Contact{At: time.Now(), Outcome: contactRefused, Request: askEntry, Code: refused.Code}); err != nil {
 				t.Fatal(err)
 			}
 			says(t, e.check(t, "claude"))

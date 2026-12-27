@@ -529,6 +529,38 @@ func TestTwoLaunchersInsideTheWindow(t *testing.T) {
 	})
 }
 
+// A token confirms its own session only: the unconfirmed session of another
+// agent of the team, and one in another team, stay as they are, and each
+// agent's next entry replaces its own.
+func TestATokenConfirmsItsOwnSessionOnly(t *testing.T) {
+	e := newEntries(t, RoleWorker)
+	teammate, stranger := *e, *e
+	teammate.agent, _ = member(t, e.s, e.tm.ID, "second", RoleWorker)
+	stranger.tm = mustTeam(t, e.s, "t2", "other")
+	stranger.agent, _ = member(t, e.s, stranger.tm.ID, "third", RoleWorker)
+	others := map[string]*entries{"another agent of the team": &teammate, "an agent of another team": &stranger}
+	lost := map[string]string{}
+	for who, o := range others {
+		entry, _ := o.mustSend(o.request())
+		lost[who] = entry.Session.ID
+	}
+	own, sec := e.mustSend(e.request())
+	if err := e.use(sec); err != nil || !e.session(own.Session.ID).Confirmed {
+		t.Fatalf("the token's own session: %v", err)
+	}
+	for who, o := range others {
+		if sess := o.session(lost[who]); sess.State != SessionActive || sess.Confirmed {
+			t.Errorf("%s: the session after another one's confirmation: %+v", who, sess)
+		}
+		if entry, _, err := o.send(o.request()); err != nil || entry.Replaced != lost[who] {
+			t.Errorf("%s: the next entry replaced %q, %v; want %s", who, entry.Replaced, err, lost[who])
+		}
+	}
+	if sess := e.session(own.Session.ID); sess.State != SessionActive || !sess.Confirmed {
+		t.Fatalf("the confirmed session afterwards: %+v", sess)
+	}
+}
+
 // A confirmation that races an entry has one of two ends, never both.
 func TestConfirmationRacesAnEntry(t *testing.T) {
 	for i := range 20 {

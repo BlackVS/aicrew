@@ -1668,7 +1668,9 @@ launcher that received the entry's answer has the token.
 
 - **What counts as the token.** Every route that takes the session token, in
   the `Authorization` header or in the form of the handle refresh, whatever
-  the route then answers. The repeat of an entry, a resume, a proof, an
+  the route then answers. A request that is turned away before its token is
+  read, such as a handle refresh over the limit of its address (`429`),
+  confirms nothing. The repeat of an entry, a resume, a proof, an
   introspection by the hub and a read by the operator do not count. A resume
   neither sets nor clears the mark.
 - **One place.** aicrewd confirms before the route's handler runs. When the
@@ -1687,12 +1689,25 @@ launcher that received the entry's answer has the token.
   replaced only for a moment after its entry. If aicrewd refuses the token, the
   session was replaced and the start fails. If aicrewd does not answer three
   times, or refuses the request for another reason, the launcher goes on, and
-  its next request confirms.
-  A launcher of release 0.13.0 or older sends no such request. Its first use
-  of the token is the first other request of `serve`, soon after the entry, or
-  for `aicrew-agent session start` of a member that is no coordinator the
-  first renewal of the handle, about 10 minutes after it. A
-  second copy of the agent that enters in that time takes the session over.
+  its next request confirms. If any later request of the start (the hub name,
+  the open attempts, the team's projects) is answered `invalid_token`, the
+  start fails too: `run` starts no client, `serve` no turn loop, and `session
+  start` reports no success. After its start a launcher whose session was
+  replaced learns it at its next handle refresh, about 10 minutes after its
+  entry at most; until then aicrewd refuses its requests.
+- **The home's record** (`state/aicrew-session.json`) is written and removed
+  only while it names the session that the launcher last read or wrote there,
+  compared under the record's lock; a missing record may be written. A
+  launcher that finds another session there leaves it, uses no token and
+  ends, so the home's next start resumes the session that won. A launcher
+  whose home cannot record a new session drops the session and its token, and
+  the agent's next entry replaces it.
+- **An older launcher.** A launcher of release 0.13.0 or older sends no
+  confirming request. Its first use of the token is the first other request
+  of `serve`, soon after the entry, or for `aicrew-agent session start` of a
+  member that is no coordinator the first renewal of the handle, about 10
+  minutes after it. A second copy of the agent that enters in that time takes
+  the session over.
 - **Only the same agent.** A coordinator's unconfirmed session still keeps
   another coordinator agent out with `coordinator_active`.
 - **What the replaced session leaves** is what "Ending a member's session"

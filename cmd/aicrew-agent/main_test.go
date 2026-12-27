@@ -190,8 +190,9 @@ func TestStatusInsideTheClientShowsRoleAndProjects(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "agent.json"), []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := agent.SaveState(home, agent.State{AgentID: "agent-1", TeamID: "team-1", SessionID: "sess-1",
-		Role: "coordinator"}); err != nil {
+	record := `{"version": 1, "agent_id": "agent-1", "team_id": "team-1", "session_id": "sess-1", "role": "coordinator"}`
+	if err := errors.Join(os.MkdirAll(filepath.Join(home, "state"), 0o700),
+		os.WriteFile(filepath.Join(home, "state", "aicrew-session.json"), []byte(record), 0o600)); err != nil {
 		t.Fatal(err)
 	}
 	var out, errb bytes.Buffer

@@ -89,6 +89,10 @@ type Engine struct {
 	handleAt  time.Time // when the current handle was obtained
 	handleEnd time.Time
 	aimemFile string
+	// recorded is the session the home's record named when this engine last
+	// read or wrote it; empty for no record. Every change of the record
+	// compares with it (changeRecord).
+	recorded string
 	// pendingHandle is an entry's handle until bind gives it to aimem.
 	pendingHandle string
 	// said holds the notices logged once per run.
@@ -177,6 +181,7 @@ func (e *Engine) Start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	e.recorded = st.SessionID
 	if ok && st.AgentID == e.Cfg.AgentID && st.TeamID == e.Cfg.TeamID {
 		err := e.enter(ctx, st.SessionID)
 		switch code := codeOf(err); {
@@ -185,7 +190,7 @@ func (e *Engine) Start(ctx context.Context) error {
 			return e.bindAndName(ctx)
 		case code == "context_stale" || code == "role_forbidden":
 			e.Log.Info("the recorded session has ended; entering the team anew", "session", st.SessionID)
-			if err := ClearState(e.Cfg.Home); err != nil {
+			if err := e.forget(); err != nil {
 				return err
 			}
 		default:
@@ -196,6 +201,23 @@ func (e *Engine) Start(ctx context.Context) error {
 		return err
 	}
 	return e.bindAndName(ctx)
+}
+
+// StartRefused is the refusal of the held token by any request so far: the
+// session was replaced or resumed elsewhere, so a start that got one must
+// report no success and start no client. A start asks it once, after its
+// last request (startSteps, and `session start` after the open attempts).
+// The requests themselves only log their failures, as every other one is no
+// reason to end a start.
+func (e *Engine) StartRefused() error {
+	c, ok := e.Crew.(interface{ TokenRefused(token string) error })
+	if !ok {
+		return nil
+	}
+	if err := c.TokenRefused(e.stepToken()); err != nil {
+		return fmt.Errorf("the session was entered, but its token is refused: %w", err)
+	}
+	return nil
 }
 
 // bindAndName binds aimem to the entered or resumed session, then ensures
@@ -322,7 +344,7 @@ func (e *Engine) bind(ctx context.Context) error {
 	// a restarted client still resumes this session instead of trying to
 	// enter the team beside it.
 	if err := e.record(e.aimemFile); err != nil {
-		return err
+		return e.unrecorded(err)
 	}
 	// Until its token is used, aicrewd lets the agent's next entry replace
 	// the session. The token is used once the home knows the session and
@@ -344,7 +366,26 @@ func (e *Engine) bind(ctx context.Context) error {
 	}
 	e.setAimemFile(path)
 	e.Log.Info("in session", "session", e.session.ID, "team", e.session.TeamID, "generation", e.session.Generation)
-	return e.record(path)
+	if err := e.record(path); err != nil {
+		return e.unrecorded(err)
+	}
+	return nil
+}
+
+// unrecorded drops the session and its token when the home's record does not
+// name the session, so that nothing, a cleanup included, uses the token: a
+// used token confirms a session that no home could resume. Left unconfirmed,
+// the session is replaced by the agent's next entry. A session that the
+// record names is kept: the next start resumes it.
+func (e *Engine) unrecorded(err error) error {
+	var taken *RecordTaken
+	if errors.As(err, &taken) || e.recorded != e.session.ID {
+		e.session, e.pendingHandle, e.tokenEnds = Session{}, "", time.Time{}
+		e.live.Lock()
+		e.token = ""
+		e.live.Unlock()
+	}
+	return err
 }
 
 // confirm confirms the held session with aicrewd. A refused token means that
@@ -372,8 +413,32 @@ func (e *Engine) confirm(ctx context.Context) error {
 
 // record saves the nonsecret recovery record of the held session.
 func (e *Engine) record(aimemFile string) error {
-	return SaveState(e.Cfg.Home, State{AgentID: e.Cfg.AgentID, TeamID: e.session.TeamID, ServiceID: e.serviceID,
+	err := changeRecord(e.Cfg.Home, e.recorded, &State{AgentID: e.Cfg.AgentID, TeamID: e.session.TeamID, ServiceID: e.serviceID,
 		HubID: e.hubID, SessionID: e.session.ID, Role: e.session.Role, AimemFile: aimemFile, UpdatedAt: e.Now().UTC()})
+	if err == nil {
+		e.recorded = e.session.ID
+	}
+	return err
+}
+
+// forget removes the record of a session that has ended.
+func (e *Engine) forget() error {
+	err := changeRecord(e.Cfg.Home, e.recorded, nil)
+	if err == nil {
+		e.recorded = ""
+	}
+	return err
+}
+
+// forgetLeft is forget for a launcher that has left its session and ends:
+// a record that another launcher wrote meanwhile stays, and is no failure.
+func (e *Engine) forgetLeft() error {
+	err := e.forget()
+	var taken *RecordTaken
+	if errors.As(err, &taken) {
+		return nil
+	}
+	return err
 }
 
 // next is when the engine acts again, and whether that is a resume (before
@@ -419,7 +484,7 @@ func (e *Engine) Run(ctx context.Context) error {
 func (e *Engine) resume(ctx context.Context) error {
 	if err := e.enter(ctx, e.session.ID); err != nil {
 		if code := codeOf(err); code == "context_stale" || code == "role_forbidden" {
-			_ = ClearState(e.Cfg.Home)
+			_ = e.forget()
 			return ErrSessionEnded
 		}
 		return err
@@ -510,6 +575,7 @@ func (e *Engine) LeaveRecorded(ctx context.Context) error {
 	if !ok {
 		return errors.New("no team session is recorded in this agent home")
 	}
+	e.recorded = st.SessionID
 	err = e.enter(ctx, st.SessionID)
 	switch code := codeOf(err); {
 	case err == nil:
@@ -527,7 +593,7 @@ func (e *Engine) LeaveRecorded(ctx context.Context) error {
 			return fmt.Errorf("the session has ended, but aimem kept its binding: %w", err)
 		}
 		e.Log.Info("the recorded session had already ended; its binding is closed", "session", st.SessionID)
-		return ClearState(e.Cfg.Home)
+		return e.forgetLeft()
 	}
 	return err
 }
@@ -584,7 +650,7 @@ leaving:
 	e.token = ""
 	e.live.Unlock()
 	e.Log.Info("left the session", "session", e.session.ID)
-	return ClearState(e.Cfg.Home)
+	return e.forgetLeft()
 }
 
 // reason names an error for a log line: a refusal code, or "unreachable".

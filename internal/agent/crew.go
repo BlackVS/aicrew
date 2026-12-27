@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -125,6 +126,22 @@ type Crew struct {
 	base   string
 	client *http.Client
 	now    func() time.Time
+
+	refusedMu    sync.Mutex
+	refusedToken string // the last session token answered invalid_token
+	refusal      *Refusal
+}
+
+// TokenRefused is the invalid_token refusal of token by any request that
+// carried it, or nil. The client sees every such answer in one place, so a
+// start that only logs its requests' failures still learns of it.
+func (c *Crew) TokenRefused(token string) error {
+	c.refusedMu.Lock()
+	defer c.refusedMu.Unlock()
+	if token == "" || c.refusal == nil || c.refusedToken != token {
+		return nil
+	}
+	return c.refusal
 }
 
 // NewCrew builds the client of cfg's aicrewd. roots replaces the system
@@ -208,6 +225,11 @@ func (c *Crew) exchangeUpTo(ctx context.Context, limit int, method, path, conten
 		r.Code, r.Message, r.NextAction, r.Retryable = env.Code, env.Message, env.NextAction, env.Retryable
 		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 {
 			r.RetryAfter = time.Duration(s) * time.Second
+		}
+		if bearer != "" && r.Code == "invalid_token" {
+			c.refusedMu.Lock()
+			c.refusedToken, c.refusal = bearer, r
+			c.refusedMu.Unlock()
 		}
 		return 0, nil, r
 	}

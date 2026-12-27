@@ -207,6 +207,20 @@ const capabilityBudget = 2 * time.Minute
 // start, which the session waits for.
 const teamRecordBudget = 30 * time.Second
 
+// startSteps ends the start of run and serve: it serves the step channel,
+// makes the start's last requests, and refuses the start when any request
+// since the entry was told that the token is no longer good.
+func startSteps(e *Engine) (*StepServer, error) {
+	steps := serveSteps(e)
+	if err := e.StartRefused(); err != nil {
+		if steps != nil {
+			steps.Close()
+		}
+		return nil, err
+	}
+	return steps, nil
+}
+
 // RunClient starts the agent's team session, runs the client as a child in
 // the agent home with the session bound to it, keeps the session alive
 // while the child runs, and leaves once the child exits. It returns the
@@ -229,7 +243,11 @@ func RunClient(ctx context.Context, e *Engine, c Client, stdio Stdio, signals <-
 	if err := start(ctx, e, signals); err != nil {
 		return 0, err
 	}
-	if steps := serveSteps(e); steps != nil {
+	steps, err := startSteps(e)
+	if err != nil {
+		return 0, err
+	}
+	if steps != nil {
 		defer steps.Close()
 	}
 	home, err := filepath.Abs(e.Cfg.Home)

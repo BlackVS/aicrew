@@ -373,6 +373,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, build eng
 		return finish(log, err)
 	}
 	printOpenAttempts(ctx, e, stderr)
+	if err := e.StartRefused(); err != nil {
+		return finish(log, err)
+	}
 	fmt.Fprintf(stdout, "AIMEM_TEAM_SESSION=%s\n", e.AimemFile())
 	return finish(log, e.Run(ctx))
 }

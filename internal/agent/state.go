@@ -67,9 +67,8 @@ func loadState(home string) (State, bool, error) {
 	return s, true, nil
 }
 
-// recordLockPath is the lock every access to the record takes: LoadState,
-// SaveState, ClearState and ClearStateOf. The engine was the record's only writer;
-// join, ending its own conversation, is a second (joinskills.go).
+// recordLockPath is the lock every access to the record takes: LoadState and
+// changeRecord.
 func recordLockPath(home string) string { return filepath.Join(home, "state", "aicrew-session.lock") }
 
 // recordLockWait bounds the wait for the record's lock. The lock is held for
@@ -96,18 +95,46 @@ func lockRecord(home string) (func(), error) {
 	return unlock, err
 }
 
-// SaveState replaces the record atomically.
-func SaveState(home string, s State) error {
-	s.Version = 1
+// RecordTaken reports that the home's record names a session other than the
+// one the caller last read or wrote: another launcher of the home recorded
+// its own meanwhile.
+type RecordTaken struct{ Session string }
+
+func (r *RecordTaken) Error() string {
+	return "another launcher of this home recorded session " + r.Session + " meanwhile; that record stays, and this launcher " +
+		"holds no session. Next: if no other launcher of the home runs, start again; the start resumes the recorded session"
+}
+
+// changeRecord is the only writer of the record: it replaces the record with
+// next, or removes it when next is nil. known is the session that the caller
+// last read or wrote there, empty for none. A record that names another
+// session stays as it is (*RecordTaken), and so does one that cannot be
+// read. Read, compared and changed under one lock, so no launcher loses the
+// session of another. A missing record is nobody's: it may be written, and
+// its removal is done.
+func changeRecord(home, known string, next *State) error {
 	dir := filepath.Dir(statePath(home))
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
+	if _, err := os.Stat(dir); next == nil && errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
 	unlock, err := lockRecord(home)
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	if st, ok, err := loadState(home); err != nil {
+		return err
+	} else if ok && st.SessionID != known {
+		return &RecordTaken{Session: st.SessionID}
+	}
+	if next == nil {
+		if err := os.Remove(statePath(home)); !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	s := *next
+	s.Version = 1
 	raw, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return err
@@ -127,44 +154,4 @@ func SaveState(home string, s State) error {
 		return err
 	}
 	return nil
-}
-
-// ClearState removes the record once the session has ended.
-func ClearState(home string) error {
-	if _, err := os.Stat(filepath.Dir(statePath(home))); errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	unlock, err := lockRecord(home)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	err = os.Remove(statePath(home))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	return err
-}
-
-// ClearStateOf removes the record only while it names session: read,
-// compared and removed under the record's lock, so a record another writer
-// saved meanwhile stays in its place throughout.
-func ClearStateOf(home, session string) error {
-	if _, err := os.Stat(filepath.Dir(statePath(home))); errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	unlock, err := lockRecord(home)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	st, ok, err := loadState(home)
-	if err != nil || !ok || st.SessionID != session {
-		return err
-	}
-	err = os.Remove(statePath(home))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	return err
 }

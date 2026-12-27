@@ -102,3 +102,36 @@ func TestPrintTurnModel(t *testing.T) {
 		t.Errorf("the default model not served:\n%s", out.String())
 	}
 }
+
+// The exit codes of check and join, and whether join goes on to the
+// service, for every status word: only a blocked home and a refused entry
+// fail, and only a blocked home gets no service.
+func TestStatusExit(t *testing.T) {
+	for _, tc := range []struct {
+		status  string
+		exit    int
+		service bool
+	}{
+		{agent.JoinReady, exitOK, true},
+		{agent.JoinRestartRequired, exitOK, true},
+		{agent.JoinNotInSession, exitOK, true},
+		{agent.JoinEntryUnknown, exitOK, true},
+		{agent.JoinEntryRefused, exitFailed, true},
+		{agent.JoinBlocked, exitFailed, false},
+	} {
+		if got, svc := statusExit(tc.status), takesService(tc.status); got != tc.exit || svc != tc.service {
+			t.Errorf("%s: exit %d, service %v; want %d, %v", tc.status, got, svc, tc.exit, tc.service)
+		}
+	}
+}
+
+// check prints the last contact on one line, before the hub name.
+func TestPrintCheckEntry(t *testing.T) {
+	var out bytes.Buffer
+	printCheck(&out, agent.CheckReport{
+		Entry:   &agent.EntryReport{Line: "not in session since 2026-12-27T10:00:00Z"},
+		HubName: &agent.HubNameReport{Lines: []string{"none"}}})
+	if !strings.Contains(out.String(), "\nentry: not in session since 2026-12-27T10:00:00Z\nhub name: none\n") {
+		t.Fatalf("printed\n%s", out.String())
+	}
+}

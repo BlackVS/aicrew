@@ -68,7 +68,7 @@ func TestUserScopeWarningInCheckAndServe(t *testing.T) {
 	e.installSkills(t, "1.26.1", "oh-code-review")
 	e.check(t, "claude") // creates the wiring
 	clean := e.check(t)
-	if clean.Status != JoinReady || hasNotice(clean, "OS user") {
+	if clean.Status != JoinNotInSession || hasNotice(clean, "OS user") {
 		t.Fatalf("a clean user profile: %+v", clean)
 	}
 	var logs bytes.Buffer

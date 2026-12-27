@@ -97,6 +97,9 @@ type CheckReport struct {
 	// HubName is the home's hub name as the last ensure recorded it
 	// (checkhubname.go); it never blocks.
 	HubName *HubNameReport `json:"hub_name,omitempty"`
+	// Entry is the home's last contact with aicrewd as its launcher or join
+	// recorded it (checkcontact.go).
+	Entry *EntryReport `json:"entry,omitempty"`
 	// Warnings do not block, but are printed beside the status line: a
 	// worker's project without a toolchain (checktoolchain.go).
 	Warnings     []string `json:"warnings,omitempty"`
@@ -202,6 +205,8 @@ func Check(ctx context.Context, o CheckOptions) (CheckReport, error) {
 	if err != nil {
 		return rep, err
 	}
+	rep.Entry = entryReport(o.Home, &doc, time.Now())
+	rep.Status = withEntry(rep.Status, rep.Entry.Status)
 	return rep, doc.writeChanged(o.Home)
 }
 

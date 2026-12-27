@@ -36,8 +36,12 @@ comes from; when one of those changes, this file changes with it.
   `update` (managedfiles.Apply returns replaced only for update, and Join
   sets JoinRestartRequired on it), or the wiring changed, a wiring create or
   update (checker.wire returns that, the check of an existing home is then
-  JoinRestartRequired, and Join carries it over). Otherwise ready: a created
-  managed file alone needs no restart.
+  JoinRestartRequired, and Join carries it over). Otherwise what the home's
+  last contact with aicrewd says (withEntry in internal/agent/
+  checkcontact.go): ready for a launcher in session, and entry_unknown for
+  one of a release that records no contact, which still runs at the
+  upgrade's rerun ("unreported"). A created managed file alone needs no
+  restart. The report of a release without that section says ready.
 - The instruction. A report with a managed file replaced (an `update`
   row; Join sets the instruction only then) tells the person to restart an
   open client with RESTART, the sentence docs/BRING-UP.md's check of the
@@ -112,10 +116,13 @@ def check(rep, before, after):
         if p not in written:
             errs.append("%s changed, but no row of the report writes it" % p)
     status = rep.get("status")
-    want = "restart_required" if restart else "ready"
+    entry = (rep.get("check") or {}).get("entry") or {"status": "ready"}
+    if entry.get("status") != "ready" and entry.get("outcome") != "unreported":
+        errs.append("the last contact with aicrewd: %r" % entry)
+    want = "restart_required" if restart else "entry_unknown" if entry.get("outcome") == "unreported" else "ready"
     if status != want:
         errs.append("status %s, where %s" % (status, "replaced or rewired: " + ", ".join(restart) if restart
-                                              else "nothing was replaced or rewired: ready"))
+                                              else "nothing was replaced or rewired: " + want))
     replaced = [c.get("path") for c in rep.get("changes") or [] if c.get("action") == "update"]
     if replaced and RESTART not in rep.get("instruction", ""):
         errs.append("%s replaced without the instruction %r: %r" % (", ".join(replaced), RESTART, rep.get("instruction", "")))

@@ -753,6 +753,33 @@ report as JSON, for a script. `aicrew status` shows both members.
 
 This is feature 5's check.
 
+`check` sends aicrewd no request of its own; the project table comes from the
+running launcher. The launcher records its last contact with aicrewd in the
+home, and `check` prints it on its `entry:` line, with its time in UTC. The
+status says what it means:
+
+| Status | What the last contact says | What to do | Exit |
+|---|---|---|---|
+| `ready` | the launcher is in session | nothing | 0 |
+| `not_in_session` | the member left, its session ended, or it never entered; nobody has asked since whether it can enter | start the member when it should run | 0 |
+| `entry_unknown` | aicrewd did not answer, a cause on this host stopped the launcher, or no launcher has reported since the next contact was due | read the `entry:` line; a start of the member asks again | 0 |
+| `entry_refused` | aicrewd refused the member's last entry, with the refusal's code | the line's step, by a person | 1 |
+
+`blocked` and `restart_required` come first: a `blocked` home is `blocked`
+whatever aicrewd said, and `restart_required` gives way only to
+`entry_refused`. `aicrew-agent join --home HOME` on a joined home says the
+same words. In a home that records no session it enters the team for a
+moment, so there it asks aicrewd, and it says `ready` when it could enter.
+
+**What `check` cannot know.** It never says that a member can enter, only
+what its launcher last saw. A launcher that was killed, or whose host was
+switched off, reports nothing: `check` says `ready` until about two minutes
+after its next contact was due, which is at most about ten minutes, and then
+`entry_unknown`. A start of the member's service asks aicrewd, also in a home
+that still records a session: `aicrew-agent service restart --home HOME`. A
+launcher whose session another start of the same agent took over adds nothing
+either: `check` keeps the older line, or says that no launcher has reported.
+
 ### Upgrading a member (member host)
 
 Upgrade the hub's aicrewd first, then the members: a release whose
@@ -858,7 +885,9 @@ Check: <!-- check: rerun-after-upgrade --> when the release changed a managed fi
 `restart_required`, with the instruction "managed guidance changed:
 restart any client already open in this home", and its `changes` list
 `update` for `docs/ROLES.md` and each other managed file the release
-changed (`ready` when none changed). Step 3 is that restart. A
+changed. When none changed, the status is one of step 9's: `ready`, or
+`entry_unknown` while the launcher that still runs is of a release that does
+not record its contact with aicrewd. Step 3 is the restart. A
 `conflict` there means that someone edited that file: join wrote the new
 version beside it as `PATH.aicrew-new`, and the home keeps the edited one
 until a person merges the two. After the restart, `aicrew-agent check
@@ -1099,7 +1128,9 @@ CREW-CONTRACT.md, "Who may write to whom", has the whole rule.
 repeats `session_active`, aicrewd holds a session of the member that was in
 use, and that the member's home does not know: for example, the home was
 restored from an older copy. The state shows the member as `working` for up to
-30 minutes and then as `offline`, and `aicrew-agent check` does not see it. (A
+30 minutes and then as `offline`. On the member's host, `aicrew-agent check`
+says `entry_refused` with the code `session_active` and the time; `check` in
+the home of a launcher that does hold the session says `ready`. (A
 member whose entry's answer was lost needs nothing from you: its launcher
 enters again and replaces that session.) First make sure that no other
 launcher of this member runs. Then end the session:
@@ -1140,10 +1171,22 @@ disabled`, or that it has no name for a member that never got one, and
 `aicrew team state` lists the member under `removed` and no longer under
 `members`.
 
+On the member's host, `aicrew-agent check` then says `not_in_session` with the
+time the service stopped, as before the removal: it asks aicrewd nothing. The
+rerun of join, `aicrew-agent join --home HOME`, asks, and says `entry_refused`
+with the code `role_forbidden` and exit 1; from then on `check` says it too.
+Where the service ran during the removal, its launcher learns of it at its
+next request, and `check` says `entry_refused` after the service's next start.
+
 - To put another agent in its place, give it another label: the hub keeps the
   name for the removed member.
-- The same member can be invited again under the same aimem user. It then
-  gets the same name back.
+- The same member can be invited again under the same aimem user and label.
+  It keeps its agent ID and its hub name. The new code links a new home
+  directory (step 6): join refuses `--code-file` on the member's present home,
+  which is linked already. Until the code is redeemed, that home is refused
+  with `role_forbidden` as before; afterwards it can enter again too, at its
+  launcher's next start. Both directories are then homes of one agent, and
+  only one of them can be in session: start the service of one.
 - A request for the name that the hub received before the removal and
   finishes after it can enable the name again. The removed member could then
   still write to the coordinator in the conversations that the coordinator

@@ -500,6 +500,9 @@ func TestTheRecordsWriters(t *testing.T) {
 		"statePath":           {"LoadState", "changeRecord", "loadState"},
 		"changeRecord":        {"forget", "record"},
 		"aicrew-session.json": {"statePath"},
+		// The last contact beside it: one writer in the engine.
+		"contactPath": {"loadContact", "readContact", "replaceContact", "saveContact"},
+		"saveContact": {"contact"},
 	}
 	got := map[string][]string{}
 	for _, root := range []string{"../../internal", "../../cmd"} {
@@ -545,7 +548,7 @@ func TestTheRecordsWriters(t *testing.T) {
 	for use, want := range allowed {
 		slices.Sort(got[use])
 		if !slices.Equal(got[use], want) {
-			t.Errorf("%s is used in %v, want %v: the record is written only through changeRecord", use, got[use], want)
+			t.Errorf("%s is used in %v, want %v: the session's record is written only through changeRecord, the last contact's only through saveContact", use, got[use], want)
 		}
 	}
 }

@@ -174,9 +174,9 @@ H2	scripts/pilot-sim.sh	python3 "$SIM/smoke.py" below "$OUT/upgrade-check-$1.jso
 H2	scripts/pilot-sim.sh	log=$(dc logs --no-color --since "$2" "$1" 2>&1 || true)
 H2	scripts/pilot-sim.sh	if grep -q 'member.sh: serve exited 2' <<<"$log"; then
 H2	scripts/pilot-sim.sh	dc exec -T -u member "$svc" bash -c "$instruction" > "$OUT/upgrade-below-fix-$role.log" 2>&1 || fail "the instruction check printed did not run in $svc ($OUT/upgrade-below-fix-$role.log)"
-H2	scripts/pilot-sim.sh	mcheck "$role" > "$OUT/upgrade-check-fixed-$role.json" || fail "aicrew-agent check is not green in $svc after the instruction ($OUT/upgrade-check-fixed-$role.json)"
-H2	scripts/pilot-sim.sh	python3 "$SIM/smoke.py" check "$OUT/upgrade-check-fixed-$role.json" "$PILOTSIM_AISKILLS_VERSION" || fail "$svc's check report after the instruction ($OUT/upgrade-check-fixed-$role.json)"
 H2	scripts/pilot-sim.sh	if serving_since "$svc" "$since"; then
+H2	scripts/pilot-sim.sh	mcheck "$1" > "$OUT/upgrade-check-fixed-$1.json" || fail "aicrew-agent check is not green in sim-$1 after the instruction ($OUT/upgrade-check-fixed-$1.json)"
+H2	scripts/pilot-sim.sh	python3 "$SIM/smoke.py" check "$OUT/upgrade-check-fixed-$1.json" "$PILOTSIM_AISKILLS_VERSION" || fail "sim-$1's check report after the instruction ($OUT/upgrade-check-fixed-$1.json)"
 H2	scripts/pilot-sim.sh	dc logs --no-color "sim-$role" > "$OUT/serve-$role-unmoved.log" 2>&1 || fail "the log of sim-$role"
 H2	scripts/pilot-sim.sh	python3 "$SIM/hubname.py" -refused "$OUT/serve-$role-unmoved.log" >/dev/null || fail "sim-$role's launcher did not log the refusal of its hub name under the per-operation binding ($OUT/serve-$role-unmoved.log)"
 H2	scripts/pilot-sim.sh	store_copy "$OUT/upgrade-rights/before" || fail "a copy of aicrewd's store before the members' restarts"
@@ -266,9 +266,18 @@ H2	e2e/pilotsim/cases.sh	held=$(indep_session "$CYC/state-held.json") && [ -n "$
 H2	e2e/pilotsim/cases.sh	doc op $OPS_HOME member-end-session -set MEMBER=independent > "$CYC/end.json" 2> "$CYC/end.txt" || fail "case R1: aicrew member end-session ($CYC/end.txt)"
 H2	e2e/pilotsim/cases.sh	python3 -c 'import json,sys d = json.load(open(sys.argv[1])) sys.exit(d["ended"] is not True or d["session_id"] != sys.argv[2])' "$CYC/end.json" "$held" || fail "case R1: the command did not end the member's session $held ($CYC/end.json)"
 H2	e2e/pilotsim/cases.sh	directions mail-after.txt "coordinator -> all: on (default), applied: 1 right on the hub" && ! grep -qE "^the hub may still let .* write to ${1//./\\.}([:;]|\$)" "$CYC/mail-after.txt"
+H2	e2e/pilotsim/cases.sh	dc exec -T -u member sim-indep sh -c 'touch "$HOME/service.stopped" for p in /proc/[0-9]*; do set -- $(tr "\0" " " < "$p/cmdline" 2>/dev/null) [ "${1##*/} ${2:-}" != "aicrew-agent serve" ] || kill -TERM "${p#/proc/}" done' || fail "case R1: the stop of sim-indep's service"
+H7	e2e/pilotsim/cases.sh	service_ended() { [ "$(serve_runs sim-indep)" = no ]; }
+H2	e2e/pilotsim/cases.sh	dc exec -T -u member sim-indep sh -c 'rm "$HOME/service.stopped"' && dc restart sim-indep >/dev/null || fail "case R1: the start of sim-indep's service"
+H2	e2e/pilotsim/cases.sh	mcheck indep > "$CYC/$1" || rc=$?
+H2	e2e/pilotsim/cases.sh	dc exec -T -u member -e AICREW_NO_SERVICE=1 sim-indep sh -c "$line" > "$CYC/rejoin.txt" 2>&1 || rc=$?
+H2	e2e/pilotsim/cases.sh	[ "$rc" = 1 ] && grep -qx 'status: entry_refused.*' "$CYC/rejoin.txt" && grep -q '^entry: aicrewd refused the entry at .*: role_forbidden; ' "$CYC/rejoin.txt"
+H2	e2e/pilotsim/cases.sh	at=$(indep_contact check-started.json 1 entry_refused refused role_forbidden) && [ "$at" != "$1" ]
 H2	e2e/pilotsim/cases.sh	name_shown "$name" active || fail "case R1: the hub does not show $name active ($CYC/name.txt)"
 H2	e2e/pilotsim/cases.sh	grep -qxF " the hub answered that the name $name is disabled" "$CYC/remove.txt" || fail "case R1: the removal does not say that the hub disabled $name ($CYC/remove.txt)"
 H2	e2e/pilotsim/cases.sh	python3 -c 'import json,sys d, a = json.load(open(sys.argv[1])), sys.argv[2] sys.exit(a in [m["agent_id"] for m in d["members"]] or a not in [m["agent_id"] for m in d["removed"]])' "$CYC/state.json" "$INDEP_ID" || fail "case R1: the team's state still lists the removed member ($CYC/state.json)"
+H7	e2e/pilotsim/cases.sh	[ "$(indep_contact check-removed.json 0 not_in_session left)" = "$left" ] || fail "case R1: check of the removed member ($CYC/check-removed.json, before the removal $CYC/check-stopped.json)"
+H2	e2e/pilotsim/cases.sh	rejoin_removed || fail "case R1: join's rerun of the removed member does not say role_forbidden with exit 1 ($CYC/rejoin.txt)"
 H2	e2e/pilotsim/cases.sh	op sh -c "$again" > "$CYC/again.json" 2> "$CYC/again.txt" || fail "case R1: the printed command failed: $again ($CYC/again.txt)"
 H2	e2e/pilotsim/cases.sh	grep -q '"already_removed": true' "$CYC/again.json" || fail "case R1: the repeat removed something ($CYC/again.json)"
 H2	e2e/pilotsim/cases.sh	name_shown "$name" disabled || fail "case R1: the hub does not show $name disabled after the repeat ($CYC/name.txt)"

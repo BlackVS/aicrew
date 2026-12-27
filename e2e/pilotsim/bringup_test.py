@@ -722,6 +722,18 @@ class Same(Files):
                 self.assertTrue(self.check(changed(model, model + text)))
                 self.assertTrue(self.check(changed(model, model + text), json_with(hub_name=dict(js, lines=js["lines"][:-1]))))
 
+    def test_the_last_contact(self):
+        # The two reports are of different moments, so only the time of a
+        # contact in session may differ.
+        model = "turn model: (the client's default) -> aicrew-sim (available)\n"
+        lead = "in session, last contact with aicrewd at "
+        js = json_with(entry={"status": "ready", "line": lead + "2026-12-27T10:00:00Z"})
+        for at in ("2026-12-27T10:00:00Z", "2026-12-27T10:10:00Z"):
+            self.assertEqual(self.check(changed(model, model + "entry: " + lead + at + "\n"), js), [])
+        self.assertTrue(self.check(CHECK_TEXT, js))
+        self.assertTrue(self.check(changed(model, model + "entry: " + lead + "2026-12-27T10:00:00Z; more\n"), js))
+        self.assertTrue(self.check(changed(model, model + "entry: not in session\n"), js))
+
     def test_blocked(self):
         self.assertTrue(self.check(changed("status: ready", "status: blocked"), json_with(status="blocked")))
 

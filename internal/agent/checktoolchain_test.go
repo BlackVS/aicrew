@@ -49,7 +49,7 @@ func TestCheckToolchains(t *testing.T) {
 
 	team("worker", "", true)
 	rep := e.check(t)
-	if rep.Status != JoinReady || len(rep.Warnings) != 1 || len(rep.Instructions) != 0 {
+	if rep.Status != JoinNotInSession || len(rep.Warnings) != 1 || len(rep.Instructions) != 0 {
 		t.Fatalf("no toolchain: %+v", rep)
 	}
 	for _, want := range []string{"project aicrew has no toolchain selected",
@@ -72,7 +72,7 @@ func TestCheckToolchains(t *testing.T) {
 	}
 
 	found = true
-	if rep = e.check(t); rep.Status != JoinReady || len(rep.Warnings) != 0 || len(rep.Instructions) != 0 {
+	if rep = e.check(t); rep.Status != JoinNotInSession || len(rep.Warnings) != 0 || len(rep.Instructions) != 0 {
 		t.Fatalf("both in place: %+v", rep)
 	}
 
@@ -83,7 +83,7 @@ func TestCheckToolchains(t *testing.T) {
 		{"a record without a role", "", true}} {
 		team(c.role, "", c.repo)
 		found = false
-		if rep = e.check(t); rep.Status != JoinReady || len(rep.Warnings) != 0 {
+		if rep = e.check(t); rep.Status != JoinNotInSession || len(rep.Warnings) != 0 {
 			t.Errorf("%s: %+v", c.name, rep)
 		}
 	}

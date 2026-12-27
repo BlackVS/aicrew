@@ -131,7 +131,7 @@ func (j *joiner) installSkills(ctx context.Context, crep CheckReport) (rep Skill
 	}
 	fmt.Fprintln(j.deps.Out, "Skills: installing them from the hub inside the team's conversation.")
 	conv, err := j.skills.Open(ctx, home)
-	if err != nil {
+	if j.entered, j.entryErr = false, err; err != nil {
 		next := rerun
 		var left *leaveFirst
 		switch {
@@ -160,7 +160,8 @@ func (j *joiner) installSkills(ctx context.Context, crep CheckReport) (rep Skill
 				j.named, j.namedSession = &r, conv.SessionID
 			}
 		}
-		if err := conv.Close(context.WithoutCancel(ctx)); err != nil {
+		err := conv.Close(context.WithoutCancel(ctx))
+		if j.entered = err == nil; err != nil {
 			fail = notClosed(home, conv.SessionID, err, fail)
 		}
 	}()
@@ -482,8 +483,11 @@ func joinLeave(e *Engine) func(context.Context) error {
 	return func(ctx context.Context) error {
 		key := newKey("leave")
 		for attempt := 0; ; attempt++ {
+			contact := Contact{Request: askLeave, Session: e.session.ID}
 			_, err := e.Crew.Leave(ctx, key, e.token)
 			if err == nil {
+				contact.Outcome = contactLeft
+				e.contact(contact)
 				break
 			}
 			var r *Refusal
@@ -491,8 +495,10 @@ func joinLeave(e *Engine) func(context.Context) error {
 			case code == "invalid_token":
 				return errTakenOver
 			case code == "work_outstanding" && errors.As(err, &r):
+				e.contactFailed(ctx, contact, err, false)
 				return &WorkOutstanding{NextAction: r.NextAction}
 			case !Retryable(err) || attempt+1 >= leaveAttempts:
+				e.contactFailed(ctx, contact, err, false)
 				return err
 			}
 			if err := e.Sleep(ctx, backoff(attempt, retryAfter(err))); err != nil {

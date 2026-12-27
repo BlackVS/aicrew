@@ -78,8 +78,19 @@ PY
 # case F8-long, it starts again 10 seconds later; a clean stop ends
 # the container. After exit 2 the service stays stopped and the host stays
 # up, so check and an instruction still run in the home, as an operator
-# runs them on a host whose service stopped. A stop signal goes to serve,
-# or ends the wait.
+# runs them on a host whose service stopped. So does it after a clean stop
+# while $HOME/service.stopped is there, which stands for `aicrew-agent
+# service stop` (cases.sh, stop_service). A stop signal goes to serve, or
+# ends the wait.
+host_stays() {
+  # A stop signal now ends only the wait.
+  trap '[ -z "$pid" ] || kill "$pid" 2>/dev/null; exit 0' TERM INT
+  while :; do
+    sleep 3600 &
+    pid=$!
+    wait "$pid" || true
+  done
+}
 pid=
 trap '[ -z "$pid" ] || kill -TERM "$pid" 2>/dev/null; [ -z "$pid" ] || wait "$pid"; exit 0' TERM INT
 while :; do
@@ -89,16 +100,13 @@ while :; do
   wait "$pid" || rc=$?
   pid=
   case $rc in
-    0) exit 0 ;;
+    0)
+      [ -e "$HOME/service.stopped" ] || exit 0
+      echo "member.sh: serve stopped; the service stays stopped, and the host stays up" >&2
+      host_stays ;;
     2)
       echo "member.sh: serve exited 2; the service stays stopped, as the installed service's does, and the host stays up" >&2
-      # A stop signal now ends only the wait.
-      trap '[ -z "$pid" ] || kill "$pid" 2>/dev/null; exit 0' TERM INT
-      while :; do
-        sleep 3600 &
-        pid=$!
-        wait "$pid" || true
-      done ;;
+      host_stays ;;
   esac
   echo "member.sh: serve exited $rc; it starts again in 10 s, as the installed service's does" >&2
   sleep 10

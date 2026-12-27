@@ -95,6 +95,9 @@ type Engine struct {
 	recorded string
 	// pendingHandle is an entry's handle until bind gives it to aimem.
 	pendingHandle string
+	// asking is the entry or resume under way, as the contact's record
+	// names it.
+	asking Contact
 	// said holds the notices logged once per run.
 	said map[string]bool
 	// live guards token and aimemFile, which the step server reads while
@@ -237,6 +240,10 @@ func (e *Engine) bindAndName(ctx context.Context) error {
 // replaced by a new one with a new proof.
 func (e *Engine) enter(ctx context.Context, sessionID string) error {
 	limit := e.newEntryLimit()
+	e.asking = Contact{Request: askEntry}
+	if sessionID != "" {
+		e.asking = Contact{Request: askResume, Session: sessionID}
+	}
 	for round := 0; round < entryRounds; round++ {
 		ch, err := e.challenge(ctx, limit)
 		if err != nil {
@@ -247,6 +254,7 @@ func (e *Engine) enter(ctx context.Context, sessionID string) error {
 		}
 		receipt, err := e.Aimem.Proof(ctx, ch.ServiceID, ch.HubID, ch.ID)
 		if err != nil {
+			e.contactLocalCause(ctx, e.asking, causeProof)
 			return err
 		}
 		key := newKey("enter")
@@ -267,6 +275,7 @@ func (e *Engine) enter(ctx context.Context, sessionID string) error {
 			}
 			limit.answered(err)
 			if codeOf(err) == "challenge_invalid" || !e.Now().Before(ch.ExpiresAt) {
+				e.contactFailed(ctx, e.asking, err, true)
 				break // a new challenge and a new proof
 			}
 			// A refused proof is a known outcome: aicrewd refused before
@@ -282,12 +291,14 @@ func (e *Engine) enter(ctx context.Context, sessionID string) error {
 					return err
 				}
 				if receipt, err = e.Aimem.Proof(ctx, ch.ServiceID, ch.HubID, ch.ID); err != nil {
+					e.contactLocalCause(ctx, e.asking, causeProof)
 					return err
 				}
 				key = newKey("enter")
 				limit.newKey()
 				continue
 			}
+			e.contactFailed(ctx, e.asking, err, false)
 			if !Retryable(err) {
 				return err
 			}
@@ -311,7 +322,11 @@ func (e *Engine) challenge(ctx context.Context, limit *entryLimit) (Challenge, e
 			return Challenge{}, err
 		}
 		ch, err := e.Crew.Challenge(ctx, key, e.Cfg.AgentID)
-		if err == nil || !Retryable(err) {
+		if err == nil {
+			return ch, nil
+		}
+		e.contactFailed(ctx, e.asking, err, false)
+		if !Retryable(err) {
 			return ch, err
 		}
 		limit.last = err // a challenge commits nothing: nothing is lost with it
@@ -353,15 +368,20 @@ func (e *Engine) bind(ctx context.Context) error {
 	if err := e.confirm(ctx); err != nil {
 		return err
 	}
+	// The contact is recorded once, when aimem has the session or has
+	// refused it, and after the confirmation: a token refused there leaves
+	// the line of the launcher that holds the session.
+	contact := Contact{Request: e.asking.Request, Session: e.session.ID}
 	path, open, err := e.Aimem.Status(ctx, e.session.ID)
-	if err != nil {
-		return err
+	switch {
+	case err != nil:
+	case open:
+		err = e.Aimem.Refresh(ctx, e.session.ID, handle)
+	default:
+		path, err = e.Aimem.Open(ctx, e.serviceID, e.session.TeamID, e.session.ID, handle)
 	}
-	if open {
-		if err := e.Aimem.Refresh(ctx, e.session.ID, handle); err != nil {
-			return err
-		}
-	} else if path, err = e.Aimem.Open(ctx, e.serviceID, e.session.TeamID, e.session.ID, handle); err != nil {
+	if err != nil {
+		e.contactLocalCause(ctx, contact, causeBinding)
 		return err
 	}
 	e.setAimemFile(path)
@@ -369,6 +389,8 @@ func (e *Engine) bind(ctx context.Context) error {
 	if err := e.record(path); err != nil {
 		return e.unrecorded(err)
 	}
+	contact.Outcome = contactEntered
+	e.contact(contact)
 	return nil
 }
 
@@ -504,25 +526,31 @@ func (e *Engine) refresh(ctx context.Context) error {
 	if e.handleEnd.Before(oldEnds) {
 		oldEnds = e.handleEnd
 	}
+	contact := Contact{Request: askRefresh, Session: e.session.ID}
 	for attempt := 0; ; attempt++ {
 		h, err := e.Crew.Refresh(ctx, newKey("refresh"), e.token, e.hubID)
 		if err == nil {
 			if err := e.giveHandle(ctx, h.Value, oldEnds); err != nil {
+				e.contactLocalCause(ctx, contact, causeHandle)
 				return err
 			}
 			e.handleAt, e.handleEnd = e.Now(), h.Expires
+			contact.Outcome = contactRefreshed
+			e.contact(contact)
 			return nil
 		}
 		switch code := codeOf(err); {
 		case code == "invalid_token" || code == "context_stale":
 			return e.resume(ctx)
 		case !Retryable(err):
+			e.contactFailed(ctx, contact, err, false)
 			return err
 		}
 		if !e.Now().Before(e.handleEnd) {
 			e.Log.Warn("the handle expired before a refresh succeeded; resuming", "reason", reason(err))
 			return e.resume(ctx)
 		}
+		e.contactFailed(ctx, contact, err, false)
 		e.Log.Info("refresh not answered; retrying with a new key", "reason", reason(err))
 		if err := e.Sleep(ctx, backoff(attempt, retryAfter(err))); err != nil {
 			return err
@@ -611,11 +639,13 @@ leaving:
 	for attempt := 0; ; attempt++ {
 		_, err := e.Crew.Leave(ctx, key, e.token)
 		if err == nil {
+			e.contact(Contact{Outcome: contactLeft, Request: askLeave, Session: e.session.ID})
 			break
 		}
 		var r *Refusal
 		switch code := codeOf(err); {
 		case code == "work_outstanding" && errors.As(err, &r):
+			e.contactFailed(ctx, Contact{Request: askLeave, Session: e.session.ID}, err, false)
 			return &WorkOutstanding{NextAction: r.NextAction}
 		case code == "invalid_token" && !resumed:
 			// The token ended (its ceiling, or a resume elsewhere): prove
@@ -625,7 +655,7 @@ leaving:
 			resumed = true
 			if err := e.enter(ctx, e.session.ID); err != nil {
 				if c := codeOf(err); c == "context_stale" || c == "role_forbidden" {
-					break leaving // the session has already ended
+					break leaving // the session has already ended, as the resume's contact says
 				}
 				return err
 			}
@@ -637,6 +667,7 @@ leaving:
 			key = newKey("leave")
 			continue
 		case !Retryable(err) || attempt+1 >= leaveAttempts:
+			e.contactFailed(ctx, Contact{Request: askLeave, Session: e.session.ID}, err, false)
 			return err
 		}
 		if err := e.Sleep(ctx, backoff(attempt, retryAfter(err))); err != nil {

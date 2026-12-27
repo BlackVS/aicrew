@@ -46,6 +46,11 @@ def check(report, skills_version, previous=False):
     model = d.get("turn_model") or {}
     if model.get("state") != "available":
         errs.append("turn model: %r" % model)
+    # The runner checks a member in session; the previous release's check has
+    # no such section.
+    entry = d.get("entry") or {}
+    if not previous and (entry.get("status") != "ready" or entry.get("outcome") not in ("entered", "refreshed")):
+        errs.append("the last contact with aicrewd is not one in session: %r" % entry)
     if not any(f.get("state") == "verified" for f in d.get("forge") or []):
         errs.append("no verified forge credential: %r" % d.get("forge"))
     print("%s: aimem %s %s, ai-skills %s %s (%s)" % (report, comps.get("aimem", {}).get("state"),

@@ -200,7 +200,7 @@ func join(ctx context.Context, args []string, terminal bool, stdout, stderr io.W
 	}
 	out := joinOutput{JoinReport: rep}
 	turns := false
-	if install != nil && !*noService && rep.Status != agent.JoinBlocked {
+	if install != nil && !*noService && takesService(rep.Status) {
 		ws, err := agent.ReadWakeSettings(rep.Home)
 		if err != nil {
 			fmt.Fprintln(stderr, "join failed:", err)
@@ -223,11 +223,14 @@ func join(ctx context.Context, args []string, terminal bool, stdout, stderr io.W
 	} else {
 		printJoinReport(stdout, out)
 	}
-	if rep.Status == agent.JoinBlocked {
-		return exitFailed
-	}
-	return exitOK
+	return statusExit(rep.Status)
 }
+
+// takesService says whether a join that ended with status installs the
+// service of a home in turns mode: every one whose home is complete, also
+// when aicrewd refused the entry or did not answer, since the service asks
+// again at its own starts.
+func takesService(status string) bool { return status != agent.JoinBlocked }
 
 func printJoinReport(w io.Writer, out joinOutput) {
 	rep := out.JoinReport
@@ -288,7 +291,7 @@ func printJoinReport(w io.Writer, out joinOutput) {
 	case out.Service != nil && out.Service.StoppedByPerson:
 		fmt.Fprintf(w, "the service %s stays stopped, as a person stopped it; start it with: aicrew-agent service start --home %s\n",
 			out.Service.Name, agent.ShellArg(out.Service.Home))
-	case rep.Next != "":
+	case rep.Next != "" && rep.Status != agent.JoinEntryRefused:
 		fmt.Fprintf(w, "start the member with: %s\n", rep.Next)
 	}
 }

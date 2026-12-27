@@ -586,7 +586,7 @@ func TestCheckReadyClaude(t *testing.T) {
 		t.Fatalf("the user's home changed:\n%v\n%v", before, after)
 	}
 	rep = e.check(t) // the recorded client
-	if rep.Status != JoinReady || rep.Wiring[0].Action != "unchanged" || fmt.Sprint(snapshot(t, e.user)) != fmt.Sprint(before) {
+	if rep.Status != JoinNotInSession || rep.Wiring[0].Action != "unchanged" || fmt.Sprint(snapshot(t, e.user)) != fmt.Sprint(before) {
 		t.Fatalf("rerun %+v", rep)
 	}
 }
@@ -1073,7 +1073,7 @@ func TestJoinRunsTheCheck(t *testing.T) {
 		deps := e.deps(&recCrew{}, activeAimem(), &reads, e.invite(t, "inv-1", store.RoleWorker))
 		deps.check = nil // the real check
 		rep, err := Join(context.Background(), e.opts(), deps)
-		if err != nil || rep.Status != JoinReady || rep.Check == nil || rep.Check.Status != JoinReady ||
+		if err != nil || rep.Status != JoinNotInSession || rep.Check == nil || rep.Check.Status != JoinNotInSession ||
 			rep.Check.Wiring[0].Action != "create" {
 			t.Fatalf("%+v %+v, %v", rep, rep.Check, err)
 		}
@@ -1192,7 +1192,7 @@ func TestCheckHonorsClaudeConfigDir(t *testing.T) {
 
 	e.check(t, "claude") // creates the wiring
 	rep := e.check(t)
-	if rep.Status != JoinReady || component(rep, "ai-skills").State != StateSupported ||
+	if rep.Status != JoinNotInSession || component(rep, "ai-skills").State != StateSupported ||
 		len(rep.Clients[0].MissingSkills) != 0 || rep.Clients[0].MCP != "connected" {
 		t.Fatalf("with the member's CLAUDE_CONFIG_DIR: %+v", rep)
 	}
@@ -1341,7 +1341,7 @@ func TestCheckWritesAgentJSONOnlyWhenItChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ := os.ReadFile(path)
-	if rep := e.check(t); rep.Status != JoinReady {
+	if rep := e.check(t); rep.Status != JoinNotInSession {
 		t.Fatalf("rerun %+v", rep)
 	}
 	fi, err := os.Stat(path)

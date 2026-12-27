@@ -1026,7 +1026,8 @@ VERIFY_DELIVERY='p=/home/member/aicrew/agents/coordinator/.claude/skills/verify-
 python3 "$p"'
 begin smoke 900
 step "the smoke check"
-# served SERVICE: its serve passed the model probe; a member that exited
+# served SERVICE: its serve passed the model probe and is in session (the
+# turn loop's line comes after the entry); a member that exited
 # (a failed join), or whose serve exited 2 (member.sh), fails the run at
 # once.
 served() {
@@ -1038,10 +1039,10 @@ served() {
   if grep -q 'member.sh: serve exited 2' <<<"$log"; then
     fail "$1's serve exited 2 before serving"
   fi
-  grep -q 'the turn model is available' <<<"$log"
+  grep -q 'msg="the turn loop runs"' <<<"$log"
 }
 for role in coordinator worker indep; do
-  waitfor "sim-$role's serve and its model probe" 600 served "sim-$role"
+  waitfor "sim-$role's serve, its model probe and its entry" 600 served "sim-$role"
   mcheck "$role" > "$OUT/check-$role.json" ||
     fail "aicrew-agent check is not green in sim-$role (report: $OUT/check-$role.json)"
   # Under -upgrade this check is the previous release's, which knows only its
@@ -1574,7 +1575,7 @@ upgrade() {
     since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
     restarted=$SECONDS
     dc restart "$svc" >/dev/null
-    served_since() { dc logs --no-color --since "$since" "$svc" 2>&1 | grep -q 'the turn model is available'; }
+    served_since() { dc logs --no-color --since "$since" "$svc" 2>&1 | grep -q 'msg="the turn loop runs"'; }
     if [ -n "$BELOW" ]; then
       below_check "$role" "$since" "$restarted"
       continue
@@ -1666,14 +1667,14 @@ serve_runs() {
   dc exec -T -u member "$1" sh -c 'for f in /proc/[0-9]*/cmdline; do tr "\0" " " < "$f"; echo; done 2>/dev/null | grep -q "^[^ ]*aicrew-agent serve " && echo yes || echo no'
 }
 # serving_since SERVICE SINCE: its serve, started at SINCE, passed the model
-# probe; a serve that exited 2 since fails the run at once.
+# probe and is in session; a serve that exited 2 since fails the run at once.
 serving_since() {
   local log
   log=$(dc logs --no-color --since "$2" "$1" 2>&1 || true)
   if grep -q 'member.sh: serve exited 2' <<<"$log"; then
     fail "$1's serve exited 2 after it started again"
   fi
-  grep -q 'the turn model is available' <<<"$log"
+  grep -q 'msg="the turn loop runs"' <<<"$log"
 }
 # probe_outcome LOG: the model probe's outcome as serve logged it.
 probe_outcome() {
@@ -1728,15 +1729,11 @@ below_turn_and_fix() {
     [ -n "$instruction" ] || fail "check printed an empty instruction for $svc ($OUT/upgrade-instruction-$role.txt)"
     dc exec -T -u member "$svc" bash -c "$instruction" > "$OUT/upgrade-below-fix-$role.log" 2>&1 ||
       fail "the instruction check printed did not run in $svc ($OUT/upgrade-below-fix-$role.log)"
-    mcheck "$role" > "$OUT/upgrade-check-fixed-$role.json" ||
-      fail "aicrew-agent check is not green in $svc after the instruction ($OUT/upgrade-check-fixed-$role.json)"
-    python3 "$SIM/smoke.py" check "$OUT/upgrade-check-fixed-$role.json" "$PILOTSIM_AISKILLS_VERSION" ||
-      fail "$svc's check report after the instruction ($OUT/upgrade-check-fixed-$role.json)"
     # The upgrade's rerun of join, once aimem is at the minimum.
     mupgrade_join "$role"
     runs=$(serve_runs "$svc") || fail "the process list of $svc could not be read after the instruction"
     case $runs in
-      yes) continue ;;
+      yes) fixed_check "$role"; continue ;;
       no) ;;
       *) fail "the process list of $svc after the instruction: $runs" ;;
     esac
@@ -1753,10 +1750,19 @@ below_turn_and_fix() {
       fi
       sleep 2
     done
-    [ "$up" = yes ] || fail "$svc's serve did not pass the model probe within 300 s after it started again"
+    [ "$up" = yes ] || fail "$svc's serve was not in session within 300 s after it started again"
+    fixed_check "$role"
     ev observation task="$TASK" what="$svc's serve had stopped after the upgrade, and the instruction check printed names no service start: the run started its service again after the instruction (dc restart, the operator's start of a stopped service), and it serves"
   done
   ev observation task="$TASK" what="the instruction check printed, run as printed in each member, brought check to supported (aimem $PILOTSIM_AIMEM_VERSION)"
+}
+# fixed_check ROLE: the member's check after the printed instruction, with
+# its serve in session: ready on the tested aimem.
+fixed_check() {
+  mcheck "$1" > "$OUT/upgrade-check-fixed-$1.json" ||
+    fail "aicrew-agent check is not green in sim-$1 after the instruction ($OUT/upgrade-check-fixed-$1.json)"
+  python3 "$SIM/smoke.py" check "$OUT/upgrade-check-fixed-$1.json" "$PILOTSIM_AISKILLS_VERSION" ||
+    fail "sim-$1's check report after the instruction ($OUT/upgrade-check-fixed-$1.json)"
 }
 # kept: after the second cycle, the first cycle's records read again: the
 # homes' logs may only have grown.

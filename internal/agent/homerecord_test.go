@@ -247,6 +247,37 @@ func TestLateAnswerInAHomeTheWinnerLeft(t *testing.T) {
 	c.entersAnew(t, one.SessionID())
 }
 
+// Both starts read the empty home, and the first records its session before
+// the second's entry replaces it. The second finds that record and ends
+// without using its token; the first is refused. Neither is in session, and
+// nothing is held: the next start enters anew.
+func TestRecordBetweenTheOthersReadAndEntry(t *testing.T) {
+	c := setupCrew(t)
+	ctx := context.Background()
+	one := c.engine(t)
+	two, h := c.hooked(t)
+	two.Aimem = proofThen{Aimem: two.Aimem, then: func() {
+		if err := errors.Join(one.enter(ctx, ""), one.record("")); err != nil {
+			t.Error(err)
+		}
+	}}
+	var second string
+	h.entered = func() {
+		second = c.queryString(t, `SELECT id FROM sessions WHERE agent_id = ? AND state = 'active'`, c.agentID)
+	}
+	var taken *RecordTaken
+	if err := two.Start(ctx); !errors.As(err, &taken) || taken.Session != one.SessionID() {
+		t.Fatalf("the second: %v", err)
+	}
+	if err := one.confirm(ctx); codeOf(err) != "invalid_token" {
+		t.Fatalf("the first: %v", err)
+	}
+	if sess := c.sessionOf(t, second); sess.Confirmed {
+		t.Fatalf("the second's session: %+v", sess)
+	}
+	c.entersAnew(t, one.SessionID(), second)
+}
+
 // Each later change of the record by a launcher whose session has ended
 // while another start of its home recorded a new one: the new record stays,
 // and the home's restart resumes it.

@@ -118,8 +118,12 @@ func TestContactFields(t *testing.T) {
 			if found != tc.ok || (err == nil) != tc.ok {
 				t.Fatalf("read: found %v, %v", found, err)
 			}
-			if err != nil && (!strings.Contains(err.Error(), contactPath(home)) || strings.Contains(err.Error(), "2026")) {
-				t.Fatalf("the error does not name the path alone: %v", err)
+			if err != nil {
+				// The path has digits of its own: a temporary directory's.
+				before, after, named := strings.Cut(err.Error(), contactPath(home))
+				if !named || strings.Contains(before+after, "2026") {
+					t.Fatalf("the error does not name the path alone: %v", err)
+				}
 			}
 			if tc.ok && (c.Code != "x" && c.Code != malformedCode || utcText(c.At) != "2026-12-27T10:00:00Z") {
 				t.Fatalf("read %+v", c)

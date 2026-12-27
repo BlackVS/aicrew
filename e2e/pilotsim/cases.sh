@@ -908,7 +908,8 @@ start_service_indep() {
 }
 # indep_contact FILE EXIT STATUS OUTCOME [CODE]: the member's check, into
 # CYC/FILE, exits with EXIT and says STATUS, and its last contact with
-# aicrewd is OUTCOME with CODE; that contact's time on stdout.
+# aicrewd is OUTCOME with CODE; that contact's time on stdout. A member that
+# is out is told since when, and a refused one is not told to start.
 indep_contact() {
   local rc=0
   mcheck indep > "$CYC/$1" || rc=$?
@@ -918,16 +919,21 @@ d = json.load(open(sys.argv[1]))
 e = d["entry"]
 if [d["status"], e["status"], e["outcome"], e.get("code", "")] != [sys.argv[2], sys.argv[2], sys.argv[3], sys.argv[4]]:
     sys.exit("the last contact is not the expected one: %s %r" % (d["status"], e))
+if d["status"] == "not_in_session" and ", no entry recorded since; " not in e["line"]:
+    sys.exit("the line does not say since when: %r" % e)
+if d["status"] == "entry_refused" and d["service"].get("to_do"):
+    sys.exit("a refused member is told to start: %r" % d["service"])
 print(e["at"])' "$CYC/$1" "$3" "$4" "${5:-}"
 }
 # rejoin_removed: join's rerun on the removed member's home says the refusal
-# in place of ready, and exits 1.
+# in place of ready, and exits 1; it names no command that starts the member.
 rejoin_removed() {
   local line rc=0
   line=$(docline join-rerun -set "HOME=$(mhome indep)") || fail "docs/BRING-UP.md: no line for step join-rerun"
   dc exec -T -u member -e AICREW_NO_SERVICE=1 sim-indep sh -c "$line" > "$CYC/rejoin.txt" 2>&1 || rc=$?
   [ "$rc" = 1 ] && grep -qx 'status: entry_refused.*' "$CYC/rejoin.txt" &&
-    grep -q '^entry: aicrewd refused the entry at .*: role_forbidden; ' "$CYC/rejoin.txt"
+    grep -q '^entry: aicrewd refused the entry at .*: role_forbidden; ' "$CYC/rejoin.txt" &&
+    ! grep -qE 'aicrew-agent (service (install|start|restart)|serve|run) --' "$CYC/rejoin.txt"
 }
 # refused_since TIME: the launcher itself was refused, after TIME.
 refused_since() {

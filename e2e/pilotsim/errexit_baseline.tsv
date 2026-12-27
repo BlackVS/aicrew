@@ -271,7 +271,7 @@ H7	e2e/pilotsim/cases.sh	service_ended() { [ "$(serve_runs sim-indep)" = no ]; }
 H2	e2e/pilotsim/cases.sh	dc exec -T -u member sim-indep sh -c 'rm "$HOME/service.stopped"' && dc restart sim-indep >/dev/null || fail "case R1: the start of sim-indep's service"
 H2	e2e/pilotsim/cases.sh	mcheck indep > "$CYC/$1" || rc=$?
 H2	e2e/pilotsim/cases.sh	dc exec -T -u member -e AICREW_NO_SERVICE=1 sim-indep sh -c "$line" > "$CYC/rejoin.txt" 2>&1 || rc=$?
-H2	e2e/pilotsim/cases.sh	[ "$rc" = 1 ] && grep -qx 'status: entry_refused.*' "$CYC/rejoin.txt" && grep -q '^entry: aicrewd refused the entry at .*: role_forbidden; ' "$CYC/rejoin.txt"
+H2	e2e/pilotsim/cases.sh	[ "$rc" = 1 ] && grep -qx 'status: entry_refused.*' "$CYC/rejoin.txt" && grep -q '^entry: aicrewd refused the entry at .*: role_forbidden; ' "$CYC/rejoin.txt" && ! grep -qE 'aicrew-agent (service (install|start|restart)|serve|run) --' "$CYC/rejoin.txt"
 H2	e2e/pilotsim/cases.sh	at=$(indep_contact check-started.json 1 entry_refused refused role_forbidden) && [ "$at" != "$1" ]
 H2	e2e/pilotsim/cases.sh	name_shown "$name" active || fail "case R1: the hub does not show $name active ($CYC/name.txt)"
 H2	e2e/pilotsim/cases.sh	grep -qxF " the hub answered that the name $name is disabled" "$CYC/remove.txt" || fail "case R1: the removal does not say that the hub disabled $name ($CYC/remove.txt)"

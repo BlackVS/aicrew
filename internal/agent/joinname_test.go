@@ -105,6 +105,9 @@ func TestJoinEnsuresTheHubName(t *testing.T) {
 			if rep.HubName == nil || rep.HubName.State != tc.state {
 				t.Fatalf("hub name %+v, want %s", rep.HubName, tc.state)
 			}
+			if (rep.Next == "") != (tc.status == JoinEntryRefused) {
+				t.Fatalf("the command that starts the member, for %s: %q", tc.status, rep.Next)
+			}
 			checkReportLine(t, rep.HubName)
 			text := rep.Instruction
 			if tc.status != JoinBlocked { // the name's own line is progress there
@@ -197,6 +200,9 @@ func TestJoinReportsItsLastEntry(t *testing.T) {
 	rep := e.joinSkills(t, r)
 	if r.opened != 2 || rep.Status != JoinEntryRefused || rep.Reason != "role_forbidden" {
 		t.Fatalf("report %s/%s after %d entries", rep.Status, rep.Reason, r.opened)
+	}
+	if rep.Next != "" {
+		t.Fatalf("a refused member is told to start: %q", rep.Next)
 	}
 }
 

@@ -102,7 +102,9 @@ type CheckReport struct {
 	Entry *EntryReport `json:"entry,omitempty"`
 	// Warnings do not block, but are printed beside the status line: a
 	// worker's project without a toolchain (checktoolchain.go).
-	Warnings     []string `json:"warnings,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
+	// facts are the warnings without the step that starts the member.
+	facts        []string
 	Notices      []string `json:"notices,omitempty"`
 	Instructions []string `json:"instructions,omitempty"`
 }
@@ -206,7 +208,7 @@ func Check(ctx context.Context, o CheckOptions) (CheckReport, error) {
 		return rep, err
 	}
 	rep.Entry = entryReport(o.Home, &doc, time.Now())
-	rep.Status = withEntry(rep.Status, rep.Entry.Status)
+	rep.sayEntry()
 	return rep, doc.writeChanged(o.Home)
 }
 

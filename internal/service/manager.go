@@ -72,12 +72,17 @@ type HandStartedError struct {
 }
 
 func (e *HandStartedError) Error() string {
+	return e.Fact() + "; stop it (Ctrl-C in its terminal), then run " +
+		"`aicrew-agent service start` for the home " + e.Home + ": from then on the service runs it"
+}
+
+// Fact is the error without the step that ends in a start.
+func (e *HandStartedError) Fact() string {
 	who := "an aicrew-agent serve started by hand"
 	if e.PID != 0 {
 		who += fmt.Sprintf(" (pid %d)", e.PID)
 	}
-	return who + " is running for " + e.Home + "; stop it (Ctrl-C in its terminal), then run " +
-		"`aicrew-agent service start` for the home " + e.Home + ": from then on the service runs it"
+	return who + " is running for " + e.Home
 }
 
 // ErrNotInstalled is the answer for a home without a service.

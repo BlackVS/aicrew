@@ -118,73 +118,130 @@ func (c Contact) valid() bool {
 // file open. The start that writes goes on after it either way.
 const contactTries = 50
 
-// contactPause and contactRename are the wait between two tries and the
-// replace; tests stand at them.
+// contactPause is the wait between two tries; contactCreate, contactRename
+// and contactRemove are the staged file, the replace and the removal. Tests
+// stand at them.
 var (
 	contactPause  = func() { time.Sleep(20 * time.Millisecond) }
+	contactCreate = os.CreateTemp
 	contactRename = os.Rename
+	contactRemove = os.Remove
 )
 
-// errContactOther is a line about a session that is not the home's: the
-// home records another, whose own launcher's line stays.
-var errContactOther = errors.New("the home records another session")
+var (
+	// errContactOther is a line about a session that is not the home's: the
+	// home records another, whose own launcher's line stays.
+	errContactOther = errors.New("the home records another session")
+	// errContactLater is a line that another launcher's later one overtook.
+	errContactLater = errors.New("the record holds a later contact")
+)
+
+// contactInUse says that a try failed only because another process holds the
+// lock or has the file open.
+func contactInUse(err error) bool { return errors.Is(err, filelock.ErrBusy) || docInUse(err) }
 
 // saveContact replaces the record with c. known is the session the writer
-// last read or wrote in the home's session record, empty for none: a home
-// that records any other session than known or c's own keeps its line
-// (errContactOther).
+// last read or wrote in the home's session record, empty for none, and now
+// is this host's clock.
 //
-// The session record's lock is held for one compare and one rename of each
-// try and never across a pause, so a writer of the session record waits no
-// longer for this one than for another writer of that record.
-func saveContact(home, known string, c Contact) error {
+// The session record's lock is held for one try and never across a pause,
+// so a writer of the session record waits no longer for this one than for
+// another writer of that record.
+func saveContact(home, known string, now func() time.Time, c Contact) error {
 	c.Version = 1
 	c = c.bounded()
 	if !c.valid() {
 		return errors.New("the line is not one of the record's")
 	}
-	raw, err := json.MarshalIndent(c, "", "  ")
-	if err != nil {
-		return err
-	}
-	dir := filepath.Dir(contactPath(home))
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".aicrew-contact-*.json")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name()) // gone after the rename
-	_, werr := tmp.Write(append(raw, '\n'))
-	if err := errors.Join(werr, tmp.Close()); err != nil {
-		return err
-	}
+	w := contactWrite{home: home, known: known, now: now, line: c}
+	w.tmp, w.failed = stageContact(filepath.Dir(contactPath(home)), c)
+	defer os.Remove(w.tmp) // gone after the rename
 	for try := 1; ; try++ {
-		err := replaceContact(home, known, c.Session, tmp.Name())
-		if err == nil || try == contactTries || !errors.Is(err, filelock.ErrBusy) && !docInUse(err) {
+		done, err := w.replaceContact(try == contactTries)
+		if done || try == contactTries {
 			return err
 		}
 		contactPause()
 	}
 }
 
-// replaceContact is one try of saveContact, under the session record's lock.
-func replaceContact(home, known, session, tmp string) error {
-	unlock, err := filelock.TryLock(recordLockPath(home))
+// stageContact writes c to a file of its own beside the record. The path is
+// that of the file it made, also when it could not be written.
+func stageContact(dir string, c Contact) (string, error) {
+	raw, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
-		return err
+		return "", err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	tmp, err := contactCreate(dir, ".aicrew-contact-*.json")
+	if err != nil {
+		return "", err
+	}
+	_, werr := tmp.Write(append(raw, '\n'))
+	return tmp.Name(), errors.Join(werr, tmp.Close())
+}
+
+// contactWrite is one write of the record.
+type contactWrite struct {
+	home, known string
+	now         func() time.Time
+	line        Contact
+	tmp         string // the staged line
+	failed      error  // why the line is given up; nil while it may be written
+}
+
+// replaceContact is one try of w, under the session record's lock; done says
+// that no further try would help, and last that there is none.
+//
+// A home that records any session but known or the line's own keeps its
+// record, and so does one whose record is later than the line: the record
+// does not go back in time. A record ahead of this host's clock counts for
+// nothing there, or a clock that was set back would freeze it.
+//
+// A line that is given up takes the record away when that would be read as
+// in session although the line says otherwise.
+func (w *contactWrite) replaceContact(last bool) (done bool, err error) {
+	unlock, err := filelock.TryLock(recordLockPath(w.home))
+	if err != nil {
+		return !contactInUse(err), errors.Join(w.failed, err)
 	}
 	defer unlock()
-	st, ok, err := loadState(home)
+	st, held, err := loadState(w.home)
 	if err != nil {
-		return err
+		return true, errors.Join(w.failed, err)
 	}
-	if ok && st.SessionID != known && st.SessionID != session {
-		return errContactOther
+	if held && st.SessionID != w.known && st.SessionID != w.line.Session {
+		return true, errContactOther
 	}
-	return contactRename(tmp, contactPath(home))
+	there, found, _ := loadContact(w.home) // one that cannot be read is replaced
+	if found && there.At.After(w.line.At) && !there.At.After(w.now()) {
+		return true, errContactLater
+	}
+	if w.failed == nil {
+		err := contactRename(w.tmp, contactPath(w.home))
+		if err == nil || !last && contactInUse(err) {
+			return err == nil, err
+		}
+		w.failed = err
+	}
+	if !w.line.outOfSession() || !found || !there.inSession() || !held || there.Session != st.SessionID {
+		return true, w.failed
+	}
+	err = contactRemove(contactPath(w.home))
+	return !contactInUse(err), errors.Join(w.failed, err)
 }
+
+// inSession says that c is read as in session while the home holds c's.
+func (c Contact) inSession() bool {
+	return c.Outcome == contactEntered || c.Outcome == contactRefreshed
+}
+
+// outOfSession says that the session c is about may not be read as in
+// session any more. A leave that was taken is not among them: the home
+// forgets the session right after it.
+func (c Contact) outOfSession() bool { return !c.inSession() && c.Outcome != contactLeft }
 
 // loadContact reads the record; ok is false when there is none. The caller
 // holds the session record's lock. A file that is not a record of this
@@ -213,7 +270,7 @@ func loadContact(home string) (c Contact, ok bool, err error) {
 // and changes nothing else.
 func (e *Engine) contact(c Contact) {
 	c.At = e.Now().UTC()
-	if c.Outcome == contactEntered || c.Outcome == contactRefreshed {
+	if c.inSession() {
 		// The plan is never in the past, nor past the record's bound: a
 		// host clock far from aicrewd's makes such a plan.
 		at, _ := e.next()
@@ -225,12 +282,12 @@ func (e *Engine) contact(c Contact) {
 			c.Due = last
 		}
 	}
-	err := saveContact(e.Cfg.Home, e.recorded, c)
-	if err == nil || errors.Is(err, errContactOther) {
+	err := saveContact(e.Cfg.Home, e.recorded, e.Now, c)
+	if err == nil || errors.Is(err, errContactOther) || errors.Is(err, errContactLater) {
 		return
 	}
 	e.once("contact", func() {
-		e.Log.Warn("the last contact with aicrewd was not recorded; `aicrew-agent check` shows an older one", "error", err.Error())
+		e.Log.Warn("the last contact with aicrewd was not recorded; `aicrew-agent check` shows an older one, or none", "error", err.Error())
 	})
 }
 

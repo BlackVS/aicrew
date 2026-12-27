@@ -848,10 +848,13 @@ func (j *joiner) prepare(ctx context.Context, redeemed bool) (JoinReport, error)
 	}
 	// The check's own status stays the home's local state until here: the
 	// steps above depend on it, and none waits for aicrewd's answer.
-	crep.Status = withEntry(crep.Status, crep.Entry.Status)
+	crep.sayEntry()
 	if rep.Status = withEntry(rep.Status, crep.Entry.Status); rep.Status == JoinEntryRefused {
 		rep.Reason = crep.Entry.Code
 		rep.Instruction = strings.TrimPrefix(rep.Instruction+"; ", "; ") + crep.Entry.NextAction
+	}
+	if !StartAdvised(rep.Status) {
+		rep.Next = ""
 	}
 	return rep, nil
 }

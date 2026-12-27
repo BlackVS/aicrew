@@ -1536,9 +1536,10 @@ says `not_in_session` with exit 0. After the removal:
 - the command the removal printed for a repeat, run as it stands, exits 0,
   removes nothing, and the name is disabled still;
 - the member's check says what it said before the removal, with the same
-  time; the document's rerun of join says `entry_refused` with
-  `role_forbidden` and exits 1, and so does check after it; and once the
-  service starts again, check says the refusal its own launcher was given.
+  time and `no entry recorded since`; the document's rerun of join says
+  `entry_refused` with `role_forbidden` and exits 1, and so does check after
+  it; neither names a command that starts the member; and once the service
+  starts again, check says the refusal its own launcher was given.
 
 Without the fault (`AICREW_SIM_SKIP_FAULT=R1`) nobody is removed, the name
 stays active, and the run is green at that point.

@@ -135,6 +135,21 @@ type joinOutput struct {
 	ServiceError string          `json:"service_error,omitempty"`
 }
 
+// serviceStep adds the outcome of join's service step.
+func (o *joinOutput) serviceStep(st service.Status, err error) {
+	if st.Name != "" {
+		o.Service = &st
+	}
+	if err == nil {
+		return
+	}
+	o.ServiceError = err.Error()
+	var hand *service.HandStartedError
+	if errors.As(err, &hand) && !agent.StartAdvised(o.Status) {
+		o.ServiceError = hand.Fact()
+	}
+}
+
 // join is `aicrew-agent join`. It exits 0 when the home is ready (or ready
 // after a restart of an open client), 1 when blocked or failed, 2 on usage.
 // install, when not nil, installs the service of a ready home in turns
@@ -209,13 +224,7 @@ func join(ctx context.Context, args []string, terminal bool, stdout, stderr io.W
 		turns = ws.Mode == agent.WakeTurns
 	}
 	if turns {
-		st, err := install(ctx, rep.Home)
-		if st.Name != "" {
-			out.Service = &st
-		}
-		if err != nil {
-			out.ServiceError = err.Error()
-		}
+		out.serviceStep(install(ctx, rep.Home))
 	}
 	if *asJSON {
 		b, _ := json.MarshalIndent(out, "", "  ")
@@ -289,9 +298,12 @@ func printJoinReport(w io.Writer, out joinOutput) {
 		fmt.Fprintf(w, "the member runs as the service %s; see it with: aicrew-agent service status --home %s\n",
 			out.Service.Name, agent.ShellArg(out.Service.Home))
 	case out.Service != nil && out.Service.StoppedByPerson:
-		fmt.Fprintf(w, "the service %s stays stopped, as a person stopped it; start it with: aicrew-agent service start --home %s\n",
-			out.Service.Name, agent.ShellArg(out.Service.Home))
-	case rep.Next != "" && rep.Status != agent.JoinEntryRefused:
+		step := ""
+		if agent.StartAdvised(rep.Status) {
+			step = "; start it with: aicrew-agent service start --home " + agent.ShellArg(out.Service.Home)
+		}
+		fmt.Fprintf(w, "the service %s stays stopped, as a person stopped it%s\n", out.Service.Name, step)
+	case rep.Next != "" && agent.StartAdvised(rep.Status):
 		fmt.Fprintf(w, "start the member with: %s\n", rep.Next)
 	}
 }

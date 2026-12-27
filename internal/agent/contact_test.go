@@ -80,7 +80,7 @@ func TestContactFields(t *testing.T) {
 		{"a b", malformedCode}, {"a\nstatus: ready", malformedCode}, {"\x1b[2J", malformedCode}, {"é", malformedCode},
 	} {
 		home := t.TempDir()
-		if err := saveContact(home, "", Contact{At: at, Outcome: contactRefused, Request: askEntry, Code: tc.code}); err != nil {
+		if err := saveContact(home, "", time.Now, Contact{At: at, Outcome: contactRefused, Request: askEntry, Code: tc.code}); err != nil {
 			t.Fatalf("%q: %v", tc.code, err)
 		}
 		if c := lastContact(t, home); c.Code != tc.want {
@@ -125,7 +125,7 @@ func TestContactFields(t *testing.T) {
 				t.Fatalf("read %+v", c)
 			}
 			// The next write replaces whatever is there.
-			if err := saveContact(home, "", Contact{At: at, Outcome: contactLeft, Request: askLeave}); err != nil {
+			if err := saveContact(home, "", func() time.Time { return at.Add(time.Second) }, Contact{At: at.Add(time.Second), Outcome: contactLeft, Request: askLeave}); err != nil {
 				t.Fatal(err)
 			}
 			if c := lastContact(t, home); c.Outcome != contactLeft {
@@ -134,7 +134,7 @@ func TestContactFields(t *testing.T) {
 		})
 	}
 	home := t.TempDir()
-	if err := saveContact(home, "", Contact{At: at, Outcome: contactRefused, Request: askEntry}); err == nil {
+	if err := saveContact(home, "", time.Now, Contact{At: at, Outcome: contactRefused, Request: askEntry}); err == nil {
 		t.Fatal("a line that no reader takes was written")
 	}
 	if err := os.MkdirAll(filepath.Join(contactPath(home), "x"), 0o700); err != nil {
@@ -185,9 +185,9 @@ func TestEntryReport(t *testing.T) {
 			status: JoinEntryUnknown, outcome: contactRefreshed,
 			line: "in session at 2026-12-27T11:00:00Z, and no launcher has reported since; the next contact was due at 2026-12-27T11:10:00Z; to ask"},
 		{name: "left", contact: line(contactLeft, askLeave, "s1", ago(time.Hour)), status: JoinNotInSession, outcome: contactLeft,
-			line: "not in session since 2026-12-27T11:00:00Z, no entry tried since; to ask"},
+			line: "not in session since 2026-12-27T11:00:00Z, no entry recorded since; to ask"},
 		{name: "ended", contact: code(line(contactEnded, askResume, "s1", ago(time.Hour)), "context_stale"), status: JoinNotInSession, outcome: contactEnded,
-			line: "aicrewd ended the session, as the launcher learned at 2026-12-27T11:00:00Z, no entry tried since; to ask"},
+			line: "aicrewd ended the session, as the launcher learned at 2026-12-27T11:00:00Z, no entry recorded since; to ask"},
 		{name: "removed", contact: code(line(contactRefused, askEntry, "", ago(time.Second)), "role_forbidden"), status: JoinEntryRefused, outcome: contactRefused,
 			line: "aicrewd refused the entry at 2026-12-27T11:59:59Z: role_forbidden; the agent has no place in the team"},
 		{name: "a session elsewhere", contact: code(line(contactRefused, askEntry, "", ago(time.Second)), "session_active"), status: JoinEntryRefused, outcome: contactRefused,
@@ -226,7 +226,7 @@ func TestEntryReport(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
 			if tc.contact != nil {
-				if err := saveContact(home, "", *tc.contact); err != nil {
+				if err := saveContact(home, "", time.Now, *tc.contact); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -686,8 +686,13 @@ func TestContactInTheRetryLoops(t *testing.T) {
 			if err := do(context.Background()); err != nil {
 				t.Fatalf("the loop ended with the write's failure: %v", err)
 			}
-			after, _ := os.ReadFile(contactPath(c.cfg.Home))
-			if n := strings.Count(c.logs.String(), "was not recorded"); n != 1 || tries != 4 || string(before) != string(after) {
+			// The refresh that failed took the older line, in session, away;
+			// the two others found none.
+			if _, err := os.Stat(contactPath(c.cfg.Home)); !errors.Is(err, os.ErrNotExist) || (len(before) != 0) != (at == "refresh") {
+				t.Fatalf("the record stays: %v; it was %s", err, before)
+			}
+			c.says(t, JoinEntryUnknown, entryUnreported)
+			if n := strings.Count(c.logs.String(), "was not recorded"); n != 1 || tries != 4 {
 				t.Fatalf("%d lines logged for %d failed writes", n, tries)
 			}
 			if left, _ := filepath.Glob(filepath.Join(c.cfg.Home, "state", ".aicrew-contact-*")); len(left) != 0 {
@@ -847,7 +852,7 @@ func TestContactOfTheEntrysAnswers(t *testing.T) {
 func TestContactWriteAndTheRecordsLock(t *testing.T) {
 	left := Contact{At: time.Now(), Outcome: contactLeft, Request: askLeave}
 	home := t.TempDir()
-	if err := saveContact(home, "", left); err != nil {
+	if err := saveContact(home, "", time.Now, left); err != nil {
 		t.Fatal(err)
 	}
 	unlock, err := lockRecord(home)
@@ -857,7 +862,7 @@ func TestContactWriteAndTheRecordsLock(t *testing.T) {
 	pauses := 0
 	defer swap(&contactPause, func() { pauses++ })()
 	refused := Contact{At: time.Now(), Outcome: contactRefused, Request: askEntry, Code: "role_forbidden"}
-	if err := saveContact(home, "", refused); !errors.Is(err, filelock.ErrBusy) || pauses != contactTries-1 {
+	if err := saveContact(home, "", time.Now, refused); !errors.Is(err, filelock.ErrBusy) || pauses != contactTries-1 {
 		t.Fatalf("a held lock: %v after %d pauses", err, pauses)
 	}
 	pauses = 0
@@ -866,7 +871,7 @@ func TestContactWriteAndTheRecordsLock(t *testing.T) {
 			unlock()
 		}
 	}
-	if err := saveContact(home, "", refused); err != nil || pauses != 3 {
+	if err := saveContact(home, "", time.Now, refused); err != nil || pauses != 3 {
 		t.Fatalf("a lock released in time: %v after %d pauses", err, pauses)
 	}
 	if got := lastContact(t, home); got.Outcome != contactRefused {
@@ -890,7 +895,7 @@ func TestContactWriteAndTheRecordsLock(t *testing.T) {
 		}
 	}
 	// The home records a session by now, so the line of none is another's.
-	if err := saveContact(home, "", refused); !errors.Is(err, errContactOther) || pauses != 1 {
+	if err := saveContact(home, "", time.Now, refused); !errors.Is(err, errContactOther) || pauses != 1 {
 		t.Fatalf("a session recorded meanwhile: %v after %d pauses", err, pauses)
 	}
 }
@@ -930,7 +935,7 @@ func TestCheckSendsAicrewdNoRequest(t *testing.T) {
 		{Outcome: contactRetrying, Request: askEntry},
 	} {
 		c.At = time.Now()
-		if err := saveContact(e.home, "", c); err != nil {
+		if err := saveContact(e.home, "", time.Now, c); err != nil {
 			t.Fatal(err)
 		}
 		if rep := e.check(t, "claude"); rep.Entry == nil || rep.Entry.Outcome != c.Outcome {
@@ -970,7 +975,7 @@ func TestJoinEntryReport(t *testing.T) {
 		{"given up after a refusal it asked again", false, &entryEnded{last: &Refusal{Code: "challenge_invalid"}}, JoinNotInSession, entryNone},
 		{"no answer", false, unreachable(), JoinNotInSession, entryNone},
 		{"a refused token", false, &Refusal{Code: "invalid_token"}, JoinNotInSession, entryNone},
-		{"no entry tried", false, nil, JoinNotInSession, entryNone},
+		{"no entry made", false, nil, JoinNotInSession, entryNone},
 	} {
 		if r := joinEntryReport(t.TempDir(), doc, now, tc.made, tc.err); r.Status != tc.status || r.Outcome != tc.outcome {
 			t.Errorf("%s: %s/%s, want %s/%s", tc.name, r.Status, r.Outcome, tc.status, tc.outcome)

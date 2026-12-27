@@ -779,6 +779,9 @@ after its next contact was due, which is at most about ten minutes, and then
 that still records a session: `aicrew-agent service restart --home HOME`. A
 launcher whose session another start of the same agent took over adds nothing
 either: `check` keeps the older line, or says that no launcher has reported.
+Where the launcher could not write its record, on a full disk for example,
+`check` says that no launcher has reported or that no entry is recorded, and
+the launcher's log has the reason.
 
 ### Upgrading a member (member host)
 
@@ -1175,6 +1178,8 @@ On the member's host, `aicrew-agent check` then says `not_in_session` with the
 time the service stopped, as before the removal: it asks aicrewd nothing. The
 rerun of join, `aicrew-agent join --home HOME`, asks, and says `entry_refused`
 with the code `role_forbidden` and exit 1; from then on `check` says it too.
+Neither advises a start of the member then, and a service that a person
+stopped stays stopped.
 Where the service ran during the removal, its launcher learns of it at its
 next request, and `check` says `entry_refused` after the service's next start.
 

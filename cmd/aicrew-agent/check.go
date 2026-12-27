@@ -60,15 +60,15 @@ func check(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "check failed:", err)
 		return exitFailed
 	}
-	svc := checkService(ctx, *home)
+	res := checkOutputOf(rep, checkService(ctx, *home))
 	if *asJSON {
-		raw, _ := json.MarshalIndent(checkOutput{CheckReport: rep, Service: svc}, "", "  ")
+		raw, _ := json.MarshalIndent(res, "", "  ")
 		fmt.Fprintln(stdout, string(raw))
 	} else {
 		fmt.Fprintf(stdout, "status: %s\n", rep.Status)
 		printWarnings(stdout, rep)
 		printCheck(stdout, rep)
-		printServiceCheck(stdout, svc)
+		printServiceCheck(stdout, res.Service)
 	}
 	return statusExit(rep.Status)
 }
@@ -96,6 +96,15 @@ type serviceCheck struct {
 type checkOutput struct {
 	agent.CheckReport
 	Service serviceCheck `json:"service"`
+}
+
+// checkOutputOf is rep with the home's service. Each step of a service ends
+// in a start, so it goes where a start is not advised; the state stays.
+func checkOutputOf(rep agent.CheckReport, svc serviceCheck) checkOutput {
+	if !agent.StartAdvised(rep.Status) {
+		svc.ToDo = ""
+	}
+	return checkOutput{CheckReport: rep, Service: svc}
 }
 
 // checkService reports the home's service; tests replace it.

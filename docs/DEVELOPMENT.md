@@ -2340,7 +2340,8 @@ aicrew-agent service install|uninstall|start|stop|restart|status (--home HOME | 
   with a new proof, and records a turn it found running as `interrupted`.
 - **`check`** reports the home's service: `service: NAME: STATE (MANAGER)`,
   with a `to do:` line when a home in `turns` mode has none, a stopped one,
-  or a serve started by hand. A `stop-hook` home uses none.
+  or a serve started by hand, except when the report is `entry_refused`. A
+  `stop-hook` home uses none.
 - **Upgrades.** The member one-liner stops every registered home's service
   before it swaps the binaries, and starts them again after
   ("Installing and upgrading" below).
@@ -2706,12 +2707,19 @@ no secret; other sections belong to onboarding:
   time of the next contact. It never holds a token, a proof or a message's
   text.
   - Each write replaces the line, under the session record's lock and only
-    while the home records no other launcher's session. A request answered
+    while the home records no other launcher's session. The record does not go
+    back in time: a line is not written over a later one, unless that one is
+    ahead of this host's clock. A request answered
     `invalid_token` writes nothing: another start of the agent holds the
     session, and its launcher reports it.
   - The write is tried 50 times, 20 ms apart, while the lock or the file is
     in use, and holds the lock in no pause. One that fails is logged once and
     changes nothing else in the start.
+  - When a line that says anything but in session cannot be written, an older
+    line that says in session is removed, under the same lock, by the same
+    rules and within the same tries, so that `check` does not go on saying
+    `ready`. When the removal fails too, the older line is read until two
+    minutes after its next contact was due.
 - aimem's lifecycle commands for one session never overlap, across every
   `aicrew-agent` process of the agent home: each holds an exclusive lock on
   a file under `state/locks/` named for the session, so a close issued
@@ -2953,10 +2961,13 @@ member's user-level skills under it. It reports:
   request. The
   `entry:` line, and `entry` with `--json` (`status`, `outcome`, `at`,
   `request`, `session`, `code`, `cause`, `due`, `line`, `next_action`), say
-  it with times in UTC. When nothing is blocked, the report's status follows
+  it with times in UTC: whole seconds in the line, with their fractions in
+  the JSON's fields. When nothing is blocked, the report's status follows
   it: `ready`, `entry_refused` (exit 1), `not_in_session` or `entry_unknown`
   (exit 0). BRING-UP.md, step 9, says what each means and what check cannot
-  know.
+  know. For `entry_refused` neither check nor join advises a start of the
+  member, in the text or in the JSON (`to_do`, `next`, `warnings`): it would
+  be refused as the entry was. The service's state is still said.
 - **The client wiring.** One MCP entry per selected client, inside the
   home only: `.mcp.json` `mcpServers.aimem` for Claude Code, and
   `opencode.json` `mcp.aimem` for OpenCode, both running

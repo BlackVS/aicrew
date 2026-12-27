@@ -95,7 +95,7 @@ func entryReport(home string, doc *agentDoc, now time.Time) *EntryReport {
 		return unknown(entryClockAhead, "the time of the last contact with aicrewd, "+utcText(c.At)+", is ahead of this host's clock")
 	case held && (!found || c.Session != st.SessionID):
 		return unknown(entryUnreported, "the home records a session since "+utcText(st.UpdatedAt)+", and no launcher has reported on it")
-	case found && !held && (c.Outcome == contactEntered || c.Outcome == contactRefreshed):
+	case found && !held && c.inSession():
 		// The leave's line was lost, or the session record was removed.
 		return unknown(entryUnreported, "a launcher was in session at "+utcText(c.At)+", the home records no session now, and none has reported why")
 	case !found:
@@ -126,6 +126,7 @@ func utcText(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 // contactReport is the report of one contact.
 func contactReport(c Contact, now time.Time, ask string) *EntryReport {
 	r := contactLine(c, now, ask)
+	c.At, c.Due = c.At.UTC(), c.Due.UTC()
 	r.Outcome, r.At, r.Request, r.Session, r.Code, r.Cause = c.Outcome, &c.At, c.Request, c.Session, c.Code, c.Cause
 	if !c.Due.IsZero() {
 		r.Due = &c.Due
@@ -155,7 +156,7 @@ func contactLine(c Contact, now time.Time, ask string) *EntryReport {
 		if c.Outcome == contactEnded {
 			lead = "aicrewd ended the session, as the launcher learned at " + at
 		}
-		return &EntryReport{Status: JoinNotInSession, Line: lead + ", no entry tried since", NextAction: ask}
+		return &EntryReport{Status: JoinNotInSession, Line: lead + ", no entry recorded since", NextAction: ask}
 	case contactRefused:
 		line := "aicrewd refused " + what + " at " + at + ": " + c.Code
 		if c.Request == askLeave {
@@ -171,6 +172,20 @@ func contactLine(c Contact, now time.Time, ask string) *EntryReport {
 	return unknown("a cause on this host kept the launcher from " + what + " at " + at + ": " + c.Cause +
 		" (the launcher's log has the text)")
 }
+
+// sayEntry gives the report the status of its last contact, and leaves the
+// starts out of its warnings where that status advises none.
+func (r *CheckReport) sayEntry() {
+	if r.Status = withEntry(r.Status, r.Entry.Status); !StartAdvised(r.Status) {
+		r.Warnings = r.facts
+	}
+}
+
+// StartAdvised says whether a report of status advises a start of the
+// member: not after a refused entry, since the start would be refused as that
+// entry was, and the refusal has a step of its own. Every step of join and
+// check that is such a start asks it.
+func StartAdvised(status string) bool { return status != JoinEntryRefused }
 
 // refusedStep is what a person does about a refusal: a fixed text for the
 // codes that have a step here, and none for another code, whose own step

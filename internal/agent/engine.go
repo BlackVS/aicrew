@@ -286,6 +286,7 @@ func (e *Engine) enter(ctx context.Context, sessionID string) error {
 			// commit is answered by aicrewd's reissue, never by this refusal.
 			if codeOf(err) == "proof_invalid" && renewals < proofRenewals {
 				renewals++
+				e.contactFailed(ctx, e.asking, err, true)
 				e.Log.Info("the proof was refused; obtaining a fresh one for the same challenge")
 				if err := limit.due(time.Time{}); err != nil {
 					return err

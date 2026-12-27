@@ -880,6 +880,17 @@ sys.exit(d["ended"] is not True or d["session_id"] != sys.argv[2])' "$CYC/end.js
 remove_indep() {
   doc op $OPS_HOME member-remove -set MEMBER=independent > "$CYC/remove.json" 2> "$CYC/remove.txt"
 }
+# right_withdrawn NAME: the directions count one right, and the hub has taken
+# the withdrawal of every right to NAME. The count alone is there at once:
+# until aicrewd's call it stands beside "the hub may still let", and the hub
+# then answers a message with another refusal. L1 ends with a start of aicrewd,
+# which makes no such call for its first 60 s and then looks once a minute. So
+# 120 s hold: the call comes within 60 s of the removal, or, where that one
+# look misses, within 120 s of the start, which is before the removal.
+right_withdrawn() {
+  directions mail-after.txt "coordinator -> all: on (default), applied: 1 right on the hub" &&
+    ! grep -qE "^the hub may still let .* write to ${1//./\\.}([:;]|\$)" "$CYC/mail-after.txt"
+}
 case_r1() {
   local name at again
   case_start R1
@@ -901,8 +912,8 @@ d, a = json.load(open(sys.argv[1])), sys.argv[2]
 sys.exit(a in [m["agent_id"] for m in d["members"]] or a not in [m["agent_id"] for m in d["removed"]])' "$CYC/state.json" "$INDEP_ID" ||
     fail "case R1: the team's state still lists the removed member ($CYC/state.json)"
   asserted member-removed
-  waitfor "the right to $name withdrawn" 120 directions mail-after.txt \
-    "coordinator -> all: on (default), applied: 1 right on the hub"
+  waitfor "aicrew team mail show without its line 'the hub may still let ... write to $name' ($CYC/mail-after.txt)" 120 \
+    right_withdrawn "$name"
   send_turn coordinator "hub:$name" r1-after "The coordinator's message after the removal."
   waitfor "the hub's refusal of a message to $name" 120 mail_refused coordinator r1-after "$name"
   send_turn coordinator "$at" r1-open "The coordinator's reply in its open conversation."

@@ -265,6 +265,7 @@ H2	e2e/pilotsim/cases.sh	other_session() { local now; now=$(indep_session "$CYC/
 H2	e2e/pilotsim/cases.sh	held=$(indep_session "$CYC/state-held.json") && [ -n "$held" ] || fail "case R1: the independent member has no session"
 H2	e2e/pilotsim/cases.sh	doc op $OPS_HOME member-end-session -set MEMBER=independent > "$CYC/end.json" 2> "$CYC/end.txt" || fail "case R1: aicrew member end-session ($CYC/end.txt)"
 H2	e2e/pilotsim/cases.sh	python3 -c 'import json,sys d = json.load(open(sys.argv[1])) sys.exit(d["ended"] is not True or d["session_id"] != sys.argv[2])' "$CYC/end.json" "$held" || fail "case R1: the command did not end the member's session $held ($CYC/end.json)"
+H2	e2e/pilotsim/cases.sh	directions mail-after.txt "coordinator -> all: on (default), applied: 1 right on the hub" && ! grep -qE "^the hub may still let .* write to ${1//./\\.}([:;]|\$)" "$CYC/mail-after.txt"
 H2	e2e/pilotsim/cases.sh	name_shown "$name" active || fail "case R1: the hub does not show $name active ($CYC/name.txt)"
 H2	e2e/pilotsim/cases.sh	grep -qxF " the hub answered that the name $name is disabled" "$CYC/remove.txt" || fail "case R1: the removal does not say that the hub disabled $name ($CYC/remove.txt)"
 H2	e2e/pilotsim/cases.sh	python3 -c 'import json,sys d, a = json.load(open(sys.argv[1])), sys.argv[2] sys.exit(a in [m["agent_id"] for m in d["members"]] or a not in [m["agent_id"] for m in d["removed"]])' "$CYC/state.json" "$INDEP_ID" || fail "case R1: the team's state still lists the removed member ($CYC/state.json)"

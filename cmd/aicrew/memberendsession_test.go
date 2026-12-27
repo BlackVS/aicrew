@@ -59,6 +59,10 @@ func TestMemberEndSessionCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// As after its launcher's first request, and aicrewd's restart since.
+	if _, err := db.Exec(`UPDATE sessions SET confirmed = 1 WHERE id = ?`, sess.ID); err != nil {
+		t.Fatal(err)
+	}
 	r := memberCLI(t, 0, "end-session", "-team-name", "crew", "-agent", "w1")
 	if answer(r) != (opapi.MemberSessionEnd{TeamID: tm.ID, AgentID: a.ID, SessionID: sess.ID, Ended: true}) {
 		t.Fatalf("the end: %s%s", r.stdout, r.stderr)
@@ -89,9 +93,9 @@ func TestMemberEndSessionCommand(t *testing.T) {
 func TestMemberEndSessionAnswers(t *testing.T) {
 	serve(t) // for the operator token's environment
 	start := time.Date(2026, 12, 26, 18, 4, 30, 0, time.UTC)
-	state := func(heard time.Time) opapi.TeamState {
+	state := func(heard time.Time, unconfirmed bool) opapi.TeamState {
 		return opapi.TeamState{TeamID: "team-1", TeamName: "crew", Members: []opapi.MemberState{{AgentID: "id-1", Label: "w1",
-			Session: &opapi.MemberSession{ID: "s-1", StartedAt: start, LastSeenAt: heard}}}}
+			Session: &opapi.MemberSession{ID: "s-1", StartedAt: start, LastSeenAt: heard, Unconfirmed: unconfirmed}}}}
 	}
 	ended := func(w http.ResponseWriter) {
 		_ = json.NewEncoder(w).Encode(opapi.MemberSessionEnd{TeamID: "team-1", AgentID: "id-1", SessionID: "s-1", Ended: true})
@@ -99,14 +103,15 @@ func TestMemberEndSessionAnswers(t *testing.T) {
 	const look = "  look first: aicrew team state shows the member's session, compare its ID with that one;\n" +
 		"  running this command again ends the session the member holds then, also one it has just entered\n"
 	for name, c := range map[string]struct {
-		heard  time.Time
-		state  func(http.ResponseWriter) bool // false: answer the team state
-		post   func(http.ResponseWriter)
-		exit   int
-		posts  int
-		say    []string
-		saynot string
-		closed bool // aicrewd does not listen
+		heard       time.Time
+		state       func(http.ResponseWriter) bool // false: answer the team state
+		post        func(http.ResponseWriter)
+		exit        int
+		posts       int
+		say         []string
+		saynot      string
+		closed      bool // aicrewd does not listen
+		unconfirmed bool
 	}{
 		"a healthy session": {heard: start.Add(time.Minute), post: ended, posts: 1,
 			say: []string{"started 2026-12-26T18:04:30Z, last heard from 2026-12-26T18:05:30Z\n", "a launcher held this session"}, saynot: "was refused with session_active"},
@@ -116,6 +121,13 @@ func TestMemberEndSessionAnswers(t *testing.T) {
 			w.WriteHeader(http.StatusConflict)
 			_ = json.NewEncoder(w).Encode(opapi.Error{Code: opapi.CodeRevisionConflict, Message: "the member now holds session s-2"})
 		}, exit: 1, posts: 1, say: []string{"now holds session s-2", "aicrew: session s-1 had ended before, and the member entered again\n", look}, saynot: "is ended"},
+		"a session never confirmed": {heard: start, unconfirmed: true, post: ended, posts: 1,
+			say:    []string{"started 2026-12-26T18:04:30Z, its token never used (the member's next entry replaces such a session by itself)\n"},
+			saynot: "not heard from since"},
+		"another refusal": {heard: start, post: func(w http.ResponseWriter) {
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(opapi.Error{Code: opapi.CodeNotFound, Message: "no such session"})
+		}, exit: 1, posts: 1, say: []string{"no such session"}, saynot: "look first"},
 		"aicrewd away at the read": {state: func(http.ResponseWriter) bool { panic(http.ErrAbortHandler) }, exit: 1,
 			say: []string{"aicrewd could not be reached"}, saynot: "ending session"},
 		"aicrewd does not listen": {closed: true, exit: 1, say: []string{"aicrew: aicrewd could not be reached: "}, saynot: "ending session"},
@@ -125,7 +137,7 @@ func TestMemberEndSessionAnswers(t *testing.T) {
 			ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != opapi.MemberEndSessionPath {
 					if c.state == nil || !c.state(w) {
-						_ = json.NewEncoder(w).Encode(state(c.heard))
+						_ = json.NewEncoder(w).Encode(state(c.heard, c.unconfirmed))
 					}
 					return
 				}

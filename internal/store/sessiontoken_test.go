@@ -34,6 +34,7 @@ func (p *prover) proof(agentID, token string) (Challenge, Secret) {
 	return ch, receipt
 }
 
+// enter enters, and uses the token once as a launcher does.
 func (p *prover) enter(key string, a Agent, teamID string) (SessionEntry, EntrySecrets) {
 	p.t.Helper()
 	ch, receipt := p.proof(a.ID, "token-"+a.ID)
@@ -41,11 +42,16 @@ func (p *prover) enter(key string, a Agent, teamID string) (SessionEntry, EntryS
 	if err != nil {
 		p.t.Fatalf("enter %s: %v", key, err)
 	}
+	mustBind(p.t, p.s, sec.Token)
 	return entry, sec
 }
 
+// mustBind authenticates token as the service does: it confirms first.
 func mustBind(t *testing.T, s *Store, token Secret) TokenBinding {
 	t.Helper()
+	if err := s.ConfirmToken(context.Background(), token.Reveal()); err != nil {
+		t.Fatalf("confirm token: %v", err)
+	}
 	b, err := s.AuthenticateSessionToken(context.Background(), token.Reveal())
 	if err != nil {
 		t.Fatalf("authenticate token: %v", err)
@@ -55,6 +61,9 @@ func mustBind(t *testing.T, s *Store, token Secret) TokenBinding {
 
 func tokenDead(t *testing.T, s *Store, token Secret, why string) {
 	t.Helper()
+	if err := s.ConfirmToken(context.Background(), token.Reveal()); err != nil {
+		t.Fatalf("%s: confirm: %v", why, err)
+	}
 	if _, err := s.AuthenticateSessionToken(context.Background(), token.Reveal()); !errors.Is(err, ErrTokenInvalid) {
 		t.Fatalf("%s: token authenticates (%v)", why, err)
 	}
@@ -97,7 +106,7 @@ func TestEnterSessionIssuesTokenAndHandle(t *testing.T) {
 		t.Fatalf("expiry: token %v, handle %v", entry.Token.ExpiresAt, entry.Handle.ExpiresAt)
 	}
 	want := TokenBinding{AgentID: a.ID, TeamID: tm.ID, SessionID: entry.Session.ID, Generation: 1, Role: RoleWorker,
-		HubID: "hub-test", UserID: "user-" + a.ID, TokenID: "token-" + a.ID, ExpiresAt: now.Add(TokenLifetime)}
+		HubID: "hub-test", UserID: "user-" + a.ID, TokenID: "token-" + a.ID, ExpiresAt: now.Add(TokenLifetime), confirmed: true}
 	if got := mustBind(t, s, sec.Token); got != want {
 		t.Fatalf("binding = %+v, want %+v", got, want)
 	}

@@ -96,7 +96,7 @@ var sessionRefusals = map[string]struct {
 		"The agent cannot enter this team or resume this session.",
 		"Use the agent's own team and session, or ask the operator for a membership."},
 	"session_active": {http.StatusConflict, "invalid_request", false,
-		"The agent already has an active session in this team.",
+		"The agent already has an active session in this team, and its token was used.",
 		"If another launcher of this agent is at work, it holds that session. Otherwise ask the operator to end it: " +
 			"aicrew member end-session --team-name TEAM --agent AGENT."},
 	"coordinator_active": {http.StatusConflict, "invalid_request", false,
@@ -518,6 +518,10 @@ func (s *Server) enter(w http.ResponseWriter, r *http.Request, key string, form 
 		s.refuseSession(w, r, refusalCode(err), true, 0)
 		return
 	}
+	if entry.Replaced != "" {
+		s.log.Info("an entry replaced a session whose token was never used", "agent", entry.Session.AgentID,
+			"replaced", entry.Replaced, "session", entry.Session.ID)
+	}
 	writeJSON(w, http.StatusOK, entryReply{
 		AccessToken: secrets.Token.Reveal(), IssuedTokenType: AccessTokenType, TokenType: "Bearer",
 		ExpiresIn: expiresIn(entry.Token.ExpiresAt),
@@ -531,11 +535,14 @@ func (s *Server) enter(w http.ResponseWriter, r *http.Request, key string, form 
 // refresh exchanges the session token for a new aimem-scoped handle whose
 // audience is the session's aimem hub.
 func (s *Server) refresh(w http.ResponseWriter, r *http.Request, key string, form url.Values) {
+	token := form.Get("subject_token")
+	if !s.confirmed(w, r, token, true) {
+		return
+	}
 	if form.Get("requested_token_type") != HandleTokenType {
 		s.refuseSession(w, r, "invalid_target", true, 0)
 		return
 	}
-	token := form.Get("subject_token")
 	b, err := s.store.AuthenticateSessionToken(r.Context(), token)
 	if err != nil {
 		s.refuseSession(w, r, refusalCode(err), true, 0)
@@ -565,8 +572,24 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request, key string, for
 // sessionToken is the Authorization header's session token.
 func sessionToken(r *http.Request) string { return bearer(r) }
 
-// sessionStatus reports what the session token stands for. It reads one
-// snapshot and changes nothing.
+// confirmed records that a request carried token, when it is a session's
+// valid token, so that no later entry of the agent replaces that session
+// (store.ConfirmToken). It is the only caller: dispatch asks it for the
+// Authorization header of every member route, and refresh for the one token
+// that comes in a form. When it cannot be recorded, the request is refused as
+// retryable and false is returned: no launcher works in a session that can
+// still be replaced. A token that is not valid is left to the handler.
+func (s *Server) confirmed(w http.ResponseWriter, r *http.Request, token string, oauth bool) bool {
+	if err := s.store.ConfirmToken(r.Context(), token); err != nil {
+		s.log.Warn("a session could not be confirmed", "route", s.routeOf(r), "error", err)
+		s.refuseSession(w, r, "identity_unavailable", oauth, 0)
+		return false
+	}
+	return true
+}
+
+// sessionStatus reports what the session token stands for. A launcher sends
+// it first after an entry, to confirm the session.
 func (s *Server) sessionStatus(w http.ResponseWriter, r *http.Request) {
 	b, err := s.store.AuthenticateSessionToken(r.Context(), sessionToken(r))
 	if err != nil {

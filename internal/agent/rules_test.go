@@ -13,6 +13,8 @@ import (
 
 // stubCrew scripts aicrewd's answers and records the keys it was sent.
 type stubCrew struct {
+	confirms    int
+	confirmErrs []error // the next answers of Confirm; then nil
 	mu          sync.Mutex
 	challenges  int
 	enterKeys   []string
@@ -59,6 +61,14 @@ func (s *stubCrew) Refresh(_ context.Context, key, _, _ string) (Handle, error) 
 		return Handle{}, err
 	}
 	return Handle{Value: "acs1_new", Expires: time.Now().Add(15 * time.Minute)}, nil
+}
+
+func (s *stubCrew) Confirm(context.Context, string) error {
+	s.confirms++
+	if s.order != nil {
+		*s.order = append(*s.order, "confirm")
+	}
+	return pop(&s.confirmErrs)
 }
 
 func (s *stubCrew) Leave(_ context.Context, key, _ string) (Session, error) {

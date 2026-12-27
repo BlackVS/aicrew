@@ -143,7 +143,7 @@ func (j *joiner) installSkills(ctx context.Context, crep CheckReport) (rep Skill
 			next = ". A member of this home holds a session in the team: rerun `" + joinRerun(home) +
 				"` when it has started, and join then installs inside that session"
 		case lostEntry(err) != "":
-			next = lostEntry(err)
+			next = lostEntry(err) + rerun
 		}
 		return SkillsReport{}, &skillsFailure{SkillsConversation, "the team's conversation for the skills could not be " +
 			"opened: " + tail(err.Error(), 300) + next}

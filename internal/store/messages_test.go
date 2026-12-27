@@ -28,7 +28,7 @@ func joinCrew(t *testing.T, s *Store, teamID, label string, role Role) crewMembe
 	if err != nil {
 		t.Fatalf("start session %s: %v", label, err)
 	}
-	return crewMember{agent: a, caller: c, sess: sess}
+	return crewMember{agent: a, caller: c, sess: confirmStarted(t, s, sess)}
 }
 
 // crew is a team with three members in session: a coordinator and two

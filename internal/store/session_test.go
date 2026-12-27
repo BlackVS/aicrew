@@ -111,6 +111,7 @@ func TestOneActiveSessionPerMembership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	confirmStarted(t, s, first)
 	if _, err := s.StartSession(ctx, self, "s2", tm.ID); !errors.Is(err, ErrSessionActive) {
 		t.Fatalf("second start: got %v, want ErrSessionActive", err)
 	}
@@ -281,7 +282,17 @@ func TestConcurrentStartsHaveOneWinner(t *testing.T) {
 			t.Errorf("%s: %d winners, want 1", name, wins)
 		}
 	}
-	oneWinner("same membership", sameMember, ErrSessionActive)
+	// Starts of one member replace each other while nothing confirmed one,
+	// one after the other: all are answered, and one session is active.
+	for _, err := range sameMember {
+		if err != nil {
+			t.Errorf("same membership: %v", err)
+		}
+	}
+	var active int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM sessions WHERE agent_id = ? AND state = 'active'`, self.id).Scan(&active); err != nil || active != 1 {
+		t.Errorf("same membership: %d active sessions, %v", active, err)
+	}
 	oneWinner("coordinators", coordinators, ErrCoordinatorActive)
 }
 

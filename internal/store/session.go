@@ -31,7 +31,7 @@ const (
 	SessionActive  SessionState = "active"
 	SessionLeft    SessionState = "left"    // the member left
 	SessionStopped SessionState = "stopped" // an operator stopped it
-	SessionEnded   SessionState = "ended"   // role change or membership removal
+	SessionEnded   SessionState = "ended"   // role change, membership removal, or an entry that replaced it unconfirmed
 )
 
 // Session is one running team context for one member. Generation advances on
@@ -39,13 +39,16 @@ const (
 // refused. A coordinator session also holds the team-wide coordinator
 // generation current when it started or last resumed.
 type Session struct {
-	ID                    string       `json:"id"`
-	TeamID                string       `json:"team_id"`
-	AgentID               string       `json:"agent_id"`
-	Role                  Role         `json:"role"`
-	State                 SessionState `json:"state"`
-	Generation            int64        `json:"generation"`
-	CoordinatorGeneration int64        `json:"coordinator_generation"`
+	ID         string       `json:"id"`
+	TeamID     string       `json:"team_id"`
+	AgentID    string       `json:"agent_id"`
+	Role       Role         `json:"role"`
+	State      SessionState `json:"state"`
+	Generation int64        `json:"generation"`
+	// Confirmed is whether a request ever carried the session's valid token
+	// (confirmed.go).
+	Confirmed             bool  `json:"confirmed"`
+	CoordinatorGeneration int64 `json:"coordinator_generation"`
 	// TokenID is the agent's aimem credential the session is bound to. A
 	// rotation rebinds it and advances the generation.
 	TokenID    string    `json:"token_id"`
@@ -68,40 +71,53 @@ type sessionStart struct {
 
 // StartSession starts the caller's session in a team. The caller must be the
 // member's own agent, the agent must have a verified identity link, and the
-// membership must have no active session. A coordinator also needs the team
-// to have no active coordinator session.
+// membership must have no confirmed active session: one that was never
+// confirmed is ended and replaced. A coordinator also needs the team to have
+// no active coordinator session of another member.
 func (s *Store) StartSession(ctx context.Context, c Caller, key, teamID string) (Session, error) {
 	var out Session
 	err := s.run(ctx, c, command{
 		op: opStartSession, scope: teamID, key: key, input: sessionStart{TeamID: teamID},
 		authorize: requireAgent, replayCheck: sessionStillAt,
 		apply: func(ctx context.Context, tx *sql.Tx, now time.Time) (any, error) {
-			return startSessionTx(ctx, tx, c, teamID, now)
+			sess, _, err := startSessionTx(ctx, tx, c, teamID, now)
+			return sess, err
 		},
 	}, &out)
 	return out, err
 }
 
 // startSessionTx starts c's session in a team inside tx; see StartSession.
-func startSessionTx(ctx context.Context, tx *sql.Tx, c Caller, teamID string, now time.Time) (Session, error) {
+// replaced is the ID of the session it ended because nothing had confirmed it,
+// or "".
+func startSessionTx(ctx context.Context, tx *sql.Tx, c Caller, teamID string, now time.Time) (sess Session, replaced string, err error) {
 	agent, err := getAgent(ctx, tx, c.id)
 	if err != nil {
-		return Session{}, err
+		return Session{}, "", err
 	}
 	if agent.Linked == nil {
-		return Session{}, fmt.Errorf("agent %s: %w", agent.ID, ErrIdentityLinkRequired)
+		return Session{}, "", fmt.Errorf("agent %s: %w", agent.ID, ErrIdentityLinkRequired)
 	}
 	m, err := getMembership(ctx, tx, teamID, c.id)
 	if errors.Is(err, ErrNotFound) {
-		return Session{}, fmt.Errorf("%w: agent %s is not a member of team %s", ErrForbidden, c.id, teamID)
+		return Session{}, "", fmt.Errorf("%w: agent %s is not a member of team %s", ErrForbidden, c.id, teamID)
 	}
 	if err != nil {
-		return Session{}, err
+		return Session{}, "", err
 	}
-	if _, err := activeSession(ctx, tx, teamID, c.id); err == nil {
-		return Session{}, fmt.Errorf("team %s agent %s: %w", teamID, c.id, ErrSessionActive)
-	} else if !errors.Is(err, ErrNotFound) {
-		return Session{}, err
+	id, err := newID(now)
+	if err != nil {
+		return Session{}, "", err
+	}
+	old, err := replaceableSession(ctx, tx, teamID, c.id)
+	if err != nil {
+		return Session{}, "", err
+	}
+	if old != nil {
+		if err := endSession(ctx, tx, *old, SessionEnded, "session:"+id, now); err != nil {
+			return Session{}, "", err
+		}
+		replaced = old.ID
 	}
 	var coordGen int64
 	if m.Role == RoleCoordinator {
@@ -109,44 +125,55 @@ func startSessionTx(ctx context.Context, tx *sql.Tx, c Caller, teamID string, no
 		if err := tx.QueryRowContext(ctx,
 			`SELECT COUNT(*) FROM sessions WHERE team_id = ? AND state = 'active' AND role = 'coordinator'`,
 			teamID).Scan(&active); err != nil {
-			return Session{}, fmt.Errorf("check coordinator: %w", err)
+			return Session{}, "", fmt.Errorf("check coordinator: %w", err)
 		}
 		if active > 0 {
-			return Session{}, fmt.Errorf("team %s: %w", teamID, ErrCoordinatorActive)
+			return Session{}, "", fmt.Errorf("team %s: %w", teamID, ErrCoordinatorActive)
 		}
 		if coordGen, err = bumpCoordinatorGeneration(ctx, tx, teamID); err != nil {
-			return Session{}, err
+			return Session{}, "", err
 		}
 		if err := noticeFencedOffers(ctx, tx, teamID, coordGen, now); err != nil {
-			return Session{}, err
+			return Session{}, "", err
 		}
 		if err := noticeReadyTasks(ctx, tx, teamID, startLead, TaskRef{}, now); err != nil {
-			return Session{}, err
+			return Session{}, "", err
 		}
-	}
-	id, err := newID(now)
-	if err != nil {
-		return Session{}, err
 	}
 	at := formatTime(now)
 	// A member's sessions are numbered in the order they start; the
 	// write lock makes the number monotonic (attempts.go uses it).
 	ordinal, err := lastSessionOrdinal(ctx, tx, teamID, c.id)
 	if err != nil {
-		return Session{}, err
+		return Session{}, "", err
 	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO sessions (id, team_id, agent_id, role, state, generation, coordinator_generation,
-		                       token_id, last_seen_at, created_at, updated_at, ordinal)
-		 VALUES (?, ?, ?, ?, 'active', 1, ?, ?, ?, ?, ?, ?)`,
+		                       token_id, last_seen_at, created_at, updated_at, ordinal, confirmed)
+		 VALUES (?, ?, ?, ?, 'active', 1, ?, ?, ?, ?, ?, ?, 0)`,
 		id, teamID, c.id, string(m.Role), coordGen, agent.Linked.TokenID, at, at, at, ordinal+1); err != nil {
-		return Session{}, fmt.Errorf("insert session: %w", err)
+		return Session{}, "", fmt.Errorf("insert session: %w", err)
 	}
-	sess, err := getSession(ctx, tx, id)
-	if err != nil {
-		return Session{}, err
+	if sess, err = getSession(ctx, tx, id); err != nil {
+		return Session{}, "", err
 	}
-	return sess, journalMemberChange(ctx, tx, sess, "started", "", now)
+	return sess, replaced, journalMemberChange(ctx, tx, sess, "started", "", now)
+}
+
+// replaceableSession is the member's active session when an entry may
+// replace it, because nothing confirmed it; nil when the member has none. A
+// confirmed one is ErrSessionActive.
+func replaceableSession(ctx context.Context, q querier, teamID, agentID string) (*Session, error) {
+	sess, err := activeSession(ctx, q, teamID, agentID)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	case sess.Confirmed:
+		return nil, fmt.Errorf("team %s agent %s: %w", teamID, agentID, ErrSessionActive)
+	}
+	return &sess, nil
 }
 
 type sessionRef struct {
@@ -410,8 +437,8 @@ func currentSession(ctx context.Context, q querier, c Caller, sessionID string, 
 
 // endSession moves an active session to a final state and advances its
 // generation; ending a coordinator session advances the team's coordinator
-// generation too. actor is who stopped it, for the event, "" for every other
-// end.
+// generation too. actor is, for the event, who stopped it or the entry that
+// replaced it (memberEvent.Actor), "" for every other end.
 func endSession(ctx context.Context, tx *sql.Tx, sess Session, state SessionState, actor string, now time.Time) error {
 	res, err := tx.ExecContext(ctx,
 		`UPDATE sessions SET state = ?, generation = generation + 1, updated_at = ?
@@ -467,7 +494,7 @@ func bumpCoordinatorGeneration(ctx context.Context, tx *sql.Tx, teamID string) (
 }
 
 const sessionColumns = `id, team_id, agent_id, role, state, generation, coordinator_generation,
-	token_id, last_seen_at, created_at, updated_at`
+	token_id, last_seen_at, created_at, updated_at, confirmed`
 
 func getSession(ctx context.Context, q querier, id string) (Session, error) {
 	sess, err := scanSession(q.QueryRowContext(ctx, `SELECT `+sessionColumns+` FROM sessions WHERE id = ?`, id))
@@ -514,7 +541,7 @@ func scanSession(sc scanner) (Session, error) {
 		lastSeen, created, updated string
 	)
 	if err := sc.Scan(&s.ID, &s.TeamID, &s.AgentID, &role, &state, &s.Generation, &s.CoordinatorGeneration,
-		&s.TokenID, &lastSeen, &created, &updated); err != nil {
+		&s.TokenID, &lastSeen, &created, &updated, &s.Confirmed); err != nil {
 		return Session{}, err
 	}
 	s.Role, s.State = Role(role), SessionState(state)

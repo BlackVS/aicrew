@@ -115,10 +115,7 @@ func (j *joiner) ensureHubName(ctx context.Context) (*JoinHubName, *skillsFailur
 			return notEntered("", "a member of this home holds a session in the team, and its launcher ensures "+
 				"the name at its start")
 		}
-		next := lostEntry(err)
-		if next == "" {
-			next = "; the launcher's next start, or a rerun of `" + joinRerun(home) + "`, ensures it"
-		}
+		next := lostEntry(err) + "; the launcher's next start, or a rerun of `" + joinRerun(home) + "`, ensures the name"
 		return notEntered("", "join could not enter the team: "+oneLine(err.Error(), maxRecordText)+next)
 	}
 	if conv.Close == nil {

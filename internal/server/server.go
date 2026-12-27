@@ -296,10 +296,19 @@ func (s *Server) register(method, path string, rt route) {
 	s.routes[path][method] = rt
 }
 
+// noSessionToken are the routes under /v1/crew/ whose Authorization header is
+// no session token: they carry a proof, an invitation code or a hub's peer
+// credential, and TokenPath the session token in its form. Every other route
+// there takes one, a new one included.
+var noSessionToken = map[string]bool{ChallengesPath: true, TokenPath: true, IntrospectPath: true, CoordinationPath: true,
+	InvitationBeginPath: true, InvitationCompletePath: true}
+
 // dispatch matches the request path and method exactly. The only pattern is
 // an attempt's ID in the step routes, which must have the ID's shape. There
 // is no path cleaning, no decoding and no redirect: any other path is 404,
-// and any other method on a known path, HEAD included, is 405.
+// and any other method on a known path, HEAD included, is 405. Before any
+// handler of a member route runs, the session token of the Authorization
+// header confirms its session (confirmed, session.go).
 func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) {
 	methods, ok := s.routes[s.routeKey(r)]
 	if !ok {
@@ -315,6 +324,9 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) {
 		sort.Strings(allowed)
 		w.Header().Set("Allow", strings.Join(allowed, ", "))
 		s.refuseShared(w, r, http.StatusMethodNotAllowed, "method_not_allowed")
+		return
+	}
+	if key := s.routeKey(r); strings.HasPrefix(key, "/v1/crew/") && !noSessionToken[key] && !s.confirmed(w, r, sessionToken(r), false) {
 		return
 	}
 	rt.h(w, r)

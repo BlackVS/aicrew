@@ -359,10 +359,20 @@ func enterAs(t *testing.T, r *running, a store.Agent, label, teamID string) (sto
 	if err != nil {
 		t.Fatalf("enter %s: %v", label, err)
 	}
+	confirmToken(t, r.store, secrets.Token.Reveal())
 	return entry, secrets
 }
 
 var entries int
+
+// confirmToken uses a session's token once, as a launcher does after its
+// entry.
+func confirmToken(t *testing.T, st *store.Store, token string) {
+	t.Helper()
+	if err := st.ConfirmToken(context.Background(), token); err != nil {
+		t.Fatal(err)
+	}
+}
 
 // ask sends one coordination request and returns the status and raw reply.
 func (e *coordEnv) ask(t *testing.T, bearer, hub, nonce, proof string) (int, []byte) {

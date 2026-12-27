@@ -49,14 +49,15 @@ func (x *entryEnded) Error() string {
 func (x *entryEnded) Unwrap() error { return x.last }
 
 // lostEntry is what a report adds when an entry that was given up may have
-// been taken: the operator's command that ends such a session.
+// been taken: the agent's next entry replaces such a session, except at an
+// aicrewd from before sessions were confirmed.
 func lostEntry(err error) string {
 	var x *entryEnded
 	if !errors.As(err, &x) || !x.lost {
 		return ""
 	}
-	return ". An entry got no answer: if aicrewd took it, it holds a session this home does not record, " +
-		"and may refuse this agent's later entries with session_active; if it does, the operator can end that session: " +
+	return ". An entry got no answer: if aicrewd took it, this agent's next entry replaces the session it made. " +
+		"An older aicrewd refuses that entry with session_active; then the operator ends the session: " +
 		"aicrew member end-session --team-name TEAM --agent AGENT"
 }
 

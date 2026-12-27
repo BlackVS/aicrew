@@ -928,7 +928,11 @@ aicrew team state --team-name crew
 It lists each member under `members`:
 - `state` is `working` (a turn runs), `waiting` (the member waits for
   its next message), `paused`, `offline` (aicrewd has not heard from it
-  lately), `needs_login` or `limit_reached`. A member's `hold`, when
+  lately), `unconfirmed` (it entered, but its launcher has not used the
+  session yet), `needs_login` or `limit_reached`. A member shows
+  `unconfirmed` for a moment at its start. If it stays so, the answer to its
+  entry was probably lost, and its launcher enters again by itself: look at
+  the launcher's log and the link to aicrewd. A member's `hold`, when
   present, says why it takes no turn and until when, with the command
   that logs a client in.
 - `unacknowledged` counts the messages in the member's inbox that it
@@ -1092,10 +1096,13 @@ start, so a change made then says `applying` or `not yet applied`.
 CREW-CONTRACT.md, "Who may write to whom", has the whole rule.
 
 **A member that stays out.** When a member's launcher cannot start and its log
-repeats `session_active`, aicrewd holds a session that the member's home does
-not know: the answer to an entry was lost. The state shows the member as
-`working` at first, and `aicrew-agent check` does not see it. First make sure
-that no other launcher of this member runs. Then end the session:
+repeats `session_active`, aicrewd holds a session of the member that was in
+use, and that the member's home does not know: for example, the home was
+restored from an older copy. The state shows the member as `working` for up to
+30 minutes and then as `offline`, and `aicrew-agent check` does not see it. (A
+member whose entry's answer was lost needs nothing from you: its launcher
+enters again and replaces that session.) First make sure that no other
+launcher of this member runs. Then end the session:
 
 <!-- run: member-end-session -->
 ```sh

@@ -116,6 +116,8 @@ type CrewAPI interface {
 	Enter(ctx context.Context, key, receipt, audience, challengeID, teamID, sessionID string) (Entry, error)
 	Refresh(ctx context.Context, key, token, hubID string) (Handle, error)
 	Leave(ctx context.Context, key, token string) (Session, error)
+	// Confirm uses the session token once, which confirms the session.
+	Confirm(ctx context.Context, token string) error
 }
 
 // Crew calls aicrewd over TLS verified against the configured binding.
@@ -338,6 +340,13 @@ func (c *Crew) Refresh(ctx context.Context, key, token, hubID string) (Handle, e
 		return Handle{}, &TransportError{Err: errors.New("the refresh reply is incomplete")}
 	}
 	return Handle{Value: out.AccessToken, Expires: start.Add(time.Duration(out.ExpiresIn) * time.Second)}, nil
+}
+
+// Confirm reads the session's status, which confirms the session and changes
+// nothing else.
+func (c *Crew) Confirm(ctx context.Context, token string) error {
+	var out json.RawMessage
+	return c.do(ctx, http.MethodGet, sessionReadPath, "", "", token, nil, &out)
 }
 
 func (c *Crew) Leave(ctx context.Context, key, token string) (Session, error) {

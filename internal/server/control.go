@@ -167,7 +167,7 @@ func (s *Server) teamStateOf(st store.TeamState, now time.Time) opapi.TeamState 
 				seen.seen = sess.LastSeenAt
 			}
 			v.Session = &opapi.MemberSession{ID: sess.ID, Generation: sess.Generation, StartedAt: sess.CreatedAt,
-				LastSeenAt: seen.seen, LastWaitedAt: seen.waited}
+				LastSeenAt: seen.seen, LastWaitedAt: seen.waited, Unconfirmed: !sess.Confirmed}
 		}
 		var (
 			changed time.Time
@@ -194,7 +194,7 @@ func (s *Server) teamStateOf(st store.TeamState, now time.Time) opapi.TeamState 
 		if p := firstPause(st.Paused, m.Paused); p != nil && m.Session != nil {
 			v.PauseObeyedAt = s.live.obeyedSince(st.TeamID, m.AgentID, p.PausedAt)
 		}
-		v.State = store.DeriveState(st.Paused != nil || m.Paused != nil, m.Session != nil, seen.seen, seen.waited, now)
+		v.State = store.DeriveState(st.Paused != nil || m.Paused != nil, m.Session, seen.seen, seen.waited, now)
 		v.Stalled = store.LooksStalled(v.State, phase, changed, now)
 		if h := m.Hold; h != nil {
 			v.Hold = &opapi.MemberHold{Kind: h.Kind, AttemptID: h.AttemptID, SpentUSD: h.SpentUSD, SpentNote: h.SpentNote, LimitUSD: h.LimitUSD,

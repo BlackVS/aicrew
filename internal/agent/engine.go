@@ -37,6 +37,9 @@ const (
 	proofRenewals = 3
 	// leaveAttempts bounds the retries of a leave whose outcome is unknown.
 	leaveAttempts = 6
+	// confirmAttempts bounds the requests that confirm a session after its
+	// entry; any later request with the token confirms it too.
+	confirmAttempts = 3
 )
 
 var (
@@ -321,6 +324,13 @@ func (e *Engine) bind(ctx context.Context) error {
 	if err := e.record(e.aimemFile); err != nil {
 		return err
 	}
+	// Until its token is used, aicrewd lets the agent's next entry replace
+	// the session. The token is used once the home knows the session and
+	// before anything else, so that a confirmed session always has a home
+	// that records it, and the time in which it can be replaced is short.
+	if err := e.confirm(ctx); err != nil {
+		return err
+	}
 	path, open, err := e.Aimem.Status(ctx, e.session.ID)
 	if err != nil {
 		return err
@@ -335,6 +345,28 @@ func (e *Engine) bind(ctx context.Context) error {
 	e.setAimemFile(path)
 	e.Log.Info("in session", "session", e.session.ID, "team", e.session.TeamID, "generation", e.session.Generation)
 	return e.record(path)
+}
+
+// confirm confirms the held session with aicrewd. A refusal means that the
+// session is no longer this launcher's: another entry of the agent replaced
+// it, or another client resumed it. When aicrewd does not answer, or not now,
+// the launcher goes on, and its next request with the token confirms.
+func (e *Engine) confirm(ctx context.Context) error {
+	for attempt := 0; ; attempt++ {
+		err := e.Crew.Confirm(ctx, e.token)
+		switch {
+		case err == nil:
+			return nil
+		case !Retryable(err):
+			return fmt.Errorf("the session was entered, but its token is refused: %w", err)
+		case attempt+1 >= confirmAttempts:
+			e.Log.Warn("aicrewd did not confirm the session; the next request does", "session", e.session.ID, "reason", reason(err))
+			return nil
+		}
+		if err := e.Sleep(ctx, backoff(attempt, retryAfter(err))); err != nil {
+			return err
+		}
+	}
 }
 
 // record saves the nonsecret recovery record of the held session.

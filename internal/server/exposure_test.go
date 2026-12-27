@@ -43,7 +43,7 @@ var (
 		"AuthenticateIntrospection": true, "Introspect": true,
 		"AuthenticateCoordination": true, "CoordinationFact": true,
 		"IssueAgentChallenge": true, "EnterSession": true, "ResumeSessionWithProof": true,
-		"RefreshHandle": true, "LeaveWithToken": true, "AuthenticateSessionToken": true,
+		"RefreshHandle": true, "LeaveWithToken": true, "AuthenticateSessionToken": true, "ConfirmToken": true,
 		"BeginOfferWithToken": true, "BeginAcceptWithToken": true, "DeclineWithToken": true,
 		"BeginWithdrawWithToken": true, "SettleWithToken": true, "BeginClaimWithToken": true,
 		"RequestStopWithToken": true, "ConfirmStopWithToken": true, "BeginStopReleaseWithToken": true, "AnswerWithToken": true,

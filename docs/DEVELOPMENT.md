@@ -1103,7 +1103,9 @@ event is data; the bus is core.
     keeps the whole of it until it leaves the blocked phase.
   - `member.changed`: a member's session started, resumed, or ended (left,
     stopped or ended). For `stopped`, the operator's `aicrew member
-    end-session`, its payload names the `actor`.
+    end-session`, its payload names the `actor`. For an `ended` session that
+    a new entry of the agent replaced, the `actor` is `session:` and the new
+    session's ID.
   - `attempt.answered`: the team's current coordinator answered a
     worker's blocked report (`aicrew-agent step answer`, CREW-CONTRACT.md,
     "Answer"), keyed by the request's idempotency key. Its payload is the
@@ -1757,6 +1759,9 @@ member:
 - its unacknowledged messages;
 - its `state`, derived as follows until the runner reports it (B2):
   - `paused`: the team or the member is paused;
+  - `unconfirmed`: its active session's token was never used, however long
+    ago it entered (CREW-CONTRACT.md, "A session is confirmed by its token");
+    the session then carries `unconfirmed: true`;
   - `offline`: no active session, or aicrewd has heard nothing from it for
     30 minutes;
   - `waiting`: its wake read the pending list within the last 15 seconds,

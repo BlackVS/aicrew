@@ -269,6 +269,11 @@ H2	e2e/pilotsim/cases.sh	python3 -c 'import json,sys d, a = json.load(open(sys.a
 H2	e2e/pilotsim/cases.sh	op sh -c "$again" > "$CYC/again.json" 2> "$CYC/again.txt" || fail "case R1: the printed command failed: $again ($CYC/again.txt)"
 H2	e2e/pilotsim/cases.sh	grep -q '"already_removed": true' "$CYC/again.json" || fail "case R1: the repeat removed something ($CYC/again.json)"
 H2	e2e/pilotsim/cases.sh	name_shown "$name" disabled || fail "case R1: the hub does not show $name disabled after the repeat ($CYC/name.txt)"
+H2	e2e/pilotsim/cases.sh	team_state back 'm["independent"]["state"] in ("working", "waiting")' && now=$(indep_session "$CYC/state-again.json") && [ -n "$now" ] && [ "$now" != "$1" ]
+H7	e2e/pilotsim/cases.sh	[ "$(member_ip indep)" = "$ip" ] || fail "case L1: sim-indep has another address"
+H2	e2e/pilotsim/cases.sh	fired || fail "case L1: part $1: no answer was dropped"
+H2	e2e/pilotsim/cases.sh	LOST=$(indep_session "$CYC/state-lost-$1.json") && [ -n "$LOST" ] || fail "case L1: part $1: the lost session"
+H2	e2e/pilotsim/cases.sh	lost_entry || fail "case L1: part a: the member is not shown as unconfirmed at the end of the outage"
 H2	e2e/pilotsim/mail.sh	dc exec -T -u member "sim-$1" cat "$(mhome "$1")/logs/sim-mail.jsonl" > "$CYC/mail-$1.jsonl" || return 1
 H2	e2e/pilotsim/mail.sh	mail_sent() { mail_of "$1" && python3 "$SIM/mailcheck.py" sent "$CYC/mail-$1.jsonl" "$2"; }
 H2	e2e/pilotsim/mail.sh	mail_of "$1" && mail_of "$2" && python3 "$SIM/mailcheck.py" reached "$CYC/mail-$2.jsonl" "$CYC/mail-$1.jsonl" "$3" "$4"

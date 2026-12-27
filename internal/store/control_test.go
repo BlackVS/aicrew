@@ -17,20 +17,28 @@ func TestDeriveState(t *testing.T) {
 	for _, c := range []struct {
 		name                 string
 		paused, session      bool
+		unconfirmed          bool
 		lastSeen, lastWaited time.Time
 		want                 string
 	}{
-		{"paused wins over a waiting session", true, true, recent, recent, StatePaused},
-		{"paused without a session", true, false, time.Time{}, time.Time{}, StatePaused},
-		{"no session", false, false, recent, recent, StateOffline},
-		{"its wake read the pending list just now", false, true, recent, recent, StateWaiting},
-		{"heard from within the working window, not waiting", false, true, now.Add(-10 * time.Minute), now.Add(-10 * time.Minute), StateWorking},
-		{"its last pending read is past the waiting window", false, true, now.Add(-20 * time.Second), now.Add(-20 * time.Second), StateWorking},
-		{"never waited, heard from just now", false, true, recent, time.Time{}, StateWorking},
-		{"not heard from within the working window", false, true, idle, idle, StateOffline},
-		{"never heard from", false, true, time.Time{}, time.Time{}, StateOffline},
+		{"paused wins over a waiting session", true, true, false, recent, recent, StatePaused},
+		{"paused without a session", true, false, false, time.Time{}, time.Time{}, StatePaused},
+		{"no session", false, false, false, recent, recent, StateOffline},
+		{"its wake read the pending list just now", false, true, false, recent, recent, StateWaiting},
+		{"heard from within the working window, not waiting", false, true, false, now.Add(-10 * time.Minute), now.Add(-10 * time.Minute), StateWorking},
+		{"its last pending read is past the waiting window", false, true, false, now.Add(-20 * time.Second), now.Add(-20 * time.Second), StateWorking},
+		{"never waited, heard from just now", false, true, false, recent, time.Time{}, StateWorking},
+		{"not heard from within the working window", false, true, false, idle, idle, StateOffline},
+		{"never heard from", false, true, false, time.Time{}, time.Time{}, StateOffline},
+		{"never confirmed, just entered", false, true, true, recent, time.Time{}, StateUnconfirmed},
+		{"never confirmed, long ago", false, true, true, idle, time.Time{}, StateUnconfirmed},
+		{"never confirmed and paused", true, true, true, recent, time.Time{}, StatePaused},
 	} {
-		if got := DeriveState(c.paused, c.session, c.lastSeen, c.lastWaited, now); got != c.want {
+		var sess *Session
+		if c.session {
+			sess = &Session{Confirmed: !c.unconfirmed}
+		}
+		if got := DeriveState(c.paused, sess, c.lastSeen, c.lastWaited, now); got != c.want {
 			t.Errorf("%s: %s, want %s", c.name, got, c.want)
 		}
 	}

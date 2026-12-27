@@ -33,6 +33,9 @@ import (
 // it. A token is never a handle, and a handle or the introspection
 // credential is never a token: each has its own prefix and table.
 //
+// The first valid use of a session's token confirms the session
+// (confirmed.go).
+//
 // A lost entry reply is recovered by a retry with the same key and exactly
 // the same input, the receipt included, while the challenge's deadline has
 // not passed; a retry while the original still runs is refused as
@@ -75,12 +78,15 @@ type SessionToken struct {
 
 // SessionEntry is the result of entering or resuming a session with a
 // proof: the session, the metadata of the token and handle issued with it,
-// and whether the proof rotated the agent's aimem credential.
+// whether the proof rotated the agent's aimem credential, and the ID of the
+// never confirmed session the entry replaced, if any.
 type SessionEntry struct {
 	Session Session       `json:"session"`
 	Token   SessionToken  `json:"token"`
 	Handle  SessionHandle `json:"handle"`
 	Rotated bool          `json:"rotated"`
+	// Replaced is in the entry's audit row too.
+	Replaced string `json:"replaced,omitempty"`
 }
 
 // EntrySecrets are the token and handle issued with an entry. They exist
@@ -101,6 +107,8 @@ type TokenBinding struct {
 	UserID     string
 	TokenID    string
 	ExpiresAt  time.Time
+
+	confirmed bool
 }
 
 type sessionEntryInput struct {
@@ -124,14 +132,12 @@ func (s *Store) EnterSession(ctx context.Context, v Verifier, key, challengeID s
 		} else if err != nil {
 			return err
 		}
-		if _, err := activeSession(ctx, q, teamID, c.id); err == nil {
-			return fmt.Errorf("team %s agent %s: %w", teamID, c.id, ErrSessionActive)
-		} else if !errors.Is(err, ErrNotFound) {
-			return err
-		}
-		return nil
+		// The entry's transaction asks again, and only there is a session
+		// replaced: after the proof is redeemed.
+		_, err := replaceableSession(ctx, q, teamID, c.id)
+		return err
 	}
-	enter := func(ctx context.Context, tx *sql.Tx, c Caller, now time.Time) (Session, error) {
+	enter := func(ctx context.Context, tx *sql.Tx, c Caller, now time.Time) (Session, string, error) {
 		return startSessionTx(ctx, tx, c, teamID, now)
 	}
 	return s.enterWithProof(ctx, v, opEnterSession, key, receipt, in, precheck, enter)
@@ -153,8 +159,9 @@ func (s *Store) ResumeSessionWithProof(ctx context.Context, v Verifier, key, cha
 		}
 		return nil
 	}
-	enter := func(ctx context.Context, tx *sql.Tx, c Caller, now time.Time) (Session, error) {
-		return resumeSessionTx(ctx, tx, c, sessionID, now)
+	enter := func(ctx context.Context, tx *sql.Tx, c Caller, now time.Time) (Session, string, error) {
+		sess, err := resumeSessionTx(ctx, tx, c, sessionID, now)
+		return sess, "", err
 	}
 	return s.enterWithProof(ctx, v, opResumeByProof, key, receipt, in, precheck, enter)
 }
@@ -172,7 +179,7 @@ func (s *Store) ResumeSessionWithProof(ctx context.Context, v Verifier, key, cha
 //     enters the session and issues the token and the handle.
 func (s *Store) enterWithProof(ctx context.Context, v Verifier, op, key string, receipt Secret, in sessionEntryInput,
 	precheck func(context.Context, querier, Caller) error,
-	enter func(context.Context, *sql.Tx, Caller, time.Time) (Session, error)) (SessionEntry, EntrySecrets, error) {
+	enter func(context.Context, *sql.Tx, Caller, time.Time) (Session, string, error)) (SessionEntry, EntrySecrets, error) {
 	var out SessionEntry
 	var secrets EntrySecrets
 	if !peerIDShape.MatchString(in.ServiceID) {
@@ -239,7 +246,7 @@ func (s *Store) enterWithProof(ctx context.Context, v Verifier, op, key string, 
 		if err := consumeChallenge(ctx, tx, in.ChallengeID, now); err != nil {
 			return nil, err
 		}
-		sess, err := enter(ctx, tx, self, now)
+		sess, replaced, err := enter(ctx, tx, self, now)
 		if err != nil {
 			return nil, err
 		}
@@ -250,7 +257,7 @@ func (s *Store) enterWithProof(ctx context.Context, v Verifier, op, key string, 
 		if err != nil {
 			return nil, err
 		}
-		entry.Rotated = rotated
+		entry.Rotated, entry.Replaced = rotated, replaced
 		secrets = issued
 		return entry, nil
 	}
@@ -406,11 +413,24 @@ func lookupToken(ctx context.Context, q querier, token string) (storedToken, err
 	return t, nil
 }
 
-// tokenBinding returns what a valid token stands for at now, or
-// ErrTokenInvalid. Valid means unexpired, its session active at the token's
-// generation, the session bound to the agent's current linked credential and
-// the agent still a member.
+// tokenBinding returns what a valid token of a confirmed session stands for
+// at now, ErrTokenInvalid, or ErrNotConfirmed for a valid token whose session
+// ConfirmToken has not confirmed.
 func tokenBinding(ctx context.Context, q querier, token string, now time.Time) (TokenBinding, error) {
+	b, err := boundToken(ctx, q, token, now)
+	if err != nil {
+		return TokenBinding{}, err
+	}
+	if !b.confirmed {
+		return TokenBinding{}, fmt.Errorf("session %s: %w", b.SessionID, ErrNotConfirmed)
+	}
+	return b, nil
+}
+
+// boundToken is tokenBinding for a session confirmed or not. Valid means
+// unexpired, its session active at the token's generation, the session bound
+// to the agent's current linked credential and the agent still a member.
+func boundToken(ctx context.Context, q querier, token string, now time.Time) (TokenBinding, error) {
 	t, err := lookupToken(ctx, q, token)
 	if err != nil {
 		return TokenBinding{}, err
@@ -439,11 +459,12 @@ func tokenBinding(ctx context.Context, q querier, token string, now time.Time) (
 	}
 	return TokenBinding{AgentID: sess.AgentID, TeamID: sess.TeamID, SessionID: sess.ID, Generation: sess.Generation,
 		Role: sess.Role, HubID: agent.Linked.HubID, UserID: agent.Linked.UserID, TokenID: sess.TokenID,
-		ExpiresAt: t.expiresAt}, nil
+		ExpiresAt: t.expiresAt, confirmed: sess.Confirmed}, nil
 }
 
 // AuthenticateSessionToken returns what a valid session token stands for, or
-// ErrTokenInvalid. It reads one snapshot and writes nothing.
+// ErrTokenInvalid (ErrNotConfirmed before ConfirmToken). It reads one
+// snapshot and writes nothing.
 func (s *Store) AuthenticateSessionToken(ctx context.Context, token string) (TokenBinding, error) {
 	var b TokenBinding
 	err := s.snapshot(ctx, func(q querier) error {

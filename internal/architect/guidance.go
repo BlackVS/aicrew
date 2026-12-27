@@ -186,7 +186,7 @@ var commands = []command{
 			"request waits for a merge. If the command cannot connect, say so."},
 	{name: "arch-status", desc: "Say what each member of the crew is doing, and which looks stalled",
 		body: "Run `aicrew status`. For each team, say whether it is paused and why. For each member, say in words: " +
-			"its label and role, its `state` (working, waiting, paused, offline) and since when (`session.last_seen_at`, " +
+			"its label and role, its `state` (working, waiting, paused, offline, or unconfirmed: it entered, but never used its session, so its launcher may not have got the answer) and since when (`session.last_seen_at`, " +
 			"`session.last_waited_at` or `session.started_at`, against `read_at`), its open attempt (task, `state`, " +
 			"`phase`, and `updated_at`) or that it has none, its `unacknowledged` messages, and its own pause with " +
 			"the reason. Then name each member marked `stalled`: working or waiting with an open attempt unchanged " +

@@ -114,7 +114,8 @@ contract. A membership has at most one active session. The session's
 generation advances on resume, credential rotation rebind, role change,
 leave, membership removal and operator stop. Every aicrew mutation names the
 session ID and generation; a stale generation is refused with `context_stale`
-and changes nothing.
+and changes nothing. A session that its launcher never used is replaced by the
+same agent's next entry ("A session is confirmed by its token").
 
 - **Liveness is informational.** Heartbeats and suspected disconnects are
   reported to observers, but never free capacity, withdraw accepted work or
@@ -362,7 +363,7 @@ trusts a caller it is given, and a test enforces that.
 | `POST /v1/crew/token`, form-encoded | the proof, or the session token | RFC 8693 exchange: entry, resume or handle refresh ("Standards mapping"). |
 | `POST /v1/crew/invitations/begin`, JSON `{"code"}` | the invitation code; rate-limited | Begin redeeming an invitation. Reply: `challenge_id`, `hub_id`, `service_id`, `expires_at`. |
 | `POST /v1/crew/invitations/complete`, JSON `{"code", "challenge_id", "receipt"}` | the invitation code and an aimem receipt; rate-limited | Complete it. Reply: `agent_id`, `team_id`, `role`, `hub_id`, `user_id`, `created`, `rebound`, `rotated`; no secret. |
-| `GET /v1/crew/session` | `Authorization: Bearer` session token | The token's session, hub, user and token ID and expiry, `paused`, the operator's pause in force for the member (the team's or its own; absent when none), and `attempt`, the member's newest attempt as its worker that is not closed (`id`, `state`, `phase`, `task`, `branch`, `base_commit`, `process` {`repository`, `commit`, `manifest`} and `repository` {`kind`, `url`, `access`, `default_branch`}; `phase`, `branch` and `base_commit` are absent when empty, and `process` and `repository` when the attempt recorded none; the attempt is absent when there is none), which the turn loop reads for a worker's continuation. Changes nothing. |
+| `GET /v1/crew/session` | `Authorization: Bearer` session token | The token's session, hub, user and token ID and expiry, `paused`, the operator's pause in force for the member (the team's or its own; absent when none), and `attempt`, the member's newest attempt as its worker that is not closed (`id`, `state`, `phase`, `task`, `branch`, `base_commit`, `process` {`repository`, `commit`, `manifest`} and `repository` {`kind`, `url`, `access`, `default_branch`}; `phase`, `branch` and `base_commit` are absent when empty, and `process` and `repository` when the attempt recorded none; the attempt is absent when there is none), which the turn loop reads for a worker's continuation. The launcher also sends it right after an entry, as the first use of the token ("A session is confirmed by its token"). Changes nothing else. |
 | `POST /v1/crew/session/leave`, empty body or `{}` | `Authorization: Bearer` session token | Leave under the leave rules. |
 | `POST /v1/crew/attempts` | `Authorization: Bearer` session token | Begin an offer ("Attempt steps"). |
 | `POST /v1/crew/attempts/{id}/accept`, `/decline`, `/withdraw` | `Authorization: Bearer` session token | Begin an acceptance or a withdrawal, or record a decline. |
@@ -1441,9 +1442,10 @@ limit. While an entry's answer is lost, join repeats that entry with the same
 key until its challenge expires, since aicrewd answers a committed entry only
 so. A request already sent is not cut, so join's entry ends at the latest one
 request's own timeout after that. If no answer says what became of the entry,
-aicrewd may hold a session the home does not record and refuse later entries
-with `session_active`; the report then says so and names the operator's
-command that ends such a session ("Ending a member's session"). The join's exit and its
+aicrewd may hold a session the home does not record; the agent's next entry
+replaces it ("A session is confirmed by its token"). The report says so, and
+names the operator's command for an older aicrewd, which refuses that entry
+with `session_active` ("Ending a member's session"). The join's exit and its
 other steps are what they were without the name. In all of these the report
 prints `hub name: not ensured by this join:` with the reason, and the step
 where a person has one, before check's own `hub name:` section, which reads the
@@ -1645,18 +1647,80 @@ says whether the hub has taken it.
 - With an aimem hub older than 0.29.0 a long exchange can be held, and only
   the hub's administrator releases it.
 
+## A session is confirmed by its token
+
+An entry that aicrewd committed and whose answer never arrived leaves a
+session that the member's home does not record and nobody holds. The launcher
+repeats the entry for as long as its challenge lives (5 minutes), and aicrewd
+answers the repeat. After that, only a new entry can help.
+
+So every session starts **unconfirmed** (`sessions.confirmed`, store schema
+46, one-way: an older aicrewd refuses the store). The first request that
+carries its valid session token confirms it, once and for good: only a
+launcher that received the entry's answer has the token.
+
+| The agent's session in the team | Its launcher repeats the entry within the challenge | A new entry of the agent, from any host | A request with the session's valid token |
+| --- | --- | --- | --- |
+| none | makes the session | makes a session, unconfirmed | (there is no token) |
+| unconfirmed | the same session with fresh secrets, still unconfirmed | **ends the session and makes a new one**, in one transaction | confirms it, then does what it asks |
+| confirmed, at work or silent for any time | the same session with fresh secrets | `session_active`; nothing changes, the challenge is not used up, and aimem is not asked | does what it asks |
+| ended | `context_stale` | makes a session, unconfirmed | `invalid_token`; nothing is confirmed |
+
+- **What counts as the token.** Every route that takes the session token, in
+  the `Authorization` header or in the form of the handle refresh, whatever
+  the route then answers. The repeat of an entry, a resume, a proof, an
+  introspection by the hub and a read by the operator do not count. A resume
+  neither sets nor clears the mark.
+- **One place.** aicrewd confirms before the route's handler runs. When the
+  confirmation cannot be written, the request is refused with the retryable
+  `identity_unavailable` and nothing of it happens. No operation of the store
+  acts for the token of an unconfirmed session, so a route that left the
+  confirmation out would refuse every such request.
+- **Two launchers of one agent.** The first whose token reaches aicrewd keeps
+  its session. The entry checks the mark again in its own transaction, so a
+  session confirmed while the entry's proof is redeemed stays, and the entry
+  is refused `session_active`. A launcher whose session was replaced gets
+  `invalid_token`, exits, and enters anew when its service starts it again;
+  it is then refused if the other one is at work.
+- **The launcher** uses the token right after its home recorded the session
+  and before it asks aimem (`GET /v1/crew/session`), so a session can be
+  replaced only for a moment after its entry. If aicrewd does not answer that
+  request three times, the launcher goes on, and its next request confirms.
+  A launcher of release 0.13.0 or older sends no such request. Its first use
+  of the token is the first other request of `serve`, soon after the entry, or
+  for `aicrew-agent session start` of a member that is no coordinator the
+  first renewal of the handle, about 10 minutes after it. A
+  second copy of the agent that enters in that time takes the session over.
+- **Only the same agent.** A coordinator's unconfirmed session still keeps
+  another coordinator agent out with `coordinator_active`.
+- **What the replaced session leaves** is what "Ending a member's session"
+  says under "What the member worked on stays". Its end is the event
+  `member.changed` with the change `ended`, whose `actor` is `session:` and
+  the ID of the session that replaced it; the entry's audit row names the
+  replaced session as `replaced`.
+- **What the operator sees.** The member's `state` is `unconfirmed`, however
+  long ago it entered, and its session carries `unconfirmed: true`.
+- **The upgrade** counts every session that is there as confirmed, so no
+  member at work can be replaced by it. A member that is locked out at that
+  moment stays so until the operator ends its session.
+
+This covers one lost answer, or one link that is away for any time, before
+the launcher used its token. A launcher that used its token and whose home
+then lost the record of the session is not covered: aicrewd cannot tell it
+from a member at work, and the operator ends that session.
+
 ## Ending a member's session
 
 `aicrew member end-session --team-name TEAM --agent MEMBER` (the operator's
 `POST /v1/admin/member/end-session`) ends a present member's active session.
 The member stays in the team, with its hub name and its rights.
 
-**What it is for.** An entry that aicrewd committed and whose answer never
-arrived leaves a session that the member's home does not record. The launcher
-repeats the entry for as long as its challenge lives (5 minutes), and aicrewd
-answers the repeat. A link that is away for longer, by one fault, keeps the
-member out: sessions do not expire, and every later entry is refused
-`session_active`. The refusal names this command.
+**What it is for.** Sessions do not expire. A confirmed session whose launcher
+is gone, and which the member's home does not record (a home restored from an
+older copy, or moved to another host), keeps the member out: every later entry
+is refused `session_active`. The refusal names this command. A session that
+was entered and never used needs no command ("A session is confirmed by its
+token"), except one from before aicrewd's upgrade to schema 46.
 
 **Which session.** The command reads the team's state, prints the member's
 active session (its ID, its start and when aicrewd last heard from it), and
@@ -1679,8 +1743,8 @@ An end is the event
 credential, which does not say which person used it.
 
 **A session that a launcher holds is ended too.** aicrewd cannot tell for
-certain that nobody holds it: an entry counts as heard from, so the team's
-state shows a locked-out member as `working` for 30 minutes. A launcher whose
+certain that nobody holds it: a session last heard from less than 30 minutes
+ago shows as `working`. A launcher whose
 session was ended can do nothing in the team from then on. It finds out when
 it next renews its session's handle, within about 10 minutes; it then ends its
 running turn and exits, and enters anew when its service starts it again. A

@@ -57,6 +57,17 @@ func (e *apiEnv) exec(t *testing.T, stmt string) {
 	}
 }
 
+// sendRoute asks route with token, without a body or a key: whatever it
+// answers, it was asked with that token.
+func (e *apiEnv) sendRoute(t *testing.T, route, token string) reply {
+	t.Helper()
+	method, path, _ := strings.Cut(route, ":")
+	if path == TokenPath {
+		return e.exchange(t, "refresh", refreshForm(token))
+	}
+	return e.send(t, method, strings.Replace(path, "{id}", "01a2b39b-e8c5-7000-a61b-61826dd02b31", 1), "", "", token, "")
+}
+
 // Every member route of the route table is in one of the two lists, so a new
 // one fails here until it is put in one, and does then what its list says:
 // each entry replaces the last one's session exactly when nothing confirmed
@@ -86,16 +97,7 @@ func TestEveryTokenRouteConfirms(t *testing.T) {
 			e := setupAPI(t)
 			entry := e.enter(t, "enter")
 			token := entry.body["access_token"].(string)
-			method, path, _ := strings.Cut(route, ":")
-			path = strings.Replace(path, "{id}", "01a2b39b-e8c5-7000-a61b-61826dd02b31", 1)
-			var got reply
-			if path == TokenPath {
-				got = e.exchange(t, "refresh", refreshForm(token))
-			} else {
-				// No body and no key: whatever the route answers, it was asked
-				// with a valid token.
-				got = e.send(t, method, path, "", "", token, "")
-			}
+			got := e.sendRoute(t, route, token)
 			if got.status == http.StatusNotFound && got.body["code"] == "not_found" {
 				t.Fatalf("the route was not reached: %s", got.raw)
 			}
@@ -195,6 +197,11 @@ func TestConfirmationThatFailsRefusesTheRequest(t *testing.T) {
 		refused(t, got, http.StatusServiceUnavailable, "identity_unavailable")
 		if got.body["retryable"] != true || (name == "refresh") != (got.body["error"] == "temporarily_unavailable") {
 			t.Fatalf("%s: %s", name, got.raw)
+		}
+	}
+	for _, route := range tokenRoutes {
+		if got := e.sendRoute(t, route, token); got.status != http.StatusServiceUnavailable || got.body["code"] != "identity_unavailable" || got.body["retryable"] != true {
+			t.Errorf("%s: %d %s", route, got.status, got.raw)
 		}
 	}
 	if sess := e.memberSession(t, entry); sess.State != store.SessionActive || sess.Confirmed {

@@ -72,6 +72,15 @@ func (e *entries) use(sec EntrySecrets) error {
 	return err
 }
 
+func (e *entries) coordinatorGeneration() int64 {
+	e.Helper()
+	team, err := e.s.GetTeam(context.Background(), e.tm.ID)
+	if err != nil {
+		e.Fatal(err)
+	}
+	return team.CoordinatorGeneration
+}
+
 func (e *entries) session(id string) Session {
 	e.Helper()
 	sess, err := e.s.GetSession(context.Background(), id)
@@ -184,8 +193,13 @@ func TestEntryReplacesAnUnconfirmedSession(t *testing.T) {
 	for _, role := range []Role{RoleWorker, RoleCoordinator, RoleIndependent} {
 		t.Run(string(role), func(t *testing.T) {
 			e := newEntries(t, role)
+			before := e.coordinatorGeneration()
 			r1 := e.request()
 			one, sec1 := e.mustSend(r1)
+			if !handleActive(t, e.s, sec1.Handle) || e.session(one.Session.ID).Confirmed {
+				t.Fatal("an unconfirmed session's handle is not active, or its introspection confirmed the session")
+			}
+			first := e.coordinatorGeneration()
 			*e.now = e.now.Add(time.Minute)
 			two, sec2 := e.mustSend(e.request())
 			s1, s2 := one.Session.ID, two.Session.ID
@@ -212,11 +226,15 @@ func TestEntryReplacesAnUnconfirmedSession(t *testing.T) {
 			if err := e.use(sec2); err != nil {
 				t.Fatal(err)
 			}
+			// A coordinator's start moves the team's generation by one, and so
+			// does its end: a replacement moves it by two.
+			start, replacement := int64(0), int64(0)
 			if role == RoleCoordinator {
-				team, err := e.s.GetTeam(context.Background(), e.tm.ID)
-				if err != nil || team.CoordinatorGeneration != two.Session.CoordinatorGeneration {
-					t.Fatalf("the coordinator's generation is %d, the team's %d, %v", two.Session.CoordinatorGeneration, team.CoordinatorGeneration, err)
-				}
+				start, replacement = 1, 2
+			}
+			now := e.coordinatorGeneration()
+			if first != before+start || now != first+replacement || role == RoleCoordinator && two.Session.CoordinatorGeneration != now {
+				t.Fatalf("the team's coordinator generation went %d, %d, %d; the session has %d", before, first, now, two.Session.CoordinatorGeneration)
 			}
 		})
 	}
@@ -625,6 +643,43 @@ func TestReplacedSessionMakesItsOfferStale(t *testing.T) {
 	if _, err := x.release(t, "release", offered); err != nil {
 		t.Fatalf("the coordinator withdraws it: %v", err)
 	}
+}
+
+// A coordinator whose entry was lost and replaced finds an earlier session's
+// offer as after any coordinator change: stale, announced once at each start,
+// and released by the coordinator.
+func TestReplacedCoordinatorFencesOffersAsAnyChange(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTemp(t)
+	x := newExecTeam(t, s)
+	offered := x.offer(t, "offer", "task-1")
+	if _, err := s.StopSession(ctx, operator(t), "stop", x.lead.sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	for i, key := range []string{"lost", "found"} {
+		old := x.lead.sess
+		var err error
+		if x.lead.sess, err = s.StartSession(ctx, x.lead.caller, key, x.tm.ID); err != nil {
+			t.Fatalf("%s: %v", key, err)
+		}
+		// The end of old and this start: one each.
+		if got := x.lead.sess.CoordinatorGeneration - old.CoordinatorGeneration; got != 2 {
+			t.Fatalf("%s: the coordinator generation moved by %d, want 2", key, got)
+		}
+		n := staleNotices(t, s, offered.ID)
+		if len(n) != i+1 {
+			t.Fatalf("%s: %d stale notices, want %d", key, len(n), i+1)
+		}
+		checkStaleNotice(t, n[i], x, offered, "made under an earlier coordinator session")
+	}
+	confirmStarted(t, s, x.lead.sess)
+	if _, err := s.AcceptOffer(ctx, x.builder.caller, x.port, "accept", offered.ID, x.acceptReq()); !errors.Is(err, ErrOfferStale) {
+		t.Fatalf("the accept: %v", err)
+	}
+	if _, err := x.release(t, "release", offered); err != nil {
+		t.Fatalf("the release: %v", err)
+	}
+	x.accept(t, "accept-again", x.offer(t, "offer-again", "task-1"))
 }
 
 // Schema 46 counts every session of an older store as confirmed, so that the

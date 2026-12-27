@@ -143,9 +143,22 @@ func TestTwoLaunchersOfOneAgent(t *testing.T) {
 		if err := one.bind(ctx); codeOf(err) != "invalid_token" {
 			t.Fatalf("the first: %v", err)
 		}
+		// Its home had recorded the session before the token was refused. The
+		// next start finds that record ended, forgets it and enters anew.
+		recorded := func(want string) {
+			t.Helper()
+			if st, ok, err := LoadState(c.cfg.Home); err != nil || !ok || st.SessionID != want {
+				t.Fatalf("the home records %+v, %v, %v; want session %s", st, ok, err, want)
+			}
+		}
+		recorded(one.SessionID())
 		again := c.engine(t)
 		if err := again.Start(ctx); err != nil {
 			t.Fatalf("the first, started again: %v", err)
+		}
+		recorded(again.SessionID())
+		if sess := c.sessionOf(t, again.SessionID()); again.SessionID() == one.SessionID() || sess.State != store.SessionActive || !sess.Confirmed {
+			t.Fatalf("the first, started again, holds %+v", sess)
 		}
 		if err := two.bind(ctx); codeOf(err) != "invalid_token" {
 			t.Fatalf("the second: %v", err)

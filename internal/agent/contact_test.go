@@ -566,7 +566,7 @@ func TestContactOfALocalCause(t *testing.T) {
 // failingCrew answers the engine's first requests of one kind itself.
 type failingCrew struct {
 	*Crew
-	at    string // challenge, entry or refresh
+	at    string // challenge, entry, refresh or leave
 	errs  []error
 	after func(n int) // after the nth failure was answered
 	n     int
@@ -599,6 +599,43 @@ func (f *failingCrew) Refresh(ctx context.Context, key, token, hub string) (Hand
 		return Handle{}, err
 	}
 	return f.Crew.Refresh(ctx, key, token, hub)
+}
+
+func (f *failingCrew) Leave(ctx context.Context, key, token string) (Session, error) {
+	if err := f.fail("leave"); err != nil {
+		return Session{}, err
+	}
+	return f.Crew.Leave(ctx, key, token)
+}
+
+// A leave that aicrewd takes, and one it does not answer in all the tries:
+// the launcher's and join's.
+func TestContactOfALeave(t *testing.T) {
+	ctx := context.Background()
+	for name, leave := range map[string]func(*Engine) error{
+		"the launcher's": func(e *Engine) error { return e.Leave(ctx) },
+		"join's":         func(e *Engine) error { return joinLeave(e)(ctx) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := setupCrew(t)
+			e := c.engine(t)
+			if err := e.Start(ctx); err != nil {
+				t.Fatal(err)
+			}
+			e.Sleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
+			e.Crew = &failingCrew{Crew: e.Crew.(*Crew), at: "leave", errs: slices.Repeat([]error{unreachable()}, leaveAttempts)}
+			if err := leave(e); err == nil {
+				t.Fatal("the leave without an answer succeeded")
+			}
+			if r := c.says(t, JoinEntryUnknown, contactRetrying); r.Request != askLeave || r.Code != "" {
+				t.Fatalf("the report: %+v", r)
+			}
+			if err := leave(e); err != nil {
+				t.Fatal(err)
+			}
+			c.says(t, JoinNotInSession, contactLeft)
+		})
+	}
 }
 
 // The three loops that wait for aicrewd: each failed try is recorded, once,
@@ -670,6 +707,87 @@ func TestContactInTheRetryLoops(t *testing.T) {
 				t.Fatalf("the stop was recorded: %s", after)
 			}
 			_ = e
+		})
+	}
+}
+
+// A home that records a session of another agent: a start takes it for
+// none, and its own refused entry is recorded beside it.
+func TestContactBesideAnotherAgentsSession(t *testing.T) {
+	c := setupCrew(t)
+	if err := putRecord(c.cfg.Home, State{AgentID: "another", TeamID: c.cfg.TeamID, SessionID: "s-other"}); err != nil {
+		t.Fatal(err)
+	}
+	c.removeMember(t)
+	if err := c.engine(t).Start(context.Background()); codeOf(err) != "role_forbidden" {
+		t.Fatalf("the start: %v", err)
+	}
+	c.recorded(t, "s-other")
+	c.says(t, JoinEntryRefused, contactRefused)
+}
+
+// A refresh that aicrewd refuses for good, with a code that no resume
+// follows.
+func TestContactOfARefusedRefresh(t *testing.T) {
+	c := setupCrew(t)
+	e := c.engine(t)
+	if err := e.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	e.Crew = &failingCrew{Crew: e.Crew.(*Crew), at: "refresh", errs: []error{&Refusal{Status: 403, Code: "role_forbidden"}}}
+	if err := e.refresh(context.Background()); codeOf(err) != "role_forbidden" {
+		t.Fatalf("the refresh: %v", err)
+	}
+	if r := c.says(t, JoinEntryRefused, contactRefused); r.Request != askRefresh || r.Session != e.SessionID() {
+		t.Fatalf("the report: %+v", r)
+	}
+}
+
+// secondProofFails is a home's aimem that gives one proof and no other.
+type secondProofFails struct {
+	Aimem
+	n *int
+}
+
+func (p secondProofFails) Proof(ctx context.Context, a, b, c string) (string, error) {
+	if *p.n++; *p.n > 1 {
+		return "", errAimem
+	}
+	return p.Aimem.Proof(ctx, a, b, c)
+}
+
+// aicrewd refuses a proof, and aimem gives no other for the same challenge.
+func TestContactOfARenewedProofThatFails(t *testing.T) {
+	home := t.TempDir()
+	e := (&entryStub{entry: always(400, badProof)}).engine(t, home)
+	e.EntryLimit = 2 * time.Hour
+	proofs := 0
+	e.Aimem = secondProofFails{e.Aimem, &proofs}
+	if err := e.enter(context.Background(), ""); !errors.Is(err, errAimem) || proofs != 2 {
+		t.Fatalf("the entry: %v after %d proofs", err, proofs)
+	}
+	if got := lastContact(t, home); got.Outcome != contactLocal || got.Cause != causeProof || got.Request != askEntry {
+		t.Fatalf("recorded %+v", got)
+	}
+}
+
+// The next contact as it is recorded: the engine's plan, held to what a
+// reader takes when this host's clock is far from aicrewd's.
+func TestContactDue(t *testing.T) {
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	for name, tc := range map[string]struct{ handleEnd, want time.Time }{
+		"as planned":       {now.Add(15 * time.Minute), now.Add(10 * time.Minute)},
+		"already past":     {now.Add(-time.Hour), now.Add(refreshFloor)},
+		"over a day ahead": {now.Add(72 * time.Hour), now.Add(maxDue)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := (&entryStub{}).engine(t, t.TempDir())
+			e.Now = func() time.Time { return now }
+			e.handleAt, e.handleEnd, e.tokenEnds = now, tc.handleEnd, now.Add(100*time.Hour)
+			e.contact(Contact{Outcome: contactEntered, Request: askEntry, Session: "s1"})
+			if got := lastContact(t, e.Cfg.Home); !got.Due.Equal(tc.want) {
+				t.Fatalf("due %s, want %s", got.Due, tc.want)
+			}
 		})
 	}
 }

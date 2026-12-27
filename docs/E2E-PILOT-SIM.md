@@ -1078,7 +1078,11 @@ ended:
    aicrewd is stopped as the installer's install-only upgrade asks, and
    then starts aicrewd. The installer keeps a backup of the store and of
    the configuration and the old binaries as `.prev`; the runner checks
-   that they are there and that aicrewd runs this tree's build.
+   that they are there and that aicrewd runs this tree's build. The members
+   still run the previous release. The independent member's container is then
+   restarted: its old launcher leaves and enters the new aicrewd, and the
+   team's state must show another session of it that is not `unconfirmed`
+   (CREW-CONTRACT.md, "A session is confirmed by its token").
 3. For each member, this tree's files are copied into its running
    container, `boot.sh` runs as the member, and the container restarts.
    The runner checks the new `aicrew-agent`'s digest, waits for serve's

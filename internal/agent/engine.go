@@ -347,19 +347,20 @@ func (e *Engine) bind(ctx context.Context) error {
 	return e.record(path)
 }
 
-// confirm confirms the held session with aicrewd. A refusal means that the
-// session is no longer this launcher's: another entry of the agent replaced
-// it, or another client resumed it. When aicrewd does not answer, or not now,
-// the launcher goes on, and its next request with the token confirms.
+// confirm confirms the held session with aicrewd. A refused token means that
+// the session is no longer this launcher's: another entry of the agent
+// replaced it, or another client resumed it. Whatever else keeps aicrewd from
+// answering, the launcher goes on, and its next request with the token
+// confirms: this request alone never keeps a member out.
 func (e *Engine) confirm(ctx context.Context) error {
 	for attempt := 0; ; attempt++ {
 		err := e.Crew.Confirm(ctx, e.token)
 		switch {
 		case err == nil:
 			return nil
-		case !Retryable(err):
+		case codeOf(err) == "invalid_token":
 			return fmt.Errorf("the session was entered, but its token is refused: %w", err)
-		case attempt+1 >= confirmAttempts:
+		case !Retryable(err) || attempt+1 >= confirmAttempts:
 			e.Log.Warn("aicrewd did not confirm the session; the next request does", "session", e.session.ID, "reason", reason(err))
 			return nil
 		}

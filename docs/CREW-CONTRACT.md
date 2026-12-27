@@ -1684,8 +1684,10 @@ launcher that received the entry's answer has the token.
   it is then refused if the other one is at work.
 - **The launcher** uses the token right after its home recorded the session
   and before it asks aimem (`GET /v1/crew/session`), so a session can be
-  replaced only for a moment after its entry. If aicrewd does not answer that
-  request three times, the launcher goes on, and its next request confirms.
+  replaced only for a moment after its entry. If aicrewd refuses the token, the
+  session was replaced and the start fails. If aicrewd does not answer three
+  times, or refuses the request for another reason, the launcher goes on, and
+  its next request confirms.
   A launcher of release 0.13.0 or older sends no such request. Its first use
   of the token is the first other request of `serve`, soon after the entry, or
   for `aicrew-agent session start` of a member that is no coordinator the

@@ -267,6 +267,7 @@ func TestConfirmAfterTheEntry(t *testing.T) {
 		"its answer lost":           {[]error{unreachable()}, 2, "", "confirm confirm open"},
 		"not now, then answered":    {[]error{busy, unreachable()}, 3, "", "confirm confirm confirm open"},
 		"never answered":            {[]error{unreachable(), busy, unreachable()}, 3, "", "confirm confirm confirm open"},
+		"refused for the request":   {[]error{refused("not_found", false)}, 1, "", "confirm open"},
 		"replaced":                  {[]error{refused("invalid_token", false)}, 1, "invalid_token", "confirm"},
 		"replaced, after an outage": {[]error{unreachable(), refused("invalid_token", false)}, 2, "invalid_token", "confirm confirm"},
 	} {

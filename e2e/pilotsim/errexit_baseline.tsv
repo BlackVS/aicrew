@@ -164,6 +164,8 @@ H7	scripts/pilot-sim.sh	[ "$(installed "$svc" member /home/member/.local/bin/aic
 H2	scripts/pilot-sim.sh	mcheck "$role" > "$OUT/upgrade-check-$role.json" || fail "aicrew-agent check is not green in $svc after the upgrade ($OUT/upgrade-check-$role.json)"
 H2	scripts/pilot-sim.sh	python3 "$SIM/smoke.py" check "$OUT/upgrade-check-$role.json" "$PILOTSIM_AISKILLS_VERSION" || fail "$svc's check report after the upgrade ($OUT/upgrade-check-$role.json)"
 H2	scripts/pilot-sim.sh	python3 "$SIM/bringup.py" denyrules "$OUT/upgrade-check-$role.json" || fail "$svc's check after the rerun and the restart says that managed deny rules are missing ($OUT/upgrade-check-$role.json)"
+H2	scripts/pilot-sim.sh	entered_anew() { local now; now=$(indep_held) && [ "$now" != "$before" ]; }
+H2	scripts/pilot-sim.sh	op aicrew team state --team "$TEAM_ID" > "$OUT/upgrade-state.json" && python3 -c 'import json,sys s = [m.get("session") for m in json.load(open(sys.argv[1]))["members"] if m["label"] == "independent"][0] sys.exit(1) if not s or s.get("unconfirmed") else print(s["id"])' "$OUT/upgrade-state.json"
 H2	scripts/pilot-sim.sh	cur=$(dc logs --no-color --since "$2" "$svc" 2>&1 || true)
 H2	scripts/pilot-sim.sh	if [ "$probe" != "no probe line" ] && grep -q -e 'msg="the turn loop runs"' -e 'member.sh: serve exited' <<<"$log"; then
 H6	scripts/pilot-sim.sh	echo "serve's log since the restart says the turn loop runs: $(grep -q 'msg="the turn loop runs"' <<<"$log" && echo yes || echo no) (the loop's line or serve's exit within 120 s: $settled)"

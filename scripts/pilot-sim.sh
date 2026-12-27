@@ -1554,6 +1554,7 @@ upgrade() {
   op sh -c 'ls "$HOME"/aicrew/lib/aicrew.db.backup-* "$HOME"/aicrew/bin/aicrewd.prev' >/dev/null 2>&1 ||
     fail "the installer left no store backup and no aicrewd.prev in sim-aicrewd"
   ev observation task="$TASK" what="aicrewd upgraded from $PREVIOUS to this tree's build by install-aicrewd.sh; the store backup and aicrewd.prev are kept"
+  old_launcher_enters
   for role in coordinator worker indep; do
     svc=sim-$role
     step "the upgrade: $svc's aicrew-agent $PREVIOUS to this tree's build, through boot.sh"
@@ -1596,6 +1597,26 @@ upgrade() {
   same "$CYC/upgrade-before" "$CYC/upgrade-after"
   [ -z "$BELOW" ] || below_turn_and_fix
   for role in coordinator worker indep; do member resume "$role"; done
+}
+# old_launcher_enters: the independent member's launcher, still $PREVIOUS,
+# starts anew against this tree's aicrewd: it leaves its session and enters
+# another one, which its own requests confirm (CREW-CONTRACT.md, "A session is
+# confirmed by its token").
+old_launcher_enters() {
+  local before
+  step "the upgrade: sim-indep's aicrew-agent $PREVIOUS enters the upgraded aicrewd anew"
+  before=$(indep_held) || fail "the independent member has no confirmed session after aicrewd's upgrade ($OUT/upgrade-state.json)"
+  dc restart -t 30 sim-indep >/dev/null
+  entered_anew() { local now; now=$(indep_held) && [ "$now" != "$before" ]; }
+  waitfor "sim-indep in another session, confirmed, on aicrew-agent $PREVIOUS" 180 entered_anew
+  ev observation task="$TASK" what="sim-indep's aicrew-agent $PREVIOUS entered the upgraded aicrewd anew, and its requests confirmed the session"
+}
+# indep_held: the ID of the independent member's session, which must be
+# confirmed. The members are paused here, so their state says only that.
+indep_held() {
+  op aicrew team state --team "$TEAM_ID" > "$OUT/upgrade-state.json" && python3 -c 'import json,sys
+s = [m.get("session") for m in json.load(open(sys.argv[1]))["members"] if m["label"] == "independent"][0]
+sys.exit(1) if not s or s.get("unconfirmed") else print(s["id"])' "$OUT/upgrade-state.json"
 }
 # below_check ROLE SINCE STARTED (-below-minimum): what the member's serve
 # does after the restart (at SINCE, when $SECONDS was STARTED), recorded and

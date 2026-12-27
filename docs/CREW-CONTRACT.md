@@ -1442,8 +1442,8 @@ key until its challenge expires, since aicrewd answers a committed entry only
 so. A request already sent is not cut, so join's entry ends at the latest one
 request's own timeout after that. If no answer says what became of the entry,
 aicrewd may hold a session the home does not record and refuse later entries
-with `session_active`; the report then says so instead of a step, since no
-command ends such a session yet. The join's exit and its
+with `session_active`; the report then says so and names the operator's
+command that ends such a session ("Ending a member's session"). The join's exit and its
 other steps are what they were without the name. In all of these the report
 prints `hub name: not ensured by this join:` with the reason, and the step
 where a person has one, before check's own `hub name:` section, which reads the
@@ -1644,6 +1644,61 @@ says whether the hub has taken it.
   name is still active on the hub, the hub's administrator disables it.
 - With an aimem hub older than 0.29.0 a long exchange can be held, and only
   the hub's administrator releases it.
+
+## Ending a member's session
+
+`aicrew member end-session --team-name TEAM --agent MEMBER` (the operator's
+`POST /v1/admin/member/end-session`) ends a present member's active session.
+The member stays in the team, with its hub name and its rights.
+
+**What it is for.** An entry that aicrewd committed and whose answer never
+arrived leaves a session that the member's home does not record. The launcher
+repeats the entry for as long as its challenge lives (5 minutes), and aicrewd
+answers the repeat. A link that is away for longer, by one fault, keeps the
+member out: sessions do not expire, and every later entry is refused
+`session_active`. The refusal names this command.
+
+**Which session.** The command reads the team's state, prints the member's
+active session (its ID, its start and when aicrewd last heard from it), and
+sends that ID. The route ends the session it is given and never chooses one:
+
+| The named session | Answer |
+| --- | --- |
+| is the member's active one | `ended: true` |
+| has ended, and the member holds no other | `ended: false`; nothing changes, and the command exits 0 |
+| has ended, and the member holds another | `409 revision_conflict`; the other one stays |
+| is unknown, or another member's or team's; the agent is no present member | `404 not_found` |
+| is absent, empty or `null` | `400 invalid_request` |
+
+One run ends only the session it showed. A repeat reads the state anew and ends
+the session the member holds then, which can be one it has just entered. So
+after a lost answer or a conflict, look first: `aicrew team state` shows the
+member's session. Repeat the command only if its ID is still the one to end.
+An end is the event
+`member.changed` with the change `stopped`; its `actor` is the operator
+credential, which does not say which person used it.
+
+**A session that a launcher holds is ended too.** aicrewd cannot tell for
+certain that nobody holds it: an entry counts as heard from, so the team's
+state shows a locked-out member as `working` for 30 minutes. A launcher whose
+session was ended can do nothing in the team from then on. It finds out when
+it next renews its session's handle, within about 10 minutes; it then ends its
+running turn and exits, and enters anew when its service starts it again. A
+restart of the service does the same at once.
+
+**What the member worked on stays:**
+- A running attempt stays running and keeps its task. The member's next
+  session continues it. A requested stop stays requested.
+- An offer that the member had not accepted becomes stale, as after any change
+  of its session: the coordinator withdraws it and offers the task again.
+- Ending a coordinator's session makes its open offers stale. The workers'
+  running attempts go on.
+- A step on its way to the hub is refused there and settles as refused. A work
+  update that the hub refused without moving anything stays pending until its
+  holder supersedes it ("Superseding a stuck update").
+
+**What it is not.** Removing the member also ends the session, but the member
+is then out of the team until it is invited again.
 
 ## Removing a member and moving an agent
 

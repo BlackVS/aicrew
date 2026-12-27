@@ -202,7 +202,8 @@ func TestEntryLimit(t *testing.T) {
 				return
 			}
 			var x *entryEnded
-			if !errors.As(err, &x) || x.lost != tc.lost || (lostEntry(err) != "") != tc.lost {
+			if !errors.As(err, &x) || x.lost != tc.lost || (lostEntry(err) != "") != tc.lost ||
+				strings.Contains(lostEntry(err), "aicrew member end-session --team-name TEAM --agent AGENT") != tc.lost {
 				t.Fatalf("ended with %v (%+v)", err, x)
 			}
 		})

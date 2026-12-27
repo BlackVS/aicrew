@@ -96,7 +96,9 @@ var sessionRefusals = map[string]struct {
 		"The agent cannot enter this team or resume this session.",
 		"Use the agent's own team and session, or ask the operator for a membership."},
 	"session_active": {http.StatusConflict, "invalid_request", false,
-		"The agent already has an active session in this team.", "Resume that session with a new proof."},
+		"The agent already has an active session in this team.",
+		"If another launcher of this agent is at work, it holds that session. Otherwise ask the operator to end it: " +
+			"aicrew member end-session --team-name TEAM --agent AGENT."},
 	"coordinator_active": {http.StatusConflict, "invalid_request", false,
 		"The team already has an active coordinator session.", "Wait for that session to end, or ask the operator."},
 	"context_stale": {http.StatusForbidden, "invalid_request", false,

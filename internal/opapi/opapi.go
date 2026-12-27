@@ -351,6 +351,8 @@ const (
 	MemberResumePath = "/v1/admin/member/resume" // POST
 	MemberNudgePath  = "/v1/admin/member/nudge"  // POST
 	MemberRemovePath = "/v1/admin/member/remove" // POST
+
+	MemberEndSessionPath = "/v1/admin/member/end-session" // POST
 )
 
 // TeamStatesPath is every team's state, or one team's with ?team=ID: the
@@ -402,6 +404,23 @@ type PauseResult struct {
 type MemberRemoveRequest struct {
 	TeamID  string `json:"team_id"`
 	AgentID string `json:"agent_id"`
+}
+
+// MemberEndSessionRequest ends one session of a member. The session is
+// always named: the route never picks the active one itself.
+type MemberEndSessionRequest struct {
+	TeamID    string `json:"team_id"`
+	AgentID   string `json:"agent_id"`
+	SessionID string `json:"session_id"`
+}
+
+// MemberSessionEnd answers it. Ended is false when the session had ended
+// before and the member holds no other: nothing changed then.
+type MemberSessionEnd struct {
+	TeamID    string `json:"team_id"`
+	AgentID   string `json:"agent_id"`
+	SessionID string `json:"session_id"`
+	Ended     bool   `json:"ended"`
 }
 
 // The states of a removed member's hub name, as the hub answered this very

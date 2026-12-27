@@ -146,7 +146,7 @@ func startSessionTx(ctx context.Context, tx *sql.Tx, c Caller, teamID string, no
 	if err != nil {
 		return Session{}, err
 	}
-	return sess, journalMemberChange(ctx, tx, sess, "started", now)
+	return sess, journalMemberChange(ctx, tx, sess, "started", "", now)
 }
 
 type sessionRef struct {
@@ -212,7 +212,7 @@ func resumeSessionTx(ctx context.Context, tx *sql.Tx, c Caller, sessionID string
 	if err != nil {
 		return Session{}, err
 	}
-	return resumed, journalMemberChange(ctx, tx, resumed, "resumed", now)
+	return resumed, journalMemberChange(ctx, tx, resumed, "resumed", "", now)
 }
 
 type sessionAt struct {
@@ -275,7 +275,7 @@ func leaveCommand(c Caller, key, sessionID string, generation int64) command {
 			if err != nil {
 				return nil, err
 			}
-			if err := endSession(ctx, tx, sess, SessionLeft, now); err != nil {
+			if err := endSession(ctx, tx, sess, SessionLeft, "", now); err != nil {
 				return nil, err
 			}
 			return getSession(ctx, tx, sessionID)
@@ -285,10 +285,56 @@ func leaveCommand(c Caller, key, sessionID string, generation int64) command {
 
 // StopSession ends an active session. Operator only.
 func (s *Store) StopSession(ctx context.Context, c Caller, key, sessionID string) (Session, error) {
+	return s.stopSession(ctx, c, key, sessionID, nil)
+}
+
+// errNothingToStop is a member without an active session, the named one
+// having ended before.
+var errNothingToStop = errors.New("the member has no active session")
+
+// StopMemberSession ends the named session of a team's current member, and
+// says whether this call ended it. Operator only. It never ends another
+// session than the named one: when that one has ended and the member holds a
+// newer one, it is ErrRevisionConflict. When the member holds none, nothing
+// changes and stopped is false. A session of another member or team, and a
+// member that was removed, are ErrNotFound.
+func (s *Store) StopMemberSession(ctx context.Context, c Caller, key, teamID, agentID, sessionID string) (sess Session, stopped bool, err error) {
+	sess, err = s.stopSession(ctx, c, key, sessionID, func(ctx context.Context, tx *sql.Tx) error {
+		if _, err := getMembership(ctx, tx, teamID, agentID); err != nil {
+			return err
+		}
+		named, err := getSession(ctx, tx, sessionID)
+		if err != nil {
+			return err
+		}
+		if named.TeamID != teamID || named.AgentID != agentID {
+			return fmt.Errorf("session %s of agent %s in team %s: %w", sessionID, agentID, teamID, ErrNotFound)
+		}
+		if named.State == SessionActive {
+			return nil
+		}
+		now, err := activeSession(ctx, tx, teamID, agentID)
+		switch {
+		case errors.Is(err, ErrNotFound):
+			return errNothingToStop
+		case err != nil:
+			return err
+		}
+		return fmt.Errorf("session %s had ended and the member now holds session %s, which was not ended: %w",
+			sessionID, now.ID, ErrRevisionConflict)
+	})
+	if errors.Is(err, errNothingToStop) {
+		return Session{}, false, nil
+	}
+	return sess, err == nil, err
+}
+
+func (s *Store) stopSession(ctx context.Context, c Caller, key, sessionID string,
+	check func(context.Context, *sql.Tx) error) (Session, error) {
 	var out Session
 	err := s.run(ctx, c, command{
 		op: opStopSession, scope: sessionID, key: key, input: sessionRef{SessionID: sessionID},
-		authorize: requireOperator, replayCheck: sessionStillAt,
+		authorize: requireOperator, replayCheck: sessionStillAt, check: check,
 		apply: func(ctx context.Context, tx *sql.Tx, now time.Time) (any, error) {
 			sess, err := getSession(ctx, tx, sessionID)
 			if err != nil {
@@ -297,7 +343,7 @@ func (s *Store) StopSession(ctx context.Context, c Caller, key, sessionID string
 			if sess.State != SessionActive {
 				return nil, fmt.Errorf("session %s is %s: %w", sessionID, sess.State, ErrContextStale)
 			}
-			if err := endSession(ctx, tx, sess, SessionStopped, now); err != nil {
+			if err := endSession(ctx, tx, sess, SessionStopped, c.String(), now); err != nil {
 				return nil, err
 			}
 			return getSession(ctx, tx, sessionID)
@@ -364,8 +410,9 @@ func currentSession(ctx context.Context, q querier, c Caller, sessionID string, 
 
 // endSession moves an active session to a final state and advances its
 // generation; ending a coordinator session advances the team's coordinator
-// generation too.
-func endSession(ctx context.Context, tx *sql.Tx, sess Session, state SessionState, now time.Time) error {
+// generation too. actor is who stopped it, for the event, "" for every other
+// end.
+func endSession(ctx context.Context, tx *sql.Tx, sess Session, state SessionState, actor string, now time.Time) error {
 	res, err := tx.ExecContext(ctx,
 		`UPDATE sessions SET state = ?, generation = generation + 1, updated_at = ?
 		 WHERE id = ? AND state = 'active'`,
@@ -383,7 +430,7 @@ func endSession(ctx context.Context, tx *sql.Tx, sess Session, state SessionStat
 	}
 	ended := sess
 	ended.Generation++
-	if err := journalMemberChange(ctx, tx, ended, string(state), now); err != nil {
+	if err := journalMemberChange(ctx, tx, ended, string(state), actor, now); err != nil {
 		return err
 	}
 	if sess.Role == RoleCoordinator {
@@ -403,7 +450,7 @@ func endActiveSession(ctx context.Context, tx *sql.Tx, teamID, agentID string, n
 	if err != nil {
 		return err
 	}
-	return endSession(ctx, tx, sess, SessionEnded, now)
+	return endSession(ctx, tx, sess, SessionEnded, "", now)
 }
 
 func bumpCoordinatorGeneration(ctx context.Context, tx *sql.Tx, teamID string) (int64, error) {

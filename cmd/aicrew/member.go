@@ -19,13 +19,15 @@ import (
 // API. pause and resume hold and release the member's turns; nudge writes
 // the operator's note into the member's inbox, which wakes it. --agent is
 // the member's agent ID or its label, as aicrew team state shows them.
-// remove ends the membership (memberremove.go).
+// remove ends the membership (memberremove.go); end-session ends the
+// member's active session (memberendsession.go).
 
 const memberUsage = `usage:
   aicrew member pause  (--team TEAM | --team-name NAME) --agent AGENT [--reason TEXT] [--wait [--wait-timeout 35m]]
   aicrew member resume (--team TEAM | --team-name NAME) --agent AGENT
   aicrew member nudge  (--team TEAM | --team-name NAME) --agent AGENT (--note TEXT | --note-file PATH|-)
   aicrew member remove (--team TEAM | --team-name NAME) --agent AGENT
+  aicrew member end-session (--team TEAM | --team-name NAME) --agent AGENT
 ` + connUsage
 
 // maxNoteFile bounds a note read from a file or standard input; aicrewd
@@ -70,7 +72,7 @@ func runMember(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 			(set["wait-timeout"] && (!*wait || !waitTimeoutOK(*waitFor))) {
 			return usage()
 		}
-	case "resume", "remove":
+	case "resume", "remove", "end-session":
 		if !allowedFlags(set, "team", "team-name", "agent") {
 			return usage()
 		}
@@ -98,6 +100,9 @@ func runMember(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	}
 	if verb == "remove" {
 		return removeMember(ctx, cl, team, *agent, stdout, stderr)
+	}
+	if verb == "end-session" {
+		return endMemberSession(ctx, cl, team, *agent, stdout, stderr)
 	}
 	agentID, err := resolveMember(ctx, cl, team, *agent)
 	if err != nil {
@@ -152,25 +157,31 @@ func readNote(path string, stdin io.Reader) (string, error) {
 // resolveMember is the agent ID of the team's current member named by its
 // agent ID or, failing that, by its label, which must name one member.
 func resolveMember(ctx context.Context, cl *opclient.Client, team, agent string) (string, error) {
-	var d opapi.TeamState
+	_, m, err := readMember(ctx, cl, team, agent)
+	return m.AgentID, err
+}
+
+// readMember is resolveMember with the member and the team as aicrewd's
+// team state shows them.
+func readMember(ctx context.Context, cl *opclient.Client, team, agent string) (d opapi.TeamState, m opapi.MemberState, err error) {
 	if err := cl.Get(ctx, opapi.TeamStatePath, url.Values{"id": {team}}, &d); err != nil {
-		return "", err
+		return d, m, err
 	}
-	var byLabel []string
+	var byLabel []opapi.MemberState
 	for _, m := range d.Members {
 		if m.AgentID == agent {
-			return m.AgentID, nil
+			return d, m, nil
 		}
 		if m.Label == agent {
-			byLabel = append(byLabel, m.AgentID)
+			byLabel = append(byLabel, m)
 		}
 	}
 	switch len(byLabel) {
 	case 1:
-		return byLabel[0], nil
+		return d, byLabel[0], nil
 	case 0:
-		return "", fmt.Errorf("no current member of team %s has agent ID or label %q; aicrew team state lists them", d.TeamName, agent)
+		return d, m, fmt.Errorf("no current member of team %s has agent ID or label %q; aicrew team state lists them", d.TeamName, agent)
 	default:
-		return "", fmt.Errorf("%d members of team %s have label %q; name one by its agent ID", len(byLabel), d.TeamName, agent)
+		return d, m, fmt.Errorf("%d members of team %s have label %q; name one by its agent ID", len(byLabel), d.TeamName, agent)
 	}
 }

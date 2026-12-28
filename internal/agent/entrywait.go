@@ -62,7 +62,7 @@ func (e *Engine) startWaiting(ctx context.Context) error {
 			return err
 		}
 		wait := entryWait(n, most)
-		e.Log.Warn("the member is not in the team; the launcher asks again", "error", err.Error(), "wait", wait.String())
+		e.Log.Warn("the member is not let in; the launcher asks again", "error", err.Error(), "wait", wait.String())
 		if err := e.Sleep(ctx, wait); err != nil {
 			return err
 		}

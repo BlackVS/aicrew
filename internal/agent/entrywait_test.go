@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -53,14 +54,16 @@ func TestWaitsOutsideTheTeam(t *testing.T) {
 	type row struct {
 		stub    entryStub
 		noProof bool
+		renewal bool          // aimem gives each ask its first proof and no second one
 		jump    time.Duration // the clock is set by it during each wait
 		want    []time.Duration
 		sent    [2]int // the challenges and the entries asked for in all; zero: not looked at
 	}
 	rows := map[string]row{
-		"a refusal of the challenge": {stub: entryStub{challenge: always(403, refusalBody("identity_link_required"))}, want: person},
-		"five challenges used up":    {stub: entryStub{entry: always(400, refusalBody("challenge_invalid"))}, want: itself, sent: [2]int{40, 40}},
-		"no proof":                   {noProof: true, want: itself, sent: [2]int{8, 0}},
+		"a refusal of the challenge":         {stub: entryStub{challenge: always(403, refusalBody("identity_link_required"))}, want: person},
+		"five challenges used up":            {stub: entryStub{entry: always(400, refusalBody("challenge_invalid"))}, want: itself, sent: [2]int{40, 40}},
+		"no proof":                           {noProof: true, want: itself, sent: [2]int{8, 0}},
+		"no fresh proof after a refused one": {stub: entryStub{entry: always(400, badProof)}, renewal: true, want: itself, sent: [2]int{8, 8}},
 		"a host clock ten minutes ahead of aicrewd's": {stub: entryStub{challenge: func(s *entryStub, n int) (int, string) {
 			return 200, fmt.Sprintf(`{"challenge_id":"c-%d","hub_id":"h","service_id":"s","expires_at":%q}`, n, s.now.Add(-5*time.Minute).Format(time.RFC3339))
 		}, entry: always(403, refusalBody("role_forbidden"))}, want: itself, sent: [2]int{40, 40}},
@@ -80,7 +83,11 @@ func TestWaitsOutsideTheTeam(t *testing.T) {
 				s.entry = always(200, entered)
 			}
 			e := s.engine(t, t.TempDir())
-			e.Aimem = failingProof{e.Aimem, func() bool { return tc.noProof }}
+			proofs := 0
+			e.Aimem = failingProof{e.Aimem, func() bool {
+				proofs++
+				return tc.noProof || tc.renewal && proofs%2 == 0
+			}}
 			var waits []time.Duration
 			e.Sleep = func(_ context.Context, d time.Duration) error {
 				waits = append(waits, d)
@@ -100,6 +107,25 @@ func TestWaitsOutsideTheTeam(t *testing.T) {
 				t.Fatalf("%d challenges and %d entries in 8 asks, want %v", sent[0], sent[1], tc.sent)
 			}
 		})
+	}
+}
+
+// The wait stays at its bound for as long as the member is out: doubled
+// without an end, it would overflow at the 31st ask and be no wait at all.
+func TestTheWaitKeepsItsBound(t *testing.T) {
+	for _, tc := range []struct {
+		most time.Duration
+		from int // the first ask, from 0, whose doubled wait is over the bound
+	}{{300 * time.Second, 5}, {60 * time.Second, 3}} {
+		for n := range 201 {
+			if n == 200 {
+				n = math.MaxInt
+			}
+			got := entryWait(n, tc.most)
+			if got <= 0 || got > tc.most || (got == tc.most) != (n >= tc.from) {
+				t.Fatalf("the wait after ask %d is %s, with the bound %s", n, got, tc.most)
+			}
+		}
 	}
 }
 
@@ -675,7 +701,12 @@ func TestWaitingLauncherResumesItsSession(t *testing.T) {
 	e := c.engine(t)
 	e.Crew = &failingCrew{Crew: e.Crew.(*Crew), at: "entry", errs: []error{&Refusal{Status: 403, Code: "credential_inactive"}}}
 	waits := 0
-	e.Sleep = func(context.Context, time.Duration) error { waits++; return nil }
+	e.Sleep = func(context.Context, time.Duration) error {
+		if waits++; waits > 1 {
+			return errEnough
+		}
+		return nil
+	}
 	if err := e.startWaiting(context.Background()); err != nil || e.SessionID() != one.SessionID() || waits != 1 {
 		t.Fatalf("in session %q after %d waits, want %q: %v", e.SessionID(), waits, one.SessionID(), err)
 	}

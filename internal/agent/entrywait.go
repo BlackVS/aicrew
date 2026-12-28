@@ -11,8 +11,10 @@ import (
 // again in the same process after a wait that doubles from retryBase. The
 // wait's bound is how long a member stays out after the cause has ended.
 const (
-	// refusedWait bounds the wait after aicrewd's final refusal, which a
-	// person ends: a place restored, a session ended.
+	// refusedWait bounds the wait after aicrewd's final refusal. A person
+	// ends its cause, such as a lost place, or it ends by itself:
+	// session_active does once the last token of a session that no launcher
+	// renewed has ended. The documents promise this bound to the operator.
 	refusedWait = 5 * time.Minute
 	// unansweredWait bounds it where the entry got neither a session nor a
 	// final refusal: a hub or an aicrewd that comes back by itself.

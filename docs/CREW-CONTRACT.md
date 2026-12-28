@@ -1685,7 +1685,8 @@ launcher that received the entry's answer has the token.
   session confirmed while the entry's proof is redeemed stays, and the entry
   is refused `session_active`. A launcher whose session was replaced gets
   `invalid_token`, exits, and enters anew when its service starts it again;
-  it is then refused if the other one is at work.
+  if the other one is at work it is then refused, and asks again until the
+  other one's session has ended (DEVELOPMENT.md, "serve does not exit").
 - **The launcher** uses the token right after its home recorded the session
   and before it asks aimem (`GET /v1/crew/session`), so a session can be
   replaced only for a moment after its entry. If aicrewd refuses the token, the

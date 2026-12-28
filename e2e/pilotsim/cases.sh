@@ -940,8 +940,20 @@ refused_since() {
   local at
   at=$(indep_contact check-started.json 1 entry_refused refused role_forbidden) && [ "$at" != "$1" ]
 }
+# asks_again SINCE: since SINCE the refused launcher has asked three times and
+# waits for the fourth, in one process and with the model probe of its start
+# alone (BRING-UP.md, "A service whose member is not let in keeps running").
+asks_again() {
+  local log="$CYC/serve-refused.log"
+  dc logs --no-color --no-log-prefix --since "$1" sim-indep > "$log" 2>&1 &&
+    [ "$(grep -F 'the launcher asks again' "$log" | sed -n 's/.* wait=\([0-9a-z]*\)$/\1/p' | head -n 3 | tr '\n' ' ')" = "10s 20s 40s " ]
+}
+one_probe() {
+  [ "$(grep -c 'msg="the turn model ' "$CYC/serve-refused.log")" = 1 ] &&
+    ! grep -q 'member.sh: serve exited' "$CYC/serve-refused.log"
+}
 case_r1() {
-  local name at again left refused
+  local name at again left refused since
   case_start R1
   end_session_indep
   name=$(hubname indep) || fail "case R1: the member's hub name"
@@ -972,8 +984,11 @@ sys.exit(a in [m["agent_id"] for m in d["members"]] or a not in [m["agent_id"] f
   rejoin_removed || fail "case R1: join's rerun of the removed member does not say role_forbidden with exit 1 ($CYC/rejoin.txt)"
   refused=$(indep_contact check-refused.json 1 entry_refused refused role_forbidden) ||
     fail "case R1: check after join's rerun ($CYC/check-refused.json)"
+  since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   start_service_indep
   waitfor "the refusal of the removed member's own start in its check" 180 refused_since "$refused"
+  waitfor "the refused launcher's waits of 10, 20 and 40 seconds ($CYC/serve-refused.log)" 180 asks_again "$since"
+  one_probe || fail "case R1: the refused launcher ended or probed the model again ($CYC/serve-refused.log)"
   waitfor "aicrew team mail show without its line 'the hub may still let ... write to $name' ($CYC/mail-after.txt)" 120 \
     right_withdrawn "$name"
   send_turn coordinator "hub:$name" r1-after "The coordinator's message after the removal."

@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,6 +20,13 @@ import (
 func TestMain(m *testing.M) {
 	// A printed command as a shell runs it (TestPrintedCommandsParseBack).
 	shelltest.Main()
+	// A Claude Code whose provider does not serve the turn model
+	// (TestServeStoppedDuringTheProbe).
+	if os.Getenv(noModelEnv) != "" && slices.Contains(os.Args, "-p") {
+		fmt.Println(`{"type":"assistant","message":{"model":"<synthetic>","usage":{"input_tokens":0}},"error":"model_not_found"}`)
+		fmt.Println(`{"type":"result","subtype":"success","is_error":true,"api_error_status":404,"terminal_reason":"api_error","result":"m"}`)
+		os.Exit(1)
+	}
 	os.Exit(m.Run())
 }
 

@@ -273,11 +273,14 @@ H2	e2e/pilotsim/cases.sh	mcheck indep > "$CYC/$1" || rc=$?
 H2	e2e/pilotsim/cases.sh	dc exec -T -u member -e AICREW_NO_SERVICE=1 sim-indep sh -c "$line" > "$CYC/rejoin.txt" 2>&1 || rc=$?
 H2	e2e/pilotsim/cases.sh	[ "$rc" = 1 ] && grep -qx 'status: entry_refused.*' "$CYC/rejoin.txt" && grep -q '^entry: aicrewd refused the entry at .*: role_forbidden; ' "$CYC/rejoin.txt" && ! grep -qE 'aicrew-agent (service (install|start|restart)|serve|run) --' "$CYC/rejoin.txt"
 H2	e2e/pilotsim/cases.sh	at=$(indep_contact check-started.json 1 entry_refused refused role_forbidden) && [ "$at" != "$1" ]
+H7	e2e/pilotsim/cases.sh	dc logs --no-color --no-log-prefix --since "$1" sim-indep > "$log" 2>&1 && [ "$(grep -F 'the launcher asks again' "$log" | sed -n 's/.* wait=\([0-9a-z]*\)$/\1/p' | head -n 3 | tr '\n' ' ')" = "10s 20s 40s " ]
+H7	e2e/pilotsim/cases.sh	[ "$(grep -c 'msg="the turn model ' "$CYC/serve-refused.log")" = 1 ] && ! grep -q 'member.sh: serve exited' "$CYC/serve-refused.log"
 H2	e2e/pilotsim/cases.sh	name_shown "$name" active || fail "case R1: the hub does not show $name active ($CYC/name.txt)"
 H2	e2e/pilotsim/cases.sh	grep -qxF " the hub answered that the name $name is disabled" "$CYC/remove.txt" || fail "case R1: the removal does not say that the hub disabled $name ($CYC/remove.txt)"
 H2	e2e/pilotsim/cases.sh	python3 -c 'import json,sys d, a = json.load(open(sys.argv[1])), sys.argv[2] sys.exit(a in [m["agent_id"] for m in d["members"]] or a not in [m["agent_id"] for m in d["removed"]])' "$CYC/state.json" "$INDEP_ID" || fail "case R1: the team's state still lists the removed member ($CYC/state.json)"
 H7	e2e/pilotsim/cases.sh	[ "$(indep_contact check-removed.json 0 not_in_session left)" = "$left" ] || fail "case R1: check of the removed member ($CYC/check-removed.json, before the removal $CYC/check-stopped.json)"
 H2	e2e/pilotsim/cases.sh	rejoin_removed || fail "case R1: join's rerun of the removed member does not say role_forbidden with exit 1 ($CYC/rejoin.txt)"
+H2	e2e/pilotsim/cases.sh	one_probe || fail "case R1: the refused launcher ended or probed the model again ($CYC/serve-refused.log)"
 H2	e2e/pilotsim/cases.sh	op sh -c "$again" > "$CYC/again.json" 2> "$CYC/again.txt" || fail "case R1: the printed command failed: $again ($CYC/again.txt)"
 H2	e2e/pilotsim/cases.sh	grep -q '"already_removed": true' "$CYC/again.json" || fail "case R1: the repeat removed something ($CYC/again.json)"
 H2	e2e/pilotsim/cases.sh	name_shown "$name" disabled || fail "case R1: the hub does not show $name disabled after the repeat ($CYC/name.txt)"

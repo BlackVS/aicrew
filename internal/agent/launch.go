@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -240,7 +241,9 @@ func startSteps(e *Engine) (*StepServer, error) {
 // child no team access within 15 minutes, and the next run resumes the
 // session under a new generation.
 func RunClient(ctx context.Context, e *Engine, c Client, stdio Stdio, signals <-chan os.Signal) (int, error) {
-	if err := start(ctx, e, signals); err != nil {
+	if stopped, err := start(ctx, e.Log, e.Start, signals); stopped {
+		return 0, leaveStopped(ctx, e)
+	} else if err != nil {
 		return 0, err
 	}
 	steps, err := startSteps(e)
@@ -334,34 +337,27 @@ func RunClient(ctx context.Context, e *Engine, c Client, stdio Stdio, signals <-
 // ErrStopped reports a stop requested before the client started.
 var ErrStopped = errors.New("stopped before the client started")
 
-// start starts the session unless a stop (an interrupt or SIGTERM) comes
-// first. A stop cancels the startup and its retries, and a session the
-// startup had already entered is left; the client is then never started.
-func start(ctx context.Context, e *Engine, signals <-chan os.Signal) error {
+// start runs begin, the session's start, unless a stop (an interrupt or
+// SIGTERM) comes first. A stop cancels begin and its waits; the caller then
+// starts no client and leaves the session begin may have entered.
+func start(ctx context.Context, log *slog.Logger, begin func(context.Context) error, signals <-chan os.Signal) (stopped bool, err error) {
 	startCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- e.Start(startCtx) }()
-	var (
-		err     error
-		stopped bool
-	)
+	go func() { done <- begin(startCtx) }()
 	for finished := false; !finished; {
 		select {
 		case <-signals:
+			cancel() // before the log line: a wait may end while it is written
 			if !stopped {
-				e.Log.Info("stop requested; ending the startup")
+				log.Info("stop requested; ending the startup")
 			}
 			stopped = true
-			cancel()
 		case err = <-done:
 			finished = true
 		}
 	}
-	if !stopped {
-		return err
-	}
-	return leaveStopped(ctx, e)
+	return stopped, err
 }
 
 // stopWaiting reports whether a stop has arrived and not been handled.
@@ -374,12 +370,18 @@ func stopWaiting(signals <-chan os.Signal) bool {
 	}
 }
 
-// leaveStopped leaves the session a stopped startup had entered, if any.
+// leaveStopped is a stopped startup's end: ErrStopped, with the outcome of
+// leaving the session it had entered, if any.
 func leaveStopped(ctx context.Context, e *Engine) error {
+	return errors.Join(ErrStopped, leaveEntered(ctx, e))
+}
+
+// leaveEntered leaves the session a stopped startup had entered, if any.
+func leaveEntered(ctx context.Context, e *Engine) error {
 	if e.SessionID() == "" {
-		return ErrStopped
+		return nil
 	}
-	return errors.Join(ErrStopped, e.Leave(context.WithoutCancel(ctx)))
+	return e.Leave(context.WithoutCancel(ctx))
 }
 
 // beforeLaunch and afterLaunch run just before the client is started and

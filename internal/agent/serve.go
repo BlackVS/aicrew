@@ -999,8 +999,10 @@ var ErrNotTurnsHome = errors.New("this home is not in turns mode")
 
 // ServeHome runs the home's turn loop under its team session until a stop
 // (an interrupt or SIGTERM) or the session's end, then leaves the session
-// as `run` does when its client exits. A turn running at the stop is ended
-// and recorded as stopped. client is the Claude Code executable.
+// as `run` does when its client exits. While aicrewd refuses the member's
+// entry it waits and asks again (startWaiting); a stop then ends it as one
+// does later. A turn running at the stop is ended and recorded as stopped.
+// client is the Claude Code executable.
 func ServeHome(ctx context.Context, e *Engine, client string, signals <-chan os.Signal) error {
 	ws, err := ReadJoinedWakeSettings(e.Cfg.Home)
 	if err != nil {
@@ -1025,7 +1027,9 @@ func ServeHome(ctx context.Context, e *Engine, client string, signals <-chan os.
 		e.Log); err != nil {
 		return err
 	}
-	if err := start(ctx, e, signals); err != nil {
+	if stopped, err := start(ctx, e.Log, e.startWaiting, signals); stopped {
+		return leaveEntered(ctx, e)
+	} else if err != nil {
 		return err
 	}
 	steps, err := startSteps(e)

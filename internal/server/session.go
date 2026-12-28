@@ -520,7 +520,7 @@ func (s *Server) enter(w http.ResponseWriter, r *http.Request, key string, form 
 		return
 	}
 	if entry.Replaced != "" {
-		s.log.Info("an entry replaced a session whose token was never used", "agent", entry.Session.AgentID,
+		s.log.Info("an entry replaced the agent's earlier session, which was never used or not renewed", "agent", entry.Session.AgentID,
 			"replaced", entry.Replaced, "session", entry.Session.ID)
 	}
 	writeJSON(w, http.StatusOK, entryReply{

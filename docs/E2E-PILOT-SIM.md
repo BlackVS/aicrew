@@ -142,7 +142,7 @@ makes it itself, or the script adds the case that does.
 | F8 | 12 min 34 s | nothing |
 | F7 | 3 min 38 s | a case with an attempt; the script adds F4 when the list has none before it, and the time here includes F4 |
 | L1 | 13 min 34 s | nothing |
-| L2 | not measured | nothing |
+| L2 | 3 min 16 s | nothing |
 | R1 | 4 min 50 s | the independent member in the team |
 | P3 | 4 min 49 s | nothing |
 
@@ -1596,7 +1596,9 @@ L2 is the check that a member whose host is lost comes back by itself
 member's home loses the record of its session, and its container is killed and
 started again. aicrewd still holds the session, so the launcher is refused:
 `aicrew-agent check` must say `entry_refused` with the code `session_active`,
-and the team's state must show the same session as before.
+and the team's state must show the same session as before. If the launcher is
+let in at once instead, no refusal shows, and the run fails at that step after
+180 seconds.
 
 The case does not wait 8 hours for the session's token to end. It stops
 aicrewd, moves the end of every token of that one session to a second ago in
@@ -1606,9 +1608,10 @@ asks at least every 5. In the store the old session must then be `ended` (the
 operator's command would have made it `stopped`), and the member must have
 exactly one active session.
 
-Without the fault (`AICREW_SIM_SKIP_FAULT=L2`) the home keeps the record, the
-restarted launcher resumes its session, no refusal shows, and the run is green
-at that point.
+Without the fault (`AICREW_SIM_SKIP_FAULT=L2`) the home keeps the record and
+the restarted launcher resumes its session. The step that waits for the refusal
+then fails, as it must. The run records it as `failed_as_expected` and is green
+at that point; a refusal there would fail the run.
 
 ### The removal case
 

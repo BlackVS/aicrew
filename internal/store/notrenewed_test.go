@@ -422,6 +422,33 @@ func TestTheRecordedEndsDecide(t *testing.T) {
 	}
 }
 
+// While the recorded ends cannot be read at all, the entry fails with that
+// error, and nothing changes: neither refused as beside a member at work, nor
+// let in.
+func TestTheEndsCannotBeRead(t *testing.T) {
+	e := newEntries(t, RoleWorker)
+	one, _ := e.held()
+	*e.now = one.Token.ExpiresAt
+	r := e.request()
+	before := e.left()
+	rename := func(from, to string) {
+		t.Helper()
+		if _, err := e.s.db.Exec(`ALTER TABLE ` + from + ` RENAME TO ` + to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rename("session_tokens", "away")
+	if _, _, err := e.send(r); err == nil || errors.Is(err, ErrSessionActive) {
+		t.Fatalf("the entry: %v", err)
+	}
+	e.unchanged("the failed entry", before)
+	e.pending(r.ch)
+	rename("away", "session_tokens")
+	if entry, _ := e.mustSend(r); entry.Replaced != one.Session.ID {
+		t.Fatalf("the same entry afterwards: %+v", entry)
+	}
+}
+
 // aicrewd's clock is the only one: moved forward past the end it lets the
 // entry in, moved back it keeps it out for longer.
 func TestAicrewdsClockDecides(t *testing.T) {

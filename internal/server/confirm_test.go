@@ -195,7 +195,8 @@ func TestReplacementOverHTTP(t *testing.T) {
 	if got := e.memberSession(t, two); got.State != store.SessionEnded || s4.State != store.SessionActive {
 		t.Fatalf("after the end: %+v, %+v", got, s4)
 	}
-	if log := e.logs.String(); !strings.Contains(log, `"replaced":"`+s2.ID+`","session":"`+s4.ID+`"`) {
+	if log := e.logs.String(); !strings.Contains(log, `"msg":"an entry replaced the agent's earlier session, which was never used or not renewed","agent":"`+
+		s2.AgentID+`","replaced":"`+s2.ID+`","session":"`+s4.ID+`"`) {
 		t.Fatalf("the log does not name the replacement:\n%s", log)
 	}
 }

@@ -1445,8 +1445,10 @@ request's own timeout after that. If no answer says what became of the entry,
 aicrewd may hold a session the home does not record; the agent's next entry
 replaces it ("A session is confirmed by its token"). The report says so, and
 names the operator's command for an older aicrewd, which refuses that entry
-with `session_active` ("Ending a member's session"). The join's exit and its
-other steps are what they were without the name. In all of these the report
+with `session_active` ("Ending a member's session"). None of these stops the
+join's other steps, the service's among them. The report's status is what the
+home's last contact with aicrewd says (BRING-UP.md, step 9), and only a refused
+entry, `entry_refused`, exits 1. In all of these the report
 prints `hub name: not ensured by this join:` with the reason, and the step
 where a person has one, before check's own `hub name:` section, which reads the
 home's record and may show the name of an earlier ensure. With `--json` the

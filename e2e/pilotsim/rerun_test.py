@@ -102,6 +102,21 @@ class Rerun(unittest.TestCase):
         rep["status"] = "restart_required"
         self.assertFails(self.errs(rep, before, after), "nothing was replaced or rewired: ready")
 
+    def test_the_last_contact(self):
+        # A launcher that records no contact still runs, or one in session;
+        # any other word is not one of the upgrade's rerun.
+        for status, outcome, want in (("entry_unknown", "unreported", "entry_unknown"), ("ready", "entered", "ready")):
+            rep, before, after = fixture("same")
+            rep["check"]["entry"] = {"status": status, "outcome": outcome}
+            rep["status"] = want
+            self.assertEqual(self.errs(rep, before, after), [])
+            rep["status"] = "not_in_session"
+            self.assertFails(self.errs(rep, before, after), "nothing was replaced or rewired: " + want)
+        for status, outcome in (("entry_refused", "refused"), ("entry_unknown", "unreadable"), ("not_in_session", "left")):
+            rep, before, after = fixture("same")
+            rep["check"]["entry"], rep["status"] = {"status": status, "outcome": outcome}, status
+            self.assertFails(self.errs(rep, before, after), "the last contact with aicrewd")
+
     def test_create_of_a_file_that_was_there(self):
         rep, before, after = fixture("same")
         row(rep, "AGENTS.md")["action"] = "create"

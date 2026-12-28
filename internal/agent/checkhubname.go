@@ -128,7 +128,7 @@ func hubNameReport(home string) *HubNameReport {
 		return &HubNameReport{State: HubNamePending,
 			Lines: []string{"no hub name yet: the member's next start or `aicrew-agent join` ensures it"}}
 	}
-	at := rec.At
+	at := rec.At.UTC()
 	r := &HubNameReport{RecordedAt: &at, Code: rec.Code, NextAction: rec.NextAction}
 	if rec.Name == "" {
 		r.State = HubNamePending
@@ -145,7 +145,10 @@ func hubNameReport(home string) *HubNameReport {
 		return r
 	}
 	r.State, r.Name, r.Address, r.Key = HubNameNamed, rec.Name, rec.Address, rec.Key
-	r.BoundAt = rec.BoundAt
+	if rec.BoundAt != nil {
+		bound := rec.BoundAt.UTC()
+		r.BoundAt = &bound
+	}
 	r.Lines = []string{rec.Address + " (recorded " + rec.At.UTC().Format(time.RFC3339) + ")"}
 	r.DenyRule, _ = denyRuleState(home)
 	k := NameKeyFile(home, rec.Name)

@@ -106,7 +106,7 @@ func (j *joiner) ensureHubName(ctx context.Context) (*JoinHubName, *skillsFailur
 			"so repair that first, then rerun `"+joinRerun(home)+"`")
 	}
 	conv, err := j.skills.Open(ctx, home)
-	if err != nil {
+	if j.entered, j.entryErr = false, err; err != nil {
 		var left *leaveFirst
 		switch {
 		case errors.As(err, &left):
@@ -129,6 +129,7 @@ func (j *joiner) ensureHubName(ctx context.Context) (*JoinHubName, *skillsFailur
 		rec, asked = conv.Name(ctx)
 	}
 	lerr := conv.Close(context.WithoutCancel(ctx))
+	j.entered = lerr == nil
 	out := nameOutcome(rec, asked, conv.SessionID)
 	fmt.Fprintln(j.deps.Out, "Hub name: "+joinNameLine(out))
 	if lerr != nil {

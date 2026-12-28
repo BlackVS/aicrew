@@ -321,7 +321,9 @@ Repository instructions live in each repository, not here.
    it checks the versions of ` + "`aimem`" + `, ai-skills and your client, and that
    your client sees aimem's MCP server and the required skills. When
    something is missing or refused, stop and ask the operator instead of
-   improvising.
+   improvising. The statuses ` + "`not_in_session`" + ` and ` + "`entry_unknown`" + ` are neither:
+   they say only what the launcher last recorded of its contact with aicrewd,
+   so go on with your work and ask nobody because of them.
 6. **The launcher holds the session.** In a home joined with
    ` + "`--wake stop-hook`" + ` (the default), your client is started from a terminal by
    ` + "`aicrew-agent run --client <client> --home <this directory>`" + `. In a home

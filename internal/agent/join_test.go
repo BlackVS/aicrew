@@ -424,7 +424,7 @@ func TestJoinEndToEnd(t *testing.T) {
 	}
 	crew := &recCrew{}
 	rep, reads := e.join(t, e.opts(), crew, activeAimem(), strings.ToLower(code))
-	if rep.Status != JoinReady || !rep.Redeemed || rep.Role != "worker" || rep.TeamID != e.teamID || reads != 1 {
+	if rep.Status != JoinNotInSession || !rep.Redeemed || rep.Role != "worker" || rep.TeamID != e.teamID || reads != 1 {
 		t.Fatalf("report %+v, %d reads", rep, reads)
 	}
 	if rep.Next != must(StartCommand(e.home, []string{"claude"})) {
@@ -486,7 +486,7 @@ func TestJoinRerunLinkedHome(t *testing.T) {
 	first, _ := e.join(t, e.opts(), &recCrew{}, activeAimem(), code)
 
 	rep, reads := e.join(t, JoinOptions{Home: e.home, Terminal: false}, &recCrew{}, activeAimem())
-	if rep.Status != JoinReady || rep.Redeemed || reads != 0 || rep.AgentID != first.AgentID {
+	if rep.Status != JoinNotInSession || rep.Redeemed || reads != 0 || rep.AgentID != first.AgentID {
 		t.Fatalf("unchanged rerun: %+v, %d reads", rep, reads)
 	}
 	for _, c := range rep.Changes {
@@ -547,7 +547,7 @@ func TestJoinRerunLinkedHome(t *testing.T) {
 
 	// The conflict persists until it is merged; nothing else changes.
 	rep, _ = e.join(t, JoinOptions{Home: e.home}, &recCrew{}, activeAimem())
-	if rep.Status != JoinReady || rep.Changes[0].Action != "conflict" {
+	if rep.Status != JoinNotInSession || rep.Changes[0].Action != "conflict" {
 		t.Fatalf("second rerun: %+v", rep)
 	}
 }
@@ -582,7 +582,7 @@ func TestJoinLostCompletionReply(t *testing.T) {
 		code := e.invite(t, "inv-1", store.RoleWorker)
 		crew := &recCrew{lose: 2}
 		rep, _ := e.join(t, e.opts(), crew, activeAimem(), code)
-		if rep.Status != JoinReady || len(crew.completeKeys) != 3 || len(crew.beginKeys) != 1 {
+		if rep.Status != JoinNotInSession || len(crew.completeKeys) != 3 || len(crew.beginKeys) != 1 {
 			t.Fatalf("%+v; begins %v, completions %v", rep, crew.beginKeys, crew.completeKeys)
 		}
 		if crew.completeKeys[0] != crew.completeKeys[1] || crew.completeKeys[1] != crew.completeKeys[2] {
@@ -609,7 +609,7 @@ func TestJoinLostCompletionReply(t *testing.T) {
 		}
 		second := &recCrew{}
 		rep, _ = e.join(t, e.opts(), second, activeAimem(), code)
-		if rep.Status != JoinReady || len(second.beginKeys) != 0 || second.completeKeys[0] != first.completeKeys[0] {
+		if rep.Status != JoinNotInSession || len(second.beginKeys) != 0 || second.completeKeys[0] != first.completeKeys[0] {
 			t.Fatalf("rerun: %+v; begins %v, completions %v then %v", rep, second.beginKeys,
 				first.completeKeys, second.completeKeys)
 		}
@@ -633,7 +633,7 @@ func TestJoinRecovery(t *testing.T) {
 		"complete": &Refusal{Code: "challenge_invalid"},
 	}}
 	rep, _ := e.join(t, e.opts(), crew, am, code)
-	if rep.Status != JoinReady {
+	if rep.Status != JoinNotInSession {
 		t.Fatalf("%+v", rep)
 	}
 	// begin (lost), begin again with the same key, then after
@@ -801,7 +801,7 @@ func TestJoinCodeEntry(t *testing.T) {
 		code := e.invite(t, "inv-1", store.RoleWorker)
 		typo := code[:len(code)-1] + map[bool]string{true: "1", false: "2"}[code[len(code)-1] != '1']
 		rep, reads := e.join(t, e.opts(), &recCrew{}, activeAimem(), "", typo, code)
-		if rep.Status != JoinReady || reads != 3 || !strings.Contains(e.out.String(), "not a valid invitation code") {
+		if rep.Status != JoinNotInSession || reads != 3 || !strings.Contains(e.out.String(), "not a valid invitation code") {
 			t.Fatalf("%+v, %d reads", rep, reads)
 		}
 	})
@@ -819,7 +819,7 @@ func TestJoinCodeEntry(t *testing.T) {
 		e.join(t, e.opts(), first, activeAimem(), e.invite(t, "inv-1", store.RoleWorker))
 		second := &recCrew{}
 		rep, _ := e.join(t, e.opts(), second, activeAimem(), e.invite(t, "inv-2", store.RoleWorker))
-		if rep.Status != JoinReady || second.beginKeys[0] == first.beginKeys[0] {
+		if rep.Status != JoinNotInSession || second.beginKeys[0] == first.beginKeys[0] {
 			t.Fatalf("%+v; begins %v then %v", rep, first.beginKeys, second.beginKeys)
 		}
 	})
@@ -857,7 +857,7 @@ func TestJoinCodeFile(t *testing.T) {
 		o.CodeFile = filepath.Join(t.TempDir(), "code")
 		privateFile(t, o.CodeFile, code+"\r\n")
 		rep, reads := e.join(t, o, &recCrew{}, activeAimem())
-		if rep.Status != JoinReady || reads != 0 {
+		if rep.Status != JoinNotInSession || reads != 0 {
 			t.Fatalf("%+v, %d reads", rep, reads)
 		}
 		e.noCodeAnywhere(t, rep, code)
@@ -868,7 +868,7 @@ func TestJoinCodeFile(t *testing.T) {
 		o := e.opts()
 		o.Terminal, o.CodeFile = false, "-"
 		rep, reads := e.join(t, o, &recCrew{}, activeAimem(), code+"\r\n")
-		if rep.Status != JoinReady || reads != 1 {
+		if rep.Status != JoinNotInSession || reads != 1 {
 			t.Fatalf("%+v, %d reads", rep, reads)
 		}
 		e.noCodeAnywhere(t, rep, code)
@@ -879,7 +879,7 @@ func TestJoinCodeFile(t *testing.T) {
 		o := e.opts()
 		o.CodeFile = "-"
 		rep, reads := e.join(t, o, &recCrew{}, activeAimem(), typoOf(code), code)
-		if rep.Status != JoinReady || reads != 2 {
+		if rep.Status != JoinNotInSession || reads != 2 {
 			t.Fatalf("%+v, %d reads", rep, reads)
 		}
 	})
@@ -949,7 +949,7 @@ func TestJoinCodeFile(t *testing.T) {
 	t.Run("a linked home", func(t *testing.T) {
 		e := setupJoin(t)
 		rep, _ := e.join(t, e.opts(), &recCrew{}, activeAimem(), e.invite(t, "inv-1", store.RoleWorker))
-		if rep.Status != JoinReady {
+		if rep.Status != JoinNotInSession {
 			t.Fatalf("join: %+v", rep)
 		}
 		o := e.opts()
@@ -1032,7 +1032,7 @@ func TestJoinSerializesRunsPerHome(t *testing.T) {
 	}
 	unlock()
 	r := <-done
-	if r.err != nil || r.rep.Status != JoinReady || r.rep.Redeemed || r.reads != 0 || r.rep.AgentID != "agent-other" {
+	if r.err != nil || r.rep.Status != JoinNotInSession || r.rep.Redeemed || r.reads != 0 || r.rep.AgentID != "agent-other" {
 		t.Fatalf("%+v, %d reads, %v", r.rep, r.reads, r.err)
 	}
 	cfg, err := LoadConfig(e.home)
@@ -1124,7 +1124,7 @@ func TestJoinRefreshUnusableManagedRecord(t *testing.T) {
 			os.WriteFile(filepath.Join(e.home, "AGENTS.md"), []byte(edited), 0o644)
 
 			rep, reads := e.join(t, JoinOptions{Home: e.home}, &recCrew{}, activeAimem())
-			if rep.Status != JoinReady || reads != 0 {
+			if rep.Status != JoinNotInSession || reads != 0 {
 				t.Fatalf("%+v", rep)
 			}
 			actions := map[string]string{}

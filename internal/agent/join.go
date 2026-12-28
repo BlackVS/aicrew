@@ -176,6 +176,10 @@ type joiner struct {
 	// in the session namedSession (joinname.go).
 	named        *HubNameRecord
 	namedSession string
+	// entered says that this run entered the team and left it again;
+	// entryErr is why it could not enter.
+	entered  bool
+	entryErr error
 }
 
 func blocked(o JoinOptions, reason, instruction string) JoinReport {
@@ -825,6 +829,8 @@ func (j *joiner) prepare(ctx context.Context, redeemed bool) (JoinReport, error)
 	} else {
 		rep.HubName = &JoinHubName{State: JoinNameWaiting}
 	}
+	// The last contact, after join's own entry if it made one.
+	crep.Entry = joinEntryReport(o.Home, &j.doc, time.Now(), j.entered, j.entryErr)
 	rep.Check = &crep
 	switch {
 	case nameFail != nil:
@@ -839,6 +845,16 @@ func (j *joiner) prepare(ctx context.Context, redeemed bool) (JoinReport, error)
 		rep.Status, rep.Reason = JoinBlocked, crep.Reason
 	case crep.Status == JoinRestartRequired && rep.Status == JoinReady:
 		rep.Status = JoinRestartRequired
+	}
+	// The check's own status stays the home's local state until here: the
+	// steps above depend on it, and none waits for aicrewd's answer.
+	crep.sayEntry()
+	if rep.Status = withEntry(rep.Status, crep.Entry.Status); rep.Status == JoinEntryRefused {
+		rep.Reason = crep.Entry.Code
+		rep.Instruction = strings.TrimPrefix(rep.Instruction+"; ", "; ") + crep.Entry.NextAction
+	}
+	if !StartAdvised(rep.Status) {
+		rep.Next = ""
 	}
 	return rep, nil
 }

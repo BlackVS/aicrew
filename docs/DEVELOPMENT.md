@@ -2340,7 +2340,8 @@ aicrew-agent service install|uninstall|start|stop|restart|status (--home HOME | 
   with a new proof, and records a turn it found running as `interrupted`.
 - **`check`** reports the home's service: `service: NAME: STATE (MANAGER)`,
   with a `to do:` line when a home in `turns` mode has none, a stopped one,
-  or a serve started by hand. A `stop-hook` home uses none.
+  or a serve started by hand, except when the report is `entry_refused`. A
+  `stop-hook` home uses none.
 - **Upgrades.** The member one-liner stops every registered home's service
   before it swaps the binaries, and starts them again after
   ("Installing and upgrading" below).
@@ -2698,6 +2699,27 @@ no secret; other sections belong to onboarding:
   reach aimem only on stdin or through a pipe. The agent home's
   `state/aicrew-session.json` records only the session, team, service, hub
   and aimem file path, so that a restarted client resumes.
+- `state/aicrew-contact.json` is the last contact with aicrewd, for `check`
+  (`internal/agent/contact.go`). It holds the time, what became of the
+  request (`entered`, `refreshed`, `left`, `ended`, `refused`, `retrying` or
+  `local`, a cause on this host), the request (`entry`, `resume`, `refresh`
+  or `leave`), the session, the refusal's code, and for a held session the
+  time of the next contact. It never holds a token, a proof or a message's
+  text.
+  - Each write replaces the line, under the session record's lock and only
+    while the home records no other launcher's session. The record does not go
+    back in time: a line is not written over a later one, unless that one is
+    the launcher's own last line or ahead of this host's clock. A request
+    answered `invalid_token` writes nothing: another start of the agent holds
+    the session, and its launcher reports it.
+  - The write is tried 50 times, 20 ms apart, while the lock or the file is
+    in use, and holds the lock in no pause. One that fails is logged once and
+    changes nothing else in the start.
+  - When a line that says anything but in session cannot be written, an older
+    line that says in session is removed, under the same lock, by the same
+    rules and within the same tries, so that `check` does not go on saying
+    `ready`. When the removal fails too, the older line is read until two
+    minutes after its next contact was due.
 - aimem's lifecycle commands for one session never overlap, across every
   `aicrew-agent` process of the agent home: each holds an exclusive lock on
   a file under `state/locks/` named for the session, so a close issued
@@ -2818,16 +2840,19 @@ bin/aicrew-agent preflight --url https://aicrew.example:8443 \
   after a crash or a lost reply resumes with the same keys. It is removed
   once the home is linked.
 - A linked home (its `agent.json` names the agent and team) is only
-  refreshed: no prompt, no identity proof and no `aicrewd` call. One home
+  refreshed: no prompt and no redemption. When it records no session, join
+  enters the team for a moment to ensure the hub name (CREW-CONTRACT.md). One home
   serves one team, so options naming another server, trust or aimem hub
   are refused.
 - Every run ends with the dependency and client check below, and its
   report includes the check's.
 - The report is `ready`, `restart_required` (a managed guidance file or the
-  client wiring changed, so restart any client open in the home) or
-  `blocked` with its instructions; exit 0 for the first two, 1 when blocked
-  or failed, 2 on usage. A blocked check leaves the home linked: rerun
-  after following its instructions. It opens no session: it prints the
+  client wiring changed, so restart any client open in the home),
+  `blocked` with its instructions, or one of the three words for the last
+  contact with aicrewd ("Checking dependencies and clients"). Exit 1 for
+  `blocked`, `entry_refused` and a failure, 2 on usage, 0 for every other. A
+  blocked check leaves the home linked: rerun
+  after following its instructions. It leaves no session open: it prints the
   member's start command ("Starting a member").
 - **The member's own forge credentials** (`docs/proposals/PILOT-1-FOLLOWUPS.md`,
   3.1 to 3.4): each `--cred HOST=PATH` gives the member's token for one forge
@@ -2931,6 +2956,18 @@ member's user-level skills under it. It reports:
     - a socket path over the system's limit (107 bytes on Linux and
       Windows, 103 on macOS): the home's local aimem service cannot start;
     - a `.claude/settings.json` that lacks a managed deny rule.
+- **The last contact with aicrewd**, as the home's launcher or join recorded
+  it (`internal/agent/checkcontact.go`); check itself sends aicrewd no
+  request. The
+  `entry:` line, and `entry` with `--json` (`status`, `outcome`, `at`,
+  `request`, `session`, `code`, `cause`, `due`, `line`, `next_action`), say
+  it with times in UTC: whole seconds in the line, with their fractions in
+  the JSON's fields. When nothing is blocked, the report's status follows
+  it: `ready`, `entry_refused` (exit 1), `not_in_session` or `entry_unknown`
+  (exit 0). BRING-UP.md, step 9, says what each means and what check cannot
+  know. For `entry_refused` neither check nor join advises a start of the
+  member, in the text or in the JSON (`to_do`, `next`, `warnings`): it would
+  be refused as the entry was. The service's state is still said.
 - **The client wiring.** One MCP entry per selected client, inside the
   home only: `.mcp.json` `mcpServers.aimem` for Claude Code, and
   `opencode.json` `mcp.aimem` for OpenCode, both running

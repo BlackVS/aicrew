@@ -404,6 +404,8 @@ def render(d):
     if m is not None:
         resolved = " -> " + m["resolved"] if m.get("resolved") else ""
         out.append("turn model: %s%s (%s)" % (m.get("configured") or "(the client's default)", resolved, m.get("state")))
+    if d.get("entry") is not None:
+        out.append("entry: %s" % d["entry"].get("line"))
     # hub_name.lines are the section's lines as the text prints them, the
     # first under its label (internal/agent/checkhubname.go).
     for n, l in enumerate((d.get("hub_name") or {}).get("lines") or []):
@@ -459,7 +461,10 @@ def same(text, js, project, repository, host, account, required):
     for c in d.get("clients") or []:
         if c.get("missing_skills"):
             errs.append("client %s misses the skills %r" % (c.get("name"), c["missing_skills"]))
-    want = render(d)
+    # The two are of different moments: a refresh of the session between them
+    # gives the last contact another time.
+    out, want = [[re.sub(r"^(entry: in session, last contact with aicrewd at )\S+$", r"\1TIME", l) for l in ls]
+                 for ls in (out, render(d))]
     if out != want:
         n = next((i for i, (a, b) in enumerate(zip(out, want)) if a != b), min(len(out), len(want)))
         errs.append("the text is not the JSON's report from line %d: %r, the JSON's %r" % (n + 1, out[n:n + 1], want[n:n + 1]))

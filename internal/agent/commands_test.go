@@ -79,7 +79,7 @@ func TestJoinWritesTheCommands(t *testing.T) {
 	e := setupJoin(t)
 	code := e.invite(t, "inv-1", store.RoleWorker)
 	rep, _ := e.join(t, e.opts(), &recCrew{}, activeAimem(), code)
-	if rep.Status != JoinReady {
+	if rep.Status != JoinNotInSession {
 		t.Fatalf("join: %+v", rep)
 	}
 	path := func(p string) string { return filepath.Join(e.home, filepath.FromSlash(p)) }

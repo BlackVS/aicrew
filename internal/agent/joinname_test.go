@@ -36,22 +36,22 @@ func TestJoinEnsuresTheHubName(t *testing.T) {
 	}{
 		{name: "no session: ensured, keyed and bound, left", status: JoinReady, state: JoinNameEnsured,
 			says: []string{"Hub name: hub:builder.crew, its key made and the home bound"}, opened: 1, closed: 1},
-		{name: "a session recorded and held", run: skillsRun{held: true}, status: JoinReady, state: JoinNameNextStart,
+		{name: "a session recorded and held", run: skillsRun{held: true}, status: JoinNotInSession, state: JoinNameNextStart,
 			says: []string{"its launcher ensures the name at its next start"}, opened: 1},
-		// Before the entry nothing stops the join (the architect's word on
-		// table b): the report says why, with the step, and the status is
-		// what it was before R5, ready, so the exit is 0.
+		// Before the entry nothing stops the join: the report says why, with
+		// the step, and the status is what the home's last contact with
+		// aicrewd says. Only a refused entry exits 1.
 		{name: "a session record join cannot use", run: skillsRun{openErr: &leaveFirst{err: errors.New("session s-9 is not live"), session: "s-9"}},
-			status: JoinReady, state: JoinNameNotEntered,
+			status: JoinNotInSession, state: JoinNameNotEntered,
 			says: []string{"Hub name: not ensured: session s-9 is not live; end session s-9 with `aicrew-agent session leave --home"}},
-		{name: "the session record is not one", badRecord: true, status: JoinReady, state: JoinNameNotEntered,
+		{name: "the session record is not one", badRecord: true, status: JoinEntryUnknown, state: JoinNameNotEntered,
 			says: []string{"the home's session record cannot be read", "aicrew-session.json is not a session record",
 				"reads the same record before it starts", "then rerun `aicrew-agent join --home"}},
 		{name: "session_active", run: skillsRun{openErr: &Refusal{Status: 409, Code: "session_active"}},
-			status: JoinReady, state: JoinNameNotEntered,
+			status: JoinEntryRefused, reason: "session_active", state: JoinNameNotEntered,
 			says: []string{"a member of this home holds a session in the team"}},
 		{name: "no entry", run: skillsRun{openErr: errors.New("aimem identity proof failed")},
-			status: JoinReady, state: JoinNameNotEntered,
+			status: JoinNotInSession, state: JoinNameNotEntered,
 			says: []string{"join could not enter the team: aimem identity proof failed"}},
 		{name: "the registration refused", run: skillsRun{nameRec: &HubNameRecord{Code: "name_outcome_unknown", NextAction: "repeat the request"}},
 			status: JoinBlocked, reason: NameNotEnsured, state: JoinNameNotYet, opened: 1, closed: 1,
@@ -105,9 +105,12 @@ func TestJoinEnsuresTheHubName(t *testing.T) {
 			if rep.HubName == nil || rep.HubName.State != tc.state {
 				t.Fatalf("hub name %+v, want %s", rep.HubName, tc.state)
 			}
+			if (rep.Next == "") != (tc.status == JoinEntryRefused) {
+				t.Fatalf("the command that starts the member, for %s: %q", tc.status, rep.Next)
+			}
 			checkReportLine(t, rep.HubName)
 			text := rep.Instruction
-			if tc.status == JoinReady {
+			if tc.status != JoinBlocked { // the name's own line is progress there
 				text = e.out.String()
 			}
 			for _, w := range tc.says {
@@ -118,6 +121,7 @@ func TestJoinEnsuresTheHubName(t *testing.T) {
 			if r.opened != tc.opened || r.closed != tc.closed || len(r.installs) != 0 {
 				t.Fatalf("opened %d, closed %d, installs %q; want %d, %d", r.opened, r.closed, r.installs, tc.opened, tc.closed)
 			}
+			r.saysMade(t, rep)
 			// A conversation join did not open gets no ensure: no proof of
 			// join's is used beside a member's session.
 			if r.held && r.named != 0 {
@@ -179,6 +183,26 @@ func TestJoinReportsTheNameTheSkillsConversationEnsured(t *testing.T) {
 	rep := e.joinSkills(t, r)
 	if rep.Status != JoinBlocked || r.opened != 1 || r.named != 1 || rep.HubName == nil || rep.HubName.State != JoinNameEnsured {
 		t.Fatalf("report %s/%s, opened %d, named %d, hub name %+v", rep.Status, rep.Reason, r.opened, r.named, rep.HubName)
+	}
+}
+
+// A join that entered for the skills and is refused when it enters again
+// for the name reports the refusal: the last entry decides.
+func TestJoinReportsItsLastEntry(t *testing.T) {
+	e := setupJoin(t)
+	r := &skillsRun{supports: true, projects: []string{"alpha"}}
+	r.open = func(context.Context, string) (Conversation, error) {
+		if r.opened++; r.opened > 1 {
+			return Conversation{}, &Refusal{Code: "role_forbidden"}
+		}
+		return Conversation{SessionID: "sess-1", Projects: r.projects, Close: func(context.Context) error { return nil }}, nil
+	}
+	rep := e.joinSkills(t, r)
+	if r.opened != 2 || rep.Status != JoinEntryRefused || rep.Reason != "role_forbidden" {
+		t.Fatalf("report %s/%s after %d entries", rep.Status, rep.Reason, r.opened)
+	}
+	if rep.Next != "" {
+		t.Fatalf("a refused member is told to start: %q", rep.Next)
 	}
 }
 
@@ -275,7 +299,7 @@ func TestJoinBesideAnUnusableRecordPasses(t *testing.T) {
 				return heldConversation(home, cfg, tc.st(cfg))
 			}
 			rep, err := Join(context.Background(), e.opts(), deps)
-			if err != nil || rep.Status != JoinReady || rep.Reason != "" {
+			if err != nil || rep.Status != JoinNotInSession || rep.Reason != "" {
 				t.Fatalf("join: %v %s/%s: %s", err, rep.Status, rep.Reason, rep.Instruction)
 			}
 			if rep.HubName == nil || rep.HubName.State != JoinNameNotEntered || rep.HubName.Session != "s-7" ||

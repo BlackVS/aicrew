@@ -56,6 +56,20 @@ func init() {
 	os.Exit(3)
 }
 
+// saysMade checks that the report's last contact is join's own entry
+// exactly when join entered and left again: a session it could not leave is
+// not one the member is known to be free of.
+func (r *skillsRun) saysMade(t *testing.T, rep JoinReport) {
+	t.Helper()
+	if rep.Check == nil || rep.Check.Entry == nil {
+		t.Fatalf("no last contact in the report: %+v", rep)
+	}
+	want := r.opened == 1 && !r.held && r.closeErr == nil
+	if got := rep.Check.Entry; (got.Outcome == entryMade) != want {
+		t.Errorf("the last contact is %s/%s; join entered and left: %v", got.Status, got.Outcome, want)
+	}
+}
+
 // skillsRun is one join's use of the skills collaborators.
 type skillsRun struct {
 	supports    bool
@@ -279,6 +293,7 @@ func TestJoinSkillsFailures(t *testing.T) {
 			if r.checks != 1 {
 				t.Fatalf("%d checks after a failed install", r.checks)
 			}
+			r.saysMade(t, rep)
 		})
 	}
 }

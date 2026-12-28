@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -238,6 +240,141 @@ func TestJoinReportNamesTheService(t *testing.T) {
 	if !strings.Contains(b.String(), "service not started: no supported service manager\n") ||
 		!strings.Contains(b.String(), "start the member with: aicrew-agent service install --home /h/sol\n") {
 		t.Errorf("a failed install:\n%s", b.String())
+	}
+}
+
+// startCommand is any command that starts a member, in a report's text or
+// JSON.
+var startCommand = regexp.MustCompile(`aicrew-agent (service (install|start|restart)|serve|run) --`)
+
+// join's last line, by the report's status and the home's service: after a
+// refused entry no line and no field names a command that starts the member,
+// and what is said of the service stays.
+func TestJoinsLastLine(t *testing.T) {
+	const (
+		start = "start the member with: aicrew-agent service install --home /h/sol\n"
+		runs  = "the member runs as the service sol-1; see it with: aicrew-agent service status --home /h/sol\n"
+		stays = "the service sol-1 stays stopped, as a person stopped it"
+		hand  = "an aicrew-agent serve started by hand (pid 7) is running for /h/sol"
+	)
+	st := func(f func(*service.Status)) service.Status {
+		s := service.Status{Name: "sol-1", Home: "/h/sol", Kind: "systemd", Installed: true}
+		f(&s)
+		return s
+	}
+	for _, tc := range []struct {
+		name string
+		step bool // join took the service step
+		st   service.Status
+		err  error
+		// The end of the report: where a start is advised, and after a
+		// refused entry.
+		advised, refused string
+	}{
+		{name: "none", advised: "status: STATUS\n" + start, refused: "status: STATUS\n"},
+		{name: "running", step: true, st: st(func(s *service.Status) { s.Active, s.ServePID = true, 42 }),
+			advised: "service sol-1: running, pid 42 (systemd)\n" + runs, refused: "service sol-1: running, pid 42 (systemd)\n" + runs},
+		{name: "stopped by a person", step: true, st: st(func(s *service.Status) { s.StoppedByPerson = true }),
+			advised: "service sol-1: stopped by a person (systemd)\n" + stays + "; start it with: aicrew-agent service start --home /h/sol\n",
+			refused: "service sol-1: stopped by a person (systemd)\n" + stays + "\n"},
+		{name: "stopped", step: true, st: st(func(*service.Status) {}),
+			advised: "service sol-1: stopped (systemd)\n" + start, refused: "service sol-1: stopped (systemd)\n"},
+		{name: "loads at the next login", step: true, st: st(func(s *service.Status) { s.AtLogin, s.Notes = true, []string{"at your next login"} }),
+			advised: "service sol-1: stopped (systemd)\n  note: at your next login\n" + start,
+			refused: "service sol-1: stopped (systemd)\n  note: at your next login\n"},
+		{name: "not started, with an error", step: true, err: errors.New("no supported service manager"),
+			advised: "status: STATUS\nservice not started: no supported service manager\n" + start,
+			refused: "status: STATUS\nservice not started: no supported service manager\n"},
+		{name: "not started, a serve runs by hand", step: true, st: st(func(s *service.Status) { s.HandServe, s.HandPID = true, 7 }),
+			err: &service.HandStartedError{Home: "/h/sol", PID: 7},
+			advised: "service sol-1: started by hand, pid 7 (systemd)\nservice not started: " + hand + "; stop it (Ctrl-C in its terminal), then run " +
+				"`aicrew-agent service start` for the home /h/sol: from then on the service runs it\n" + start,
+			refused: "service sol-1: started by hand, pid 7 (systemd)\nservice not started: " + hand + "\n"},
+	} {
+		for _, status := range []string{agent.JoinReady, agent.JoinRestartRequired, agent.JoinNotInSession, agent.JoinEntryUnknown,
+			agent.JoinEntryRefused, agent.JoinBlocked} {
+			if status == agent.JoinBlocked && tc.step {
+				continue // join takes no service step (TestStatusExit)
+			}
+			t.Run(tc.name+"/"+status, func(t *testing.T) {
+				rep := agent.JoinReport{Status: status, Home: "/h/sol", Next: agent.ServiceCommand("/h/sol")}
+				want := tc.advised
+				switch status {
+				case agent.JoinEntryRefused:
+					rep.Next, want = "", tc.refused // agent.Join leaves it out
+				case agent.JoinBlocked:
+					want = "status: STATUS\n"
+				}
+				out := joinOutput{JoinReport: rep}
+				if tc.step {
+					out.serviceStep(tc.st, tc.err)
+				}
+				var b bytes.Buffer
+				printJoinReport(&b, out)
+				want = strings.ReplaceAll(want, "STATUS", status)
+				if !strings.HasSuffix(b.String(), want) || strings.Count(b.String(), "\n") > strings.Count(want, "\n")+1 {
+					t.Fatalf("printed\n%swant at its end\n%s", b.String(), want)
+				}
+				raw, err := json.Marshal(out)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if status == agent.JoinEntryRefused && startCommand.MatchString(b.String()+string(raw)) {
+					t.Fatalf("a refused member is told to start:\n%s%s", b.String(), raw)
+				}
+				// The text does not rest on the field being empty.
+				out.Next = agent.ServiceCommand("/h/sol")
+				b.Reset()
+				printJoinReport(&b, out)
+				if status == agent.JoinEntryRefused && startCommand.MatchString(b.String()) {
+					t.Fatalf("a refused member is told to start:\n%s", b.String())
+				}
+			})
+		}
+	}
+}
+
+// check's to-do for the home's service, by the service's state and the
+// report's status: none after a refused entry, and the state stays.
+func TestChecksServiceToDo(t *testing.T) {
+	const start = "aicrew-agent service start --home /h/sol"
+	of := func(f func(*service.Status)) serviceCheck {
+		s := service.Status{Name: "sol-1", Home: "/h/sol", Kind: "systemd", Installed: true}
+		f(&s)
+		return serviceCheckOf(s, nil)
+	}
+	for _, tc := range []struct {
+		name        string
+		svc         serviceCheck
+		state, todo string
+	}{
+		{"running", of(func(s *service.Status) { s.Active, s.ServePID = true, 42 }), "service: sol-1: running, pid 42 (systemd)\n", ""},
+		{"stopped by a person", of(func(s *service.Status) { s.StoppedByPerson = true }), "service: sol-1: stopped by a person (systemd)\n", start},
+		{"stopped", of(func(*service.Status) {}), "service: sol-1: stopped (systemd)\n", start},
+		{"started by hand", of(func(s *service.Status) { s.HandServe, s.HandPID = true, 7 }), "service: sol-1: started by hand, pid 7 (systemd)\n",
+			"stop the serve started by hand, then: " + start},
+		{"not installed", of(func(s *service.Status) { s.Installed = false }), "service: sol-1: not installed (systemd)\n", agent.ServiceCommand("/h/sol")},
+		{"no service manager", serviceCheck{State: "unavailable", Detail: "no supported service manager",
+			ToDo: "start the member in a terminal with: aicrew-agent serve --home /h/sol"}, "service: unavailable (no supported service manager)\n",
+			"start the member in a terminal with: aicrew-agent serve --home /h/sol"},
+		{"unreadable", serviceCheckOf(service.Status{}, errors.New("no answer")), "service: unavailable (no answer)\n", ""},
+	} {
+		for _, status := range []string{agent.JoinReady, agent.JoinRestartRequired, agent.JoinNotInSession, agent.JoinEntryUnknown,
+			agent.JoinEntryRefused, agent.JoinBlocked} {
+			out := checkOutputOf(agent.CheckReport{Status: status}, tc.svc)
+			want := tc.state
+			if tc.todo != "" && status != agent.JoinEntryRefused {
+				want += "to do: " + tc.todo + "\n"
+			}
+			var b bytes.Buffer
+			printServiceCheck(&b, out.Service)
+			if b.String() != want {
+				t.Errorf("%s, %s:\n%swant\n%s", tc.name, status, b.String(), want)
+			}
+			if raw, err := json.Marshal(out); err != nil || strings.Contains(string(raw), `"to_do"`) != strings.Contains(want, "to do: ") {
+				t.Errorf("%s, %s, as JSON: %v %s", tc.name, status, err, raw)
+			}
+		}
 	}
 }
 

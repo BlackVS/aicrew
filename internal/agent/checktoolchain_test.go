@@ -1,12 +1,16 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/BlackVS/aicrew/internal/store"
 )
 
 // The toolchain lines of check on a worker's home (task 01a1f86e-70b9): a
@@ -49,7 +53,7 @@ func TestCheckToolchains(t *testing.T) {
 
 	team("worker", "", true)
 	rep := e.check(t)
-	if rep.Status != JoinReady || len(rep.Warnings) != 1 || len(rep.Instructions) != 0 {
+	if rep.Status != JoinNotInSession || len(rep.Warnings) != 1 || len(rep.Instructions) != 0 {
 		t.Fatalf("no toolchain: %+v", rep)
 	}
 	for _, want := range []string{"project aicrew has no toolchain selected",
@@ -72,7 +76,7 @@ func TestCheckToolchains(t *testing.T) {
 	}
 
 	found = true
-	if rep = e.check(t); rep.Status != JoinReady || len(rep.Warnings) != 0 || len(rep.Instructions) != 0 {
+	if rep = e.check(t); rep.Status != JoinNotInSession || len(rep.Warnings) != 0 || len(rep.Instructions) != 0 {
 		t.Fatalf("both in place: %+v", rep)
 	}
 
@@ -83,9 +87,75 @@ func TestCheckToolchains(t *testing.T) {
 		{"a record without a role", "", true}} {
 		team(c.role, "", c.repo)
 		found = false
-		if rep = e.check(t); rep.Status != JoinReady || len(rep.Warnings) != 0 {
+		if rep = e.check(t); rep.Status != JoinNotInSession || len(rep.Warnings) != 0 {
 			t.Errorf("%s: %+v", c.name, rep)
 		}
+	}
+}
+
+// The two toolchain lines beside a refused entry, in check and in join's
+// rerun: the warning keeps its fact and the operator's step and names no
+// start of the member; a missing tool blocks, and blocked comes first.
+func TestToolchainLinesOfARefusedMember(t *testing.T) {
+	saved := lookTool
+	t.Cleanup(func() { lookTool = saved })
+	lookTool = func(string) (string, error) { return "", errors.New("not found") }
+	refused := &Refusal{Status: 403, Code: "role_forbidden"}
+	for toolchain, status := range map[string]string{"": JoinEntryRefused, "dev-go": JoinBlocked} {
+		team := func(t *testing.T, home string) {
+			t.Helper()
+			var rec TeamRecord
+			if err := json.Unmarshal([]byte(`{"version":1,"team_id":"team-7","role":"worker","projects":[{"hub_id":"h","project_id":"aicrew","toolchain":"`+
+				toolchain+`","repository":{"kind":"github","url":"https://github.com/o/aicrew","access":"write"}}]}`), &rec); err != nil {
+				t.Fatal(err)
+			}
+			if err := SaveTeam(home, rec); err != nil {
+				t.Fatal(err)
+			}
+		}
+		says := func(t *testing.T, rep CheckReport) {
+			t.Helper()
+			if rep.Status != status {
+				t.Fatalf("status %s, want %s", rep.Status, status)
+			}
+			if status == JoinBlocked {
+				if len(rep.Warnings) != 0 || len(rep.Instructions) != 1 {
+					t.Fatalf("a missing tool: %q %q", rep.Warnings, rep.Instructions)
+				}
+				return
+			}
+			if len(rep.Warnings) != 1 || len(rep.Instructions) != 0 || strings.Contains(rep.Warnings[0], "aicrew-agent") ||
+				!strings.HasPrefix(rep.Warnings[0], "project aicrew has no toolchain selected: ") ||
+				!strings.HasSuffix(rep.Warnings[0], "--project aicrew --toolchain dev-go` (docs/BRING-UP.md)") {
+				t.Fatalf("no toolchain: %q %q", rep.Warnings, rep.Instructions)
+			}
+		}
+		t.Run("check, "+status, func(t *testing.T) {
+			e := setupCheck(t, readyTools, "aimem", "claude")
+			e.installSkills(t, "1.26.1", "oh-code-review")
+			e.check(t, "claude") // the wiring
+			team(t, e.home)
+			if err := saveContact(e.home, "", time.Time{}, time.Now, Contact{At: time.Now(), Outcome: contactRefused, Request: askEntry, Code: refused.Code}); err != nil {
+				t.Fatal(err)
+			}
+			says(t, e.check(t, "claude"))
+		})
+		t.Run("join, "+status, func(t *testing.T) {
+			setupCheck(t, readyTools, "aimem", "claude").installSkills(t, "1.26.1", "oh-code-review")
+			e := setupJoin(t)
+			reads := 0
+			deps := e.deps(&recCrew{}, activeAimem(), &reads, e.invite(t, "inv-refused", store.RoleWorker))
+			deps.check, deps.skills = runCheck, (&skillsRun{supports: true, openErr: refused}).deps()
+			if _, err := Join(context.Background(), e.opts(), deps); err != nil {
+				t.Fatal(err)
+			}
+			team(t, e.opts().Home)
+			rep, err := Join(context.Background(), JoinOptions{Home: e.opts().Home}, deps)
+			if err != nil || rep.Status != status || rep.Check == nil {
+				t.Fatalf("the rerun: %v %+v", err, rep)
+			}
+			says(t, *rep.Check)
+		})
 	}
 }
 

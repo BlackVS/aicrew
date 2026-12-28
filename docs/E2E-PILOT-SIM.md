@@ -544,7 +544,8 @@ an installed member's service does, the container starts serve again
 10 seconds after a failure, but not after a clean stop or exit 2: a
 member whose session refresh meets the hub away for longer than its old
 handle lives (case F8-long) comes back once the hub does. A clean stop ends the container. After
-exit 2 the container stays up with serve stopped, as a host stays up when
+exit 2, and after the stop of the service in case R1, the container stays up
+with serve stopped, as a host stays up when
 its service stops, so check and an instruction still run in the home; the
 smoke check fails at once on member.sh's line for it.
 
@@ -624,14 +625,15 @@ them. `claude --version` is marked anyway and run by every member
 
 ## The smoke check
 
-- Each member's serve logs that the turn model is available: the model
-  probe passed, and no turn has run.
+- Each member's serve logs that its turn loop runs: the model probe passed,
+  and the member is in session.
 - `aicrew-agent check --json` exits 0 in each home, and
   `e2e/pilotsim/smoke.py` reads its report. It requires:
   - aimem supported;
   - the client supported, with its aimem MCP server connected and no
     required skill missing;
   - the turn model available;
+  - the last contact with aicrewd one of a member in session;
   - a verified forge credential;
   - ai-skills supported at the tested release, as the record its
     installer writes (`.ai-skills.json`) names it, and installed where the
@@ -1100,8 +1102,9 @@ ended:
    - every file that changed, other than agent.json and aimem/, is
      written by one of those rows;
    - `restart_required` exactly when a managed file was replaced or the
-     wiring was created or updated, else `ready` (a created file alone
-     needs no restart);
+     wiring was created or updated (a created file alone needs no
+     restart); else `ready`, or `entry_unknown` while the launcher that
+     still runs is of a release that records no contact with aicrewd;
    - a conflict fails.
 
    rerun.py names, beside each rule, the product's file and function the
@@ -1233,8 +1236,9 @@ differs from the upgrade above in three places:
    printed and nothing else, and its check must then pass the smoke
    check's strict assertions. A member whose serve is not running then
    (it exited 2 after the restart) has its service started again, as the
-   operator starts a stopped service once check is green, and its serve
-   must pass the model probe within 300 s. The second cycle and the
+   operator starts a stopped service, and must be in session within 300 s.
+   The check runs once the member is in session, after the rerun of join.
+   The second cycle and the
    comparisons follow as above.
 
 **Observed** in the first green run (2026-11-20, CI run 44709262641, the
@@ -1520,7 +1524,9 @@ and the team's state must show the member with another session. Here a launcher
 held the session; L1 is the case of a session that nobody holds.
 
 Before the removal the hub shows the member's name active, and the
-coordinator and the member exchange a message and its reply. After it:
+coordinator and the member exchange a message and its reply. The member's
+service then stops, in the document's order, and its `aicrew-agent check`
+says `not_in_session` with exit 0. After the removal:
 - the command says that the hub answered `disabled`, BRING-UP.md's line for
   the hub's administrator shows it, and the team's state lists the member as
   removed;
@@ -1528,7 +1534,12 @@ coordinator and the member exchange a message and its reply. After it:
   message of the coordinator to the name is refused, and so is one in the
   conversation that the coordinator opened before;
 - the command the removal printed for a repeat, run as it stands, exits 0,
-  removes nothing, and the name is disabled still.
+  removes nothing, and the name is disabled still;
+- the member's check says what it said before the removal, with the same
+  time and `no entry recorded since`; the document's rerun of join says
+  `entry_refused` with `role_forbidden` and exits 1, and so does check after
+  it; neither names a command that starts the member; and once the service
+  starts again, check says the refusal its own launcher was given.
 
 Without the fault (`AICREW_SIM_SKIP_FAULT=R1`) nobody is removed, the name
 stays active, and the run is green at that point.

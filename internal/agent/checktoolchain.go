@@ -39,8 +39,8 @@ func (c *checker) checkToolchains() {
 		case p.Toolchain == "" && p.Repository != nil:
 			c.warn(fmt.Sprintf("project %s has no toolchain selected: this worker does not run its build and "+
 				"test commands. The operator selects one with `aicrew team toolchain --team %s --project %s "+
-				"--toolchain %s` (docs/BRING-UP.md); then %s, so that its launcher records the selection",
-				p.ProjectID, rec.TeamID, p.ProjectID, toolchain.Names()[0], c.restartMember()))
+				"--toolchain %s` (docs/BRING-UP.md)", p.ProjectID, rec.TeamID, p.ProjectID, toolchain.Names()[0]),
+				"; then "+c.restartMember()+", so that its launcher records the selection")
 		case p.Toolchain == "" || !toolchain.Valid(p.Toolchain):
 			// A name this build does not know is serve's warning to upgrade.
 		default:
@@ -75,4 +75,8 @@ func firstClient(names []string) string {
 	return names[0]
 }
 
-func (c *checker) warn(s string) { c.rep.Warnings = append(c.rep.Warnings, s) }
+// warn adds a warning: a fact with what the operator does, and the step that
+// starts the member after it.
+func (c *checker) warn(fact, start string) {
+	c.rep.Warnings, c.rep.facts = append(c.rep.Warnings, fact+start), append(c.rep.facts, fact)
+}

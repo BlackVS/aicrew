@@ -249,7 +249,7 @@ func TestJoinEntryEndsAtItsLimit(t *testing.T) {
 				said := rep.Instruction
 				if installed {
 					said = rep.HubName.ReportLine()
-					if rep.Status != JoinReady || rep.HubName.State != JoinNameNotEntered {
+					if rep.Status != JoinEntryUnknown || rep.HubName.State != JoinNameNotEntered {
 						t.Fatalf("join %s/%s, hub name %+v", rep.Status, rep.Reason, rep.HubName)
 					}
 				} else if rep.Reason != SkillsConversation {

@@ -891,8 +891,57 @@ right_withdrawn() {
   directions mail-after.txt "coordinator -> all: on (default), applied: 1 right on the hub" &&
     ! grep -qE "^the hub may still let .* write to ${1//./\\.}([:;]|\$)" "$CYC/mail-after.txt"
 }
+# stop_service_indep, start_service_indep: `aicrew-agent service stop` and
+# `start` on the member's host, which has no service manager here (member.sh).
+stop_service_indep() {
+  dc exec -T -u member sim-indep sh -c 'touch "$HOME/service.stopped"
+    for p in /proc/[0-9]*; do
+      set -- $(tr "\0" " " < "$p/cmdline" 2>/dev/null)
+      [ "${1##*/} ${2:-}" != "aicrew-agent serve" ] || kill -TERM "${p#/proc/}"
+    done' || fail "case R1: the stop of sim-indep's service"
+  waitfor "the end of sim-indep's serve" 120 service_ended
+}
+service_ended() { [ "$(serve_runs sim-indep)" = no ]; }
+start_service_indep() {
+  dc exec -T -u member sim-indep sh -c 'rm "$HOME/service.stopped"' && dc restart sim-indep >/dev/null ||
+    fail "case R1: the start of sim-indep's service"
+}
+# indep_contact FILE EXIT STATUS OUTCOME [CODE]: the member's check, into
+# CYC/FILE, exits with EXIT and says STATUS, and its last contact with
+# aicrewd is OUTCOME with CODE; that contact's time on stdout. A member that
+# is out is told since when, and a refused one is not told to start.
+indep_contact() {
+  local rc=0
+  mcheck indep > "$CYC/$1" || rc=$?
+  [ "$rc" = "$2" ] || return 1
+  python3 -c 'import json,sys
+d = json.load(open(sys.argv[1]))
+e = d["entry"]
+if [d["status"], e["status"], e["outcome"], e.get("code", "")] != [sys.argv[2], sys.argv[2], sys.argv[3], sys.argv[4]]:
+    sys.exit("the last contact is not the expected one: %s %r" % (d["status"], e))
+if d["status"] == "not_in_session" and ", no entry recorded since; " not in e["line"]:
+    sys.exit("the line does not say since when: %r" % e)
+if d["status"] == "entry_refused" and d["service"].get("to_do"):
+    sys.exit("a refused member is told to start: %r" % d["service"])
+print(e["at"])' "$CYC/$1" "$3" "$4" "${5:-}"
+}
+# rejoin_removed: join's rerun on the removed member's home says the refusal
+# in place of ready, and exits 1; it names no command that starts the member.
+rejoin_removed() {
+  local line rc=0
+  line=$(docline join-rerun -set "HOME=$(mhome indep)") || fail "docs/BRING-UP.md: no line for step join-rerun"
+  dc exec -T -u member -e AICREW_NO_SERVICE=1 sim-indep sh -c "$line" > "$CYC/rejoin.txt" 2>&1 || rc=$?
+  [ "$rc" = 1 ] && grep -qx 'status: entry_refused.*' "$CYC/rejoin.txt" &&
+    grep -q '^entry: aicrewd refused the entry at .*: role_forbidden; ' "$CYC/rejoin.txt" &&
+    ! grep -qE 'aicrew-agent (service (install|start|restart)|serve|run) --' "$CYC/rejoin.txt"
+}
+# refused_since TIME: the launcher itself was refused, after TIME.
+refused_since() {
+  local at
+  at=$(indep_contact check-started.json 1 entry_refused refused role_forbidden) && [ "$at" != "$1" ]
+}
 case_r1() {
-  local name at again
+  local name at again left refused
   case_start R1
   end_session_indep
   name=$(hubname indep) || fail "case R1: the member's hub name"
@@ -902,6 +951,10 @@ case_r1() {
   round_trip coordinator indep r1-before "The coordinator's message before the removal."
   at=$(python3 "$SIM/mailcheck.py" address "$CYC/mail-coordinator.jsonl" r1-before) || fail "case R1: r1-before has no address"
   at=$(python3 "$SIM/mailcheck.py" address "$CYC/mail-indep.jsonl" "reply-$at") || fail "case R1: the member's reply to r1-before has no address"
+  # The documented order: the member's service stops, then the removal.
+  stop_service_indep
+  left=$(indep_contact check-stopped.json 0 not_in_session left) ||
+    fail "case R1: check after the service's stop ($CYC/check-stopped.json)"
   fault R1 remove_indep
   reach R1 disabled 60 "the hub showing $name disabled" name_shown "$name" disabled
   grep -qxF "  the hub answered that the name $name is disabled" "$CYC/remove.txt" ||
@@ -912,6 +965,15 @@ d, a = json.load(open(sys.argv[1])), sys.argv[2]
 sys.exit(a in [m["agent_id"] for m in d["members"]] or a not in [m["agent_id"] for m in d["removed"]])' "$CYC/state.json" "$INDEP_ID" ||
     fail "case R1: the team's state still lists the removed member ($CYC/state.json)"
   asserted member-removed
+  # check asks aicrewd nothing, so it says since when the member is out, and
+  # not that it can enter; join's rerun asks, and so does the service's start.
+  [ "$(indep_contact check-removed.json 0 not_in_session left)" = "$left" ] ||
+    fail "case R1: check of the removed member ($CYC/check-removed.json, before the removal $CYC/check-stopped.json)"
+  rejoin_removed || fail "case R1: join's rerun of the removed member does not say role_forbidden with exit 1 ($CYC/rejoin.txt)"
+  refused=$(indep_contact check-refused.json 1 entry_refused refused role_forbidden) ||
+    fail "case R1: check after join's rerun ($CYC/check-refused.json)"
+  start_service_indep
+  waitfor "the refusal of the removed member's own start in its check" 180 refused_since "$refused"
   waitfor "aicrew team mail show without its line 'the hub may still let ... write to $name' ($CYC/mail-after.txt)" 120 \
     right_withdrawn "$name"
   send_turn coordinator "hub:$name" r1-after "The coordinator's message after the removal."

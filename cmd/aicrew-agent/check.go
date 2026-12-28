@@ -21,8 +21,8 @@ const checkUsage = `usage: aicrew-agent check (--home DIR | --label LABEL) [--cl
        Checks aimem, ai-skills and the clients against the supported set, keeps the
        home's client wiring, and asks each selected client what it sees (no model call).`
 
-// check is `aicrew-agent check`. It exits 0 when the home is ready (or ready
-// after a restart of an open client), 1 when blocked or failed, 2 on usage.
+// check is `aicrew-agent check`. It exits with statusExit's code, 1 when it
+// failed, 2 on usage.
 func check(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("aicrew-agent check", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -60,17 +60,25 @@ func check(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "check failed:", err)
 		return exitFailed
 	}
-	svc := checkService(ctx, *home)
+	res := checkOutputOf(rep, checkService(ctx, *home))
 	if *asJSON {
-		raw, _ := json.MarshalIndent(checkOutput{CheckReport: rep, Service: svc}, "", "  ")
+		raw, _ := json.MarshalIndent(res, "", "  ")
 		fmt.Fprintln(stdout, string(raw))
 	} else {
 		fmt.Fprintf(stdout, "status: %s\n", rep.Status)
 		printWarnings(stdout, rep)
 		printCheck(stdout, rep)
-		printServiceCheck(stdout, svc)
+		printServiceCheck(stdout, res.Service)
 	}
-	if rep.Status == agent.JoinBlocked {
+	return statusExit(rep.Status)
+}
+
+// statusExit is check's and join's exit code for a report's status: 1 when
+// the home is blocked or aicrewd refused the member's entry, 0 for every
+// other. What the record cannot say is no failure: a script that upgrades a
+// member while aicrewd is away goes on.
+func statusExit(status string) int {
+	if status == agent.JoinBlocked || status == agent.JoinEntryRefused {
 		return exitFailed
 	}
 	return exitOK
@@ -88,6 +96,15 @@ type serviceCheck struct {
 type checkOutput struct {
 	agent.CheckReport
 	Service serviceCheck `json:"service"`
+}
+
+// checkOutputOf is rep with the home's service. Each step of a service ends
+// in a start, so it goes where a start is not advised; the state stays.
+func checkOutputOf(rep agent.CheckReport, svc serviceCheck) checkOutput {
+	if !agent.StartAdvised(rep.Status) {
+		svc.ToDo = ""
+	}
+	return checkOutput{CheckReport: rep, Service: svc}
 }
 
 // checkService reports the home's service; tests replace it.
@@ -186,6 +203,9 @@ func printCheck(w io.Writer, rep agent.CheckReport) {
 			line += " -> " + m.Resolved
 		}
 		fmt.Fprintf(w, "%s (%s)\n", line, m.State)
+	}
+	if rep.Entry != nil {
+		fmt.Fprintf(w, "entry: %s\n", rep.Entry.Line)
 	}
 	if h := rep.HubName; h != nil {
 		for i, l := range h.Lines {

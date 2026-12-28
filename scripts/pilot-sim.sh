@@ -3,7 +3,7 @@
 # docs/DESIGN-PILOT-SIMULATION.md). On Linux with Docker:
 #
 #   [AICREW_SIM_SKIP_FAULT=CASE] [AICREW_SIM_IGNORE_MEMORY=1]
-#   [AICREW_SIM_HANG=SCENARIO[:SECONDS]] scripts/pilot-sim.sh [-keep] [-out DIR]
+#   [AICREW_SIM_HANG=SCENARIO[:SECONDS]] scripts/pilot-sim.sh [-cases LIST] [-keep] [-out DIR]
 #   [PILOTSIM_PREVIOUS=vX.Y.Z] scripts/pilot-sim.sh -upgrade [-below-minimum] [-keep] [-out DIR]
 #
 # It removes a leftover stack, checks the host's available memory against
@@ -27,6 +27,11 @@
 # stubs serve the review protocol and CI that verify-delivery reads, and
 # whose scripted members take a filed task to DONE with its delivery record; otherwise
 # non-zero with the containers' logs.
+#
+# -cases LIST (R1,P2) runs the setup, the smoke check, the stubs' fixtures
+# and the chosen cases alone, without the two cycles, in the order of the
+# whole run (e2e/pilotsim/select.sh; docs/E2E-PILOT-SIM.md, "Which run a
+# pull request needs").
 #
 # -upgrade runs the upgrade scenario instead of the cycles and the cases
 # (docs/E2E-PILOT-SIM.md, "The upgrade scenario"): the previous release,
@@ -62,7 +67,9 @@ set -Eeuo pipefail
 # fail writes here, also from a check whose output waitfor discards.
 exec 3>&2
 
-usage() { echo "usage: scripts/pilot-sim.sh [-upgrade [-below-minimum] | -queue] [-keep] [-out DIR]" >&2; exit 2; }
+usage() { echo "usage: scripts/pilot-sim.sh [-cases LIST | -upgrade [-below-minimum] | -queue] [-keep] [-out DIR]" >&2; exit 2; }
+. "$(dirname "$0")/../e2e/pilotsim/select.sh"
+LIST=
 KEEP=
 QUEUE=
 OUT=
@@ -76,6 +83,13 @@ while [ $# -gt 0 ]; do
     -upgrade) UPGRADE=1 ;;
     -below-minimum) BELOW=1 ;;
     -queue) QUEUE=1 ;;
+    -cases)
+      [ $# -ge 2 ] || { echo "pilot-sim: -cases needs a list of cases, such as R1,P2" >&2; exit 2; }
+      [ -z "$LIST" ] || { echo "pilot-sim: -cases is given twice" >&2; exit 2; }
+      choose "$2"
+      LIST=$2
+      shift
+      ;;
     -out) [ $# -ge 2 ] || usage; OUT=$2; shift ;;
     *) usage ;;
   esac
@@ -93,6 +107,10 @@ case " $(echo $SKIP_CASES) " in
   *) [ -z "$SKIP" ] || { echo "pilot-sim: AICREW_SIM_SKIP_FAULT=$SKIP is not one of:" $SKIP_CASES >&2; exit 2; } ;;
 esac
 [ -z "$UPGRADE" ] || [ -z "$SKIP" ] || { echo "pilot-sim: -upgrade runs no case; AICREW_SIM_SKIP_FAULT is not for it" >&2; exit 2; }
+[ -z "$LIST" ] || { [ -z "$UPGRADE" ] && [ -z "$QUEUE" ] && [ -z "$SKIP" ]; } ||
+  { echo "pilot-sim: -cases runs chosen cases; not with -upgrade, -queue or AICREW_SIM_SKIP_FAULT" >&2; exit 2; }
+# A skipped fault runs only its case: F1-claim-request runs F1.
+[ -z "$SKIP" ] || CHOSEN=${SKIP%%-*}
 [ -z "$BELOW" ] || [ -n "$UPGRADE" ] || { echo "pilot-sim: -below-minimum is a run of -upgrade" >&2; exit 2; }
 [ -z "$QUEUE" ] || { [ -z "$UPGRADE" ] && [ -z "$SKIP" ]; } ||
   { echo "pilot-sim: -queue runs the queue scenario alone; not with -upgrade or AICREW_SIM_SKIP_FAULT" >&2; exit 2; }
@@ -282,7 +300,7 @@ fail() {
   local what="$*"
   [ ! -s "$STOPPED" ] || what="the run was stopped at $(cat "$STOPPED")"
   ev fail scenario="$SCENARIO" what="$what"
-  echo "pilot-sim: FAILED: $what" >&3
+  echo "pilot-sim: FAILED${SCENARIO:+ in $SCENARIO}: $what" >&3
   collect
   dc ps -a >&3 2>&1 || true
   local s
@@ -786,8 +804,9 @@ WATCHDOG=$!
 ev run aicrew_commit="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)" \
   aimem_version="$PILOTSIM_AIMEM_VERSION" aiskills_version="$PILOTSIM_AISKILLS_VERSION" \
   os="$(uname -s)" arch="$(uname -m)" docker="$(docker version --format '{{.Server.Version}}' 2>/dev/null || echo unknown)" \
-  skip="$SKIP" hang="$HANG" ${UPGRADE:+scenario=upgrade previous_release="$PREVIOUS"} \
+  skip="$SKIP" hang="$HANG" ${LIST:+cases="$CHOSEN"} ${UPGRADE:+scenario=upgrade previous_release="$PREVIOUS"} \
   ${BELOW:+member_aimem_version="$PILOTSIM_MEMBER_AIMEM_VERSION"}
+[ -z "$CHOSEN_NOTES" ] || while read -r note; do step "$note"; done <<<"${CHOSEN_NOTES%$'\n'}"
 begin setup 1800
 # A stack an earlier -keep run left up would refuse this run's accounts,
 # and holds memory the check below counts.
@@ -1871,7 +1890,7 @@ elif [ -n "$UPGRADE" ]; then
   hub_names
   team_rights
   docsteps_verify "pilot-sim-upgrade${BELOW:+-below-minimum}"
-elif [ -z "$SKIP" ]; then
+elif [ -z "$CHOSEN" ]; then
   cycle 1
   cycle 2
 fi

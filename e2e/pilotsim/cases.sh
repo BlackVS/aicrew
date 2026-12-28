@@ -3,7 +3,8 @@
 # the removal case R1 and the fault cases F1 to
 # F7 (faults.sh) (docs/DESIGN-PILOT-SIMULATION.md, section 6;
 # docs/E2E-PILOT-SIM.md for E1), sourced by
-# scripts/pilot-sim.sh after its two cycles: each case is one fault, or a
+# scripts/pilot-sim.sh after its two cycles, or without them for chosen
+# cases (select.sh): each case is one fault, or a
 # sequence of them, on a cycle of its own, checked by e2e/pilotsim/cases.py
 # at the points it names, and the cycle's own checks at its end. P3 leaves
 # both members held past the run, so it comes last.
@@ -687,6 +688,10 @@ u1_check() {
 case_u1() {
   local facts
   case_start U1
+  # The case counts the messages the member leaves unacknowledged, and every
+  # attempt of a case before it sends the member some.
+  waitfor "the team's acknowledgement of the messages of the cases before" 300 team_state before \
+    'all(v["unacknowledged"] == 0 for v in m.values())'
   hold indep "case U1: its scenario"
   fault U1 member_scenario indep '{"never_ack":true}'
   U1_FROM=$(turn_mark indep)
@@ -1056,9 +1061,9 @@ case_l1() {
 
 . "$SIM/faults.sh"
 
-# A skipped fault runs only its case: F1-claim-request runs F1.
-for c in P2 P5 P4 E2 E1 O1 O2 U1 M1 P1 F1 F2 F3 F4 F5 F6 F8 F7 L1 R1 P3; do
-  [ -z "$SKIP" ] || [ "${SKIP%%-*}" = "$c" ] || continue
+for c in ${CHOSEN:-$CASES}; do
+  [ -z "$LIST" ] || [ "$c" != F7 ] ||
+    step "case F7 scans what the setup, the smoke check, the fixtures and these cases left: ${CHOSEN%% F7*}; the full scan for secrets is the whole run's"
   "case_${c,,}"
 done
 [ -z "$SKIP" ] || fail "AICREW_SIM_SKIP_FAULT=$SKIP: the case passed without its fault"
@@ -1068,6 +1073,11 @@ SCENARIO=
 
 hub_names
 
+if [ -n "$LIST" ]; then
+  collect
+  step "pilot-sim: green: the chosen cases alone, not the whole run: $CHOSEN; the three members checked, listed and serving, and the stubs' fixtures (reports in $OUT)"
+  exit 0
+fi
 docsteps_verify pilot-sim
 collect
 step "pilot-sim: green: the three members checked, listed and serving; the stubs' fixtures confirmed, refused and released; two cycles from a filed task to DONE with the delivery record; the pilot cases P1 to P5, the operator's own command line E2, the escalation case E1, the operator cases O1 and O2, the unacknowledged case U1, the message case M1, the fault cases F1 to F8, the lost-entry case L1 and the removal case R1, expected-to-fail parts in $XFAIL (reports in $OUT)"

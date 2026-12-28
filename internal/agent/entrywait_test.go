@@ -422,26 +422,114 @@ func atoi(t *testing.T, s string) (n int) {
 	return n
 }
 
-// A stop while an entry that aicrewd took is being bound leaves the session
-// and is no error either.
+// A stop while an entry that aicrewd took is being bound ends with the
+// outcome of the leave, as a stop of a serving launcher does: a session that
+// stays is an error, the home records it, and the next start resumes it.
 func TestStopOnceTheEntryWasTaken(t *testing.T) {
-	s, e, _ := waitingHome(t, func(ctx context.Context, _ int, _ time.Duration) error { return ctx.Err() })
-	reached := make(chan struct{}, 1)
-	e.Aimem = statusGate{Aimem: e.Aimem, reached: reached}
-	sigs, done := make(chan os.Signal, 1), make(chan error, 1)
-	go func() { done <- ServeHome(context.Background(), e, selfPath(t), sigs) }()
-	select {
-	case <-reached:
-	case <-time.After(hangGuard):
-		t.Fatal("the start did not reach the binding")
+	for name, tc := range map[string]struct {
+		set             func(t *testing.T, s *stepEnv, e *Engine)
+		check           func(err error) bool
+		stays           bool
+		outcome, status string
+	}{
+		"left": {func(*testing.T, *stepEnv, *Engine) {}, func(err error) bool { return err == nil }, false, contactLeft, JoinNotInSession},
+		"kept for open work": {func(t *testing.T, s *stepEnv, _ *Engine) { s.seedOpenWork(t) }, func(err error) bool {
+			var kept *WorkOutstanding
+			return errors.As(err, &kept)
+		}, true, contactRefused, ""},
+		"the leave gets no answer": {func(_ *testing.T, _ *stepEnv, e *Engine) {
+			e.Crew = &failingCrew{Crew: e.Crew.(*Crew), at: "leave", errs: slices.Repeat([]error{unreachable()}, leaveAttempts)}
+		}, Retryable, true, contactRetrying, JoinEntryUnknown},
+		"the leave is refused": {func(_ *testing.T, _ *stepEnv, e *Engine) {
+			e.Crew = &failingCrew{Crew: e.Crew.(*Crew), at: "leave", errs: []error{&Refusal{Status: 403, Code: "credential_inactive"}}}
+		}, func(err error) bool { return codeOf(err) == "credential_inactive" }, true, contactRefused, JoinEntryUnknown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, e, _ := waitingHome(t, func(ctx context.Context, _ int, _ time.Duration) error { return ctx.Err() })
+			e.Sleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
+			tc.set(t, s, e)
+			reached := make(chan struct{}, 1)
+			e.Aimem = statusGate{Aimem: e.Aimem, reached: reached}
+			sigs, done := make(chan os.Signal, 1), make(chan error, 1)
+			go func() { done <- ServeHome(context.Background(), e, selfPath(t), sigs) }()
+			select {
+			case <-reached:
+			case <-time.After(hangGuard):
+				t.Fatal("the start did not reach the binding")
+			}
+			sigs <- syscall.SIGTERM
+			if err := ends(t, done); !tc.check(err) {
+				t.Fatalf("serve ended with %v", err)
+			}
+			sess := s.sessionOf(t, e.SessionID())
+			st, _, _ := LoadState(s.cfg.Home)
+			if stays := sess.State == store.SessionActive; stays != tc.stays || (st.SessionID == sess.ID) != tc.stays {
+				t.Fatalf("the session is %s and the home records %q", sess.State, st.SessionID)
+			}
+			r := entryReport(s.cfg.Home, testDoc(t, s.cfg.AgentID, s.cfg.TeamID), time.Now())
+			if r.Outcome != tc.outcome || r.Request != askLeave || (tc.status != "" && r.Status != tc.status) {
+				t.Fatalf("the report: %+v", r)
+			}
+			if tc.stays {
+				s.resumes(t, sess.ID)
+			}
+		})
 	}
-	sigs <- syscall.SIGTERM
-	if err := ends(t, done); err != nil {
-		t.Fatal(err)
+}
+
+// A stop that leaves a session at aicrewd although serve holds none and ends
+// with no error: an entry whose answer the stop cut off, which the next entry
+// replaces, and a session that the home records and the launcher did not get
+// to resume, which the next start resumes.
+func TestStopWithASessionAtAicrewd(t *testing.T) {
+	t.Run("the entry's answer was cut off", func(t *testing.T) {
+		s, e, _ := waitingHome(t, func(ctx context.Context, _ int, _ time.Duration) error { return ctx.Err() })
+		sigs := make(chan os.Signal, 1)
+		h := &lostAnswer{Crew: e.Crew.(*Crew), then: func(ctx context.Context) { sigs <- syscall.SIGTERM; <-ctx.Done() }}
+		e.Crew = h
+		done := make(chan error, 1)
+		go func() { done <- ServeHome(context.Background(), e, selfPath(t), sigs) }()
+		if err := ends(t, done); err != nil {
+			t.Fatal(err)
+		}
+		if sess := s.sessionOf(t, h.lost); sess.State != store.SessionActive || sess.Confirmed {
+			t.Fatalf("the cut-off session: %+v", sess)
+		}
+		s.entersAnew(t, h.lost)
+	})
+	t.Run("the recorded session was not resumed", func(t *testing.T) {
+		s, e, _ := waitingHome(t, func(ctx context.Context, _ int, _ time.Duration) error { return ctx.Err() })
+		one := s.crewEnv.engine(t)
+		if err := one.Start(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		sigs := make(chan os.Signal, 1)
+		stop := &stopAt{Crew: e.Crew.(*Crew), kind: "entry", n: 1, sigs: sigs, seen: map[string]int{}}
+		e.Crew = stop
+		done := make(chan error, 1)
+		go func() { done <- ServeHome(context.Background(), e, selfPath(t), sigs) }()
+		if err := ends(t, done); err != nil {
+			t.Fatal(err)
+		}
+		s.resumes(t, one.SessionID())
+	})
+}
+
+// lostAnswer is an aicrewd whose first entry is taken and never answered.
+type lostAnswer struct {
+	*Crew
+	lost string
+	then func(ctx context.Context)
+}
+
+func (l *lostAnswer) Enter(ctx context.Context, key, receipt, audience, challenge, team, session string) (Entry, error) {
+	entry, err := l.Crew.Enter(ctx, key, receipt, audience, challenge, team, session)
+	if err != nil || l.lost != "" {
+		return entry, err
 	}
-	if n := s.queryString(t, "SELECT count(*) FROM sessions WHERE state = 'active' AND agent_id = '"+s.agentID+"'"); n != "0" {
-		t.Fatalf("%s active sessions after the stop", n)
-	}
+	l.lost = entry.Session.ID
+	l.then(ctx)
+	return Entry{}, unreachable()
 }
 
 // What is no answer to the entry ends serve at once, with its error and
@@ -538,18 +626,36 @@ func TestAnEndedSessionIsNoWait(t *testing.T) {
 	}
 }
 
-// A stop during the model probe is read when the probe has ended, and serve
-// then ends with no error and holds no session.
+// A stop during the model probe is read when the probe has ended. serve then
+// ends with no error and holds no session, unless the probe says that the
+// model is not served: that error comes first, and no entry is asked for.
 func TestStopDuringTheProbe(t *testing.T) {
-	s, e, calls := waitingHome(t, func(ctx context.Context, _ int, _ time.Duration) error { return ctx.Err() })
-	sigs, done := make(chan os.Signal, 1), make(chan error, 1)
-	sigs <- syscall.SIGTERM
-	go func() { done <- ServeHome(context.Background(), e, selfPath(t), sigs) }()
-	if err := ends(t, done); err != nil || calls() != 1 || strings.Contains(s.logs.String(), "the turn loop runs") {
-		t.Fatalf("serve: %v after %d runs of the client\n%s", err, calls(), s.logs.String())
-	}
-	if _, ok, err := LoadState(s.cfg.Home); ok || err != nil {
-		t.Fatalf("the home still records a session: %v", err)
+	for name, unserved := range map[string]bool{"the model may be served": false, "the model is not served": true} {
+		t.Run(name, func(t *testing.T) {
+			s, e, calls := waitingHome(t, func(ctx context.Context, _ int, _ time.Duration) error { return ctx.Err() })
+			if unserved {
+				streamf := filepath.Join(s.root, "stream")
+				if err := os.WriteFile(streamf, []byte(stream(streamInit, streamNoModel, streamNoModelResult)), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv(fakeTurnStreamEnv, streamf)
+				t.Setenv(fakeTurnExitEnv, "1")
+			}
+			asked := s.asked(t)
+			sigs, done := make(chan os.Signal, 1), make(chan error, 1)
+			sigs <- syscall.SIGTERM
+			go func() { done <- ServeHome(context.Background(), e, selfPath(t), sigs) }()
+			err := ends(t, done)
+			if errors.Is(err, ErrModelUnavailable) != unserved || (err != nil) != unserved || calls() != 1 {
+				t.Fatalf("serve: %v after %d runs of the client", err, calls())
+			}
+			if unserved && s.asked(t) != asked {
+				t.Fatal("aicrewd was asked for an entry")
+			}
+			if _, ok, err := LoadState(s.cfg.Home); ok || err != nil {
+				t.Fatalf("the home still records a session: %v", err)
+			}
+		})
 	}
 }
 

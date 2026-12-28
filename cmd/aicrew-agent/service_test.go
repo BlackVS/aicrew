@@ -279,6 +279,36 @@ func TestServeOfARefusedMember(t *testing.T) {
 	release()
 }
 
+const noModelEnv = "AICREW_TEST_NO_MODEL"
+
+// A stop during a probe that finds the model not served: the home's
+// configuration is what a person has to change, so serve says so and ends
+// with exit 2, as without the stop.
+func TestServeStoppedDuringTheProbe(t *testing.T) {
+	home := turnsHome(t, "sol", agent.WakeTurns)
+	doc := filepath.Join(home, "agent.json")
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, _ := json.Marshal(self)
+	cfg, _ := os.ReadFile(doc)
+	os.WriteFile(doc, bytes.Replace(cfg, []byte(`"team_id": "team-1"`),
+		[]byte(`"team_id": "team-1", "client_command": `+string(client)), 1), 0o600)
+	t.Setenv(noModelEnv, "1")
+	crew := &removedCrew{}
+	sigs := make(chan os.Signal, 1)
+	sigs <- os.Interrupt
+	build := func(cfg agent.Config, log *slog.Logger) (*agent.Engine, error) {
+		return agent.NewEngine(cfg, crew, nil, log), nil
+	}
+	var errb bytes.Buffer
+	if code := serveHome(context.Background(), []string{"-home", home}, &errb, sigs, build, noEnv); code != exitUsage ||
+		crew.asked != 0 || !strings.Contains(errb.String(), "the turn model is not available") {
+		t.Fatalf("exit %d, %d asks, %s", code, crew.asked, errb.String())
+	}
+}
+
 // join's report names the service it installed, or the command that would.
 func TestJoinReportNamesTheService(t *testing.T) {
 	rep := agent.JoinReport{Status: agent.JoinReady, Home: "/h/sol", Next: agent.ServiceCommand("/h/sol")}

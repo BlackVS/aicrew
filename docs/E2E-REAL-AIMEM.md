@@ -30,7 +30,7 @@ scripts/e2e-real-aimem.sh -aimem-src ../aimem -runs 3
   each run directory.
 - `-skip-faults` runs the skip-the-fault matrix instead (see "Faults").
 
-It needs Go 1.26 or later (aimem v0.31.0 builds with the Go 1.26
+It needs Go 1.26 or later (aimem v0.35.0 builds with the Go 1.26
 toolchain), git, tar, and network access the first time, to download both
 modules' dependencies. Windows is best effort and not wired yet: the
 harness skips there.
@@ -38,7 +38,7 @@ harness skips there.
 ## The pin
 
 `aimemPin` in `e2e/realaimem/harness_test.go` is the aimem commit the
-harness builds: the v0.31.0 release (f2f016d), the release
+harness builds: the v0.35.0 release (b82d263), the release
 `internal/agent/supported.json` names as tested. The two move together.
 Its team roles and review records are what `TestInternalReview` reads, which
 the script runs after `TestRealAimem` in each run, on a hub of its own
@@ -69,7 +69,7 @@ there, a 0.11 hub is the hubs' release, and it carries the client fixes of
   members' `report-*` documents. aicrew reads none of them yet.
 
 The build stamps the commit's `git describe` as aimem's version, as aimem's
-release build stamps the tag. At the pin that is `v0.31.0`, which
+release build stamps the tag. At the pin that is `v0.35.0`, which
 `aicrew-agent`'s dependency check reads as the tested release. The
 source clone must hold the commit and the tag (`git fetch --tags`).
 

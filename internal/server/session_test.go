@@ -709,3 +709,13 @@ func TestSessionSharedRefusals(t *testing.T) {
 		t.Fatalf("POST /healthz = %d %s; want the bare 405 code", health.status, health.raw)
 	}
 }
+
+// The launcher repeats these three inside one ask; one that is not marked
+// would keep a member out for its longer waits (internal/agent, entrywait.go).
+func TestTransientEntryRefusalsAreRetryable(t *testing.T) {
+	for _, code := range []string{"rate_limited", "request_in_progress", "identity_unavailable"} {
+		if !sessionRefusals[code].retryable {
+			t.Errorf("%s is not marked retryable", code)
+		}
+	}
+}

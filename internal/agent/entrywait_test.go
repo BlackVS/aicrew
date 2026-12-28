@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -54,20 +55,22 @@ func TestWaitsOutsideTheTeam(t *testing.T) {
 		noProof bool
 		jump    time.Duration // the clock is set by it during each wait
 		want    []time.Duration
+		sent    [2]int // the challenges and the entries asked for in all; zero: not looked at
 	}
 	rows := map[string]row{
 		"a refusal of the challenge": {stub: entryStub{challenge: always(403, refusalBody("identity_link_required"))}, want: person},
-		"five challenges used up":    {stub: entryStub{entry: always(400, refusalBody("challenge_invalid"))}, want: itself},
-		"no proof":                   {noProof: true, want: itself},
+		"five challenges used up":    {stub: entryStub{entry: always(400, refusalBody("challenge_invalid"))}, want: itself, sent: [2]int{40, 40}},
+		"no proof":                   {noProof: true, want: itself, sent: [2]int{8, 0}},
 		"a host clock ten minutes ahead of aicrewd's": {stub: entryStub{challenge: func(s *entryStub, n int) (int, string) {
 			return 200, fmt.Sprintf(`{"challenge_id":"c-%d","hub_id":"h","service_id":"s","expires_at":%q}`, n, s.now.Add(-5*time.Minute).Format(time.RFC3339))
-		}, entry: always(403, refusalBody("role_forbidden"))}, want: itself},
+		}, entry: always(403, refusalBody("role_forbidden"))}, want: itself, sent: [2]int{40, 40}},
 		"the clock set back during each wait":    {stub: entryStub{entry: always(403, refusalBody("role_forbidden"))}, jump: -time.Hour, want: person},
-		"the clock set forward during each wait": {stub: entryStub{entry: always(403, refusalBody("role_forbidden"))}, jump: 10 * time.Minute, want: person},
+		"the clock set forward during each wait": {stub: entryStub{entry: always(403, refusalBody("role_forbidden"))}, jump: 10 * time.Minute, want: person, sent: [2]int{8, 8}},
 	}
 	for _, code := range []string{"role_forbidden", "session_active", "coordinator_active", "identity_link_required",
 		"identity_mismatch", "credential_inactive", "aimem_unconfigured", "proof_invalid", "invalid_request",
-		"invalid_target", "idempotency_conflict", "a_code_of_a_later_release", "Not a code"} {
+		"invalid_target", "idempotency_conflict", "a_code_of_a_later_release", "Not a code",
+		"rate_limited"} { // not marked retryable, unlike aicrewd's own: final like any other
 		rows["the entry refused with "+code] = row{stub: entryStub{entry: always(403, refusalBody(code))}, want: person}
 	}
 	for name, tc := range rows {
@@ -92,6 +95,68 @@ func TestWaitsOutsideTheTeam(t *testing.T) {
 			}
 			if !slices.Equal(waits, tc.want) {
 				t.Fatalf("waits %v, want %v", waits, tc.want)
+			}
+			if sent := [2]int{s.challenges, len(s.keys)}; tc.sent != [2]int{} && sent != tc.sent {
+				t.Fatalf("%d challenges and %d entries in 8 asks, want %v", sent[0], sent[1], tc.sent)
+			}
+		})
+	}
+}
+
+// What an ask repeats by itself never reaches the loop as a final refusal,
+// however long it lasts: at the entry it ends with the fifth challenge, and
+// the loop waits at most 60 seconds; at the challenge it does not end.
+func TestWhatAnAskRepeatsIsNoRefusal(t *testing.T) {
+	for name, answer := range map[string]struct {
+		status int
+		body   string
+	}{
+		"rate_limited":         {429, limited},
+		"request_in_progress":  {503, inProgress},
+		"identity_unavailable": {503, unavailable},
+		"no answer":            {502, badGateway},
+	} {
+		run := func(t *testing.T, s *entryStub, enough func(loop []string, all int) bool) (loop []string) {
+			e := s.engine(t, t.TempDir())
+			var log bytes.Buffer
+			e.Log = slog.New(slog.NewTextHandler(&log, nil))
+			all := 0
+			e.Sleep = func(_ context.Context, d time.Duration) error {
+				all++
+				s.now = s.now.Add(d)
+				if d > time.Minute {
+					t.Errorf("wait %d is %s", all, d)
+				}
+				loop = nil
+				for _, line := range strings.Split(log.String(), "\n") {
+					if _, wait, ok := strings.Cut(line, " wait="); ok && strings.Contains(line, "the launcher asks again") {
+						loop = append(loop, wait)
+					}
+				}
+				if enough(loop, all) {
+					return errEnough
+				}
+				return nil
+			}
+			if err := e.startWaiting(context.Background()); !errors.Is(err, errEnough) {
+				t.Fatalf("ended with %v", err)
+			}
+			return loop
+		}
+		t.Run(name+" at the entry", func(t *testing.T) {
+			s := &entryStub{entry: always(answer.status, answer.body)}
+			loop := run(t, s, func(loop []string, _ int) bool { return len(loop) == 7 })
+			if want := []string{"10s", "20s", "40s", "1m0s", "1m0s", "1m0s", "1m0s"}; !slices.Equal(loop, want) {
+				t.Fatalf("the loop's waits %v, want %v", loop, want)
+			}
+			if s.challenges != 35 {
+				t.Fatalf("%d challenges in 7 asks, want 35", s.challenges)
+			}
+		})
+		t.Run(name+" at the challenge", func(t *testing.T) {
+			s := &entryStub{challenge: always(answer.status, answer.body), entry: always(200, entered)}
+			if loop := run(t, s, func(_ []string, all int) bool { return all == 200 }); len(loop) > 0 {
+				t.Fatalf("the loop waited %v", loop)
 			}
 		})
 	}
@@ -354,6 +419,10 @@ func TestStopOutsideTheTeam(t *testing.T) {
 					return ctx.Err()
 				}
 				waits = n
+				if ctx.Done() == nil {
+					t.Error("no stop can end the wait")
+					return errEnough
+				}
 				if tc.kind == "wait" && n == tc.n {
 					stop.stopped = true
 					sigs <- syscall.SIGTERM
@@ -576,10 +645,11 @@ func TestNoWaitOutsideTheEntryStep(t *testing.T) {
 		}, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
-			s, e, _ := waitingHome(t, func(_ context.Context, n int, d time.Duration) error {
-				t.Errorf("wait %d of %s", n, d)
+			s, e, _ := waitingHome(t, nil)
+			e.Sleep = func(_ context.Context, d time.Duration) error { // also with a session held
+				t.Errorf("a wait of %s", d)
 				return errEnough
-			})
+			}
 			before := atoi(t, s.asked(t))
 			tc.set(t, s, e)
 			done := make(chan error, 1)

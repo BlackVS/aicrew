@@ -1100,7 +1100,7 @@ case_l2() {
   dc start sim-aicrewd >/dev/null
   waitfor "aicrewd healthy" 120 healthy sim-aicrewd
   since=$SECONDS
-  # The launcher asks at least every 5 minutes.
+  # The launcher waits at most 5 minutes between two tries.
   waitfor "the member in another session, by itself" 420 back_in_session "$held"
   succeeded_by_itself "$held" > "$CYC/sessions.txt" || fail "case L2: the store's sessions of the member ($CYC/sessions.txt)"
   ev observation task= what="the member whose home lost the record of its session was refused session_active while the session's token lived, and was in session again $((SECONDS - since)) s after aicrewd started with the token's end past, with no operator command"

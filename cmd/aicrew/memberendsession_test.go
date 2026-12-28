@@ -116,8 +116,8 @@ func TestMemberEndSessionAnswers(t *testing.T) {
 		"a healthy session": {heard: start.Add(time.Minute), post: ended, posts: 1,
 			say: []string{"started 2026-12-26T18:04:30Z, last heard from 2026-12-26T18:05:30Z\n", "a launcher held this session"}, saynot: "was refused with session_active"},
 		"a session nobody was heard from in": {heard: start, post: ended, posts: 1,
-			say: []string{"not heard from since", "the member's service enters by itself at most 8 hours and 5 minutes after a lost launcher last renewed\n",
-				"if aicrewd is not older than this aicrew", "is started again by a person\n", "enters at its next try"}},
+			say: []string{"not heard from since", "the session's token ends at most 8 hours after a lost launcher last renewed the session or entered;\n",
+				"the member's service then enters at its next try, waiting at most 5 minutes between two, ", "if aicrewd is not older than this aicrew", "is started again by a person\n", "enters at its next try"}},
 		"the answer is lost": {heard: start, post: func(http.ResponseWriter) { panic(http.ErrAbortHandler) }, exit: 1, posts: 1,
 			say: []string{"aicrewd could not be reached", "aicrew: session s-1 may have ended or not\n", look}, saynot: "is ended"},
 		"another session by then": {heard: start, post: func(w http.ResponseWriter) {

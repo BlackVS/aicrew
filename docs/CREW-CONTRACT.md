@@ -1743,12 +1743,14 @@ same agent, with a valid proof, replaces it.
 - **At the end.** At its end exactly a token is no longer valid, and from that
   same moment an entry replaces its session. Before it, the entry is refused
   `session_active` as beside any member at work.
-- **How long it takes.** A launcher that runs under its service asks again
-  after a refusal within 5 minutes, so the member is back at most 8 hours and
-  5 minutes after the lost launcher last renewed the session or entered. A
-  launcher that a person started with `aicrew-agent run` ends at the refusal,
-  and a person starts it again. The operator's command ends the session
-  earlier ("Ending a member's session").
+- **How long it takes.** The session's token ends at most 8 hours after the
+  lost launcher last renewed the session or entered. A launcher under its
+  service then enters at its next try, and between two tries it waits at most 5
+  minutes. The entry itself, with its challenge and proof, comes on top, and
+  takes longer when the hub is slow or away. A launcher that a person started
+  with `aicrew-agent run` ends at the refusal, and a person starts it again.
+  The operator's command ends the session earlier ("Ending a member's
+  session").
 - **Which end counts.** The latest end of all the tokens issued for the
   session. A change of the agent's aimem credential makes its tokens invalid
   at once, but its launcher is at work and resumes the session, so the change
@@ -1764,9 +1766,12 @@ same agent, with a valid proof, replaces it.
   the hub for the last 10 minutes, on a host that slept, or on one whose clock
   is more than 10 minutes behind aicrewd's. It resumes the session when it can
   again, after any time, unless another launcher of the same agent entered
-  before. Then it is refused `invalid_token` and `context_stale`, ends its
-  running turn and exits. When its service starts it, its entry is refused
-  `session_active`, as any second launcher's, while the other one is at work.
+  before. Then it is told that its session ended: one that wakes for its
+  scheduled resume is refused `context_stale` alone, and one that wakes to
+  refresh its handle is refused `invalid_token` first and `context_stale` when
+  it then resumes. Either one ends its running turn and exits. When its service
+  starts it, its entry is refused `session_active`, as any second launcher's,
+  while the other one is at work.
 - **What does not change.** Nothing ends a session by time alone: without a
   new entry it stays, and the launcher whose home records it resumes it. A
   coordinator's session keeps another coordinator agent out

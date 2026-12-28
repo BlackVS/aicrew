@@ -196,8 +196,8 @@ func TestEntryReport(t *testing.T) {
 			line: "aicrewd refused the entry at 2026-12-27T11:59:59Z: role_forbidden; the agent has no place in the team"},
 		{name: "a session elsewhere", contact: code(line(contactRefused, askEntry, "", ago(time.Second)), "session_active"), status: JoinEntryRefused, outcome: contactRefused,
 			line: "aicrewd refused the entry at 2026-12-27T11:59:59Z: session_active; another launcher of this agent holds a session, or none does: " +
-				"then the member's service enters by itself, at most 8 hours and 5 minutes after the lost launcher last renewed the session " +
-				"(never at an older aicrewd), and the operator ends the session earlier"},
+				"then the session's token ends at most 8 hours after the lost launcher last renewed the session or entered, and the member's " +
+				"service enters at its next try, waiting at most 5 minutes between two (never at an older aicrewd); the operator ends the session earlier"},
 		{name: "a refusal without a step here", contact: code(line(contactRefused, askEntry, "", ago(time.Second)), "coordinator_active"), status: JoinEntryRefused,
 			outcome: contactRefused, line: "aicrewd refused the entry at 2026-12-27T11:59:59Z: coordinator_active; the launcher's log has aicrewd's own step"},
 		{name: "a refused resume", session: "s1", contact: code(line(contactRefused, askResume, "s1", ago(time.Second)), "a_later_code"), status: JoinEntryRefused,

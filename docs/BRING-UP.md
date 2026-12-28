@@ -1155,10 +1155,12 @@ enters again and replaces that session.)
 
 The member comes back by itself. A launcher at work renews its session, and
 aicrewd lets a new entry replace one that no launcher has renewed for 8 hours.
-A launcher under its service asks at least every 5 minutes, so the member is
-back at most 8 hours and 5 minutes after the lost launcher's last renewal. A
-launcher started with `aicrew-agent run` ended at the refusal: start it again
-after that time.
+The session's token ends at most 8 hours after the lost launcher last renewed
+the session or entered. A launcher under its service then enters at its next
+try, and between two tries it waits at most 5 minutes. The entry itself comes on
+top, and takes longer when the hub is slow or away. A launcher started with
+`aicrew-agent run` ended at the refusal: start it again once those 8 hours are
+over.
 
 To have the member back earlier, end the session yourself. First make sure
 that no other launcher of this member runs. Then:

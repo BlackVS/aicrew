@@ -352,8 +352,11 @@ func TestALostHostsMemberComesBack(t *testing.T) {
 		if sess := c.sessionOf(t, lost.SessionID()); sess.State != store.SessionActive {
 			t.Errorf("wait %d: the lost launcher's session is %+v", waits, sess)
 		}
-		if waits++; waits == 3 {
+		switch waits++; waits {
+		case 3:
 			c.tokensEnd(t, lost.SessionID())
+		case 4:
+			return errors.New("refused after the session's end too")
 		}
 		return nil
 	}
@@ -373,9 +376,14 @@ func TestALostHostsMemberComesBack(t *testing.T) {
 // its next start is refused as any second launcher's.
 func TestALateLauncherIsTold(t *testing.T) {
 	ctx := context.Background()
-	for _, entered := range []bool{false, true} {
-		t.Run(fmt.Sprintf("another entered %v", entered), func(t *testing.T) {
+	for i := range 4 {
+		entered, scheduled := i&1 != 0, i&2 != 0
+		t.Run(fmt.Sprintf("another entered %v, a scheduled resume %v", entered, scheduled), func(t *testing.T) {
 			c := setupCrew(t)
+			wake := (*Engine).refresh
+			if scheduled {
+				wake = (*Engine).resume
+			}
 			late, other := c.engine(t), c.copyHome(t).engine(t)
 			if err := late.Start(ctx); err != nil {
 				t.Fatal(err)
@@ -383,7 +391,7 @@ func TestALateLauncherIsTold(t *testing.T) {
 			held := late.SessionID()
 			c.tokensEnd(t, held)
 			if !entered {
-				if err := late.refresh(ctx); err != nil || late.SessionID() != held {
+				if err := wake(late, ctx); err != nil || late.SessionID() != held {
 					t.Fatalf("the late launcher: %v, in session %s, had %s", err, late.SessionID(), held)
 				}
 				if err := other.Start(ctx); codeOf(err) != "session_active" {
@@ -394,7 +402,7 @@ func TestALateLauncherIsTold(t *testing.T) {
 			if err := other.Start(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if err := late.refresh(ctx); !errors.Is(err, ErrSessionEnded) {
+			if err := wake(late, ctx); !errors.Is(err, ErrSessionEnded) {
 				t.Fatalf("the late launcher: %v", err)
 			}
 			if err := c.engine(t).Start(ctx); codeOf(err) != "session_active" {

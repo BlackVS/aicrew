@@ -77,5 +77,6 @@ func heardFrom(s *opapi.MemberSession) string {
 
 // byItself is what happens to a session in use without this command: an
 // entry replaces it once no launcher renewed it. An older aicrewd keeps it.
-const byItself = "  without this command, the member's service enters by itself at most 8 hours and 5 minutes after a lost launcher last renewed\n" +
-	"  the session, if aicrewd is not older than this aicrew; a launcher that a person started with run is started again by a person"
+const byItself = "  without this command, the session's token ends at most 8 hours after a lost launcher last renewed the session or entered;\n" +
+	"  the member's service then enters at its next try, waiting at most 5 minutes between two, if aicrewd is not older than this aicrew;\n" +
+	"  a launcher that a person started with run is started again by a person"

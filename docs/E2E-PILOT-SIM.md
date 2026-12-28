@@ -1604,9 +1604,9 @@ The case does not wait 8 hours for the session's token to end. It stops
 aicrewd, moves the end of every token of that one session to a second ago in
 aicrewd's store, and starts aicrewd again. From there nobody does anything, and
 the member must be in another session within 7 minutes, since its launcher
-asks at least every 5. In the store the old session must then be `ended` (the
-operator's command would have made it `stopped`), and the member must have
-exactly one active session.
+waits at most 5 minutes between two tries. In the store the old session must
+then be `ended` (the operator's command would have made it `stopped`), and the
+member must have exactly one active session.
 
 Without the fault (`AICREW_SIM_SKIP_FAULT=L2`) the home keeps the record and
 the restarted launcher resumes its session. The step that waits for the refusal

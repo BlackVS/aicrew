@@ -195,9 +195,9 @@ func refusedStep(code string) string {
 	case "role_forbidden":
 		return "the agent has no place in the team, as after a removal: ask the operator"
 	case "session_active":
-		return "another launcher of this agent holds a session, or none does: then the member's service enters by itself, at most " +
-			"8 hours and 5 minutes after the lost launcher last renewed the session (never at an older aicrewd), " +
-			"and the operator ends the session earlier"
+		return "another launcher of this agent holds a session, or none does: then the session's token ends at most 8 hours after the " +
+			"lost launcher last renewed the session or entered, and the member's service enters at its next try, waiting at most 5 minutes " +
+			"between two (never at an older aicrewd); the operator ends the session earlier"
 	}
 	return "the launcher's log has aicrewd's own step"
 }

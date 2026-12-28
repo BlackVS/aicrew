@@ -150,7 +150,8 @@ func TestWhatDoesNotConfirm(t *testing.T) {
 }
 
 // Over the routes: an unconfirmed session is replaced and shown as such, a
-// confirmed one is neither, and the log names the replacement.
+// confirmed one is neither until its token has ended, the refusal names both
+// ways back, and the log names each replacement.
 func TestReplacementOverHTTP(t *testing.T) {
 	e := setupAPI(t)
 	state := func() opapi.MemberState {
@@ -180,7 +181,23 @@ func TestReplacementOverHTTP(t *testing.T) {
 	if m := state(); m.State != opapi.StateWorking || m.Session.Unconfirmed {
 		t.Fatalf("after the first request: %+v", m)
 	}
-	refused(t, e.exchange(t, "three", e.entryForm(t)), http.StatusConflict, "session_active")
+	kept := e.exchange(t, "three", e.entryForm(t))
+	refused(t, kept, http.StatusConflict, "session_active")
+	for _, say := range []string{"no launcher has renewed it for 8 hours", "aicrew member end-session --team-name TEAM --agent AGENT"} {
+		if !strings.Contains(kept.raw, say) {
+			t.Fatalf("the refusal does not say %q: %s", say, kept.raw)
+		}
+	}
+	// Its launcher renewed nothing before the end: the next entry replaces it.
+	e.exec(t, `UPDATE session_tokens SET expires_at = '2001-01-01T00:00:00.000000000Z' WHERE session_id = '`+s2.ID+`'`)
+	refused(t, e.send(t, "GET", SessionPath, "", "", two.body["access_token"].(string), ""), http.StatusUnauthorized, "invalid_token")
+	s4 := e.memberSession(t, e.enter(t, "four"))
+	if got := e.memberSession(t, two); got.State != store.SessionEnded || s4.State != store.SessionActive {
+		t.Fatalf("after the end: %+v, %+v", got, s4)
+	}
+	if log := e.logs.String(); !strings.Contains(log, `"replaced":"`+s2.ID+`","session":"`+s4.ID+`"`) {
+		t.Fatalf("the log does not name the replacement:\n%s", log)
+	}
 }
 
 // A confirmation that cannot be written refuses the request as retryable,

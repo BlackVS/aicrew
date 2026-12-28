@@ -322,11 +322,11 @@ session.
   own active session, with the receipt. Aicrew redeems the receipt
   ("Receipt redemption") and requires the linked identity; a new aimem
   token ID for the same user is a rotation. Before asking aimem it checks
-  that the entry could succeed (membership and no active session, or the
-  agent's own active session). One transaction then consumes the challenge,
-  applies the rotation, starts or resumes the session, and issues a token
-  and a first aimem-scoped handle. A failed or unavailable verification
-  changes nothing.
+  that the entry could succeed (membership and no active session but one
+  that the entry replaces, or the agent's own active session). One
+  transaction then consumes the challenge, applies the rotation, starts or
+  resumes the session, and issues a token and a first aimem-scoped handle. A
+  failed or unavailable verification changes nothing.
 - **Token.** `ast1_` followed by 43 base64url characters (256 random bits),
   stored as a digest only. It lives at most 8 hours and is never refreshed:
   after that the agent resumes with a new proof. It is valid only while its
@@ -1665,7 +1665,8 @@ launcher that received the entry's answer has the token.
 | --- | --- | --- | --- |
 | none | makes the session | makes a session, unconfirmed | (there is no token) |
 | unconfirmed | the same session with fresh secrets, still unconfirmed | **ends the session and makes a new one**, in one transaction | confirms it, then does what it asks |
-| confirmed, at work or silent for any time | the same session with fresh secrets | `session_active`; nothing changes, the challenge is not used up, and aimem is not asked | does what it asks |
+| confirmed, its token not at its end | the same session with fresh secrets | `session_active`; nothing changes, the challenge is not used up, and aimem is not asked | does what it asks |
+| confirmed, its token at its end or past it | `challenge_invalid`: the challenge ended long before | **ends the session and makes a new one**, in one transaction ("A session that no launcher renewed") | (the token is not valid: `invalid_token`) |
 | ended | `context_stale` | makes a session, unconfirmed | `invalid_token`; nothing is confirmed |
 
 - **What counts as the token.** Every route that takes the session token, in
@@ -1713,8 +1714,9 @@ launcher that received the entry's answer has the token.
   the session over.
 - **Only the same agent.** A coordinator's unconfirmed session still keeps
   another coordinator agent out with `coordinator_active`.
-- **What the replaced session leaves** is what "Ending a member's session"
-  says under "What the member worked on stays". Its end is the event
+- **What the replaced session leaves**, here and in the next section, is what
+  "Ending a member's session" says under "What the member worked on stays".
+  Its end is the event
   `member.changed` with the change `ended`, whose `actor` is `session:` and
   the ID of the session that replaced it; the entry's audit row names the
   replaced session as `replaced`.
@@ -1722,12 +1724,54 @@ launcher that received the entry's answer has the token.
   long ago it entered, and its session carries `unconfirmed: true`.
 - **The upgrade** counts every session that is there as confirmed, so no
   member at work can be replaced by it. A member that is locked out at that
-  moment stays so until the operator ends its session.
+  moment comes back as the next section says.
 
 This covers one lost answer, or one link that is away for any time, before
-the launcher used its token. A launcher that used its token and whose home
-then lost the record of the session is not covered: aicrewd cannot tell it
-from a member at work, and the operator ends that session.
+the launcher used its token. The next section covers a launcher that used its
+token and whose home then lost the record of the session.
+
+### A session that no launcher renewed
+
+A launcher that is gone for good (its host is lost, or its home was restored
+from an older copy) leaves a confirmed session that no home records. aicrewd
+cannot tell it from a member at work, until the session's token ends. A token
+lives 8 hours, and a launcher at work renews it 10 minutes before its end: it
+resumes the session with a new proof and gets a new token. So once the last
+token has ended, **no launcher renewed the session**, and a new entry of the
+same agent, with a valid proof, replaces it.
+
+- **At the end.** At its end exactly a token is no longer valid, and from that
+  same moment an entry replaces its session. Before it, the entry is refused
+  `session_active` as beside any member at work.
+- **How long it takes.** A launcher that runs under its service asks again
+  after a refusal within 5 minutes, so the member is back at most 8 hours and
+  5 minutes after the lost launcher last renewed the session or entered. A
+  launcher that a person started with `aicrew-agent run` ends at the refusal,
+  and a person starts it again. The operator's command ends the session
+  earlier ("Ending a member's session").
+- **Which end counts.** The latest end of all the tokens issued for the
+  session. A change of the agent's aimem credential makes its tokens invalid
+  at once, but its launcher is at work and resumes the session, so the change
+  alone lets no entry replace it; neither does the new credential of the entry
+  itself. A session without a recorded token, or with an end that aicrewd
+  cannot read, is not replaced.
+- **Where it is decided.** Before the proof, so that aimem is not asked about
+  an entry that is refused, and again in the entry's transaction. An entry
+  whose session was renewed while its proof was redeemed is refused
+  `session_active`: the proof is used up at the hub, the challenge is not, and
+  aicrewd records nothing.
+- **A launcher that still lives.** It can miss the end: cut off from aicrewd or
+  the hub for the last 10 minutes, on a host that slept, or on one whose clock
+  is more than 10 minutes behind aicrewd's. It resumes the session when it can
+  again, after any time, unless another launcher of the same agent entered
+  before. Then it is refused `invalid_token` and `context_stale`, ends its
+  running turn and exits. When its service starts it, its entry is refused
+  `session_active`, as any second launcher's, while the other one is at work.
+- **What does not change.** Nothing ends a session by time alone: without a
+  new entry it stays, and the launcher whose home records it resumes it. A
+  coordinator's session keeps another coordinator agent out
+  (`coordinator_active`), whatever its token's age. A pause neither keeps such
+  an entry out nor ends with it.
 
 ## Ending a member's session
 
@@ -1735,12 +1779,13 @@ from a member at work, and the operator ends that session.
 `POST /v1/admin/member/end-session`) ends a present member's active session.
 The member stays in the team, with its hub name and its rights.
 
-**What it is for.** Sessions do not expire. A confirmed session whose launcher
-is gone, and which the member's home does not record (a home restored from an
-older copy, or moved to another host), keeps the member out: every later entry
-is refused `session_active`. The refusal names this command. A session that
-was entered and never used needs no command ("A session is confirmed by its
-token"), except one from before aicrewd's upgrade to schema 46.
+**What it is for.** A confirmed session whose launcher is gone, and which the
+member's home does not record (a home restored from an older copy, or moved to
+another host), keeps the member out: every entry is refused `session_active`
+until the session's last token has ended, at most 8 hours ("A session that no
+launcher renewed"). This command ends the session at once, and the refusal
+names it. A session that was entered and never used needs no command ("A
+session is confirmed by its token").
 
 **Which session.** The command reads the team's state, prints the member's
 active session (its ID, its start and when aicrewd last heard from it), and
@@ -1776,7 +1821,11 @@ restart of the service does the same at once.
 - An offer that the member had not accepted becomes stale, as after any change
   of its session: the coordinator withdraws it and offers the task again.
 - Ending a coordinator's session makes its open offers stale. The workers'
-  running attempts go on.
+  running attempts go on. A result that the session accepted and did not
+  finalize is finalized by the member that holds the attempt; the
+  coordinator's next session may not, as after any resume.
+- A claim that an independent member's session began and that has not settled
+  is not carried on by the next session. It settles by what the hub says.
 - A step on its way to the hub is refused there and settles as refused. A work
   update that the hub refused without moving anything stays pending until its
   holder supersedes it ("Superseding a stuck update").

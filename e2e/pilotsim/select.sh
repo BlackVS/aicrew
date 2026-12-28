@@ -8,7 +8,7 @@
 # three places: E2 checks that aicrewd's host has no architect directory,
 # which E1 makes; R1 removes the independent member, which other cases use;
 # P3 leaves the coordinator and the worker held, with a cost in the store.
-CASES="P2 P5 P4 E2 E1 O1 O2 U1 M1 P1 F1 F2 F3 F4 F5 F6 F8 F7 L1 R1 P3"
+CASES="P2 P5 P4 E2 E1 O1 O2 U1 M1 P1 F1 F2 F3 F4 F5 F6 F8 F7 L1 L2 R1 P3"
 # NO_ATTEMPT: the cases before F7 that make no attempt, and so leave no
 # coordination proof for F7's scan.
 NO_ATTEMPT="U1 M1 F8"

@@ -79,7 +79,7 @@ type SessionToken struct {
 // SessionEntry is the result of entering or resuming a session with a
 // proof: the session, the metadata of the token and handle issued with it,
 // whether the proof rotated the agent's aimem credential, and the ID of the
-// never confirmed session the entry replaced, if any.
+// session the entry replaced, if any (replaceableSession).
 type SessionEntry struct {
 	Session Session       `json:"session"`
 	Token   SessionToken  `json:"token"`
@@ -134,7 +134,7 @@ func (s *Store) EnterSession(ctx context.Context, v Verifier, key, challengeID s
 		}
 		// The entry's transaction asks again, and only there is a session
 		// replaced: after the proof is redeemed.
-		_, err := replaceableSession(ctx, q, teamID, c.id)
+		_, err := replaceableSession(ctx, q, teamID, c.id, s.now())
 		return err
 	}
 	enter := func(ctx context.Context, tx *sql.Tx, c Caller, now time.Time) (Session, string, error) {
@@ -413,6 +413,43 @@ func lookupToken(ctx context.Context, q querier, token string) (storedToken, err
 	return t, nil
 }
 
+// tokenExpired reports whether a token that ends at expiresAt has expired at
+// now: at its end exactly it has. A request with the token and an entry beside
+// its session both ask this, so there is no moment at which the token still
+// works and its session can be replaced, nor one at which neither holds.
+func tokenExpired(expiresAt, now time.Time) bool { return !now.Before(expiresAt) }
+
+// notRenewed reports whether every token issued for the session has expired
+// at now: no launcher renewed the session before the end. A launcher at work
+// renews resumeLead before it (internal/agent), and one that was cut off, or
+// whose host slept, may still live; an entry then wins over it.
+//
+// It asks for the time alone and not for a valid token. A rotation of the
+// agent's credential makes the tokens invalid at once, the replacing entry's
+// own rotation included, while the launcher is at work and about to resume.
+// A session with no token row, or with one whose end cannot be read, does not
+// count as ended: nothing shows that nobody holds it.
+func notRenewed(ctx context.Context, q querier, sessionID string, now time.Time) (bool, error) {
+	rows, err := q.QueryContext(ctx, `SELECT expires_at FROM session_tokens WHERE session_id = ?`, sessionID)
+	if err != nil {
+		return false, fmt.Errorf("read the session's tokens: %w", err)
+	}
+	defer rows.Close()
+	ended := false
+	for rows.Next() {
+		var expires string
+		if err := rows.Scan(&expires); err != nil {
+			return false, fmt.Errorf("read the session's tokens: %w", err)
+		}
+		at, err := parseTime(expires)
+		if err != nil || !tokenExpired(at, now) {
+			return false, nil
+		}
+		ended = true
+	}
+	return ended, rows.Err()
+}
+
 // tokenBinding returns what a valid token of a confirmed session stands for
 // at now, ErrTokenInvalid, or ErrNotConfirmed for a valid token whose session
 // ConfirmToken has not confirmed.
@@ -435,7 +472,7 @@ func boundToken(ctx context.Context, q querier, token string, now time.Time) (To
 	if err != nil {
 		return TokenBinding{}, err
 	}
-	if !now.Before(t.expiresAt) {
+	if tokenExpired(t.expiresAt, now) {
 		return TokenBinding{}, ErrTokenInvalid
 	}
 	sess, err := getSession(ctx, q, t.sessionID)

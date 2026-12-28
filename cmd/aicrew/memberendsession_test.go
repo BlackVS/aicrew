@@ -115,6 +115,9 @@ func TestMemberEndSessionAnswers(t *testing.T) {
 	}{
 		"a healthy session": {heard: start.Add(time.Minute), post: ended, posts: 1,
 			say: []string{"started 2026-12-26T18:04:30Z, last heard from 2026-12-26T18:05:30Z\n", "a launcher held this session"}, saynot: "was refused with session_active"},
+		"a session nobody was heard from in": {heard: start, post: ended, posts: 1,
+			say: []string{"not heard from since", "the member's service enters by itself at most 8 hours and 5 minutes after a lost launcher last renewed\n",
+				"if aicrewd is not older than this aicrew", "is started again by a person\n", "enters at its next try"}},
 		"the answer is lost": {heard: start, post: func(http.ResponseWriter) { panic(http.ErrAbortHandler) }, exit: 1, posts: 1,
 			say: []string{"aicrewd could not be reached", "aicrew: session s-1 may have ended or not\n", look}, saynot: "is ended"},
 		"another session by then": {heard: start, post: func(w http.ResponseWriter) {
@@ -123,7 +126,7 @@ func TestMemberEndSessionAnswers(t *testing.T) {
 		}, exit: 1, posts: 1, say: []string{"now holds session s-2", "aicrew: session s-1 had ended before, and the member entered again\n", look}, saynot: "is ended"},
 		"a session never confirmed": {heard: start, unconfirmed: true, post: ended, posts: 1,
 			say:    []string{"started 2026-12-26T18:04:30Z, its token never used (the member's next entry replaces such a session by itself)\n"},
-			saynot: "not heard from since"},
+			saynot: "without this command"},
 		"another refusal": {heard: start, post: func(w http.ResponseWriter) {
 			w.WriteHeader(http.StatusNotFound)
 			_ = json.NewEncoder(w).Encode(opapi.Error{Code: opapi.CodeNotFound, Message: "no such session"})

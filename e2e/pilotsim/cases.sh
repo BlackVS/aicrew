@@ -1,6 +1,7 @@
 # shellcheck shell=bash
 # The pilot cases P1 to P5, the escalation case E1, the message case M1,
-# the removal case R1 and the fault cases F1 to
+# the lost-entry case L1, the lost-host case L2, the removal case R1 and
+# the fault cases F1 to
 # F7 (faults.sh) (docs/DESIGN-PILOT-SIMULATION.md, section 6;
 # docs/E2E-PILOT-SIM.md for E1), sourced by
 # scripts/pilot-sim.sh after its two cycles, or without them for chosen
@@ -1059,6 +1060,52 @@ case_l1() {
   regained b
 }
 
+# L2: the member's host is lost with the record of its session: its launcher
+# is killed, and starts again in a home without the record. aicrewd holds the
+# session for as long as its token lives, so the launcher is refused, and
+# asks again. The case does not wait 8 hours: it moves the end of that
+# session's tokens into the past, in the store of the stopped aicrewd. The
+# member is then back by itself (CREW-CONTRACT.md, "A session that no
+# launcher renewed").
+lose_record() { dc exec -T -u member sim-indep rm "$(mhome indep)/state/aicrew-session.json"; }
+at_work() { team_state held 'm["independent"]["state"] in ("working", "waiting")'; }
+# end_tokens SESSION: the end of each of its tokens is a second ago. aicrewd's
+# container is stopped and has no sqlite3, so its store is changed in a copy
+# and put back, with a log file that the change made stale left empty.
+end_tokens() {
+  local id lib=$OPS_HOME/aicrew/lib d=$CYC/moved
+  id=$(dc ps -aq sim-aicrewd) || return 1
+  [ -n "$id" ] || return 1
+  rm -rf "$d" && mkdir -p "$d" || return 1
+  docker cp "$id:$lib" - | tar -C "$d" -xpf - || return 1
+  python3 "$SIM/cases.py" end_tokens "$d/lib" "$1" || return 1
+  tar -C "$d/lib" --numeric-owner --owner=2002 --group=2002 -cf - . | docker cp - "$id:$lib"
+}
+succeeded_by_itself() { store_copy "$CYC/peek" && python3 "$SIM/cases.py" replaced_session "$CYC/peek" "$INDEP_ID" "$1"; }
+case_l2() {
+  local held now since
+  case_start L2
+  waitfor "the independent member at work" 180 at_work
+  held=$(indep_session "$CYC/state-before.json") || fail "case L2: the member's session"
+  [ -n "$held" ] || fail "case L2: the independent member has no session"
+  fault L2 lose_record
+  dc kill sim-indep >/dev/null
+  dc start sim-indep >/dev/null
+  reach L2 refused 180 "the refusal session_active in the check of the member whose home lost the record" \
+    indep_contact check-refused.json 1 entry_refused refused session_active
+  now=$(indep_session "$CYC/state-refused.json") || fail "case L2: the member's session after the refusal"
+  [ "$now" = "$held" ] || fail "case L2: the refused member's session is $now, not $held"
+  dc stop sim-aicrewd >/dev/null
+  end_tokens "$held" || fail "case L2: the end of the tokens of session $held could not be moved ($CYC/moved)"
+  dc start sim-aicrewd >/dev/null
+  waitfor "aicrewd healthy" 120 healthy sim-aicrewd
+  since=$SECONDS
+  # The launcher asks at least every 5 minutes.
+  waitfor "the member in another session, by itself" 420 back_in_session "$held"
+  succeeded_by_itself "$held" > "$CYC/sessions.txt" || fail "case L2: the store's sessions of the member ($CYC/sessions.txt)"
+  ev observation task= what="the member whose home lost the record of its session was refused session_active while the session's token lived, and was in session again $((SECONDS - since)) s after aicrewd started with the token's end past, with no operator command"
+}
+
 . "$SIM/faults.sh"
 
 for c in ${CHOSEN:-$CASES}; do
@@ -1080,4 +1127,4 @@ if [ -n "$LIST" ]; then
 fi
 docsteps_verify pilot-sim
 collect
-step "pilot-sim: green: the three members checked, listed and serving; the stubs' fixtures confirmed, refused and released; two cycles from a filed task to DONE with the delivery record; the pilot cases P1 to P5, the operator's own command line E2, the escalation case E1, the operator cases O1 and O2, the unacknowledged case U1, the message case M1, the fault cases F1 to F8, the lost-entry case L1 and the removal case R1, expected-to-fail parts in $XFAIL (reports in $OUT)"
+step "pilot-sim: green: the three members checked, listed and serving; the stubs' fixtures confirmed, refused and released; two cycles from a filed task to DONE with the delivery record; the pilot cases P1 to P5, the operator's own command line E2, the escalation case E1, the operator cases O1 and O2, the unacknowledged case U1, the message case M1, the fault cases F1 to F8, the lost-entry case L1, the lost-host case L2 and the removal case R1, expected-to-fail parts in $XFAIL (reports in $OUT)"

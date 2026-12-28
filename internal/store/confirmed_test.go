@@ -249,7 +249,7 @@ func TestConfirmedSessionIsNotReplaced(t *testing.T) {
 	if err := e.use(sec); err != nil {
 		t.Fatal(err)
 	}
-	for _, silent := range []time.Duration{0, time.Hour, 9 * time.Hour, 365 * 24 * time.Hour} {
+	for _, silent := range []time.Duration{0, time.Hour, 6*time.Hour + 59*time.Minute} {
 		*e.now = e.now.Add(silent)
 		next := e.request()
 		calls, before := e.p.v.calls, e.left()
@@ -266,10 +266,7 @@ func TestConfirmedSessionIsNotReplaced(t *testing.T) {
 	if _, _, err := e.send(r); !errors.Is(err, ErrChallengeInvalid) {
 		t.Fatalf("a late repeat of the confirmed entry: %v", err)
 	}
-	if err := e.use(sec); !errors.Is(err, ErrTokenInvalid) {
-		t.Fatalf("the silent session's token after its limit: %v", err)
-	}
-	e.unchanged("the silent session's launcher", before)
+	e.unchanged("the late repeat", before)
 	if got := e.session(one.Session.ID); got.State != SessionActive || !got.Confirmed {
 		t.Fatalf("the session: %+v", got)
 	}

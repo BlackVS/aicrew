@@ -147,8 +147,8 @@ type memberEvent struct {
 	// Change is started, resumed, or the state the session ended in.
 	Change string `json:"change"`
 	// Actor is who stopped the session (change stopped), or "session:" and
-	// the ID of the session whose entry replaced it before it was confirmed
-	// (change ended); absent otherwise.
+	// the ID of the session whose entry replaced it (change ended); absent
+	// otherwise.
 	Actor string `json:"actor,omitempty"`
 }
 

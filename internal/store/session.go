@@ -31,7 +31,7 @@ const (
 	SessionActive  SessionState = "active"
 	SessionLeft    SessionState = "left"    // the member left
 	SessionStopped SessionState = "stopped" // an operator stopped it
-	SessionEnded   SessionState = "ended"   // role change, membership removal, or an entry that replaced it unconfirmed
+	SessionEnded   SessionState = "ended"   // role change, membership removal, or an entry that replaced it
 )
 
 // Session is one running team context for one member. Generation advances on
@@ -71,9 +71,9 @@ type sessionStart struct {
 
 // StartSession starts the caller's session in a team. The caller must be the
 // member's own agent, the agent must have a verified identity link, and the
-// membership must have no confirmed active session: one that was never
-// confirmed is ended and replaced. A coordinator also needs the team to have
-// no active coordinator session of another member.
+// membership must have no active session, except one that an entry may
+// replace, which is ended (replaceableSession). A coordinator also needs the
+// team to have no active coordinator session of another member.
 func (s *Store) StartSession(ctx context.Context, c Caller, key, teamID string) (Session, error) {
 	var out Session
 	err := s.run(ctx, c, command{
@@ -88,8 +88,8 @@ func (s *Store) StartSession(ctx context.Context, c Caller, key, teamID string) 
 }
 
 // startSessionTx starts c's session in a team inside tx; see StartSession.
-// replaced is the ID of the session it ended because nothing had confirmed it,
-// or "".
+// replaced is the ID of the session it ended to replace it
+// (replaceableSession), or "".
 func startSessionTx(ctx context.Context, tx *sql.Tx, c Caller, teamID string, now time.Time) (sess Session, replaced string, err error) {
 	agent, err := getAgent(ctx, tx, c.id)
 	if err != nil {
@@ -109,7 +109,7 @@ func startSessionTx(ctx context.Context, tx *sql.Tx, c Caller, teamID string, no
 	if err != nil {
 		return Session{}, "", err
 	}
-	old, err := replaceableSession(ctx, tx, teamID, c.id)
+	old, err := replaceableSession(ctx, tx, teamID, c.id, now)
 	if err != nil {
 		return Session{}, "", err
 	}
@@ -160,17 +160,25 @@ func startSessionTx(ctx context.Context, tx *sql.Tx, c Caller, teamID string, no
 	return sess, replaced, journalMemberChange(ctx, tx, sess, "started", "", now)
 }
 
-// replaceableSession is the member's active session when an entry may
-// replace it, because nothing confirmed it; nil when the member has none. A
-// confirmed one is ErrSessionActive.
-func replaceableSession(ctx context.Context, q querier, teamID, agentID string) (*Session, error) {
+// replaceableSession is the member's active session when an entry at now may
+// replace it: nothing confirmed it, or no launcher renewed its token before
+// the end (notRenewed). It is nil when the member has none. Any other one is
+// ErrSessionActive.
+func replaceableSession(ctx context.Context, q querier, teamID, agentID string, now time.Time) (*Session, error) {
 	sess, err := activeSession(ctx, q, teamID, agentID)
 	switch {
 	case errors.Is(err, ErrNotFound):
 		return nil, nil
 	case err != nil:
 		return nil, err
-	case sess.Confirmed:
+	case !sess.Confirmed:
+		return &sess, nil
+	}
+	ended, err := notRenewed(ctx, q, sess.ID, now)
+	if err != nil {
+		return nil, err
+	}
+	if !ended {
 		return nil, fmt.Errorf("team %s agent %s: %w", teamID, agentID, ErrSessionActive)
 	}
 	return &sess, nil

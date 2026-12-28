@@ -23,6 +23,9 @@ func endMemberSession(ctx context.Context, cl *opclient.Client, team, agent stri
 	if m.Session != nil {
 		fmt.Fprintf(stderr, "aicrew: ending session %s of agent %s (%s) in team %s: started %s, %s\n", m.Session.ID, m.AgentID, m.Label,
 			d.TeamName, m.Session.StartedAt.UTC().Format(time.RFC3339), heardFrom(m.Session))
+		if !m.Session.Unconfirmed {
+			fmt.Fprintln(stderr, byItself)
+		}
 		if err := cl.Post(ctx, opapi.MemberEndSessionPath,
 			opapi.MemberEndSessionRequest{TeamID: d.TeamID, AgentID: m.AgentID, SessionID: m.Session.ID}, &res); err != nil {
 			code := failed(stderr, err)
@@ -51,7 +54,7 @@ func endMemberSession(ctx context.Context, cl *opclient.Client, team, agent stri
 		fmt.Fprintln(stderr, "  a launcher that was refused with session_active enters at its next try;")
 		fmt.Fprintln(stderr, "  one that held this session after all finds out within about 10 minutes: restart its service to have that at once")
 	} else {
-		fmt.Fprintln(stderr, "  a launcher held this session: it ends its running turn when it next renews the session, within about 10 minutes,")
+		fmt.Fprintln(stderr, "  a launcher held this session: it ends its running turn when it next asks aicrewd, within about 10 minutes,")
 		fmt.Fprintln(stderr, "  and enters anew when its service starts it again; restart the service to have that at once")
 	}
 	return 0
@@ -71,3 +74,8 @@ func heardFrom(s *opapi.MemberSession) string {
 	}
 	return "last heard from " + s.LastSeenAt.UTC().Format(time.RFC3339)
 }
+
+// byItself is what happens to a session in use without this command: an
+// entry replaces it once no launcher renewed it. An older aicrewd keeps it.
+const byItself = "  without this command, the member's service enters by itself at most 8 hours and 5 minutes after a lost launcher last renewed\n" +
+	"  the session, if aicrewd is not older than this aicrew; a launcher that a person started with run is started again by a person"

@@ -10,6 +10,7 @@ SQLite refuses for a table or column the schema does not have. A query
 formatted with a name of its module (cycle.CATEGORY) is formatted first.
 """
 import ast
+import datetime
 import os
 import shutil
 import sqlite3
@@ -17,6 +18,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
+import cases
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -82,6 +85,60 @@ class StoreQueries(unittest.TestCase):
                     except sqlite3.Error as e:
                         self.fail("%s:%d: %s" % (name, line, e))
         self.assertGreater(seen, 40, "the scan found too few queries: %d" % seen)
+
+    def test_end_tokens(self):
+        store = os.path.join(self.tmp, "store")
+        os.mkdir(store)
+        path = os.path.join(store, "aicrew.db")
+        shutil.copy(self.db_path, path)
+        db = sqlite3.connect(path)
+        self.addCleanup(db.close)
+        db.execute("PRAGMA foreign_keys = OFF")
+        for digest, session in (("a", "held"), ("b", "held"), ("c", "other")):
+            db.execute("INSERT INTO session_tokens (digest, session_id, generation, issued_at, expires_at) "
+                       "VALUES (?, ?, 1, '2999-01-01T00:00:00.000000000Z', '2999-01-01T00:00:00.000000000Z')", (digest, session))
+        db.commit()
+        db.close()
+        for s in ("-wal", "-shm"):  # what a killed aicrewd leaves
+            open(path + s, "wb").close()
+        cases.end_tokens(store, "held")
+        self.assertEqual([os.path.getsize(path + s) for s in ("-wal", "-shm")], [0, 0])
+        db = sqlite3.connect(path)
+        self.addCleanup(db.close)
+        now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.999999999Z")
+        ends = dict(db.execute("SELECT digest, expires_at FROM session_tokens"))
+        self.assertEqual({k: v < now for k, v in ends.items()}, {"a": True, "b": True, "c": False})
+        self.assertEqual({len(v) for v in ends.values()}, {30})
+        db.close()
+        with self.assertRaises(SystemExit):
+            cases.end_tokens(store, "nobody")
+
+    def test_replaced_session(self):
+        store = os.path.join(self.tmp, "sessions")
+        os.mkdir(store)
+        path = os.path.join(store, "aicrew.db")
+        shutil.copy(self.db_path, path)
+        columns = {"id", "state", "agent_id", "ordinal"}
+        db = sqlite3.connect(path)
+        db.execute("PRAGMA foreign_keys = OFF")
+        db.execute("PRAGMA ignore_check_constraints = ON")
+        others = [(r[1], r[2]) for r in db.execute("PRAGMA table_info(sessions)") if r[3] and r[4] is None and r[1] not in columns]
+
+        def sessions(*states):
+            db.execute("DELETE FROM sessions")
+            for n, (name, state) in enumerate(states, 1):
+                row = {"id": name, "state": state, "agent_id": "member", "ordinal": n}
+                row.update((c, 1 if kind == "INTEGER" else "") for c, kind in others)
+                db.execute("INSERT INTO sessions (%s) VALUES (%s)" % (", ".join(row), ", ".join("?" * len(row))), list(row.values()))
+            db.commit()
+            return cases.replaced_session(store, "member", "old")[1]
+
+        self.addCleanup(db.close)
+        self.assertEqual(sessions(("old", "ended"), ("new", "active")), "")
+        self.assertIn("stopped", sessions(("old", "stopped"), ("new", "active")))
+        self.assertIn("active, not ended", sessions(("old", "active")))
+        self.assertIn("0 active", sessions(("old", "ended")))
+        self.assertIn("None", sessions(("new", "active")))
 
     def test_a_wrong_column_fails(self):
         db = sqlite3.connect(self.db_path)

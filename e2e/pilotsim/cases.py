@@ -978,6 +978,40 @@ def scan(secrets_file, root, store, skip):
     return secrets, sources, leaks
 
 
+# ---- the lost-host case L2 ----------------------------------------------------------------
+
+def end_tokens(store, session):
+    """Moves the end of every token of the session to a second ago, in a stopped aicrewd's store. The store's
+    log and its index, where there are any, are part of the changed store then: they are left empty, so that
+    put back over the old ones they hold nothing."""
+    path = os.path.join(store, "aicrew.db")
+    logs = [path + s for s in ("-wal", "-shm") if os.path.exists(path + s)]
+    past = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=1)
+    db = sqlite3.connect(path)
+    n = db.execute("UPDATE session_tokens SET expires_at = ? WHERE session_id = ?",
+                   (past.strftime("%Y-%m-%dT%H:%M:%S.000000000Z"), session)).rowcount
+    db.commit()
+    db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    db.close()
+    for p in logs:
+        open(p, "wb").close()
+    if n < 1:
+        raise SystemExit("cases.py: session %s has no token in aicrewd's store" % session)
+
+
+def replaced_session(store, agent, old):
+    """The member's sessions, and what is wrong with them after an entry replaced old: old is ended, which the
+    operator's command would have made stopped, and one other session is active."""
+    rows = [(r["id"], r["state"]) for r in
+            db_of(store)("SELECT id, state FROM sessions WHERE agent_id = ? ORDER BY ordinal", agent)]
+    active = [i for i, s in rows if s == "active"]
+    if dict(rows).get(old) != "ended":
+        return rows, "session %s is %s, not ended" % (old, dict(rows).get(old))
+    if len(active) != 1:
+        return rows, "the member has %d active sessions, not one" % len(active)
+    return rows, ""
+
+
 # ---- the runner's helpers for the direct steps ------------------------------------------
 
 def step_body(kind, store, task_file, hub, worker):
@@ -1112,6 +1146,16 @@ def main(argv):
                 return 0
         print("cases.py: no recorded step on task %s" % argv[1], file=sys.stderr)
         return 1
+    if len(argv) == 3 and argv[0] == "end_tokens":
+        end_tokens(argv[1], argv[2])
+        return 0
+    if len(argv) == 4 and argv[0] == "replaced_session":
+        rows, bad = replaced_session(*argv[1:])
+        for r in rows:
+            print(*r)
+        if bad:
+            print("L2: " + bad, file=sys.stderr)
+        return 1 if bad else 0
     if len(argv) == 2 and argv[0] == "lose":
         lose(argv[1])
         return 0

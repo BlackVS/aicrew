@@ -89,7 +89,7 @@ report").
 | When | The run |
 | --- | --- |
 | Before the merge of a pull request that changes the launcher or a case of the simulation | the smoke check and the changed cases: `scripts/pilot-sim.sh -cases LIST` |
-| Before an aicrew release, once, at the release preparation | the whole simulation: the script without a list, or the label `pilot-sim` ([DEVELOPMENT.md](DEVELOPMENT.md#releasing)) |
+| Before an aicrew release, once, at the release preparation | the whole simulation: the label `pilot-sim` on the release-preparation pull request, with its four jobs green ([DEVELOPMENT.md](DEVELOPMENT.md#releasing)). The script without a list is the first of the four |
 
 - **A pull request that changes the launcher and no case** runs the cases
   that exercise the changed behaviour, at least one. Its description names

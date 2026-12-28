@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -506,6 +507,64 @@ func TestStopAtTheEndOfAWait(t *testing.T) {
 	}
 	if got := atoi(t, s.asked(t)) - atoi(t, before); got != 1 {
 		t.Fatalf("%d asks reached aicrewd, want the one before the wait", got)
+	}
+}
+
+// heldLog holds the log line of a stop until release is closed.
+type heldLog struct {
+	slog.Handler
+	held, release chan struct{}
+}
+
+func (h heldLog) Handle(ctx context.Context, r slog.Record) error {
+	if strings.HasPrefix(r.Message, "stop requested") {
+		close(h.held)
+		<-h.release
+	}
+	return h.Handler.Handle(ctx, r)
+}
+
+// The wait ends by its timer while the stop's log line is being written: the
+// ask that follows sends nothing. The line is held until that ask has ended,
+// or until its challenge reached aicrewd.
+func TestStopWhoseLogLineIsSlow(t *testing.T) {
+	second, ended := make(chan struct{}), make(chan struct{})
+	s := &entryStub{entry: always(403, refusalBody("role_forbidden")), challenge: func(s *entryStub, n int) (int, string) {
+		if n == 2 {
+			close(second)
+		}
+		return aChallenge(s, n)
+	}}
+	e := s.engine(t, t.TempDir())
+	log := heldLog{slog.NewTextHandler(io.Discard, nil), make(chan struct{}), make(chan struct{})}
+	sigs := make(chan os.Signal, 1)
+	first := true
+	e.Sleep = func(ctx context.Context, _ time.Duration) error {
+		if !first {
+			return cmp.Or(ctx.Err(), errEnough)
+		}
+		first = false
+		sigs <- syscall.SIGTERM
+		select { // the launcher has read the stop
+		case <-log.held:
+		case <-ctx.Done():
+		}
+		return nil // the timer's end, which does not look at the stop
+	}
+	go func() {
+		select {
+		case <-second:
+			t.Error("a second challenge reached aicrewd after the launcher had read the stop")
+		case <-ended:
+		}
+		close(log.release)
+	}()
+	stopped, err := start(context.Background(), slog.New(log), func(ctx context.Context) error {
+		defer close(ended)
+		return e.startWaiting(ctx)
+	}, sigs)
+	if !stopped || !errors.Is(err, context.Canceled) {
+		t.Fatalf("stopped %t: %v", stopped, err)
 	}
 }
 

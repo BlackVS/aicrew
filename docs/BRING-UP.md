@@ -796,7 +796,8 @@ ask makes one.
 Each ask adds the time that it takes itself. `aicrew-agent service restart
 --home HOME` asks at once. Until the next ask, `check` keeps the last answer,
 also when the cause has already ended. A repair in the home's `agent.json` takes
-effect at that restart.
+effect at that restart. On a host where something else than `aicrew-agent
+service` runs `aicrew-agent serve`, restart it there.
 
 ### Upgrading a member (member host)
 
@@ -1204,7 +1205,8 @@ more, which makes one model call, and from then on it stays refused: `check`
 says `entry_refused`, and the launcher asks aicrewd again at most 5 minutes
 apart, with no model call, until its service is stopped or the member has a
 place again. Stop the service of a member that is not to come back:
-`aicrew-agent service stop --home HOME`.
+`aicrew-agent service stop --home HOME`. On a host where something else than
+`aicrew-agent service` runs `aicrew-agent serve`, stop it there.
 
 - To put another agent in its place, give it another label: the hub keeps the
   name for the removed member.

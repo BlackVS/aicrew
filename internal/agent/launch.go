@@ -348,11 +348,11 @@ func start(ctx context.Context, log *slog.Logger, begin func(context.Context) er
 	for finished := false; !finished; {
 		select {
 		case <-signals:
+			cancel() // before the log line: a wait may end while it is written
 			if !stopped {
 				log.Info("stop requested; ending the startup")
 			}
 			stopped = true
-			cancel()
 		case err = <-done:
 			finished = true
 		}

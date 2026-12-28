@@ -130,8 +130,8 @@ step_body() {
     python3 "$SIM/cases.py" step_body "$1" "$CYC/peek" "$CYC/task-now.json" "$HUB_ID" "$WORKER_ID"
 }
 # pinned: aicrewd's store has an offer with the process pin step_body
-# copies. A skip run leaves the cycles out, so there the coordinator's turn
-# first offers a task of its own, which is then closed.
+# copies. A run of chosen cases and a skip run leave the cycles out, so
+# there the coordinator's turn first offers a task of its own, which is then closed.
 pinned() {
   store_copy "$CYC/peek" && python3 "$SIM/cases.py" pinned "$CYC/peek" && return 0
   local main=$TASK
@@ -539,9 +539,6 @@ case_o2() {
   close_task o2
   member resume worker
   member resume coordinator
-  # The next case, U1, counts the messages a member leaves unacknowledged.
-  waitfor "the team's acknowledgement of the case's messages" 300 team_state acked \
-    'all(v["unacknowledged"] == 0 for v in m.values())'
 }
 
 # ---- F5: stale steps --------------------------------------------------------------------

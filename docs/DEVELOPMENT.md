@@ -67,6 +67,7 @@ CGO_ENABLED=0 go build ./...
 bash scripts/release.sh build v0.0.0   # every release asset, sums, stamp check
 bash scripts/release_test.sh           # the release script's refusals
 bash e2e/pilotsim/restart_test.sh      # the simulation's restart helper
+bash e2e/pilotsim/select_test.sh       # the simulation's choice of cases (-cases)
 python3 e2e/pilotsim/cycle_test.py     # the simulation's rule for who submits, its turn records and its quiet snapshots
 python3 e2e/pilotsim/rerun_test.py     # the upgrade's rerun of join, from the home's files
 python3 e2e/pilotsim/queuerecord_test.py  # the queue scenario's record
@@ -78,6 +79,11 @@ python3 e2e/pilotsim/teamrights_test.py # the upgrade runs' check of a team's na
 python3 e2e/pilotsim/outage_test.py    # the checks of case F8, the hub away at a session refresh
 python3 e2e/pilotsim/storequeries_test.py  # the simulation's store queries prepare against a store the product creates
 ```
+
+A pull request that changes the launcher or a case of the pilot simulation
+also needs a run of the changed cases on a Linux host with Docker before
+its merge, which CI does not start by itself
+(`docs/E2E-PILOT-SIM.md`, "Which run a pull request needs").
 
 CI check names: `repo-checks`, `go-lint`, `go-test (ubuntu-latest)`,
 `go-test (windows-latest)`, `go-race (agent)`, `go-race (server)`,
@@ -4410,7 +4416,8 @@ every pull request (`release-build`), publishing nothing.
   `pilot-sim-upgrade-below-minimum` and `pilot-sim-queue` (the queue
   scenario in strict mode: two tasks in a row, and a task filed on an
   empty board, each offered within the bound, and no turn while the board
-  is empty).
+  is empty). This is the whole simulation that a release needs once
+  (`docs/E2E-PILOT-SIM.md`, "Which run a pull request needs").
 - The pilot simulation's upgrade check (`pilot-sim-upgrade`,
   `docs/E2E-PILOT-SIM.md`, "The upgrade scenario") upgrades the previous
   release to the tree under test, and nothing has to be moved after a

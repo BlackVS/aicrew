@@ -2268,6 +2268,16 @@ than the old handle lives, at most 60 seconds (the pilot simulation's case
 F8-long). A running turn ends with it, and the next start resumes the
 session.
 
+serve does not exit while its member is kept out of the team. It checks the
+turn model once, then repeats the entry step in the same process until aicrewd
+takes the entry (`internal/agent/entrywait.go`). The wait doubles from 10
+seconds: up to 5 minutes after a final refusal, whatever its code, and up to 1
+minute when aimem gives no proof or the entry used up its challenges. A failure
+before the entry step or after aicrewd took the entry ends the process as
+before. A stop (SIGTERM or an interrupt) before the member is in session ends
+serve with exit 0, as a later one does. `aicrew-agent run` does not wait: a
+refusal ends it with exit 1.
+
 A running turn survives a shorter outage when a verification that started
 while the old handle lived succeeds (case F8-short). aicrewd has issued the
 new handle, but aimem cannot verify it with the hub, so the launcher tries

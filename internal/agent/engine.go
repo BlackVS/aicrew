@@ -179,9 +179,18 @@ func (e *Engine) RecordOpenAttempts(ctx context.Context) (o OpenAttempts, ok boo
 }
 
 // Start enters the agent's team, or resumes the session a restarted client
-// recorded, and binds aimem to it. A recorded session that has ended is
-// forgotten and the team entered anew.
+// recorded, and binds aimem to it.
 func (e *Engine) Start(ctx context.Context) error {
+	if err := e.takeSession(ctx); err != nil {
+		return err
+	}
+	return e.bindAndName(ctx)
+}
+
+// takeSession is the entry step of a start: it ends when aicrewd took the
+// resume of the recorded session or a new entry. A recorded session that has
+// ended is forgotten and the team entered anew.
+func (e *Engine) takeSession(ctx context.Context) error {
 	st, ok, err := LoadState(e.Cfg.Home)
 	if err != nil {
 		return err
@@ -192,7 +201,7 @@ func (e *Engine) Start(ctx context.Context) error {
 		switch code := codeOf(err); {
 		case err == nil:
 			e.setAimemFile(st.AimemFile)
-			return e.bindAndName(ctx)
+			return nil
 		case code == "context_stale" || code == "role_forbidden":
 			e.Log.Info("the recorded session has ended; entering the team anew", "session", st.SessionID)
 			if err := e.forget(); err != nil {
@@ -202,10 +211,7 @@ func (e *Engine) Start(ctx context.Context) error {
 			return err
 		}
 	}
-	if err := e.enter(ctx, ""); err != nil {
-		return err
-	}
-	return e.bindAndName(ctx)
+	return e.enter(ctx, "")
 }
 
 // StartRefused is the refusal of the held token by any request so far: the
@@ -254,9 +260,8 @@ func (e *Engine) enter(ctx context.Context, sessionID string) error {
 		if err := limit.due(time.Time{}); err != nil {
 			return err
 		}
-		receipt, err := e.Aimem.Proof(ctx, ch.ServiceID, ch.HubID, ch.ID)
+		receipt, err := e.prove(ctx, ch)
 		if err != nil {
-			e.contactLocalCause(ctx, e.asking, causeProof)
 			return err
 		}
 		key := newKey("enter")
@@ -293,8 +298,7 @@ func (e *Engine) enter(ctx context.Context, sessionID string) error {
 				if err := limit.due(time.Time{}); err != nil {
 					return err
 				}
-				if receipt, err = e.Aimem.Proof(ctx, ch.ServiceID, ch.HubID, ch.ID); err != nil {
-					e.contactLocalCause(ctx, e.asking, causeProof)
+				if receipt, err = e.prove(ctx, ch); err != nil {
 					return err
 				}
 				key = newKey("enter")
@@ -315,7 +319,17 @@ func (e *Engine) enter(ctx context.Context, sessionID string) error {
 			}
 		}
 	}
-	return errors.New("no entry succeeded within its challenges; try again later")
+	return errChallengesUsed
+}
+
+// prove gets aimem's proof of the agent's identity for the challenge.
+func (e *Engine) prove(ctx context.Context, ch Challenge) (string, error) {
+	receipt, err := e.Aimem.Proof(ctx, ch.ServiceID, ch.HubID, ch.ID)
+	if err != nil {
+		e.contactLocalCause(ctx, e.asking, causeProof)
+		return "", &noProof{err}
+	}
+	return receipt, nil
 }
 
 func (e *Engine) challenge(ctx context.Context, limit *entryLimit) (Challenge, error) {

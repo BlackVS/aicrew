@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BlackVS/aicrew/internal/agent"
 	"github.com/BlackVS/aicrew/internal/service"
@@ -218,6 +219,64 @@ func TestServeRefusesASecondServe(t *testing.T) {
 	if err != nil || !strings.Contains(string(b), "another aicrew-agent serve is running") {
 		t.Fatalf("the log file: %v %q", err, b)
 	}
+}
+
+// removedCrew answers a removed member, and counts what it was asked.
+type removedCrew struct {
+	agent.CrewAPI
+	asked int
+}
+
+func (c *removedCrew) Challenge(context.Context, string, string) (agent.Challenge, error) {
+	c.asked++
+	return agent.Challenge{}, &agent.Refusal{Status: 403, Code: "role_forbidden"}
+}
+
+// A serve whose member is refused stays and holds the home. A second serve
+// beside it ends with exit 2 and asks aicrewd nothing. A stop ends the first
+// one with exit 0, which no service manager starts again.
+func TestServeOfARefusedMember(t *testing.T) {
+	home := turnsHome(t, "sol", agent.WakeTurns)
+	doc := filepath.Join(home, "agent.json")
+	cfg, _ := os.ReadFile(doc)
+	os.WriteFile(doc, bytes.Replace(cfg, []byte(`"team_id": "team-1"`),
+		[]byte(`"team_id": "team-1", "client_command": "/bin/true"`), 1), 0o600)
+	crew := &removedCrew{}
+	sigs := make(chan os.Signal, 1)
+	waits := 0
+	build := func(cfg agent.Config, log *slog.Logger) (*agent.Engine, error) {
+		e := agent.NewEngine(cfg, crew, nil, log)
+		e.Sleep = func(ctx context.Context, _ time.Duration) error {
+			if waits++; waits < 3 {
+				return nil
+			}
+			var errb bytes.Buffer
+			second := func(cfg agent.Config, log *slog.Logger) (*agent.Engine, error) {
+				return &agent.Engine{Cfg: cfg, Log: log}, nil
+			}
+			if code := serveHome(ctx, []string{"-home", home}, &errb, nil, second, noEnv); code != exitUsage ||
+				!strings.Contains(errb.String(), "another aicrew-agent serve is running for ") {
+				t.Errorf("the second serve: exit %d, %s", code, errb.String())
+			}
+			sigs <- os.Interrupt
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		return e, nil
+	}
+	var errb bytes.Buffer
+	if code := serveHome(context.Background(), []string{"-home", home}, &errb, sigs, build, noEnv); code != exitOK {
+		t.Fatalf("exit %d, %s", code, errb.String())
+	}
+	if crew.asked != 3 || waits != 3 || strings.Contains(errb.String(), "level=ERROR") {
+		t.Fatalf("%d asks, %d waits, %s", crew.asked, waits, errb.String())
+	}
+	// The home is free again.
+	release, err := service.HoldServe(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
 }
 
 // join's report names the service it installed, or the command that would.

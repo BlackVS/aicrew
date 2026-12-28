@@ -30,6 +30,10 @@ func fakeTurnMain() int {
 	in, _ := io.ReadAll(os.Stdin)
 	rec, _ := json.Marshal(map[string]any{"args": os.Args[1:], "dir": wd, "stdin": string(in)})
 	_ = os.WriteFile(os.Getenv(fakeTurnEnv), rec, 0o600)
+	if f, err := os.OpenFile(os.Getenv(fakeTurnEnv)+".calls", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+		_, _ = f.WriteString("call\n") // how often the client was run
+		f.Close()
+	}
 	if b, err := os.ReadFile(os.Getenv(fakeTurnStreamEnv)); err == nil {
 		os.Stdout.Write(b)
 	}

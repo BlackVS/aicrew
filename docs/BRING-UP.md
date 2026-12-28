@@ -762,8 +762,8 @@ status says what it means:
 |---|---|---|---|
 | `ready` | the launcher is in session | nothing | 0 |
 | `not_in_session` | the member left, its session ended, or it never entered; nobody has asked since whether it can enter | start the member when it should run | 0 |
-| `entry_unknown` | aicrewd did not answer, a cause on this host stopped the launcher, or no launcher has reported since the next contact was due | read the `entry:` line; a start of the member asks again | 0 |
-| `entry_refused` | aicrewd refused the member's last entry, with the refusal's code | the line's step, by a person | 1 |
+| `entry_unknown` | aicrewd did not answer, a cause on this host stopped the launcher, or no launcher has reported since the next contact was due | read the `entry:` line; a restart of the member's service asks again at once | 0 |
+| `entry_refused` | aicrewd refused the member's last entry, with the refusal's code | the line's step, by a person; the running service then enters by itself | 1 |
 
 `blocked` and `restart_required` come first: a `blocked` home is `blocked`
 whatever aicrewd said, and `restart_required` gives way only to
@@ -775,13 +775,27 @@ moment, so there it asks aicrewd, and it says `ready` when it could enter.
 what its launcher last saw. A launcher that was killed, or whose host was
 switched off, reports nothing: `check` says `ready` until about two minutes
 after its next contact was due, which is at most about ten minutes, and then
-`entry_unknown`. A start of the member's service asks aicrewd, also in a home
-that still records a session: `aicrew-agent service restart --home HOME`. A
+`entry_unknown`. A restart of the member's service asks aicrewd at once, also
+in a home that still records a session: `aicrew-agent service restart --home
+HOME`. A `service start` changes nothing where the service already runs. A
 launcher whose session another start of the same agent took over adds nothing
 either: `check` keeps the older line, or says that no launcher has reported.
 Where the launcher could not write its record, on a full disk for example,
 `check` says that no launcher has reported or that no entry is recorded, and
 the launcher's log has the reason.
+
+**A service whose member is not let in keeps running** and asks again by
+itself. Its one model call is the check of the model when it starts; no later
+ask makes one.
+
+| Why the member is out | The waits between two asks | In the team again after the cause has ended |
+|---|---|---|
+| aicrewd refused the entry (`entry_refused`) | 10, 20, 40, 80 and 160 seconds, then 5 minutes each | within 5 minutes |
+| aicrewd did not answer, aimem on the member's host gave no proof (for example while the hub is away), or the entry used up five challenges (`entry_unknown`) | 10, 20 and 40 seconds, then 1 minute each | within 1 minute |
+
+Each ask adds the time that it takes itself. `aicrew-agent service restart
+--home HOME` asks at once. Until the next ask, `check` keeps the last answer,
+also when the cause has already ended.
 
 ### Upgrading a member (member host)
 
@@ -1127,7 +1141,7 @@ anything. aicrewd asks the hub for nothing in the first minute after its
 start, so a change made then says `applying` or `not yet applied`.
 CREW-CONTRACT.md, "Who may write to whom", has the whole rule.
 
-**A member that stays out.** When a member's launcher cannot start and its log
+**A member that stays out.** When a member's launcher is not let in and its log
 repeats `session_active`, aicrewd holds a session of the member that was in
 use, and that the member's home does not know: for example, the home was
 restored from an older copy. The state shows the member as `working` for up to
@@ -1144,14 +1158,16 @@ aicrew member end-session --team-name crew --agent MEMBER
 ```
 
 The command prints the session it ends, with its start and when aicrewd last
-heard from it. The launcher's service tries again by itself and enters; a
-launcher that you start by hand, you start again. The member keeps its place,
+heard from it. The launcher's service asks again by itself and enters, within
+5 minutes, or at once after `aicrew-agent service restart --home HOME` on the
+member's host. A launcher started with `aicrew-agent run` ended at the
+refusal: start it again. The member keeps its place,
 its name and an attempt it works on; an offer it had not accepted is offered
 again by the coordinator. If a launcher did hold the session, restart its
 service. If the command fails, look at `aicrew team state` before you run it
 again: a repeat ends the session the member holds then, also one it has just
 entered. Check: <!-- check: session-ended --> the command exits 0 and prints
-`"ended": true`, and after the launcher's next start `aicrew team state` shows
+`"ended": true`, and after the launcher's next ask `aicrew team state` shows
 the member with another session. CREW-CONTRACT.md, "Ending a member's
 session", has the whole rule.
 
@@ -1180,8 +1196,14 @@ rerun of join, `aicrew-agent join --home HOME`, asks, and says `entry_refused`
 with the code `role_forbidden` and exit 1; from then on `check` says it too.
 Neither advises a start of the member then, and a service that a person
 stopped stays stopped.
+
 Where the service ran during the removal, its launcher learns of it at its
-next request, and `check` says `entry_refused` after the service's next start.
+next request, within about 10 minutes, and ends. The service starts it once
+more, which makes one model call, and from then on it stays refused: `check`
+says `entry_refused`, and the launcher asks aicrewd again at most 5 minutes
+apart, with no model call, until its service is stopped or the member has a
+place again. Stop the service of a member that is not to come back:
+`aicrew-agent service stop --home HOME`.
 
 - To put another agent in its place, give it another label: the hub keeps the
   name for the removed member.
@@ -1189,9 +1211,10 @@ next request, and `check` says `entry_refused` after the service's next start.
   It keeps its agent ID and its hub name. The new code links a new home
   directory (step 6): join refuses `--code-file` on the member's present home,
   which is linked already. Until the code is redeemed, that home is refused
-  with `role_forbidden` as before; afterwards it can enter again too, at its
-  launcher's next start. Both directories are then homes of one agent, and
-  only one of them can be in session: start the service of one.
+  with `role_forbidden` as before; afterwards it can enter again too, and does
+  so by itself within 5 minutes when its service still runs. Both directories
+  are then homes of one agent, and only one of them can be in session: stop the
+  service of the present home, and start the new one's.
 - A request for the name that the hub received before the removal and
   finishes after it can enable the name again. The removed member could then
   still write to the coordinator in the conversations that the coordinator

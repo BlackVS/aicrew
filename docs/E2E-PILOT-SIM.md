@@ -1539,7 +1539,9 @@ says `not_in_session` with exit 0. After the removal:
   time and `no entry recorded since`; the document's rerun of join says
   `entry_refused` with `role_forbidden` and exits 1, and so does check after
   it; neither names a command that starts the member; and once the service
-  starts again, check says the refusal its own launcher was given.
+  starts again, check says the refusal its own launcher was given. That
+  launcher then stays: in one process it asks aicrewd again after 10, 20 and
+  40 seconds, with the one model probe of its start.
 
 Without the fault (`AICREW_SIM_SKIP_FAULT=R1`) nobody is removed, the name
 stays active, and the run is green at that point.

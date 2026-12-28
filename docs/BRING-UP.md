@@ -795,7 +795,8 @@ ask makes one.
 
 Each ask adds the time that it takes itself. `aicrew-agent service restart
 --home HOME` asks at once. Until the next ask, `check` keeps the last answer,
-also when the cause has already ended.
+also when the cause has already ended. A repair in the home's `agent.json` takes
+effect at that restart.
 
 ### Upgrading a member (member host)
 

@@ -80,6 +80,11 @@ python3 e2e/pilotsim/outage_test.py    # the checks of case F8, the hub away at 
 python3 e2e/pilotsim/storequeries_test.py  # the simulation's store queries prepare against a store the product creates
 ```
 
+A pull request that changes the launcher or a case of the pilot simulation
+also needs a run of the changed cases on a Linux host with Docker before
+its merge, which CI does not start by itself
+(`docs/E2E-PILOT-SIM.md`, "Which run a pull request needs").
+
 CI check names: `repo-checks`, `go-lint`, `go-test (ubuntu-latest)`,
 `go-test (windows-latest)`, `go-race (agent)`, `go-race (server)`,
 `go-race (store)`, `go-build`, and `release-build` on Linux and Windows.
@@ -4411,7 +4416,8 @@ every pull request (`release-build`), publishing nothing.
   `pilot-sim-upgrade-below-minimum` and `pilot-sim-queue` (the queue
   scenario in strict mode: two tasks in a row, and a task filed on an
   empty board, each offered within the bound, and no turn while the board
-  is empty).
+  is empty). This is the whole simulation that a release needs once
+  (`docs/E2E-PILOT-SIM.md`, "Which run a pull request needs").
 - The pilot simulation's upgrade check (`pilot-sim-upgrade`,
   `docs/E2E-PILOT-SIM.md`, "The upgrade scenario") upgrades the previous
   release to the tree under test, and nothing has to be moved after a

@@ -1211,7 +1211,9 @@ waitfor "sim-hands's review of #$n at its new head" 120 reviewed "$n" "$second"
 [ "$(hands_comments "$n" | wc -l)" = 1 ] || fail "fixture #$n: more than one review: $(hands_comments "$n")"
 
 # ---- the cycle: from a filed task to its delivery record ---------------------------------
-step "the cycle, twice: a filed task carried to DONE by the scripted members, with a rework, the operator's merge and the delivery record"
+if [ -z "$CHOSEN" ]; then
+  step "the cycle, twice: a filed task carried to DONE by the scripted members, with a rework, the operator's merge and the delivery record"
+fi
 member_id() {
   python3 -c 'import json,sys; print(next(m["agent_id"] for t in json.load(open(sys.argv[1])) for m in t["members"] if m["label"] == sys.argv[2]))' \
     "$OUT/status.json" "$1"

@@ -36,11 +36,13 @@ competes with everything else on the desktop for memory.
 
 ```sh
 [AICREW_SIM_SKIP_FAULT=CASE] [AICREW_SIM_IGNORE_MEMORY=1]
-[AICREW_SIM_HANG=SCENARIO[:SECONDS]] scripts/pilot-sim.sh [-keep] [-out DIR]
+[AICREW_SIM_HANG=SCENARIO[:SECONDS]] scripts/pilot-sim.sh [-cases LIST] [-keep] [-out DIR]
 [PILOTSIM_PREVIOUS=vX.Y.Z] scripts/pilot-sim.sh -upgrade [-keep] [-out DIR]
 [AICREW_SIM_QUEUE_OFFER_SECONDS=N] [AICREW_SIM_QUEUE_LATE_SECONDS=N] [AICREW_SIM_QUEUE_STRICT=1] scripts/pilot-sim.sh -queue [-keep] [-out DIR]
 ```
 
+- `-cases LIST` runs the chosen cases without the two cycles (see "Which
+  run a pull request needs").
 - `-upgrade` runs the upgrade scenario instead of the cycles and the cases
   (see "The upgrade scenario"). `PILOTSIM_PREVIOUS` overrides the release
   it upgrades from, for a run by hand.
@@ -74,11 +76,86 @@ imports the ai-skills release archive, as an operator's hosts do.
 
 The script exits 0 when the stack is healthy, the stubs' fixtures pass,
 two cycles reach DONE with their delivery records and the pilot and fault cases pass; with
+`-cases`, when the chosen cases pass instead of the cycles and all the cases; with
 `-upgrade`, when the setup on the previous release, both cycles, the
 upgrade and the reads of the first cycle pass. Otherwise it exits non-zero
-and prints the last lines of every container's log. Either way the full
+and prints a line that names the scenario that failed (`pilot-sim: FAILED in
+case-R1: ...`) and the last lines of every container's log. Either way the full
 logs are in `DIR/logs/` and the report in `DIR/report.jsonl` (see "The
 report").
+
+### Which run a pull request needs
+
+| When | The run |
+| --- | --- |
+| Before the merge of a pull request that changes the launcher or a case of the simulation | the smoke check and the changed cases: `scripts/pilot-sim.sh -cases LIST` |
+| Before an aicrew release, once, at the release preparation | the whole simulation: the script without a list, or the label `pilot-sim` ([DEVELOPMENT.md](DEVELOPMENT.md#releasing)) |
+
+- **A pull request that changes the launcher and no case** runs the cases
+  that exercise the changed behaviour, at least one. Its description names
+  them, with the reason for the choice. A reviewer may ask for a further
+  case before the merge.
+- The description says which cases ran, at which commit, and how long the
+  run took.
+
+```sh
+scripts/pilot-sim.sh -cases R1
+scripts/pilot-sim.sh -cases R1,P2
+```
+
+LIST is one or more names from the table below, with a comma alone between
+them. The run is the setup, the smoke check, the stubs' fixtures, the
+chosen cases and the check of the members' hub names. It leaves out the two
+cycles, and the check that every documented step was executed. Its last
+line names the cases and says that it was not the whole run.
+
+**The order** is always that of the whole run, whatever order LIST has, and
+the script says so when the two differ. Three places need it: E2 checks
+that aicrewd's host has no architect directory, which E1 makes; R1 removes
+the independent member, which U1, M1, F2 to F5, F8 and L1 use; and P3
+leaves two members held and a turn cost in the store.
+
+**What a case needs.** The table has every case in that order, with the
+time of a run of that case alone, from the start of the script to the end
+of its teardown (measured on 2026-12-28 on a host with 6 vCPU and 16 GB,
+with the images' layers cached). A case that needs an earlier one's work
+makes it itself, or the script adds the case that does.
+
+| Case | Alone | Needs beside the setup, the smoke check and the fixtures |
+| --- | --- | --- |
+| P2 | 8 min 02 s | nothing |
+| P5 | 9 min 23 s | nothing |
+| P4 | 7 min 54 s | nothing |
+| E2 | 8 min 30 s | that E1 has not run |
+| E1 | 8 min 35 s | nothing |
+| O1 | 7 min 53 s | nothing |
+| O2 | 3 min 27 s | an offer with a process pin; it makes one when the store has none |
+| U1 | 5 min 07 s | no unacknowledged message of the independent member; it waits for that first |
+| M1 | 3 min 45 s | nothing |
+| P1 | 8 min 31 s | nothing |
+| F1 | 8 min 25 s | nothing |
+| F2 | 6 min 43 s | nothing |
+| F3 | 8 min 06 s | an offer with a process pin; it makes one when the store has none |
+| F4 | 3 min 21 s | an offer with a process pin; it makes one when the store has none |
+| F5 | 4 min 23 s | an offer with a process pin; it makes one when the store has none |
+| F6 | 7 min 20 s | nothing |
+| F8 | 12 min 34 s | nothing |
+| F7 | 3 min 38 s | a case with an attempt; the script adds F4 when the list has none before it, and the time here includes F4 |
+| L1 | 13 min 34 s | nothing |
+| R1 | 4 min 50 s | the independent member in the team |
+| P3 | 4 min 49 s | nothing |
+
+**A refused list.** No value, an empty list or an empty name in it, a space,
+a name that is no case (`r1`, or a part of a case such as
+`F1-claim-request`), a repeated name, a second `-cases`, and `-cases` with
+`-upgrade`, `-queue` or `AICREW_SIM_SKIP_FAULT`: the script says which in
+one line and exits 2 before it builds or starts anything.
+`e2e/pilotsim/select.sh` holds the choice and the order, and
+`e2e/pilotsim/select_test.sh` tests both without Docker.
+
+**F7** scans what ran before it for the run's secrets. In a run of chosen
+cases it therefore knows fewer of them, and the script names the cases
+whose traces it scanned. The full scan for secrets is the whole run's.
 
 ### A dedicated host
 
@@ -183,7 +260,7 @@ and its time `at`:
 
 - `run`: the aicrew commit, the aimem and ai-skills versions, the OS, the
   architecture, Docker's version, the Go of the report tool, and the
-  skipped fault or hung scenario if any.
+  skipped fault, the hung scenario or the chosen cases (`cases`) if any.
 - `scenario`: one per scenario (`setup`, `smoke`, `fixtures`, `cycle-1`,
   `cycle-2`, then `case-P2` and on in the order the cases run), with its
   `result` (`PASS` or `FAIL`), its duration, its bound, and for a failure
@@ -1837,7 +1914,8 @@ operation. The credential of aicrewd's hub entry carries it because
 release: the setup's provisioning, and in the upgrade scenario the binding's
 move, which runs that command again. Nothing writes the list into a store.
 
-A step reads what the launchers did. In the ordinary run it comes after the
+A step reads what the launchers did. In the ordinary run, one of chosen
+cases included, it comes after the
 cases (`e2e/pilotsim/cases.sh`), before the run's verdict. In `-upgrade` and
 `-upgrade -below-minimum` it comes after the upgrade's checks. The queue
 scenario and `AICREW_SIM_SKIP_FAULT` runs do not run it.

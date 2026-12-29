@@ -1945,14 +1945,35 @@ own home proves itself at its next entry, as it did before the removal.
 asks the hub nothing. A restore interrupted before the commit leaves the agent
 removed; one whose answer was lost leaves it a member. A repeat completes the
 first and changes nothing after the second (`already_member: true`). It holds
-the agent as a removal does ("One act at a time"), so a removal that runs ends
-first, and cannot disable the name after the member's return.
+the agent as a removal does ("One act at a time"), so aicrewd runs the two one
+after the other: a removal that runs ends before the restore changes anything.
 
 **What follows by itself.** The member's launcher enters, its ensure has the
 hub enable the name of the membership, and the worker of "Who may write to
 whom" gives the rights again. Until then the hub refuses a right to the
 disabled name (`name_inactive`), which `aicrew team mail show` says; the
 ensure ends that wait.
+
+**A named limit: a late disable.** aicrewd can stop waiting for the disable of
+a repeated removal that the hub has received and not yet finished; that repeat
+is refused with `name_outcome_unknown`. When the hub finishes it after the
+ensure of the returned member, the name is disabled although the member is in
+the team.
+- **Until then:** the member stays in session and its work in the team goes on.
+  The hub refuses messages to the name, and those the member sends under it.
+  `aicrew team mail show` does not say it of a right that the hub had taken:
+  it shows the hub's answer to aicrewd's last call. The hub's administrator
+  sees the name's state with `aimem names hub show`.
+- **What ends it:** the member's next ensure, which enables the name. The
+  launcher asks for it after each entry and each resume, and never at a
+  handle's refresh. A launcher in session resumes before its session token
+  ends, at most 8 hours after its last entry or resume.
+- **What brings it earlier:** a restart of the member's service, which enters
+  or resumes at its start. `aicrew member end-session` brings a new entry too,
+  once the launcher has found its session ended, within about 10 minutes, and
+  its service has started it again.
+
+aicrewd does not ask the hub to enable the name by itself.
 
 **What comes back, and what does not.**
 

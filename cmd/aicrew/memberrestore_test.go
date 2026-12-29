@@ -3,7 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -159,5 +163,55 @@ func TestMemberRestoreCommand(t *testing.T) {
 	for _, args := range [][]string{{"restore"}, {"restore", "-team", "x"}, {"restore", "-agent", "w1"}, {"restore", "-team", "x", "-agent", ""},
 		{"restore", "-team", "x", "-agent", "w1", "-reason", "r"}, {"restore", "-team", "x", "-agent", "w1", "more"}, {"restore", "-team", "x", "-team-name", "y", "-agent", "w1"}} {
 		memberCLI(t, 2, args...)
+	}
+}
+
+// aicrewd refuses the restore after the command has read the team's state,
+// or its answer is lost: exit 1 with the reason, nothing on standard output,
+// and no word that the agent is a member. After a lost answer the rerun
+// finds a member and exits 0.
+func TestMemberRestoreNotMade(t *testing.T) {
+	serve(t) // for the operator's credential; the calls below go to the stand-in
+	refuse := func(status int, code, message string) func(http.ResponseWriter) {
+		return func(w http.ResponseWriter) {
+			w.WriteHeader(status)
+			_ = json.NewEncoder(w).Encode(opapi.Error{Code: code, Message: message})
+		}
+	}
+	for name, c := range map[string]struct {
+		post func(http.ResponseWriter)
+		say  string
+	}{
+		"another act holds the agent": {refuse(http.StatusServiceUnavailable, opapi.CodeInProgress, "the member was not restored. Repeat."), "the member was not restored. Repeat."},
+		"the store cannot answer":     {refuse(http.StatusInternalServerError, opapi.CodeInternal, ""), opapi.CodeInternal},
+		"never a member by then":      {refuse(http.StatusNotFound, opapi.CodeNotFound, "was never a member"), "was never a member"},
+		"the answer is lost":          {func(http.ResponseWriter) { panic(http.ErrAbortHandler) }, "aicrewd could not be reached"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			posts, post := 0, c.post
+			ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != opapi.MemberRestorePath {
+					_ = json.NewEncoder(w).Encode(opapi.TeamState{TeamID: "team-1", TeamName: "crew", Removed: []opapi.RemovedMember{{AgentID: "id-1", Label: "w1"}}})
+					return
+				}
+				posts++
+				post(w)
+			}))
+			ts.StartTLS()
+			defer ts.Close()
+			sum := sha256.Sum256(ts.Certificate().RawSubjectPublicKeyInfo)
+			t.Setenv("AICREW_URL", ts.URL)
+			t.Setenv("AICREW_TLS_TRUST_VALUE", "sha256-"+base64.StdEncoding.EncodeToString(sum[:]))
+			r := memberCLI(t, 1, "restore", "-team", "team-1", "-agent", "w1")
+			if posts != 1 || r.stdout != "" || !strings.Contains(r.stderr, c.say) || strings.Contains(r.stderr, "is a member") {
+				t.Fatalf("%d calls, stdout %q, stderr\n%s", posts, r.stdout, r.stderr)
+			}
+			post = func(w http.ResponseWriter) {
+				_ = json.NewEncoder(w).Encode(opapi.MemberRestoration{TeamID: "team-1", AgentID: "id-1", Label: "w1", Role: "worker", AlreadyMember: true})
+			}
+			if r := memberCLI(t, 0, "restore", "-team", "team-1", "-agent", "w1"); !strings.Contains(r.stderr, "agent id-1 (w1) is a member already") {
+				t.Fatalf("the rerun: %s", r.stderr)
+			}
+		})
 	}
 }

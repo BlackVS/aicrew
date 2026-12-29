@@ -2746,7 +2746,10 @@ no secret; other sections belong to onboarding:
     in use, and holds the lock in no pause. One that fails is logged once and
     changes nothing else in the start. join has no log: its report says when
     its last contact is not in the record, for whatever reason, and takes
-    what aicrewd answered its entry, and when, from the contact itself.
+    what aicrewd answered its entry, and when, from the contact itself. It
+    takes every other contact whose write failed from there too, and reads it
+    as `check` would read the line; where the record has another launcher's
+    line instead, it reads that one.
   - When a line that says anything but in session cannot be written, an older
     line that says in session is removed, under the same lock, by the same
     rules and within the same tries, so that `check` does not go on saying

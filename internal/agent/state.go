@@ -51,6 +51,12 @@ func LoadState(home string) (State, bool, error) {
 	return loadState(home)
 }
 
+// notSessionRecord is loadState's error for a file whose content is not a
+// session record.
+type notSessionRecord struct{ path string }
+
+func (n *notSessionRecord) Error() string { return n.path + " is not a session record" }
+
 // loadState reads the record; the caller holds its lock.
 func loadState(home string) (State, bool, error) {
 	raw, err := os.ReadFile(statePath(home))
@@ -62,7 +68,7 @@ func loadState(home string) (State, bool, error) {
 	}
 	var s State
 	if err := json.Unmarshal(raw, &s); err != nil || s.Version != 1 || s.SessionID == "" {
-		return State{}, false, fmt.Errorf("%s is not a session record", statePath(home))
+		return State{}, false, &notSessionRecord{path: statePath(home)}
 	}
 	return s, true, nil
 }

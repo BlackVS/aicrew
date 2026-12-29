@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/BlackVS/aicrew/internal/filelock"
@@ -176,6 +177,40 @@ var (
 	errContactLater = errors.New("the record holds a later contact")
 )
 
+// anothersContact says that a line was not written because the record holds
+// that of another launcher, or the home its session.
+func anothersContact(err error) bool {
+	return errors.Is(err, errContactOther) || errors.Is(err, errContactLater)
+}
+
+// unwritten is why a line was not written, as a report says it: a file
+// error is its operation and its reason, without the paths, which could take
+// the report's whole room. The reason comes from the error's type and never
+// from a search of its text.
+func unwritten(err error) string {
+	if all, ok := err.(interface{ Unwrap() []error }); ok {
+		var each []string
+		for _, e := range all.Unwrap() {
+			each = append(each, unwritten(e))
+		}
+		return strings.Join(each, "; ")
+	}
+	var file *os.PathError
+	var two *os.LinkError
+	var record *notSessionRecord
+	switch {
+	case errors.Is(err, filelock.ErrBusy):
+		return "the home's session record is locked"
+	case errors.As(err, &file):
+		return file.Op + ": " + file.Err.Error()
+	case errors.As(err, &two):
+		return two.Op + ": " + two.Err.Error()
+	case errors.As(err, &record):
+		return "the home's session record is not one that the launcher writes"
+	}
+	return err.Error()
+}
+
 // contactInUse says that a try failed only because another process holds the
 // lock or has the file open.
 func contactInUse(err error) bool { return errors.Is(err, filelock.ErrBusy) || docInUse(err) }
@@ -331,7 +366,7 @@ func (e *Engine) contact(c Contact) {
 	if err == nil {
 		e.contacted = c.At
 	}
-	if err == nil || errors.Is(err, errContactOther) || errors.Is(err, errContactLater) {
+	if err == nil || anothersContact(err) {
 		return
 	}
 	e.once("contact", func() {

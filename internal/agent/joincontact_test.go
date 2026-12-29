@@ -5,9 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/BlackVS/aicrew/internal/filelock"
 )
 
 // withEntries makes r's conversation a real entry against s.
@@ -42,7 +46,7 @@ func TestJoinSaysThatItsContactIsNotRecorded(t *testing.T) {
 	}{
 		{"the write fails", entryStub{entry: always(403, removed)}, noSpace, JoinEntryRefused, contactRefused,
 			"no space", contactLeft},
-		{"the write fails, and aicrewd was not reached", entryStub{challenge: always(502, badGateway)}, noSpace, JoinNotInSession, contactLeft,
+		{"the write fails, and aicrewd was not reached", entryStub{challenge: always(502, badGateway)}, noSpace, JoinEntryUnknown, contactRetrying,
 			"no space", contactLeft},
 		{"the write fails, over a file that is no record", entryStub{entry: always(403, removed)}, func(t *testing.T, home string, s *entryStub) func() {
 			rawContact(t, home, "no record")
@@ -108,7 +112,7 @@ func TestJoinSaysThatItsContactIsNotRecorded(t *testing.T) {
 	made := joinEntryReport(home, testDoc(t, "a1", "t1"), at.Add(time.Minute), true, func() (Contact, error) {
 		return Contact{At: at, Outcome: contactLeft, Request: askLeave, Session: "s1"}, errors.Join(errNoSpace, errors.New("a second\nline"))
 	})
-	if made.Status != JoinReady || made.Outcome != entryMade || made.Unrecorded != "no spacea secondline" || strings.ContainsAny(made.Line, "\n") ||
+	if made.Status != JoinReady || made.Outcome != entryMade || made.Unrecorded != "no space; a secondline" || strings.ContainsAny(made.Line, "\n") ||
 		!strings.HasPrefix(made.Line, "join entered the team and left it again at 2026-12-22T10:00:00Z; join's last contact with aicrewd, at 2026-12-22T10:00:00Z, was not") {
 		t.Fatalf("entered and left: %+v", made)
 	}
@@ -163,6 +167,267 @@ func TestJoinGivesTheContactsOwnTime(t *testing.T) {
 	}
 }
 
+// asTheHomes gives a session that stays in the home's record the home's own
+// agent and team: the tests' aicrewd for an engine has others than the one
+// that join redeemed its code at.
+func asTheHomes(t *testing.T, home string) {
+	t.Helper()
+	st, held, err := LoadState(home)
+	doc, _, derr := readAgentDoc(home)
+	if err != nil || derr != nil {
+		t.Fatal(err, derr)
+	}
+	if !held {
+		return
+	}
+	st.AgentID, st.TeamID = str(doc.aicrew, "agent_id"), str(doc.aicrew, "team_id")
+	if err := putRecord(home, st); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// join enters, its line says in session, and the leave after it ends in each
+// way while its own line can be neither written nor put in place of the
+// older one. join says what the leave's contact says, never the older line's
+// in session. check has that line alone, so it says in session until the
+// line is overdue, and not after.
+func TestJoinOverALeaveThatIsNotRecorded(t *testing.T) {
+	refusal := func(code string) error { return &Refusal{Status: 409, Code: code} }
+	for _, leave := range []struct {
+		name            string
+		err             error
+		status, outcome string
+		line            string
+	}{
+		{"refused for open work", refusal("work_outstanding"), JoinEntryUnknown, contactRefused, "aicrewd refused the leave at "},
+		{"refused with another code", refusal("role_forbidden"), JoinEntryUnknown, contactRefused, "aicrewd refused the leave at "},
+		{"put off", &Refusal{Status: 429, Code: "rate_limited", Retryable: true}, JoinEntryUnknown, contactRetrying, "aicrewd put off the leave at "},
+		{"not answered", unreachable(), JoinEntryUnknown, contactRetrying, "aicrewd did not answer the leave at "},
+		{"ended", refusal("context_stale"), JoinNotInSession, contactEnded, "aicrewd ended the session, as the launcher learned at "},
+		{"a cause on this host", errors.New("no request was made"), JoinEntryUnknown, contactLocal, "a cause on this host kept the launcher from the leave at "},
+		{"taken", nil, JoinNotInSession, contactLeft, "not in session since "},
+	} {
+		for _, fault := range []string{"the lock is held", "the file cannot be replaced or removed"} {
+			t.Run(leave.name+", "+fault, func(t *testing.T) {
+				env, c := setupJoin(t), setupCrew(t)
+				home := env.opts().Home
+				defer swap(&contactPause, func() {})()
+				r := &skillsRun{supports: true, installedOK: true}
+				r.open = func(ctx context.Context, _ string) (Conversation, error) {
+					e := c.engine(t)
+					e.Cfg.Home = home
+					e.Sleep = func(context.Context, time.Duration) error { return nil }
+					reader := &projectsReader{SessionReader: e.Crew.(SessionReader), err: unreachable()}
+					if leave.err != nil {
+						e.Crew = &failingCrew{Crew: e.Crew.(*Crew), at: "leave", errs: slices.Repeat([]error{leave.err}, leaveAttempts)}
+					}
+					// The fault begins at the leave's line, the second one.
+					lines, end := 0, func() {}
+					create := contactCreate
+					defer swap(&contactCreate, func(dir, pattern string) (*os.File, error) {
+						if lines++; lines == 2 && fault == "the lock is held" {
+							unlock, err := filelock.TryLock(recordLockPath(home))
+							if err != nil {
+								t.Fatal(err)
+							}
+							end = unlock
+						} else if lines == 2 {
+							file, gone := swap(&contactRename, func(string, string) error { return errNoSpace }), swap(&contactRemove, func(string) error { return errNoSpace })
+							end = func() { file(); gone() }
+						}
+						return create(dir, pattern)
+					})()
+					// join forgets a session that it left: the lock is free then.
+					e.Aimem = freeAtClose{e.Aimem, func() { end(); end = func() {} }}
+					conv, err := enterConversation(ctx, home, c.cfg.AimemHub, e, reader)
+					end()
+					asTheHomes(t, home)
+					return conv, err
+				}
+				rep := env.joinSkills(t, r)
+				got := rep.Check.Entry
+				if rep.Status != leave.status || got.Status != leave.status || got.Outcome != leave.outcome || got.Request != askLeave ||
+					!strings.HasPrefix(got.Line, leave.line) || got.Unrecorded == "" || !strings.HasSuffix(got.Line, "): `aicrew-agent check` does not show it") {
+					t.Fatalf("join %s, its entry %+v", rep.Status, got)
+				}
+				doc, _, err := readAgentDoc(home)
+				if err != nil {
+					t.Fatal(err)
+				}
+				older := lastContact(t, home)
+				if older.Outcome != contactEntered {
+					t.Fatalf("the record is not join's own entry: %+v", older)
+				}
+				if leave.err == nil {
+					// The home has no session, so the older line is not taken.
+					if chk := entryReport(home, &doc, time.Now()); chk.Status != JoinEntryUnknown || chk.Outcome != entryUnreported {
+						t.Fatalf("check says %+v", chk)
+					}
+					return
+				}
+				if chk := entryReport(home, &doc, older.Due.Add(dueSlack)); chk.Status != JoinReady {
+					t.Fatalf("check says before the line is overdue: %+v", chk)
+				}
+				if chk := entryReport(home, &doc, older.Due.Add(dueSlack+time.Nanosecond)); chk.Status != JoinEntryUnknown || !strings.Contains(chk.Line, "no launcher has reported since") {
+					t.Fatalf("check says once the line is overdue: %+v", chk)
+				}
+			})
+		}
+	}
+}
+
+// join's own contact, whose write failed, is read beside the home's session
+// record as check reads a line: an older line in the record changes nothing.
+func TestJoinReadsItsContactBesideTheHomesSession(t *testing.T) {
+	now := time.Now()
+	entered := Contact{At: now, Outcome: contactEntered, Request: askEntry, Session: "s1", Due: now.Add(10 * time.Minute)}
+	refused := Contact{At: now, Outcome: contactRefused, Request: askLeave, Session: "s1", Code: "work_outstanding"}
+	for _, tc := range []struct {
+		name            string
+		last            Contact
+		home            string // the session the home records; "-" for a record that cannot be read
+		status, outcome string
+	}{
+		{"in session, and the home has the session", entered, "s1", JoinReady, contactEntered},
+		{"in session, and the home has none", entered, "", JoinEntryUnknown, entryUnreported},
+		{"in session, and the home has another", entered, "s2", JoinEntryUnknown, entryUnreported},
+		{"in session, and the home's record cannot be read", entered, "-", JoinEntryUnknown, entryUnreadable},
+		{"a refused leave, and the home has the session", refused, "s1", JoinEntryUnknown, contactRefused},
+		{"a refused leave, and the home has another", refused, "s2", JoinEntryUnknown, entryUnreported},
+		{"a refused leave, and the home's record cannot be read", refused, "-", JoinEntryUnknown, entryUnreadable},
+		{"an entry not answered, and the home has none", Contact{At: now, Outcome: contactRetrying, Request: askEntry}, "", JoinEntryUnknown, contactRetrying},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			putContact(t, home, Contact{At: now.Add(-time.Second), Outcome: contactEntered, Request: askEntry, Session: "s1", Due: now.Add(10 * time.Minute)})
+			switch tc.home {
+			case "":
+			case "-":
+				if err := os.WriteFile(statePath(home), []byte("{"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				if err := putRecord(home, State{AgentID: "a1", TeamID: "t1", SessionID: tc.home}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r := joinEntryReport(home, testDoc(t, "a1", "t1"), now, false, func() (Contact, error) { return tc.last, errNoSpace })
+			if r.Status != tc.status || r.Outcome != tc.outcome || r.Unrecorded != "no space" {
+				t.Fatalf("%+v", r)
+			}
+		})
+	}
+}
+
+// A contact of join's that was not written because the record is another
+// launcher's: that launcher's line is true, so join says what it says.
+func TestJoinBesideAnotherLaunchersLine(t *testing.T) {
+	now := time.Now()
+	for _, why := range []error{errContactOther, errContactLater} {
+		for _, last := range []Contact{
+			{At: now, Outcome: contactRefused, Request: askLeave, Session: "s1", Code: "work_outstanding"},
+			{At: now, Outcome: contactRetrying, Request: askEntry},
+		} {
+			home := t.TempDir()
+			if err := putRecord(home, State{AgentID: "a1", TeamID: "t1", SessionID: "s2"}); err != nil {
+				t.Fatal(err)
+			}
+			putContact(t, home, Contact{At: now.Add(-time.Second), Outcome: contactEntered, Request: askEntry, Session: "s2", Due: now.Add(10 * time.Minute)})
+			r := joinEntryReport(home, testDoc(t, "a1", "t1"), now, false, func() (Contact, error) { return last, why })
+			if r.Status != JoinReady || r.Session != "s2" || r.Unrecorded != why.Error() {
+				t.Errorf("%s beside %v: %+v", last.Request, why, r)
+			}
+		}
+	}
+}
+
+// freeAtClose runs free before the home's aimem closes a session.
+type freeAtClose struct {
+	Aimem
+	free func()
+}
+
+func (a freeAtClose) Close(ctx context.Context, session string) error {
+	a.free()
+	return a.Aimem.Close(ctx, session)
+}
+
+// Why a contact was not written, for every step of the write: the operation
+// and the reason, and never a path, also where the paths alone would fill
+// the report's bound.
+func TestWhyAContactIsNotRecorded(t *testing.T) {
+	home := filepath.Join(`/homes`, strings.Repeat("long/", 200), "member")
+	file, reason := contactPath(home), errors.New("Access is denied.")
+	at := func(op string) error { return &os.PathError{Op: op, Path: file, Err: reason} }
+	rename := &os.LinkError{Op: "rename", Old: file + ".new", New: file, Err: reason}
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"the state directory", at("mkdir"), "mkdir: Access is denied."},
+		{"the staged file", at("open"), "open: Access is denied."},
+		{"its content, and its close", errors.Join(at("write"), at("close")), "write: Access is denied.; close: Access is denied."},
+		{"the lock is held", filelock.ErrBusy, "the home's session record is locked"},
+		{"the lock's file", at("open"), "open: Access is denied."},
+		{"the lock itself", errors.New("no locks available"), "no locks available"},
+		{"the session record's file", at("read"), "read: Access is denied."},
+		{"the session record's content", &notSessionRecord{path: statePath(home)}, "the home's session record is not one that the launcher writes"},
+		{"the rename", rename, "rename: Access is denied."},
+		{"the rename, and the older line's removal", errors.Join(rename, at("remove")), "rename: Access is denied.; remove: Access is denied."},
+		{"the staged file, and then the lock", errors.Join(errors.Join(at("write"), nil), filelock.ErrBusy), "write: Access is denied.; the home's session record is locked"},
+		{"another session", errContactOther, errContactOther.Error()},
+		{"a later line", errContactLater, errContactLater.Error()},
+	} {
+		if got := unwritten(tc.err); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+		r := joinEntryReport(t.TempDir(), testDoc(t, "a1", "t1"), time.Now(), true, func() (Contact, error) {
+			return Contact{At: time.Now(), Outcome: contactLeft, Request: askLeave, Session: "s1"}, tc.err
+		})
+		if r.Unrecorded != tc.want {
+			t.Errorf("%s: join's report says %q", tc.name, r.Unrecorded)
+		}
+	}
+	// A text of the system's that is no file error is bounded and one line in
+	// join's report, as the others are.
+	r := joinEntryReport(t.TempDir(), testDoc(t, "a1", "t1"), time.Now(), true, func() (Contact, error) {
+		return Contact{At: time.Now(), Outcome: contactLeft, Request: askLeave, Session: "s1"},
+			errors.New("no locks\n" + strings.Repeat("available ", maxRecordText))
+	})
+	if !strings.HasPrefix(r.Unrecorded, "no locksavailable ") || len(r.Unrecorded) != maxRecordText || strings.Contains(r.Line, "\n") {
+		t.Errorf("the lock's own error, long and with a line end: %q", r.Line)
+	}
+	// The session record's real error, through the writer. Its own text is
+	// what check, join's hub name line and the launcher's log print.
+	broken := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(broken, "state"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	left := Contact{At: time.Now(), Outcome: contactLeft, Request: askLeave, Session: "s1"}
+	for _, content := range []string{"{not json", `{"version": 2, "session_id": "s1"}`, `{"version": 1}`} {
+		if err := os.WriteFile(statePath(broken), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := saveContact(broken, "", time.Time{}, time.Now, left)
+		if want := filepath.Join(broken, "state", "aicrew-session.json") + " is not a session record"; err == nil || err.Error() != want {
+			t.Errorf("%s: the error's text is %v, want %s", content, err, want)
+		} else if got := unwritten(err); got != "the home's session record is not one that the launcher writes" {
+			t.Errorf("%s: %q", content, got)
+		}
+	}
+	// The real errors of the operating system, through the writer.
+	env := t.TempDir()
+	if err := os.MkdirAll(contactPath(env)+"/in the way", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	defer swap(&contactPause, func() {})()
+	err := saveContact(env, "", time.Time{}, time.Now, left)
+	if got := unwritten(err); !strings.HasPrefix(got, "rename: ") || strings.Contains(got, filepath.Base(env)) || strings.Contains(got, "aicrew-contact") {
+		t.Errorf("a directory in the record's place: %q", got)
+	}
+}
+
 // projectsReader answers the read of the team's projects with err, once set.
 type projectsReader struct {
 	SessionReader
@@ -209,6 +474,7 @@ func TestJoinWithTheTeamsProjectsRefused(t *testing.T) {
 					e.Crew = &failingCrew{Crew: e.Crew.(*Crew), at: "leave", errs: []error{tc.leave, tc.leave, tc.leave, tc.leave, tc.leave, tc.leave}}
 				}
 				conv, err := enterConversation(ctx, home, c.cfg.AimemHub, e, reader)
+				asTheHomes(t, home)
 				conv.Name = func(context.Context) (HubNameRecord, bool) {
 					return HubNameRecord{Name: "builder.crew", Address: "hub:builder.crew", Key: keyMade}, true
 				}

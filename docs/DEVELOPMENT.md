@@ -773,7 +773,8 @@ routes, and the member inbox, `GET /v1/crew/inbox` and
 (`listen_addr`), beside the agents' routes, so the
 service keeps running while the operator manages teams, invitations and
 hub credentials. The routes, under `/v1/admin/`, and their JSON are defined
-in `internal/opapi`:
+in `internal/opapi`. A body names each field once, in the exact spelling
+(CREW-CONTRACT.md, "Client session API"):
 
 | Route | Operation |
 | --- | --- |
@@ -3929,6 +3930,18 @@ the step with aimem's reason, and nothing is sent.
   - a first begin that aicrewd refuses (not retryably) keeps no record, but
     a refusal during recovery keeps it, because a lost begin may have
     committed.
+
+  A record that aicrewd refuses at every recovery stays until its file is
+  removed; no command removes it. One such record is a step whose begin was
+  interrupted, or not yet answered by aimem, before an upgrade of aicrewd to
+  the version that refuses a body with a field named twice or spelled in
+  another case, when the step's body has one. The launcher logs `a recorded
+  step is not finished` at each start, `step recover` answers `failed` with the
+  code `invalid_request`, and `step pending` lists the record. The launcher
+  goes on with the member's later steps. If the record is a `submit`, and a
+  later submit of the same attempt is refused with `attempt_state`, the
+  launcher answers that it is submitting the attempt already, which is then
+  not true.
 - **Answers.** `step` prints one JSON answer, whose fields are `ok`,
   `status`, `result`, and `error` with `code`, `message`, `retryable` and
   `next_action`. Its exit codes:

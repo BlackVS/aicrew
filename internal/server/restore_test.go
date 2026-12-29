@@ -172,6 +172,7 @@ func TestRestoreRefusedAtTheRoute(t *testing.T) {
 		"no agent":            {map[string]string{"team_id": e.team.ID}, 400, opapi.CodeInvalid, "name the team and the agent by ID"},
 		"an empty agent":      {map[string]string{"team_id": e.team.ID, "agent_id": ""}, 400, opapi.CodeInvalid, "name the team and the agent by ID"},
 		"nothing":             {map[string]string{}, 400, opapi.CodeInvalid, "name the team and the agent by ID"},
+		"a null team":         {map[string]any{"team_id": nil, "agent_id": id}, 400, opapi.CodeInvalid, "name the team and the agent by ID"},
 		"a null agent":        {map[string]any{"team_id": e.team.ID, "agent_id": nil}, 400, opapi.CodeInvalid, "name the team and the agent by ID"},
 		"a long team":         {map[string]string{"team_id": long, "agent_id": id}, 400, opapi.CodeInvalid, "1 to 256 bytes"},
 		"a long agent":        {map[string]string{"team_id": e.team.ID, "agent_id": long}, 400, opapi.CodeInvalid, "1 to 256 bytes"},

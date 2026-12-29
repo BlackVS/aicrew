@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -165,27 +166,18 @@ func TestEnsureTeamNameRefusedBeforeTheHub(t *testing.T) {
 	}
 	e.sessionUnchanged(t, e.worker)
 
-	// encoding/json reads a key in another case, and the last of a repeated
-	// key, as every session route does. The client chooses no membership,
-	// so both ask for the caller's own name as "claude".
+	// A key in another case and a repeated key are refused, as on every
+	// route (decodeStrict), and the hub is not asked.
 	for _, raw := range []string{`{"Client":"claude"}`, `{"client":"opencode","client":"claude"}`} {
-		req, _ := http.NewRequest(http.MethodPost, e.url(TeamNamePath), strings.NewReader(raw))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+e.worker.token)
-		resp, err := e.client.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("%s: %d", raw, resp.StatusCode)
+		r := e.ensureName(t, e.worker.token, json.RawMessage(raw))
+		if r.status != http.StatusBadRequest || r.body["code"] != "invalid_request" || r.body["message"] != keysMessage {
+			t.Errorf("%s: %d %s", raw, r.status, r.raw)
 		}
 	}
-	for _, c := range h.asked {
-		if c.agent != e.worker.agent.ID || c.req.Client != "claude-code" {
-			t.Fatalf("asked %+v", c)
-		}
+	if h.calls() != 0 {
+		t.Fatalf("the hub was asked %d times", h.calls())
 	}
+	e.sessionUnchanged(t, e.worker)
 }
 
 // The session's own states and the binding's, each answered before the hub

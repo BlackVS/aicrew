@@ -807,6 +807,38 @@ func TestDriverKeepsALostBeginThroughARefusal(t *testing.T) {
 	}
 }
 
+// A begin recorded before aicrewd refused a repeated field (server,
+// decodeStrict) is refused at each replay, and its record stays: nothing but
+// the file's removal ends it. The member's next step goes through.
+func TestDriverGoesOnPastARefusedOddBody(t *testing.T) {
+	ctx := context.Background()
+	s := setupSteps(t, store.RoleIndependent)
+	req := s.request(t, attemptsPath+"/claim", s.claimBody())
+	req.Body = append(json.RawMessage(`{"expected_revision":null,`), req.Body[1:]...)
+	odd := &pendingStep{BeginKey: "step-00000000000000000000000000000003", Request: req, Phase: PhaseBegin}
+	if err := s.d.save(odd); err != nil {
+		t.Fatal(err)
+	}
+	refused := func(when string) {
+		t.Helper()
+		results, err := s.d.Recover(ctx)
+		var ref *Refusal
+		if !errors.As(err, &ref) || ref.Code != "invalid_request" || !strings.Contains(ref.Message, "names a field twice") || len(results) != 0 {
+			t.Fatalf("recover %s: %+v %v", when, results, err)
+		}
+		if p, _ := s.d.Pending(); len(p) != 1 || p[0].BeginKey != odd.BeginKey {
+			t.Fatalf("the records %s: %v", when, p)
+		}
+	}
+	refused("first")
+	id := s.claimed(t)
+	body := map[string]string{"intent": "block", "detail": "waiting"}
+	if res, err := s.run(t, attemptsPath+"/"+id+"/work", body); err != nil || !res.Settled || res.Outcome != "committed" {
+		t.Fatalf("the next step: %+v %v", res, err)
+	}
+	refused("after the next step")
+}
+
 // The fake refuses a transfer that does not name the current hold at its
 // fence: seeded faults drop the reservation or alter the fence.
 func TestDriverSeededTransferFaults(t *testing.T) {

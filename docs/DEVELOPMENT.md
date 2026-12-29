@@ -3906,7 +3906,8 @@ the step with aimem's reason, and nothing is sent.
   A reservation step whose body names a field twice, or spells one in another
   way, is `refused` with the code `invalid_request` before anything is read,
   recorded or sent (`docs/CREW-CONTRACT.md`, "A JSON body names each field
-  once").
+  once"). A body on stdin has at most 256 KiB; `step` refuses a longer one and
+  exits 2.
   `pending` lists the recorded steps, and `recover` finishes them.
 - **Finding the launcher.** `--home` defaults to `AICREW_AGENT_HOME`, which
   `run` sets in its client's environment only, to the agent home's absolute
@@ -3915,8 +3916,11 @@ the step with aimem's reason, and nothing is sent.
   and says that no launcher serves the home. A client of another agent home
   reaches only that home's launcher. When the launcher stops, it interrupts
   the step in progress, which stays recorded, and answers its caller
-  `failed`. It does not wait for a request that has not arrived whole, nor
-  longer than 5 seconds for a caller to read its answer.
+  `failed`. A reservation step of which nothing was sent yet, because it
+  waited for the one before it or was still being prepared, is not recorded,
+  and its answer says so. The launcher does not wait for a request that has
+  not arrived whole, nor longer than 5 seconds for a caller to read its
+  answer.
 - **Privacy.** The socket is reachable only through `state/`, which the
   launcher makes private before listening and then verifies:
   - on Unix, mode 0700, with the socket at 0600;

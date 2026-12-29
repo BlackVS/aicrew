@@ -184,11 +184,55 @@ func TestStepRefusesAnOddBody(t *testing.T) {
 			t.Errorf("%s: exit %d %q, want the launcher asked", op, code, stderr)
 		}
 	}
-	// A body past the bound is cut on stdin, so it is no JSON, repeated
-	// field or not.
-	long := `{"x":1,"x":"` + strings.Repeat("a", 256<<10) + `"}`
-	if code, _, stderr := runStep(home, long, "offer", "--body", "-"); code != exitUsage || !strings.Contains(stderr, "not JSON") {
-		t.Errorf("a body past the bound: exit %d %q", code, stderr)
+}
+
+// A body on stdin past the bound is refused, never cut: what stands behind
+// the bound may be a second value, and what stands before it one whole
+// value. Neither the forge nor the hub is asked, and no launcher is looked
+// for. A body as an argument is not cut, so what follows its value is seen.
+func TestStepCutsNoBody(t *testing.T) {
+	home := shortHome(t)
+	savedPin, savedForge := readPin, newForge
+	t.Cleanup(func() { readPin, newForge = savedPin, savedForge })
+	readPin = func(string) (func(context.Context, string) (agent.HubPin, error), error) {
+		t.Error("the hub was asked for a process pin")
+		return nil, errors.New("asked")
+	}
+	newForge = func() agent.BaseAPI {
+		t.Error("a forge client was made")
+		return nil
+	}
+	const bound = 256 << 10
+	const a = `{"task":{"project_id":"p","task_id":"A"}}`
+	spaces := strings.Repeat(" ", bound)
+	long := map[string]string{
+		"a second object behind the bound": a + spaces + `{"task":{"project_id":"p","task_id":"B"}}`,
+		"text behind the bound":            a + spaces + "and more",
+		"spaces behind the bound":          a + spaces,
+		"one byte past the bound":          a + spaces[len(a)-1:],
+		"one value":                        `{"x":1,"x":"` + strings.Repeat("a", bound) + `"}`,
+	}
+	flags := [][]string{nil, {"--process"}, {"--repository", "https://github.com/team/app"},
+		{"--process", "--repository", "https://github.com/team/app"}}
+	for name, body := range long {
+		for _, f := range flags {
+			code, stdout, stderr := runStep(home, body, append([]string{"offer", "--body", "-"}, f...)...)
+			if code != exitUsage || stdout != "" || strings.TrimSpace(stderr) != "the body is longer than 256 KiB" {
+				t.Errorf("%s, %q: exit %d %s %.200s", name, f, code, stdout, stderr)
+			}
+			if name != "a second object behind the bound" && name != "text behind the bound" {
+				continue
+			}
+			code, stdout, stderr = runStep(home, "", append([]string{"offer", "--body", body}, f...)...)
+			if code != exitUsage || stdout != "" || strings.TrimSpace(stderr) != "the body is not JSON" {
+				t.Errorf("%s, as an argument, %q: exit %d %s %.200s", name, f, code, stdout, stderr)
+			}
+		}
+	}
+	// At the bound the body goes on to the launcher.
+	if code, _, stderr := runStep(home, a+spaces[len(a):], "offer", "--body", "-"); code != stepFailed ||
+		!strings.Contains(stderr, "no launcher serves") {
+		t.Errorf("a body at the bound: exit %d %.200s", code, stderr)
 	}
 }
 

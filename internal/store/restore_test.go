@@ -64,8 +64,10 @@ func TestRestoreRefused(t *testing.T) {
 	ctx, m := context.Background(), newMailTeam(t)
 	id := removed(t, m, "w1")
 	for name, c := range map[string]Caller{"zero": {}, "reconciler": ReconcilerCaller(), "agent": agentCaller(t, m.agent["w2"])} {
-		if _, err := m.s.RestoreMember(ctx, c, "c-"+name, m.id, id); !errors.Is(err, ErrForbidden) {
-			t.Errorf("%s: %v", name, err)
+		for _, agent := range []string{id, ""} { // the caller is checked before the ID
+			if _, err := m.s.RestoreMember(ctx, c, "c-"+name, m.id, agent); !errors.Is(err, ErrForbidden) {
+				t.Errorf("%s, agent %q: %v", name, agent, err)
+			}
 		}
 	}
 	long := strings.Repeat("x", maxRefLen+1)

@@ -28,6 +28,7 @@ var exempt = map[string]string{
 	"service-status": "the same: no systemd user manager in the simulation's member containers",
 	"service-stop": "the same; internal/service's TestRealService runs a person's stop through the real " +
 		"service manager on Linux and Windows, and join's service step after it",
+	"service-start": "the same; the simulation's case R1 starts the member's serve in its place",
 	"enable-linger": "a systemd login setting of a real host, not an aicrew or aimem line",
 	"role-set": "the simulation assigns no team role; e2e/realaimem's " +
 		"TestInternalReview runs the line as written against the aimem it pins",

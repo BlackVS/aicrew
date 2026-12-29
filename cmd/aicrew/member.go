@@ -19,14 +19,16 @@ import (
 // API. pause and resume hold and release the member's turns; nudge writes
 // the operator's note into the member's inbox, which wakes it. --agent is
 // the member's agent ID or its label, as aicrew team state shows them.
-// remove ends the membership (memberremove.go); end-session ends the
-// member's active session (memberendsession.go).
+// remove ends the membership (memberremove.go), restore brings a removed
+// member back (memberrestore.go), and end-session ends the member's active
+// session (memberendsession.go).
 
 const memberUsage = `usage:
   aicrew member pause  (--team TEAM | --team-name NAME) --agent AGENT [--reason TEXT] [--wait [--wait-timeout 35m]]
   aicrew member resume (--team TEAM | --team-name NAME) --agent AGENT
   aicrew member nudge  (--team TEAM | --team-name NAME) --agent AGENT (--note TEXT | --note-file PATH|-)
   aicrew member remove (--team TEAM | --team-name NAME) --agent AGENT
+  aicrew member restore (--team TEAM | --team-name NAME) --agent AGENT
   aicrew member end-session (--team TEAM | --team-name NAME) --agent AGENT
 ` + connUsage
 
@@ -72,7 +74,7 @@ func runMember(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 			(set["wait-timeout"] && (!*wait || !waitTimeoutOK(*waitFor))) {
 			return usage()
 		}
-	case "resume", "remove", "end-session":
+	case "resume", "remove", "restore", "end-session":
 		if !allowedFlags(set, "team", "team-name", "agent") {
 			return usage()
 		}
@@ -100,6 +102,9 @@ func runMember(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	}
 	if verb == "remove" {
 		return removeMember(ctx, cl, team, *agent, stdout, stderr)
+	}
+	if verb == "restore" {
+		return restoreMember(ctx, cl, team, *agent, stdout, stderr)
 	}
 	if verb == "end-session" {
 		return endMemberSession(ctx, cl, team, *agent, stdout, stderr)

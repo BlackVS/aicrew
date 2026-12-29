@@ -1838,7 +1838,7 @@ restart of the service does the same at once.
   holder supersedes it ("Superseding a stuck update").
 
 **What it is not.** Removing the member also ends the session, but the member
-is then out of the team until it is invited again.
+is then out of the team until it is restored or invited again.
 
 ## Removing a member and moving an agent
 
@@ -1924,10 +1924,73 @@ operator allowed the name as an outside sender keeps that direction and its
 rights: the act changes the member's own team only, and for a rebind the teams
 of the agent. The operator turns it off there with `aicrew team mail off`.
 
+**A named limit: a removal repeated after a return.** The command that a
+removal prints for a repeat names the agent, not that removal. Once the agent
+is a member again, by a restore or an invitation, the command removes it again.
+
 **A team does not move to another hub**: `aicrew team register --hub` with a
 hub other than the team's is refused, so no name is left on an earlier hub.
 aicrew has no command that retires a team; the names of its members are
 disabled by removing the members.
+
+## Bringing a removed member back
+
+`aicrew member restore --team-name TEAM --agent MEMBER` (the operator's
+`POST /v1/admin/member/restore`) makes a removed member of the team a member
+again, with the role it had. It takes the operator's credential alone, no code
+and no proof: the agent's link to its aimem user still stands, so the member's
+own home proves itself at its next entry, as it did before the removal.
+
+**One transaction.** aicrewd changes the kept membership and nothing else, and
+asks the hub nothing. A restore interrupted before the commit leaves the agent
+removed; one whose answer was lost leaves it a member. A repeat completes the
+first and changes nothing after the second (`already_member: true`). It holds
+the agent as a removal does ("One act at a time"), so a removal that runs ends
+first, and cannot disable the name after the member's return.
+
+**What follows by itself.** The member's launcher enters, its ensure has the
+hub enable the name of the membership, and the worker of "Who may write to
+whom" gives the rights again. Until then the hub refuses a right to the
+disabled name (`name_inactive`), which `aicrew team mail show` says; the
+ensure ends that wait.
+
+**What comes back, and what does not.**
+
+| What | After the restore |
+| --- | --- |
+| The role, the agent ID, the label and the agent's link | as they were |
+| The hub name | the same, enabled at the member's next entry |
+| Directions with `coordinator`, `all` or `member:` | apply again as they stand |
+| Directions whose sender is `name:` with the member's hub name | stay off; for a member the sender is `member:` |
+| The session and its tokens | ended; the member enters a new one |
+| Attempts and offers | none that would have refused the removal can exist; attempts a coordinator had offered and that run stay the team's |
+| Messages it had not acknowledged | delivered at its next turn |
+| Messages to the whole team during its absence | were not addressed to it |
+| The member's own pause | in force; the answer has it (`paused`), and the team's (`team_paused`) |
+
+**The label.** Another agent can have got the removed member's label
+meanwhile. The hub gives a name to the membership that registered it first and
+to no other, so whichever of the two had the name keeps it, and the other's
+ensure is refused `name_taken`: neither gets the other's name or rights. The
+route takes agent IDs only. The command takes a label too, when one agent of
+the team has or had it, and otherwise lists the agent IDs.
+
+**Refused.** An agent that never was a member of the team is `not_found`; an
+absent or empty ID, or one longer than 256 bytes, is `invalid_request`.
+Another act on the agent that does not end in time is `request_in_progress`.
+None changes anything.
+
+**Beside an invitation.** The invitation of a removed agent into a new home is
+unchanged (`docs/ONBOARDING-CONTRACT.md`). A code redeemed after the restore is
+accepted when it names the role the member has, and refused `role_conflict`
+otherwise. A restore after the code was redeemed finds a member and changes
+nothing.
+
+**Limits.** The restore does not change the member's role, and does not ask
+the hub whether the member's aimem user still exists, is enabled or has the
+team's grants: a member without them stays out, and its own `aicrew-agent
+check` says why. Two coordinators can be members at once; only one can be in
+session (`coordinator_active`).
 
 ## Ordering across the two stores
 

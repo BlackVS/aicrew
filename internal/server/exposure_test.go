@@ -140,6 +140,8 @@ var (
 		"GetTeamDirections": true, "SetDirection": true,
 		// The removal of a member (R7).
 		"MemberToRemove": true, "RemoveMember": true,
+		// The way back of a removed member.
+		"RestoreMember": true,
 		// The end of a member's session, by its ID.
 		"StopMemberSession": true,
 	}

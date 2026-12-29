@@ -1087,8 +1087,8 @@ What a pause holds, and what it does not:
   the member's home can still send and receive.
 
 A member that must do and receive nothing is therefore not paused but
-removed ("Removing a member", below), and invited again later under the
-same aimem user: it then gets the same name back.
+removed, and brought back later into its own home, with the same name
+("Removing a member", below).
 
 A pause stops a member's next turn, not the one it runs. To know when no
 turn runs any more, for example before copying a member's home or
@@ -1229,14 +1229,7 @@ place again. Stop the service of a member that is not to come back:
 
 - To put another agent in its place, give it another label: the hub keeps the
   name for the removed member.
-- The same member can be invited again under the same aimem user and label.
-  It keeps its agent ID and its hub name. The new code links a new home
-  directory (step 6): join refuses `--code-file` on the member's present home,
-  which is linked already. Until the code is redeemed, that home is refused
-  with `role_forbidden` as before; afterwards it can enter again too, and does
-  so by itself within 5 minutes when its service still runs. Both directories
-  are then homes of one agent, and only one of them can be in session: stop the
-  service of the present home, and start the new one's.
+- To have the same member back, see "Bringing a removed member back", below.
 - A request for the name that the hub received before the removal and
   finishes after it can enable the name again. The removed member could then
   still write to the coordinator in the conversations that the coordinator
@@ -1252,6 +1245,75 @@ aimem names hub show NAME --hub HUB_URL --admin-token-file ADMIN_TOKEN_FILE
   the form the first removal printed: it disables the name again.
 
 CREW-CONTRACT.md, "Removing a member and moving an agent", has the whole rule.
+
+**Bringing a removed member back.** The member returns into the home it had,
+with its agent ID, its role and its hub name. No invitation, no code and no
+second directory is needed. It takes one step of the operator and at most one
+on the member's host:
+
+1. The operator restores the member:
+
+<!-- run: member-restore -->
+```sh
+aicrew member restore --team-name crew --agent MEMBER
+```
+
+2. On the member's host, start its service if it was stopped for the removal:
+   `aicrew-agent service start --home HOME` <!-- run: service-start -->. A service that still runs needs
+   nothing: after a refusal it asks again within 5 minutes, and one that had
+   not noticed the removal yet is back within about 10. Where something else
+   than `aicrew-agent service` runs `aicrew-agent serve`, start it there.
+
+Check: <!-- check: member-restored --> the command exits 0 and says that the
+agent `is a member again`, with its role, and once the member has entered,
+`aicrew team state` shows it with a session and `aicrew-agent check` in its
+home says `ready`.
+
+If the command fails, or its answer is lost, run it again: for an agent that is
+a member already it changes nothing, says so and exits 0. MEMBER is the agent's
+ID or its label. When another agent of the team has or had the same label, the
+command lists the agent IDs and wants one of them.
+
+What the member has after its return:
+- **Hub name.** It is the same name. It stays disabled until the member enters;
+  then the hub enables it, and aicrewd gives the rights to and from it again.
+  `aicrew team mail show` says when they are applied.
+- **Directions of mail** from and to `member:`, `coordinator` and `all` apply
+  again as they stood. A direction from `name:` with the member's own hub name
+  was turned off by the removal and stays off. To have it again, name the member
+  instead:
+  `aicrew team mail on --team-name crew --from member:MEMBER --to coordinator`.
+- **Work.** It has no open attempt, since it had none when it was removed.
+  Tasks on the board are not touched, by the removal or the return.
+- **Messages.** Messages and notes from before the removal that it had not
+  acknowledged reach it now. What went to the whole team while it was out does
+  not.
+- **Its own pause**, if it was paused when it was removed. The command says so,
+  with the command that ends the pause.
+
+Do not repeat an earlier `aicrew member remove` of this agent afterwards: it
+would remove the member again.
+
+Three cases need an invitation (step 4) instead of a restore:
+- The old home is gone. The new code links a new home directory (step 6), and
+  the agent keeps its ID and its hub name when the aimem user is the same. The
+  invitation also works when the agent has been restored already, with the role
+  that it has.
+- The member is to come back in another role. A restore gives the role it had.
+- The old home may be in somebody else's hands. Do not restore the member:
+  first have the hub's administrator revoke the aimem token of the old home,
+  then invite the member into a new one. With a token that still works, the old
+  home could enter again after the new code is redeemed.
+
+join refuses `--code-file` on a home that is linked already, so a code always
+makes another home. If the old directory still exists, both are homes of one
+agent and only one of them can be in session: stop the service of the one that
+is not to be used. If you restore a member after you had invited it again,
+revoke the open invitation (`aicrew invitation revoke --id ID` <!-- run: invitation-revoke -->).
+
+aicrewd does not ask the hub whether the member's aimem user still exists. If
+the member does not enter, `aicrew-agent check` in its home says why.
+CREW-CONTRACT.md, "Bringing a removed member back", has the whole rule.
 
 **On the forge.** The worker's pull request carries the worker's review,
 the external reviewer's and the coordinator's, each naming the head it

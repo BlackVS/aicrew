@@ -806,6 +806,7 @@ in `internal/opapi`:
 | `POST /v1/admin/member/pause` | `{"team_id", "agent_id", "reason"}`: pause one member |
 | `POST /v1/admin/member/resume` | `{"team_id", "agent_id"}`: resume one member |
 | `POST /v1/admin/member/remove` | `{"team_id", "agent_id"}`: disable the member's hub name, then remove the member; for a removed member, disable the name again. Answers `label`, `already_removed`, `hub_name` (`disabled`, `no_name` or `no_hub`) and `name`; refused `409 work_outstanding` with open work (CREW-CONTRACT.md, "Removing a member and moving an agent") |
+| `POST /v1/admin/member/restore` | `{"team_id", "agent_id"}`: make a removed member a member again, with the role it had; the hub is not asked. Answers `label`, `role`, `already_member` (true when nothing was changed), `name` (the recorded hub name), `paused` and `team_paused`; an agent that never was a member is `404 not_found` (CREW-CONTRACT.md, "Bringing a removed member back") |
 | `POST /v1/admin/member/end-session` | `{"team_id", "agent_id", "session_id"}`: end that session of the member. Answers `ended`, false when it had ended before and the member holds no other; refused `409 revision_conflict` when the member holds another one (CREW-CONTRACT.md, "Ending a member's session") |
 | `POST /v1/admin/member/nudge` | `{"team_id", "agent_id", "note"}`: the operator's note to one member; answers the message's ID |
 
@@ -1740,6 +1741,7 @@ bin/aicrew team resume   --team-name crew
 bin/aicrew member pause  --team-name crew --agent builder [--reason TEXT]
 bin/aicrew member resume --team-name crew --agent builder
 bin/aicrew member remove --team-name crew --agent builder
+bin/aicrew member restore --team-name crew --agent builder
 bin/aicrew member end-session --team-name crew --agent builder
 bin/aicrew member nudge  --team-name crew --agent builder --note TEXT
 bin/aicrew member nudge  --team-name crew --agent builder --note-file PATH|-

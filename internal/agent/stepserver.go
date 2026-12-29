@@ -358,12 +358,24 @@ func refuse(code, message, next string) StepAnswer {
 // than aicrewd's routes do, at any depth: aicrewd's own rule and sentence
 // (bodykeys), before the body is read, filled, recorded or sent. What
 // aicrew-agent writes again to add to it would otherwise hide the repeat from
-// aicrewd. body is valid JSON or empty.
+// aicrewd. A body that the walk did not read to its end is refused too, with
+// aicrewd's plain sentence: only an absent body and one JSON value whose
+// every key was seen go on.
 func RefuseBody(op string, body []byte) (StepAnswer, bool) {
-	if _, ok := stepOps[op]; !ok || !errors.Is(bodykeys.Check(body), bodykeys.ErrKeys) {
+	if _, ok := stepOps[op]; !ok || len(body) == 0 {
 		return StepAnswer{}, false
 	}
-	return refuse("invalid_request", bodykeys.Message, "Correct the body: name each field once, spelled as the step's body has it."), true
+	err := errors.New("not one JSON value")
+	if json.Valid(body) { // it bounds the nesting for the walk
+		err = bodykeys.Check(body)
+	}
+	switch {
+	case err == nil:
+		return StepAnswer{}, false
+	case errors.Is(err, bodykeys.ErrKeys):
+		return refuse("invalid_request", bodykeys.Message, "Correct the body: name each field once, spelled as the step's body has it."), true
+	}
+	return refuse("invalid_request", "The request is malformed.", "Pass one JSON object as the step's body."), true
 }
 
 func done(v any) StepAnswer {

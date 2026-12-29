@@ -1066,7 +1066,7 @@ print(next(i["expected_user_id"] for i in json.load(open(sys.argv[1])) if i["lab
   hold indep "case R1: its scenario's end"
   member_scenario indep '{}'
   member resume indep
-  ev observation task= what="the removed member was in session again from its own home ${since} s after aicrew member restore, with nothing done on its host; its hub name $name was active again, the default direction and its own were applied as before the removal, the note from before the removal was acknowledged, it had no open attempt, and one directory of its host is its home; an agent that had joined under its label was refused the name (name_taken) all the while"
+  ev observation task= what="the removed member was in session again from its own home ${since} s after aicrew member restore, with nothing done on its host; its hub name $name was active again, the default direction and its own were applied as before the removal, the note from before the removal was acknowledged, it had no open attempt, and one directory of its host is its home; an agent that had joined under its label before the restore was refused the name (name_taken) at its join"
 }
 case_r1() {
   local name at again left refused since

@@ -171,6 +171,31 @@ func (s *Server) removeMember(w http.ResponseWriter, r *http.Request, op store.C
 	return "ok", m.TeamID
 }
 
+// restoreMember is POST /v1/admin/member/restore: the way back of a removed
+// member. The hub is not asked: it enables the member's name at the ensure
+// of the member's next entry, which has the proof of its user, and the
+// worker gives the rights after that.
+func (s *Server) restoreMember(w http.ResponseWriter, r *http.Request, op store.Caller) (string, string) {
+	var req opapi.MemberRestoreRequest
+	if !adminBody(w, r, &req) {
+		return opapi.CodeInvalid, ""
+	}
+	ctx, cancel := nameActContext(r)
+	defer cancel()
+	m, err := s.store.RestoreMember(ctx, op, commandKey(), req.TeamID, req.AgentID)
+	if err = outOfTime(err); errors.Is(err, store.ErrInProgress) {
+		adminRefuse(w, http.StatusServiceUnavailable, opapi.CodeInProgress,
+			"aicrewd ran out of time, or another act on this agent's hub name still runs; the member was not restored. Repeat.")
+		return opapi.CodeInProgress, ""
+	}
+	if err != nil {
+		return adminFail(w, err), ""
+	}
+	writeJSON(w, http.StatusOK, opapi.MemberRestoration{TeamID: m.TeamID, AgentID: m.AgentID, Label: m.Label, Role: string(m.Role),
+		AlreadyMember: m.AlreadyMember, Name: m.Name, Paused: pauseOf(m.Paused), TeamPaused: pauseOf(m.TeamPaused)})
+	return "ok", m.TeamID
+}
+
 // removalFail answers a removal that was refused. No refusal changes the
 // store, but for the time that a hub's refusal gave (holdRights).
 func (s *Server) removalFail(w http.ResponseWriter, err error, disabled bool) string {

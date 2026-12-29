@@ -117,7 +117,7 @@ leaves two members held and a turn cost in the store.
 
 **What a case needs.** The table has every case in that order, with the
 time of a run of that case alone, from the start of the script to the end
-of its teardown (measured on 2026-12-28 on a host with 6 vCPU and 16 GB,
+of its teardown (measured on 2026-12-28, R1 on 2026-12-29, on a host with 6 vCPU and 16 GB,
 with the images' layers cached). A case that needs an earlier one's work
 makes it itself, or the script adds the case that does.
 
@@ -143,7 +143,7 @@ makes it itself, or the script adds the case that does.
 | F7 | 3 min 38 s | a case with an attempt; the script adds F4 when the list has none before it, and the time here includes F4 |
 | L1 | 13 min 34 s | nothing |
 | L2 | 3 min 16 s | nothing |
-| R1 | 4 min 50 s | the independent member in the team |
+| R1 | 9 min 24 s | the independent member in the team |
 | P3 | 4 min 49 s | nothing |
 
 **A refused list.** No value, an empty list or an empty name in it, a space,
@@ -1644,6 +1644,25 @@ says `not_in_session` with exit 0. After the removal:
   starts again, check says the refusal its own launcher was given. That
   launcher then stays: in one process it asks aicrewd again after 10, 20 and
   40 seconds, with the one model probe of its start.
+
+Then the operator brings the member back, with BRING-UP.md's line
+("Bringing a removed member back"). What the return must keep is made before
+the removal: the member's own direction to the coordinator, applied, and a
+note that the member has not read. In between:
+- another agent, of another aimem user, joins under the member's label in a
+  directory of its own, and the hub refuses it the name (`name_taken`);
+- a restore by that label is refused with both agent IDs;
+- an invitation of the member is issued, which nobody redeems.
+
+After the restore by the agent's ID nothing is done on the member's host:
+- the launcher that was refused enters by itself, the hub shows the name
+  active, and the member's check is ready;
+- the other agent is removed and its directory deleted, and the open invitation
+  is revoked with BRING-UP.md's line;
+- the note is acknowledged in a turn, both directions are applied again with
+  the rights from before, and a message goes each way and is answered;
+- the restore again says `already_member`, the member has no open attempt, and
+  one directory on the host is a home of the agent.
 
 Without the fault (`AICREW_SIM_SKIP_FAULT=R1`) nobody is removed, the name
 stays active, and the run is green at that point.

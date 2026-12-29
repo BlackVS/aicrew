@@ -25,6 +25,7 @@ func (s *Server) registerControl() {
 	s.handle(http.MethodPost, opapi.MemberResumePath, s.operator("member.resume", s.pauseRoute(true, false)))
 	s.handle(http.MethodPost, opapi.MemberNudgePath, s.operator("member.nudge", s.nudge))
 	s.handle(http.MethodPost, opapi.MemberRemovePath, s.operator("member.remove", s.removeMember))
+	s.handle(http.MethodPost, opapi.MemberRestorePath, s.operator("member.restore", s.restoreMember))
 	s.handle(http.MethodPost, opapi.MemberEndSessionPath, s.operator("member.end-session", s.endMemberSession))
 }
 

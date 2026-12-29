@@ -254,8 +254,8 @@ func waitingHome(t *testing.T, outside func(ctx context.Context, n int, d time.D
 
 func (c *crewEnv) addMember(t *testing.T) {
 	t.Helper()
-	if _, err := c.store.AddMember(context.Background(), c.operator, "again", c.teamID, c.agentID, store.RoleWorker); err != nil {
-		t.Error(err)
+	if m, err := c.store.RestoreMember(context.Background(), c.operator, "again", c.teamID, c.agentID); err != nil || m.AlreadyMember {
+		t.Errorf("restore: %+v, %v", m, err)
 	}
 }
 

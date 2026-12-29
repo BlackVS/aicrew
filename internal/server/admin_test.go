@@ -77,9 +77,9 @@ func TestAdminRefusesEveryOtherCredential(t *testing.T) {
 	// the six control routes, the merges read, the team states read, the
 	// toolchain selection, an attempt's handoff, the three forge
 	// identity routes, the gate check, the two directions routes, the
-	// member's removal and the end of a member's session.
-	if len(routes) != 41 {
-		t.Fatalf("%d operator routes, want 41", len(routes))
+	// member's removal and return, and the end of a member's session.
+	if len(routes) != 42 {
+		t.Fatalf("%d operator routes, want 42", len(routes))
 	}
 	before, _ := e.store.ListTeams(context.Background())
 	for _, cred := range []struct{ name, token string }{{"none", ""}, {"wrong", wrong},

@@ -103,6 +103,7 @@ const (
 	opAddMember       = "member.add"
 	opSetMemberRole   = "member.set_role"
 	opRemoveMember    = "member.remove"
+	opRestoreMember   = "member.restore"
 )
 
 // Labels follow the workspace convention: lowercase letters, digits and '-',

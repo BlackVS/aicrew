@@ -852,7 +852,8 @@ case_m1() {
 # before; after the removal the hub shows the name disabled, and refuses the
 # coordinator's next message to it, a new one and one in the conversation the
 # coordinator opened. The removal's printed command, run as it stands,
-# disables the name again. The member is gone for the rest of the run.
+# disables the name again. Then the operator brings the member back
+# (restored_indep, below), and it is in the team for the rest of the run.
 # name_shown NAME STATE: the document's line for the hub's administrator
 # prints the state of the name.
 name_shown() {
@@ -958,6 +959,115 @@ one_probe() {
   [ "$(grep -c 'msg="the turn model ' "$CYC/serve-refused.log")" = 1 ] &&
     ! grep -q 'member.sh: serve exited' "$CYC/serve-refused.log"
 }
+# The way back (BRING-UP.md, "Bringing a removed member back").
+# What the return must keep, made while the member is in
+# the team: its own direction to the coordinator, applied, and, once its
+# service has stopped, a note it has not read.
+OWN_WAY= OWN_NOTE="case R1: a note from before the removal"
+own_direction() {
+  OWN_WAY="member:$INDEP_ID (independent) -> coordinator"
+  directions mail-own.txt "$OWN_WAY: on, applied: 1 right on the hub" mail-on -set MEMBER=independent ||
+    fail "case R1: aicrew team mail on for the independent member ($CYC/mail-own.txt)"
+}
+# state_indep FILE PY: aicrew team state; PY holds over the independent
+# member `m`, found by its agent ID, since another agent can have its label.
+state_indep() {
+  op aicrew team state --team "$TEAM_ID" > "$CYC/$1" && python3 -c 'import json,sys
+m = [x for x in json.load(open(sys.argv[1]))["members"] if x["agent_id"] == sys.argv[2]]
+sys.exit(0 if len(m) == 1 and eval(sys.argv[3], {"m": m[0]}) else 1)' "$CYC/$1" "$INDEP_ID" "$2"
+}
+# same_label_joins: another agent, of another aimem user, joins under the
+# removed member's label, in a directory of its own on the same host. It has
+# no service. The hub refuses it the member's name. Its agent ID is OTHER_ID.
+OTHER_HOME=/home/member/aicrew/agents/other OTHER_ID=
+same_label_joins() {
+  local uid d=/home/aimem/members/other in=/home/member/other
+  hub mkdir -p "$d"
+  uid=$(doc hub "$d" user-add -per other | json_field id) || fail "case R1: aimem access user-add for the other agent"
+  doc hub "$d" member-token -per other >/dev/null || fail "case R1: the other agent's aimem token"
+  dc exec -T -u member sim-indep mkdir -p "$in"
+  hub cat "$d/member.token" | into sim-indep member "$in/member.token"
+  hub cat /sim/tls/ca.pem | into sim-indep member "$in/hub-ca.pem"
+  hub rm -rf "$d"
+  invite_independent "$uid" other > "$CYC/invite-other.json" || fail "case R1: the other agent's invitation"
+  op cat $OPS_HOME/invite-other/invite.code | into sim-indep member "$in/invite.code"
+  op rm -rf $OPS_HOME/invite-other
+  dc exec -T -u member -e AICREW_NO_SERVICE=1 sim-indep sh -c '. /sim/tls/pins.env && cd "$1" && aicrew-agent join --json \
+    --home "$2" --label independent --url https://sim-px-crew:9443 --tls-trust-mode spki_sha256 \
+    --tls-trust-value "$PIN_SIM_AICREWD" --aimem-hub main --client claude --wake turns --code-file invite.code \
+    --aimem-command /usr/local/bin/aimem --aimem-url https://sim-px-aimem:8440 --aimem-token-file member.token \
+    --aimem-ca-file hub-ca.pem' sh "$in" "$OTHER_HOME" > "$CYC/join-other.json" 2> "$CYC/join-other.txt" || true
+  dc exec -T -u member sim-indep rm -rf "$in"
+  python3 -c 'import json,sys
+n = json.load(open(sys.argv[1]))["hub_name"]
+sys.exit(n.get("name", "") != "" or n.get("code") != "name_taken")' "$CYC/join-other.json" ||
+    fail "case R1: the hub did not refuse the other agent the removed member's name ($CYC/join-other.json)"
+  OTHER_ID=$(dc exec -T -u member sim-indep cat "$OTHER_HOME/agent.json" |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["aicrew"]["agent_id"])') && [ -n "$OTHER_ID" ] &&
+    [ "$OTHER_ID" != "$INDEP_ID" ] || fail "case R1: the other agent's ID"
+}
+# invite_independent USER_ID NAME: an invitation under the label independent
+# for that aimem user, its code in the operator's invite-NAME/invite.code.
+invite_independent() {
+  op mkdir -p "$OPS_HOME/invite-$2" &&
+    op aicrew invitation issue --team "$TEAM_ID" --role independent --hub "$HUB_ID" --label independent \
+      --expect-user "$1" --output "$OPS_HOME/invite-$2/invite.code"
+}
+# homes_of_indep: the directories on the member's host whose agent is the
+# independent member.
+homes_of_indep() {
+  dc exec -T -u member sim-indep sh -c 'grep -rl --include=agent.json -- "$1" "$HOME" 2>/dev/null | sort' sh "$INDEP_ID"
+}
+restore_indep() {
+  doc op $OPS_HOME member-restore -set "MEMBER=$1" > "$CYC/$2.json" 2> "$CYC/$2.txt"
+}
+# restored_indep NAME: the operator restores the member, whose own home then
+# enters with nothing done on its host: its service runs, refused.
+restored_indep() {
+  local name=$1 since uid open
+  same_label_joins
+  ! restore_indep independent restore-label && grep -qF "$INDEP_ID" "$CYC/restore-label.txt" && grep -qF "$OTHER_ID" "$CYC/restore-label.txt" ||
+    fail "case R1: a restore by the label of two agents was not refused with both IDs ($CYC/restore-label.txt)"
+  # An invitation of the removed member that nobody redeemed.
+  uid=$(python3 -c 'import json,sys
+print(next(i["expected_user_id"] for i in json.load(open(sys.argv[1])) if i["label"] == "independent"))' "$OUT/invitation-list.json") &&
+    open=$(invite_independent "$uid" open | json_field id) || fail "case R1: an invitation of the removed member"
+  op rm -rf $OPS_HOME/invite-open
+  name_shown "$name" disabled || fail "case R1: the hub does not show $name disabled before the restore ($CYC/name.txt)"
+  since=$SECONDS
+  restore_indep "$INDEP_ID" restore || fail "case R1: aicrew member restore ($CYC/restore.txt)"
+  grep -qF "aicrew: agent $INDEP_ID (independent) is a member again, as independent" "$CYC/restore.txt" &&
+    grep -qF "  agent $OTHER_ID has the label independent too" "$CYC/restore.txt" ||
+    fail "case R1: what the restore says ($CYC/restore.txt)"
+  # The launcher waits at most 5 minutes between two tries.
+  waitfor "the restored member in session, from its own home" 420 state_indep state-restored.json \
+    'm["state"] in ("working", "waiting") and not m.get("open_attempt")'
+  since=$((SECONDS - since))
+  waitfor "the hub showing $name active again" 60 name_shown "$name" active
+  mcheck indep > "$CYC/check-restored.json" || fail "case R1: check of the restored member ($CYC/check-restored.json)"
+  asserted member-restored
+  doc op $OPS_HOME invitation-revoke -set "ID=$open" > "$CYC/revoke.json" || fail "case R1: aicrew invitation revoke"
+  # The other agent goes, and its directory with it.
+  op aicrew member remove --team "$TEAM_ID" --agent "$OTHER_ID" > "$CYC/remove-other.json" 2> "$CYC/remove-other.txt" ||
+    fail "case R1: the removal of the other agent ($CYC/remove-other.txt)"
+  dc exec -T -u member sim-indep rm -rf "$OTHER_HOME"
+  name_shown "$name" active || fail "case R1: the other agent's removal changed $name ($CYC/name.txt)"
+  waitfor "the note from before the removal, acknowledged" 180 state_indep state-note.json 'm["unacknowledged"] == 0'
+  waitfor "the default direction's rights to both members again" 180 directions mail-back.txt \
+    "coordinator -> all: on (default), applied: 2 rights on the hub"
+  grep -qxF "$OWN_WAY: on, applied: 1 right on the hub" "$CYC/mail-back.txt" ||
+    fail "case R1: the member's own direction does not apply again ($CYC/mail-back.txt)"
+  round_trip coordinator indep r1-back "The coordinator's message after the return."
+  round_trip indep coordinator r1-own "The returned member's own message."
+  restore_indep "$INDEP_ID" restore-again && grep -q '"already_member": true' "$CYC/restore-again.json" ||
+    fail "case R1: the restore again ($CYC/restore-again.json)"
+  homes_of_indep > "$CYC/homes.txt"
+  [ "$(cat "$CYC/homes.txt")" = "$(mhome indep)/agent.json" ] || fail "case R1: the member's homes ($CYC/homes.txt)"
+  hold indep "case R1: its scenario's end"
+  member_scenario indep '{}'
+  member resume indep
+  ev observation task= what="the removed member was in session again from its own home ${since} s after aicrew member restore, with nothing done on its host; its hub name $name was active again, the default direction and its own were applied as before the removal, the note from before the removal was acknowledged, it had no open attempt, and one directory of its host is its home; an agent that had joined under its label before the restore was refused the name (name_taken) at its join"
+}
 case_r1() {
   local name at again left refused since
   case_start R1
@@ -969,8 +1079,11 @@ case_r1() {
   round_trip coordinator indep r1-before "The coordinator's message before the removal."
   at=$(python3 "$SIM/mailcheck.py" address "$CYC/mail-coordinator.jsonl" r1-before) || fail "case R1: r1-before has no address"
   at=$(python3 "$SIM/mailcheck.py" address "$CYC/mail-indep.jsonl" "reply-$at") || fail "case R1: the member's reply to r1-before has no address"
+  own_direction
   # The documented order: the member's service stops, then the removal.
   stop_service_indep
+  member nudge indep "$OWN_NOTE"
+  state_indep state-note-before.json 'm["unacknowledged"] > 0' || fail "case R1: the note is not waiting ($CYC/state-note-before.json)"
   left=$(indep_contact check-stopped.json 0 not_in_session left) ||
     fail "case R1: check after the service's stop ($CYC/check-stopped.json)"
   fault R1 remove_indep
@@ -1006,6 +1119,7 @@ sys.exit(a in [m["agent_id"] for m in d["members"]] or a not in [m["agent_id"] f
   op sh -c "$again" > "$CYC/again.json" 2> "$CYC/again.txt" || fail "case R1: the printed command failed: $again ($CYC/again.txt)"
   grep -q '"already_removed": true' "$CYC/again.json" || fail "case R1: the repeat removed something ($CYC/again.json)"
   name_shown "$name" disabled || fail "case R1: the hub does not show $name disabled after the repeat ($CYC/name.txt)"
+  restored_indep "$name"
   hold coordinator "case R1: its scenario's end"
   member_scenario coordinator '{}'
   member resume coordinator

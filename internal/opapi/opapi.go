@@ -352,6 +352,7 @@ const (
 	MemberNudgePath  = "/v1/admin/member/nudge"  // POST
 	MemberRemovePath = "/v1/admin/member/remove" // POST
 
+	MemberRestorePath    = "/v1/admin/member/restore"     // POST
 	MemberEndSessionPath = "/v1/admin/member/end-session" // POST
 )
 
@@ -441,6 +442,29 @@ type MemberRemoval struct {
 	AlreadyRemoved bool   `json:"already_removed"`
 	HubName        string `json:"hub_name"`
 	Name           string `json:"name,omitempty"`
+}
+
+// MemberRestoreRequest makes a removed member a member again, by its agent
+// ID.
+type MemberRestoreRequest struct {
+	TeamID  string `json:"team_id"`
+	AgentID string `json:"agent_id"`
+}
+
+// MemberRestoration is a member that is in the team after the request.
+// AlreadyMember is a repeat, or a member that was never removed: nothing was
+// changed. Name is the hub name aicrewd recorded for the member, "" for none;
+// the hub was not asked for its state. Paused is the member's own pause and
+// TeamPaused the team's, which a restore leaves in force.
+type MemberRestoration struct {
+	TeamID        string `json:"team_id"`
+	AgentID       string `json:"agent_id"`
+	Label         string `json:"label"`
+	Role          string `json:"role"`
+	AlreadyMember bool   `json:"already_member"`
+	Name          string `json:"name,omitempty"`
+	Paused        *Pause `json:"paused,omitempty"`
+	TeamPaused    *Pause `json:"team_paused,omitempty"`
 }
 
 // NudgeRequest sends the operator's note to one member.

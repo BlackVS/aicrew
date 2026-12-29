@@ -142,7 +142,8 @@ type StepServer struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	// conns are the accepted connections, and closing says that Close ends
-	// them: from then on limit gives none more time to send its request.
+	// them: from then on limit gives none more time to send its request, and
+	// no reservation step begins. Only Close sets it, just before it ends ctx.
 	connsMu sync.Mutex
 	conns   map[net.Conn]bool
 	closing bool
@@ -219,8 +220,9 @@ func (s *StepServer) RecoverPending() {
 
 // Close stops serving and removes its socket, unless a newer launcher of
 // the same home has replaced it since. A step in progress is interrupted
-// and stays recorded, and its caller is answered. A request that has not
-// arrived whole is not waited for.
+// and stays recorded, and its caller is answered. A step of which nothing
+// was sent is not begun and not recorded, and a request that has not arrived
+// whole is not waited for.
 func (s *StepServer) Close() error {
 	s.connsMu.Lock()
 	s.closing = true
@@ -306,9 +308,7 @@ func (s *StepServer) serve(conn net.Conn) {
 	var ans StepAnswer
 	switch {
 	case errors.Is(err, os.ErrDeadlineExceeded) && s.isClosing():
-		ans = StepAnswer{Status: StepFailed, Error: &StepError{Code: "unavailable", Retryable: true,
-			Message:    "The launcher is stopping: it did not read the request, and nothing of it was done.",
-			NextAction: "Send the request again once the launcher runs."}}
+		ans = notBegun()
 	case (err != nil && !errors.Is(err, io.EOF)) || len(line) > maxStepRequest:
 		ans = refuse("invalid_request", "The request could not be read.", "Send one JSON request line.")
 	case json.Unmarshal(line, &call) != nil || call.Version != 1:
@@ -347,6 +347,15 @@ func (s *StepServer) answering(conn net.Conn) {
 	if s.closing {
 		s.end(conn)
 	}
+}
+
+// notBegun answers a request that Close came before: one that had not arrived
+// whole, or a reservation step of which nothing was sent yet. The automations
+// before a submit may have run in part; their point runs again.
+func notBegun() StepAnswer {
+	return StepAnswer{Status: StepFailed, Error: &StepError{Code: "unavailable", Retryable: true,
+		Message:    "The launcher is stopping: it did not begin the request, and nothing of it was recorded or sent.",
+		NextAction: "Send the request again once the launcher runs."}}
 }
 
 func refuse(code, message, next string) StepAnswer {
@@ -551,6 +560,10 @@ func (s *StepServer) handle(ctx context.Context, call StepCall) StepAnswer {
 		if call.Op == "offer" {
 			// Before anything is recorded or begun (1aad G1).
 			evidence, err := s.driver.Dependencies(ctx, req.TaskID)
+			if err != nil && s.isClosing() {
+				// The read was cut, which says nothing of the dependencies.
+				return notBegun()
+			}
 			var open *DependenciesOpen
 			var unready *TaskNotReady
 			if errors.As(err, &unready) {
@@ -577,6 +590,12 @@ func (s *StepServer) handle(ctx context.Context, call StepCall) StepAnswer {
 		// The last point before the submit (dispatch.go): its automations
 		// run in this step, before the submit is sent.
 		s.beforeSubmit(ctx, call.AttemptID)
+	}
+	if s.isClosing() {
+		// The step waited for the one before it, or its automations were
+		// cut. Recorded now, it would be done at the next start, after its
+		// caller was told that it failed.
+		return notBegun()
 	}
 	res, err := s.driver.Run(ctx, req)
 	if err != nil {

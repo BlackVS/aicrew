@@ -41,6 +41,14 @@ func (b blockedCrew) Inbox(ctx context.Context, _ string, _ int) (json.RawMessag
 	return nil, b.wait(ctx, "inbox")
 }
 
+func (b blockedCrew) Reservation(ctx context.Context, _ string, _ []byte, args ...string) (int, []byte, error) {
+	return 0, nil, b.wait(ctx, "aimem "+strings.Join(args, " "))
+}
+
+func (b blockedCrew) GetTask(ctx context.Context, _, id string) (TaskDoc, error) {
+	return TaskDoc{}, b.wait(ctx, "get_task "+id)
+}
+
 func (b blockedCrew) Read(ctx context.Context, _, path string) (json.RawMessage, error) {
 	return nil, b.wait(ctx, path)
 }
@@ -55,7 +63,7 @@ func closeServer(t *testing.T) (*StepServer, blockedCrew) {
 	t.Cleanup(func() { os.RemoveAll(home) })
 	crew := blockedCrew{asked: make(chan string, 8)}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	d := &Driver{Home: home, Crew: crew, Session: &Engine{}, Log: log, Now: time.Now, Sleep: sleepCtx}
+	d := &Driver{Home: home, Crew: crew, Aimem: crew, Session: &Engine{}, Log: log, Now: time.Now, Sleep: sleepCtx}
 	srv, err := ServeSteps(home, d, crew, log)
 	if err != nil {
 		t.Fatal(err)
@@ -121,7 +129,7 @@ func TestCloseEndsAnUnfinishedRequest(t *testing.T) {
 				return
 			}
 			if err != nil || ans.OK || ans.Status != StepFailed || ans.Error == nil ||
-				ans.Error.Code != "unavailable" || !ans.Error.Retryable || !strings.Contains(ans.Error.Message, "nothing of it was done") {
+				ans.Error.Code != "unavailable" || !ans.Error.Retryable || !strings.Contains(ans.Error.Message, "did not begin the request, and nothing of it was recorded or sent") {
 				t.Fatalf("the peer's answer: %+v %v", ans, err)
 			}
 		})
@@ -155,6 +163,132 @@ func TestCloseAnswersTheStepInProgress(t *testing.T) {
 	if p, err := srv.driver.Pending(); err != nil || len(p) != 1 || p[0].Request.Path != attemptsPath+"/att-1/work" || p[0].Phase != PhaseBegin {
 		t.Fatalf("the interrupted step's record: %v %v", p, err)
 	}
+}
+
+// notBegunAnswer fails the test unless ans says that nothing of the request
+// was recorded or sent.
+func notBegunAnswer(t *testing.T, name string, ans StepAnswer) {
+	t.Helper()
+	if want := notBegun(); ans.OK || ans.Status != StepFailed || ans.Error == nil || *ans.Error != *want.Error {
+		t.Errorf("%s: %+v %+v", name, ans, ans.Error)
+	}
+}
+
+// records fails the test unless the home holds the records of exactly the
+// begin routes want.
+func records(t *testing.T, srv *StepServer, want ...string) {
+	t.Helper()
+	pending, err := srv.driver.Pending()
+	var got []string
+	for _, p := range pending {
+		got = append(got, p.Request.Path)
+	}
+	if err != nil || strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("the records: %q %v, want %q", got, err, want)
+	}
+}
+
+// A reservation step that waits for the one before it when the launcher
+// closes is not begun: nothing of it is recorded or sent to aicrewd, and its
+// caller is told so, an offer too. The step in progress keeps its record.
+func TestCloseBeginsNoWaitingStep(t *testing.T) {
+	srv, crew := closeServer(t)
+	call := func(c StepCall) StepAnswer {
+		ans, err := CallStep(context.Background(), srv.home, c)
+		if err != nil {
+			return StepAnswer{Status: "no answer: " + err.Error()}
+		}
+		return ans
+	}
+	first := make(chan StepAnswer, 1)
+	go func() {
+		first <- call(StepCall{Op: "work", AttemptID: "att-1", TaskID: "task-1", Body: json.RawMessage(`{"intent":"resume"}`)})
+	}()
+	<-crew.asked
+	type answer struct {
+		op  string
+		ans StepAnswer
+	}
+	waiting := make(chan answer, len(stepBodies))
+	for op, body := range stepBodies {
+		go func() {
+			waiting <- answer{op, call(StepCall{Op: op, AttemptID: "att-2", TaskID: "task-1", Body: json.RawMessage(body)})}
+		}()
+	}
+	waitFor(t, "every caller to be served", func() bool { return srv.connected() == 1+len(stepBodies) })
+	closes(t, srv)
+	for range stepBodies {
+		a := <-waiting
+		notBegunAnswer(t, a.op, a.ans)
+	}
+	if ans := <-first; ans.Error == nil || ans.Error.Message == notBegun().Error.Message {
+		t.Errorf("the step in progress: %+v %+v", ans, ans.Error)
+	}
+	records(t, srv, attemptsPath+"/att-1/work")
+	close(crew.asked)
+	for what := range crew.asked {
+		// The offer's own read, whose context has ended.
+		if what != "get_task task-1" {
+			t.Errorf("a waiting step asked %q", what)
+		}
+	}
+}
+
+// A step that Close interrupts before its begin is not recorded either: an
+// offer while its dependencies are read, which is not told that they are
+// open, and a submit at the point before it, which fires again.
+func TestCloseBeginsNoStepItInterruptsBefore(t *testing.T) {
+	run := func(t *testing.T, srv *StepServer, crew blockedCrew, c StepCall, asked string) {
+		t.Helper()
+		got := make(chan StepAnswer, 1)
+		go func() {
+			ans, _ := CallStep(context.Background(), srv.home, c)
+			got <- ans
+		}()
+		if what := <-crew.asked; !strings.HasPrefix(what, asked) {
+			t.Fatalf("the step asked %q, want %q", what, asked)
+		}
+		closes(t, srv)
+		notBegunAnswer(t, c.Op, <-got)
+		records(t, srv)
+	}
+	t.Run("offer", func(t *testing.T) {
+		srv, crew := closeServer(t)
+		run(t, srv, crew, StepCall{Op: "offer", Body: json.RawMessage(stepBodies["offer"])}, "get_task task-1")
+	})
+	t.Run("submit", func(t *testing.T) {
+		srv, crew := closeServer(t)
+		const key = "git.example/a#1"
+		doc := readPoints(srv.home)
+		doc.Pulls = map[string]*pullPoints{key: {Attempt: "att-1", Head: strings.Repeat("a", 40), Seen: time.Now()}}
+		if err := writePoints(srv.home, doc, key); err != nil {
+			t.Fatal(err)
+		}
+		run(t, srv, crew, StepCall{Op: "work", AttemptID: "att-1", TaskID: "task-1", Body: json.RawMessage(stepBodies["work"])}, "/v1/crew/")
+		if p := readPoints(srv.home).Pulls[key]; p == nil || len(p.Fired) != 0 {
+			t.Fatalf("the point's state after the interruption: %+v", p)
+		}
+	})
+}
+
+// A step whose own time ended while the launcher runs on is not told that
+// the launcher stops: it stays recorded, and an offer's unread dependencies
+// are open, as before.
+func TestAStepsOwnTimeoutIsNoClose(t *testing.T) {
+	srv, _ := closeServer(t)
+	defer closes(t, srv)
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	ans := srv.handle(ended, StepCall{Op: "offer", Body: json.RawMessage(stepBodies["offer"])})
+	if ans.Status != StepRefused || ans.Error == nil || ans.Error.Code != "dependencies_open" {
+		t.Errorf("the offer: %+v %+v", ans, ans.Error)
+	}
+	records(t, srv)
+	ans = srv.handle(ended, StepCall{Op: "claim", Body: json.RawMessage(stepBodies["claim"])})
+	if ans.Status != StepFailed || ans.Error == nil || strings.Contains(ans.Error.Message, "stopping") {
+		t.Errorf("the claim: %+v %+v", ans, ans.Error)
+	}
+	records(t, srv, attemptsPath+"/claim")
 }
 
 // The wake-up's wait, which sets a later deadline of its own, ends at Close

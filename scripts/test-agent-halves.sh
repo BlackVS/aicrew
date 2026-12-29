@@ -4,7 +4,7 @@
 # whose names match PATTERN (-run), the other every other test (-skip, the
 # same pattern), so each test runs in exactly one half, a new one included,
 # with no list to keep. Each process has its own package variables and its
-# own 10-minute limit. Then each half's output passes through
+# own 20-minute limit. Then each half's output passes through
 # scripts/testtimes, which prints its slowest tests, and the script fails
 # when either half failed or its report could not be written, naming it.
 #
@@ -23,9 +23,9 @@ trap 'rm -rf "$out"' EXIT
 go test -count=1 -run '^$' "$pkg" >/dev/null || exit
 
 listed=$(go test -list '.' "$pkg" | grep -c '^Test')
-go test -count=1 -json -run "$pattern" "$pkg" >"$out/1" 2>&1 &
+go test -count=1 -timeout 20m -json -run "$pattern" "$pkg" >"$out/1" 2>&1 &
 p1=$!
-go test -count=1 -json -skip "$pattern" "$pkg" >"$out/2" 2>&1 &
+go test -count=1 -timeout 20m -json -skip "$pattern" "$pkg" >"$out/2" 2>&1 &
 p2=$!
 wait "$p1"
 s1=$?

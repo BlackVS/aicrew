@@ -95,15 +95,16 @@ jobs:
       - run: go test -count=1 ./...
         if: steps.gate.outputs.run == 'true' && runner.os != 'Windows'
       # On Windows internal/agent, the leg's longest package, runs on its
-      # own as two concurrent halves (scripts/test-agent-halves.sh), each
-      # with its own 10-minute limit, and each half's slowest tests are
-      # printed (docs/DEVELOPMENT.md, "Checks").
+      # own as two concurrent halves (scripts/test-agent-halves.sh), and
+      # each half's slowest tests are printed. Every package and each half
+      # has a limit of 20 minutes, about twice the slowest finished run
+      # (docs/DEVELOPMENT.md, "Checks").
       - name: go test (Windows)
         if: steps.gate.outputs.run == 'true' && runner.os == 'Windows'
         shell: bash
         run: |
           pkgs=$(go list ./... | grep -v '/internal/agent$')
-          go test -count=1 $pkgs
+          go test -count=1 -timeout 20m $pkgs
           bash scripts/test-agent-halves.sh
       # A member's service against the runner's real service manager
       # (launchd, the task scheduler, systemd's user manager): install,

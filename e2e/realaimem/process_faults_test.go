@@ -5,7 +5,6 @@ package realaimem
 import (
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -142,14 +141,7 @@ func (h *harness) killAicrewd() int {
 	p.done <- nil
 	h.aicrewdProc = h.start("aicrewd", p.cmd.Env, p.cmd.Dir, p.cmd.Args...)
 	h.aicrewdLog = h.aicrewdProc.log
-	h.waitFor("aicrewd's listener after the kill", 30*time.Second, func() bool {
-		resp, err := h.httpClient.Get(h.aicrewdURL + "/healthz")
-		if err != nil {
-			return false
-		}
-		resp.Body.Close()
-		return resp.StatusCode == http.StatusOK
-	})
+	h.waitServing(h.aicrewdProc, h.aicrewdURL+"/healthz", 30*time.Second)
 	return h.aicrewdProc.cmd.Process.Pid
 }
 
@@ -169,14 +161,7 @@ func (h *harness) stopHub(kill bool) {
 func (h *harness) startHub() int {
 	p := h.hubProc
 	h.hubProc = h.start("aimem-hub", p.cmd.Env, p.cmd.Dir, p.cmd.Args...)
-	h.waitFor("the hub after its restart", 60*time.Second, func() bool {
-		resp, err := h.httpClient.Get(h.hubURL + "/v1/status")
-		if err != nil {
-			return false
-		}
-		resp.Body.Close()
-		return resp.StatusCode == http.StatusOK
-	})
+	h.waitServing(h.hubProc, h.hubURL+"/v1/status", 60*time.Second)
 	return h.hubProc.cmd.Process.Pid
 }
 

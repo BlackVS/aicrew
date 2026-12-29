@@ -14,7 +14,7 @@ import (
 
 // testCmdDeadline bounds one subprocess a test helper starts. A git that
 // does not return then fails its own test, by name, instead of holding the
-// package until go test's 10-minute limit panics.
+// package until go test's own time limit panics.
 const testCmdDeadline = hangGuard
 
 // hangGuard is the one time limit of this package's tests: only a hang

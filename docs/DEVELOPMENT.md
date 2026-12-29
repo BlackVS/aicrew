@@ -142,15 +142,16 @@ bash scripts/test-agent-halves.sh
 ```
 
 **The Windows leg gives each package, and each half of `internal/agent`,
-20 minutes** (`-timeout 20m`) instead of Go's 10. In the 42 CI runs from
+20 minutes** (`-timeout 20m`) instead of Go's 10. In the 46 CI runs from
 2026-12-26 to 2026-12-29 in which it finished on Windows, `internal/store`,
-the slowest package, took 306 s at the median and 541 s at most, and one run
-on a slow runner was cut at 600 s with no failed test. So 20 minutes is 3.9
-times the median and 2.2 times the slowest finished run. A test that hangs
-still ends its package at the limit, and the log names it under `running
-tests:`. On Linux and macOS, in CI and in the release workflow, Go's 10
-minutes stay: in the CI runs of the same days the slowest package took at
-most 200 s there, a third of them.
+the slowest package, took 307 s at the median and 574 s in the slowest (run
+52622372518, where `internal/server` took 516 s). One more run, on a slow
+runner, was cut at 600 s with no failed test. So 20 minutes is 3.9 times the
+median and 2.1 times the slowest of these runs, which is no bound for a later
+one. A test that hangs still ends its package at the limit, and the log names
+it under `running tests:`. On Linux and macOS, in CI and in the release
+workflow, Go's 10 minutes stay: in the CI runs of the same days the slowest
+package took at most 241 s there, two fifths of them.
 
 The `go-race` jobs run the agent, server and store packages under the
 race detector, on Linux, one package per job in parallel, so that the

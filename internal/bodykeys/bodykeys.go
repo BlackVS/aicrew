@@ -28,8 +28,13 @@ var Shape = regexp.MustCompile(`^[a-z0-9_]+$`)
 // Check walks the first JSON value of b and refuses an object, at any depth,
 // that has a key twice or one outside Shape. Escapes are read before the
 // comparison. b must have been decoded or validated before, which bounds its
-// nesting; a walk by tokens does not.
-func Check(b []byte) error { return walk(json.NewDecoder(bytes.NewReader(b))) }
+// nesting; a walk by tokens does not. A number is not converted, so one that
+// no float64 holds does not end the walk before a repeat behind it.
+func Check(b []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	return walk(dec)
+}
 
 func walk(dec *json.Decoder) error {
 	t, err := dec.Token()

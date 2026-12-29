@@ -103,6 +103,7 @@ func oddStepBodies(body string) map[string]string {
 		"twice, null first":      with(`"x":null,"x":1`),
 		"twice, the same value":  with(`"x":1,"x":1`),
 		"twice, one escaped":     with(`"x":1,"\u0078":1`),
+		"after a huge number":    with(`"x":1e999,"x":1`),
 		"another case":           with(`"X":1`),
 		"exact and another case": with(`"x":1,"X":1`),
 		"nested, twice":          with(`"x":{"y":1,"y":2}`),

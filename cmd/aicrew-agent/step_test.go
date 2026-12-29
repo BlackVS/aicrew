@@ -151,6 +151,7 @@ func TestStepRefusesAnOddBody(t *testing.T) {
 		"twice":                `{"task":{"task_id":"t-1"},"task":{"task_id":"t-2"}}`,
 		"twice, null last":     `{"task":{"task_id":"t-1"},"task":null}`,
 		"the same value twice": `{"expected_revision":3,"expected_revision":3}`,
+		"after a huge number":  `{"expected_revision":1e999,"expected_revision":3}`,
 		"an escape":            `{"task":{},"t\u0061sk":{}}`,
 		"another case":         `{"Task":{"task_id":"t-1"}}`,
 		"in repository":        `{"repository":{"url":"https://git.example/a","url":"https://git.example/b"}}`,

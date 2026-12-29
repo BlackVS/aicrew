@@ -97,7 +97,8 @@ var sessionRefusals = map[string]struct {
 		"Use the agent's own team and session, or ask the operator for a membership."},
 	"session_active": {http.StatusConflict, "invalid_request", false,
 		"The agent already has an active session in this team, and its token was used.",
-		"If another launcher of this agent is at work, it holds that session. Otherwise ask the operator to end it: " +
+		"If another launcher of this agent is at work, it holds that session. Otherwise enter again later: an entry replaces " +
+			"the session once no launcher has renewed it for 8 hours. The operator ends it earlier: " +
 			"aicrew member end-session --team-name TEAM --agent AGENT."},
 	"coordinator_active": {http.StatusConflict, "invalid_request", false,
 		"The team already has an active coordinator session.", "Wait for that session to end, or ask the operator."},
@@ -519,7 +520,7 @@ func (s *Server) enter(w http.ResponseWriter, r *http.Request, key string, form 
 		return
 	}
 	if entry.Replaced != "" {
-		s.log.Info("an entry replaced a session whose token was never used", "agent", entry.Session.AgentID,
+		s.log.Info("an entry replaced the agent's earlier session, which was never used or not renewed", "agent", entry.Session.AgentID,
 			"replaced", entry.Replaced, "session", entry.Session.ID)
 	}
 	writeJSON(w, http.StatusOK, entryReply{

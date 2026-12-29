@@ -1151,8 +1151,19 @@ restored from an older copy. The state shows the member as `working` for up to
 says `entry_refused` with the code `session_active` and the time; `check` in
 the home of a launcher that does hold the session says `ready`. (A
 member whose entry's answer was lost needs nothing from you: its launcher
-enters again and replaces that session.) First make sure that no other
-launcher of this member runs. Then end the session:
+enters again and replaces that session.)
+
+The member comes back by itself. A launcher at work renews its session, and
+aicrewd lets a new entry replace one that no launcher has renewed for 8 hours.
+The session's token ends at most 8 hours after the lost launcher last renewed
+the session or entered. A launcher under its service then enters at its next
+try, and between two tries it waits at most 5 minutes. The entry itself comes on
+top, and takes longer when the hub is slow or away. A launcher started with
+`aicrew-agent run` ended at the refusal: start it again once those 8 hours are
+over.
+
+To have the member back earlier, end the session yourself. First make sure
+that no other launcher of this member runs. Then:
 
 <!-- run: member-end-session -->
 ```sh

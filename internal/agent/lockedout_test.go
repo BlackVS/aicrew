@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -326,4 +327,90 @@ func TestConfirmAfterTheEntry(t *testing.T) {
 			t.Fatalf("%v, %d confirmations", err, crew.confirms)
 		}
 	})
+}
+
+// tokensEnd moves the end of the session's tokens into the past, as if no
+// launcher had renewed it.
+func (c *crewEnv) tokensEnd(t *testing.T, session string) {
+	t.Helper()
+	c.exec(t, `UPDATE session_tokens SET expires_at = '2001-01-01T00:00:00.000000000Z' WHERE session_id = '`+session+`'`)
+}
+
+// A member whose host is lost with the record of its session: its launcher
+// elsewhere is refused and asks again by itself, and is in session at the
+// first ask after the session's end, with no operator command.
+func TestALostHostsMemberComesBack(t *testing.T) {
+	c := setupCrew(t)
+	ctx := context.Background()
+	lost := c.engine(t)
+	if err := lost.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e := c.copyHome(t).engine(t)
+	waits := 0
+	e.Sleep = func(context.Context, time.Duration) error {
+		if sess := c.sessionOf(t, lost.SessionID()); sess.State != store.SessionActive {
+			t.Errorf("wait %d: the lost launcher's session is %+v", waits, sess)
+		}
+		switch waits++; waits {
+		case 3:
+			c.tokensEnd(t, lost.SessionID())
+		case 4:
+			return errors.New("refused after the session's end too")
+		}
+		return nil
+	}
+	if err := e.startWaiting(ctx); err != nil || waits != 3 {
+		t.Fatalf("the start: %v after %d waits, want 3", err, waits)
+	}
+	if sess := c.sessionOf(t, e.SessionID()); sess.State != store.SessionActive || !sess.Confirmed {
+		t.Fatalf("the member's session: %+v", sess)
+	}
+	if sess := c.sessionOf(t, lost.SessionID()); sess.State != store.SessionEnded {
+		t.Fatalf("the lost launcher's session: %+v", sess)
+	}
+}
+
+// A launcher that lives and was kept from renewing keeps its session if
+// nobody entered meanwhile; otherwise it is told that its session ended, and
+// its next start is refused as any second launcher's.
+func TestALateLauncherIsTold(t *testing.T) {
+	ctx := context.Background()
+	for i := range 4 {
+		entered, scheduled := i&1 != 0, i&2 != 0
+		t.Run(fmt.Sprintf("another entered %v, a scheduled resume %v", entered, scheduled), func(t *testing.T) {
+			c := setupCrew(t)
+			wake := (*Engine).refresh
+			if scheduled {
+				wake = (*Engine).resume
+			}
+			late, other := c.engine(t), c.copyHome(t).engine(t)
+			if err := late.Start(ctx); err != nil {
+				t.Fatal(err)
+			}
+			held := late.SessionID()
+			c.tokensEnd(t, held)
+			if !entered {
+				if err := wake(late, ctx); err != nil || late.SessionID() != held {
+					t.Fatalf("the late launcher: %v, in session %s, had %s", err, late.SessionID(), held)
+				}
+				if err := other.Start(ctx); codeOf(err) != "session_active" {
+					t.Fatalf("the other launcher afterwards: %v", err)
+				}
+				return
+			}
+			if err := other.Start(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := wake(late, ctx); !errors.Is(err, ErrSessionEnded) {
+				t.Fatalf("the late launcher: %v", err)
+			}
+			if err := c.engine(t).Start(ctx); codeOf(err) != "session_active" {
+				t.Fatalf("the late launcher, started again: %v", err)
+			}
+			if err := other.refresh(ctx); err != nil {
+				t.Fatalf("the other launcher afterwards: %v", err)
+			}
+		})
+	}
 }

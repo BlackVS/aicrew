@@ -12,7 +12,8 @@ import (
 // request that carries its valid token confirms it, once and for good: a
 // resume neither sets nor clears it. Until then a new entry of the same agent
 // replaces the session (startSessionTx); after that it is refused with
-// ErrSessionActive.
+// ErrSessionActive for as long as a launcher renews the session's token
+// (notRenewed).
 //
 // The mark has one writer, ConfirmToken, which the service calls before a
 // route acts on a session token. tokenBinding refuses the token of a session

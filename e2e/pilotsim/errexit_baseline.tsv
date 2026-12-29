@@ -289,6 +289,12 @@ H7	e2e/pilotsim/cases.sh	[ "$(member_ip indep)" = "$ip" ] || fail "case L1: sim-
 H2	e2e/pilotsim/cases.sh	fired || fail "case L1: part $1: no answer was dropped"
 H2	e2e/pilotsim/cases.sh	LOST=$(indep_session "$CYC/state-lost-$1.json") && [ -n "$LOST" ] || fail "case L1: part $1: the lost session"
 H2	e2e/pilotsim/cases.sh	lost_entry || fail "case L1: part a: the member is not shown as unconfirmed at the end of the outage"
+H2	e2e/pilotsim/cases.sh	rm -rf "$d" && mkdir -p "$d" || return 1
+H2	e2e/pilotsim/cases.sh	docker cp "$id:$lib" - | tar -C "$d" -xpf - || return 1
+H2	e2e/pilotsim/cases.sh	python3 "$SIM/cases.py" end_tokens "$d/lib" "$1" || return 1
+H2	e2e/pilotsim/cases.sh	succeeded_by_itself() { store_copy "$CYC/peek" && python3 "$SIM/cases.py" replaced_session "$CYC/peek" "$INDEP_ID" "$1"; }
+H2	e2e/pilotsim/cases.sh	end_tokens "$held" || fail "case L2: the end of the tokens of session $held could not be moved ($CYC/moved)"
+H2	e2e/pilotsim/cases.sh	succeeded_by_itself "$held" > "$CYC/sessions.txt" || fail "case L2: the store's sessions of the member ($CYC/sessions.txt)"
 H2	e2e/pilotsim/mail.sh	dc exec -T -u member "sim-$1" cat "$(mhome "$1")/logs/sim-mail.jsonl" > "$CYC/mail-$1.jsonl" || return 1
 H2	e2e/pilotsim/mail.sh	mail_sent() { mail_of "$1" && python3 "$SIM/mailcheck.py" sent "$CYC/mail-$1.jsonl" "$2"; }
 H2	e2e/pilotsim/mail.sh	mail_of "$1" && mail_of "$2" && python3 "$SIM/mailcheck.py" reached "$CYC/mail-$2.jsonl" "$CYC/mail-$1.jsonl" "$3" "$4"

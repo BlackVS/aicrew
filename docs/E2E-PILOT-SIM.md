@@ -112,7 +112,7 @@ line names the cases and says that it was not the whole run.
 **The order** is always that of the whole run, whatever order LIST has, and
 the script says so when the two differ. Three places need it: E2 checks
 that aicrewd's host has no architect directory, which E1 makes; R1 removes
-the independent member, which U1, M1, F2 to F5, F8 and L1 use; and P3
+the independent member, which U1, M1, F2 to F5, F8, L1 and L2 use; and P3
 leaves two members held and a turn cost in the store.
 
 **What a case needs.** The table has every case in that order, with the
@@ -142,6 +142,7 @@ makes it itself, or the script adds the case that does.
 | F8 | 12 min 34 s | nothing |
 | F7 | 3 min 38 s | a case with an attempt; the script adds F4 when the list has none before it, and the time here includes F4 |
 | L1 | 13 min 34 s | nothing |
+| L2 | 3 min 16 s | nothing |
 | R1 | 4 min 50 s | the independent member in the team |
 | P3 | 4 min 49 s | nothing |
 
@@ -1588,6 +1589,30 @@ Without the fault (`AICREW_SIM_SKIP_FAULT=L1`) the member confirms its session
 at once, so the state never keeps it `unconfirmed`, and the run is green at
 that point.
 
+### The lost-host case
+
+L2 is the check that a member whose host is lost comes back by itself
+(CREW-CONTRACT.md, "A session that no launcher renewed"). The independent
+member's home loses the record of its session, and its container is killed and
+started again. aicrewd still holds the session, so the launcher is refused:
+`aicrew-agent check` must say `entry_refused` with the code `session_active`,
+and the team's state must show the same session as before. If the launcher is
+let in at once instead, no refusal shows, and the run fails at that step after
+180 seconds.
+
+The case does not wait 8 hours for the session's token to end. It stops
+aicrewd, moves the end of every token of that one session to a second ago in
+aicrewd's store, and starts aicrewd again. From there nobody does anything, and
+the member must be in another session within 7 minutes, since its launcher
+waits at most 5 minutes between two tries. In the store the old session must
+then be `ended` (the operator's command would have made it `stopped`), and the
+member must have exactly one active session.
+
+Without the fault (`AICREW_SIM_SKIP_FAULT=L2`) the home keeps the record and
+the restarted launcher resumes its session. The step that waits for the refusal
+then fails, as it must. The run records it as `failed_as_expected` and is green
+at that point; a refusal there would fail the run.
+
 ### The removal case
 
 R1 is the check of the removal of a member (aicrew task R7; CREW-CONTRACT.md,
@@ -1598,7 +1623,7 @@ First the operator ends the independent member's session with BRING-UP.md's
 line ("A member that stays out"). The command must answer `ended: true` for
 the session the team's state showed. The member's service is then restarted,
 and the team's state must show the member with another session. Here a launcher
-held the session; L1 is the case of a session that nobody holds.
+held the session; L1 and L2 are the cases of a session that nobody holds.
 
 Before the removal the hub shows the member's name active, and the
 coordinator and the member exchange a message and its reply. The member's

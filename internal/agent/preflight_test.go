@@ -20,12 +20,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/BlackVS/aicrew/internal/exetemp"
+	"github.com/BlackVS/aicrew/internal/testport"
 	"github.com/BlackVS/aicrew/internal/tlstrust"
 )
 
@@ -113,12 +115,7 @@ func TestPreflightAicrewd(t *testing.T) {
 	})
 	cut404URL, cut404Roots, _ := preflightServer(t, now.Add(-time.Hour), cutAfter(t, http.StatusNotFound, `{"status"`))
 	_, otherRoots, other := preflightServer(t, now.Add(-time.Hour), healthOK)
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	closed := "https://" + ln.Addr().String()
-	ln.Close()
+	closed := "https://127.0.0.1:" + strconv.Itoa(testport.Pick(t))
 	// The name case resolves nothing: its dialer fails as Go's dialer does
 	// for a name the resolver does not know, so no resolver of the host
 	// running the test is asked.

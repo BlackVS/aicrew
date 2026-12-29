@@ -6,18 +6,19 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/BlackVS/aicrew/internal/store"
+	"github.com/BlackVS/aicrew/internal/testport"
 )
 
 func selfPath(t *testing.T) string {
@@ -310,13 +311,8 @@ func TestScopedEnv(t *testing.T) {
 // ends it before a test's wait does; ended receives how the last one ended.
 func (c *crewEnv) unreachableEngine(t *testing.T) (e *Engine, waits <-chan struct{}, ended <-chan error) {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
 	cfg := c.cfg
-	cfg.URL = "https://" + ln.Addr().String()
-	ln.Close()
+	cfg.URL = "https://127.0.0.1:" + strconv.Itoa(testport.Pick(t))
 	crew, err := NewCrew(cfg, nil)
 	if err != nil {
 		t.Fatal(err)

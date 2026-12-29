@@ -26,6 +26,7 @@ import (
 
 	"github.com/BlackVS/aicrew/internal/optoken"
 	"github.com/BlackVS/aicrew/internal/privatefile"
+	"github.com/BlackVS/aicrew/internal/testport"
 )
 
 const (
@@ -341,6 +342,7 @@ func newSandbox(t *testing.T, rel string, legacy bool, credDir string) *sandbox 
 	t.Helper()
 	dir := t.TempDir()
 	s := &sandbox{dir: dir, root: filepath.Join(dir, "aicrew")}
+	logOnFailure(t, filepath.Join(dir, "serve.log"))
 	for _, d := range []string{"bin", "etc", "lib"} {
 		if err := os.MkdirAll(filepath.Join(s.root, d), 0o700); err != nil {
 			t.Fatal(err)
@@ -365,7 +367,7 @@ func newSandbox(t *testing.T, rel string, legacy bool, credDir string) *sandbox 
 		t.Fatal(err)
 	}
 	s.store = filepath.Join(s.root, "lib", "aicrew.db")
-	s.listen = "127.0.0.1:" + strconv.Itoa(freePort(t))
+	s.listen = "127.0.0.1:" + strconv.Itoa(testport.Pick(t))
 	cfg := map[string]any{"store_path": s.store, "listen_addr": s.listen, "tls_cert_file": certFile,
 		"tls_key_file": keyFile, "service_id": "aicrew-test", "shutdown_timeout": "5s", "operator_token_file": opFile}
 	if legacy {
@@ -406,14 +408,20 @@ func writeCert(t *testing.T, dir string) (string, string) {
 	return certFile, keyFile
 }
 
-func freePort(t *testing.T) int {
+// logOnFailure adds a service's own output, the file at path, to the failure
+// of the test that started it. Without the file, nothing was started.
+func logOnFailure(t testing.TB, path string) {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		if out, err := os.ReadFile(path); err == nil {
+			t.Logf("the output of the aicrewd the test started (%d bytes):\n%s", len(out), out)
+		} else if !os.IsNotExist(err) {
+			t.Logf("the output of the aicrewd the test started: %v", err)
+		}
+	})
 }
 
 // credDir writes what aimem identity peer provision writes: the hub ID and
@@ -467,7 +475,7 @@ AICREW_BIN=$ROOT/bin/aicrew
 CONFIG=$ROOT/etc/aicrewd.json
 if [ -z "${NO_SERVICE:-}" ] || [ -n "${RUNNING:-}" ]; then
   svc_start
-  AICREW_UPGRADE_WAIT=20 txn_wait "$LISTEN" any || { echo "the installed release did not come up"; cat "$SANDBOX/serve.log"; exit 99; }
+  AICREW_UPGRADE_WAIT=20 txn_wait "$LISTEN" any || { echo "the installed release did not come up"; exit 99; }
 fi
 if [ -n "${NO_SERVICE:-}" ]; then
   SUP_PID=$SVC_PID SVC_PID=

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	"github.com/BlackVS/aicrew/internal/store"
+	"github.com/BlackVS/aicrew/internal/testport"
 )
 
 // fakeServiceEnv makes the test binary the home's `aimem serve`, and names
@@ -802,12 +804,7 @@ func TestHomeServiceProcess(t *testing.T) {
 	// The account of a hub: the env file at the account's own home, and an
 	// inherited variable.
 	account := t.TempDir()
-	free, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := free.Addr().String()
-	free.Close()
+	addr := "127.0.0.1:" + strconv.Itoa(testport.Pick(t))
 	if err := os.MkdirAll(filepath.Join(account, ".config", "aimem"), 0o700); err != nil {
 		t.Fatal(err)
 	}

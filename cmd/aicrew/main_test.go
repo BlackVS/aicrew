@@ -6,15 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/BlackVS/aicrew/internal/optoken"
 	"github.com/BlackVS/aicrew/internal/store"
+	"github.com/BlackVS/aicrew/internal/testport"
 	"github.com/BlackVS/aicrew/internal/version"
 )
 
@@ -197,12 +198,7 @@ func TestUsageAndConnection(t *testing.T) {
 	if r := cli(t, append(issue, "-token-file", wrong)...); r.code != 1 || !strings.Contains(r.stderr, "unauthorized") {
 		t.Fatalf("a wrong operator token: %d %s", r.code, r.stderr)
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	closed := "https://" + ln.Addr().String()
-	ln.Close()
+	closed := "https://127.0.0.1:" + strconv.Itoa(testport.Pick(t))
 	if r := cli(t, append(issue, "-url", closed)...); r.code != 1 || !strings.Contains(r.stderr, "could not be reached") {
 		t.Fatalf("an unreachable service: %d %s", r.code, r.stderr)
 	}

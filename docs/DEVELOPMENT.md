@@ -259,6 +259,11 @@ for its own documents.
   test ends: the test then passes, logs who used it, and leaves the directory
   `aicrew-test-exe-*` in the system's temporary directory, where it may be
   deleted. A process that the test itself left running fails the test.
+- `internal/testport`: for tests only, picks the port of a service that a test
+  starts, or one that a test wants nobody to listen on. The port is below the
+  range from which the system gives ports to listeners on port 0 and to
+  outgoing connections. Do not take such a port by listening on port 0 and
+  closing the listener: another process can be given it at any time after that.
 - `internal/managedfiles`: the managed-file rerun rule (docs/WORKSPACE.md,
   "Managed files and repeated setup"), shared by `aicrew-agent join` and
   `aicrew architect init`.

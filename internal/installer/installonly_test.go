@@ -7,19 +7,21 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/BlackVS/aicrew/internal/testport"
 )
 
 // storeOf has the sandbox's installed release serve once, until it answers
 // health, and stop: its store then exists, as on a host where it has run.
 func storeOf(t *testing.T, s *sandbox) {
 	t.Helper()
-	text := extract(t, "upgrade-transaction") + `"$ROOT/bin/aicrewd" -config "$ROOT/etc/aicrewd.json" >/dev/null 2>&1 &
+	text := extract(t, "upgrade-transaction") + `"$ROOT/bin/aicrewd" -config "$ROOT/etc/aicrewd.json" >>"$SANDBOX/serve.log" 2>&1 &
 pid=$!
 rc=0
 AICREW_UPGRADE_WAIT=20 txn_wait "$LISTEN" any || rc=$?
 kill "$pid"; wait "$pid" || true
 exit "$rc"`
-	if out, code := bash(t, text, "ROOT="+s.root, "LISTEN="+s.listen); code != 0 {
+	if out, code := bash(t, text, "SANDBOX="+s.dir, "ROOT="+s.root, "LISTEN="+s.listen); code != 0 {
 		t.Fatalf("the installed release did not serve (exit %d):\n%s", code, out)
 	}
 	if _, err := os.Stat(s.store); err != nil {
@@ -143,7 +145,7 @@ esac`,
 		}
 	}
 	certFile, keyFile := writeCert(t, t.TempDir())
-	listen := "127.0.0.1:" + strconv.Itoa(freePort(t))
+	listen := "127.0.0.1:" + strconv.Itoa(testport.Pick(t))
 	root := filepath.Join(home, "aicrew")
 	aicrewd, config := filepath.Join(root, "bin", "aicrewd"), filepath.Join(root, "etc", "aicrewd.json")
 	run := func(rel string) (string, int) {
@@ -187,7 +189,14 @@ esac`,
 		t.Fatalf("no operator token:\n%s", out)
 	}
 
+	serveLog, err := os.Create(filepath.Join(t.TempDir(), "serve.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer serveLog.Close()
+	logOnFailure(t, serveLog.Name())
 	serve := exec.Command(aicrewd, "-config", config)
+	serve.Stdout, serve.Stderr = serveLog, serveLog
 	if err := serve.Start(); err != nil {
 		t.Fatal(err)
 	}

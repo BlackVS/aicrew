@@ -387,16 +387,6 @@ func (h *harness) writePEM(path, typ string, der []byte, mode os.FileMode) {
 	}
 }
 
-func freePort(t *testing.T) int {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port
-}
-
 func secret(t *testing.T, prefix string) string {
 	t.Helper()
 	var b [24]byte
@@ -421,6 +411,7 @@ type proc struct {
 	name string
 	cmd  *exec.Cmd
 	log  string
+	from int64 // where this process's output starts in log
 	done chan error
 }
 
@@ -431,6 +422,11 @@ func (h *harness) start(name string, env []string, dir string, args ...string) *
 	if err != nil {
 		h.t.Fatal(err)
 	}
+	before, err := f.Stat()
+	if err != nil {
+		f.Close()
+		h.t.Fatal(err)
+	}
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Env, cmd.Dir, cmd.Stdout, cmd.Stderr = env, dir, f, f
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -438,7 +434,7 @@ func (h *harness) start(name string, env []string, dir string, args ...string) *
 		f.Close()
 		h.t.Fatalf("start %s: %v", name, err)
 	}
-	p := &proc{name: name, cmd: cmd, log: logPath, done: make(chan error, 1)}
+	p := &proc{name: name, cmd: cmd, log: logPath, from: before.Size(), done: make(chan error, 1)}
 	go func() { p.done <- cmd.Wait(); f.Close() }()
 	h.procs = append(h.procs, p)
 	return p
@@ -574,6 +570,46 @@ func (h *harness) waitFor(what string, limit time.Duration, cond func() bool) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
+}
+
+// waitServing waits until p answers url with 200. When p ends first, or does
+// not answer within limit, the failure prints p's own output.
+func (h *harness) waitServing(p *proc, url string, limit time.Duration) {
+	h.t.Helper()
+	deadline := time.Now().Add(limit)
+	for {
+		if resp, err := h.httpClient.Get(url); err == nil {
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				return
+			}
+		}
+		select {
+		case err := <-p.done:
+			p.done <- err
+			h.t.Fatalf("%s ended before it served (%v); its output:\n%s", p.name, err, h.outputOf(p))
+		default:
+		}
+		if time.Now().After(deadline) {
+			h.t.Fatalf("%s did not serve within %s; its output:\n%s", p.name, limit, h.outputOf(p))
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// outputOf is what p has written so far, without the run's known secrets.
+func (h *harness) outputOf(p *proc) string {
+	b, err := os.ReadFile(p.log)
+	if err != nil {
+		return err.Error()
+	}
+	out := string(b[min(p.from, int64(len(b))):])
+	h.outMu.Lock()
+	defer h.outMu.Unlock()
+	for _, s := range h.secrets {
+		out = strings.ReplaceAll(out, s, "(a secret of the run)")
+	}
+	return out
 }
 
 // --- JSON over HTTPS ----------------------------------------------------

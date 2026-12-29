@@ -10,7 +10,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +18,7 @@ import (
 	"time"
 
 	"github.com/BlackVS/aicrew/internal/optoken"
+	"github.com/BlackVS/aicrew/internal/testport"
 )
 
 // bootstrap brings up the hub and aicrewd and provisions the team, in the
@@ -49,7 +49,7 @@ func (h *harness) bootstrap(specs ...memberSpec) {
 	hubCert, hubKey, hubPin := h.leaf("hub")
 	aCert, aKey, aPin := h.leaf("aicrewd")
 	h.hubPin, h.aicrewdPin = hubPin, aPin
-	h.hubPort, h.aicrewdPort = freePort(t), freePort(t)
+	h.hubPort, h.aicrewdPort = testport.Pick(t), testport.Pick(t)
 	h.hubURL = fmt.Sprintf("https://127.0.0.1:%d", h.hubPort)
 	h.aicrewdURL = fmt.Sprintf("https://127.0.0.1:%d", h.aicrewdPort)
 	// The fault proxies (b4b-1): the members reach the hub, and the members
@@ -71,14 +71,7 @@ func (h *harness) bootstrap(specs ...memberSpec) {
 		"AIMEM_TLS_CERT="+hubCert, "AIMEM_TLS_KEY="+hubKey,
 		"AIMEM_INTROSPECTION_TOKEN_FILE="+introFile)
 	h.hubProc = h.start("aimem-hub", hubEnv, hubDir, filepath.Join(h.bin, "aimem"), "serve")
-	h.waitFor("the hub's TLS listener", 60*time.Second, func() bool {
-		resp, err := h.httpClient.Get(h.hubURL + "/v1/status")
-		if err != nil {
-			return false
-		}
-		resp.Body.Close()
-		return resp.StatusCode == http.StatusOK
-	})
+	h.waitServing(h.hubProc, h.hubURL+"/v1/status", 60*time.Second)
 	// The host-side commands reach the hub through its local socket.
 	host := h.hostEnv()
 
@@ -283,14 +276,7 @@ func (h *harness) launchAicrewd(env []string, dir, cfgPath string) {
 	h.t.Helper()
 	h.aicrewdProc = h.start("aicrewd", env, dir, filepath.Join(h.bin, "aicrewd"), "-config", cfgPath)
 	h.aicrewdLog = h.aicrewdProc.log
-	h.waitFor("aicrewd's listener", 30*time.Second, func() bool {
-		resp, err := h.httpClient.Get(h.aicrewdURL + "/healthz")
-		if err != nil {
-			return false
-		}
-		resp.Body.Close()
-		return resp.StatusCode == http.StatusOK
-	})
+	h.waitServing(h.aicrewdProc, h.aicrewdURL+"/healthz", 30*time.Second)
 }
 
 // memberSpec names a member and its team role.
@@ -573,14 +559,7 @@ func (h *harness) restartAicrewd() {
 	old.stop(20 * time.Second)
 	h.aicrewdProc = h.start("aicrewd", old.cmd.Env, old.cmd.Dir, old.cmd.Args...)
 	h.aicrewdLog = h.aicrewdProc.log
-	h.waitFor("aicrewd's listener", 30*time.Second, func() bool {
-		resp, err := h.httpClient.Get(h.aicrewdURL + "/healthz")
-		if err != nil {
-			return false
-		}
-		resp.Body.Close()
-		return resp.StatusCode == http.StatusOK
-	})
+	h.waitServing(h.aicrewdProc, h.aicrewdURL+"/healthz", 30*time.Second)
 }
 
 // The skill the process pins, and the release set the hub imports with it:

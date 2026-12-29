@@ -116,8 +116,8 @@ func oddBodies(field, value, head string) map[string]string {
 // has a case. An operator or member route names one field of its body and
 // answers keysMessage. The routes that keep their own text (whole) get a body
 // that is taken but for the field, so that the refusal can only be the
-// rule's. The routes with an empty body refuse any field, and the token
-// route reads a form.
+// rule's. The routes with an empty body refuse any field and a null body, and
+// the token route reads a form.
 func TestEveryBodyRouteRefusesOddKeys(t *testing.T) {
 	type whole struct {
 		head, field, value string // the body
@@ -212,6 +212,7 @@ func TestEveryBodyRouteRefusesOddKeys(t *testing.T) {
 			}
 		case empty:
 			bodies = oddBodies("id", "null", "")
+			bodies["null for the object"] = "null"
 		case form:
 			contentType = "application/x-www-form-urlencoded"
 			bodies["twice"] = "grant_type=a&grant_type=a"

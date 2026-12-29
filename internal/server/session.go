@@ -401,18 +401,6 @@ func (s *Server) challenge(w http.ResponseWriter, r *http.Request) {
 		ExpiresAt: rfc3339(ch.ExpiresAt)})
 }
 
-func decodeStrict(b []byte, v any) error {
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		return err
-	}
-	if dec.Decode(&struct{}{}) != io.EOF {
-		return errors.New("one JSON object expected")
-	}
-	return nil
-}
-
 type sessionView struct {
 	ID             string `json:"id"`
 	TeamID         string `json:"team_id"`

@@ -173,8 +173,12 @@ func (s *Server) stepRequestMax(w http.ResponseWriter, r *http.Request, wantKey 
 			return "", "", false
 		}
 	default:
-		if decodeStrict(body, v) != nil {
-			s.refuseSession(w, r, "invalid_request", false, 0)
+		if err := decodeStrict(body, v); err != nil {
+			message := "" // the code's own
+			if errors.Is(err, errKeys) {
+				message = keysMessage
+			}
+			s.refuseSessionSaying(w, r, "invalid_request", false, 0, message)
 			return "", "", false
 		}
 	}

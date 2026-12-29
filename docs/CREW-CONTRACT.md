@@ -420,6 +420,20 @@ trusts a caller it is given, and a test enforces that.
   `request_in_progress` and `identity_unavailable` are the retryable `503`.
   No next action points to personal credentials, and no refusal or log line
   carries a receipt, token or handle.
+- **A JSON body names each field once, in the exact spelling.** A body in
+  which any object, a nested one too, names a field twice or spells one in
+  another case is `400 invalid_request` and changes nothing, whatever the
+  values are. This holds on every route of aicrewd that takes JSON: these,
+  the operator API's and aimem's two. An escape inside a key is read first, so
+  `"\u0069d"` is `id`. A member route and an operator route answer `The body
+  names a field twice, or spells one in another way.`; a body that also has
+  an unknown field or a value of another type gets the refusal for that. The
+  other routes keep their one text for a malformed request. `aicrew-agent
+  step` and `aicrew-agent escalate` send the body that the member's model
+  wrote, so a model can meet this refusal and corrects its body. The
+  exception is what `aicrew-agent` writes again to add to it, keeping the last
+  of a repeated field: the first level of an offer, and with `--repository`
+  the first level and the `repository` object of an offer or a claim.
 - **Rate limits,** in memory per `aicrewd`: 10 challenges and 20 exchanges a
   minute per client address, and 6 handle refreshes a minute per session.
   An IPv4 client is one address; an IPv6 client is its /64, so cycling

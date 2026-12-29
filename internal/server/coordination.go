@@ -1,8 +1,6 @@
 package server
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"io"
 	"mime"
@@ -125,9 +123,7 @@ func (s *Server) coordination(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req coordinationRequest
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil || dec.Decode(&struct{}{}) != io.EOF {
+	if decodeStrict(body, &req) != nil {
 		s.refuseFrom(w, coordinationRefusals, "invalid_request")
 		return
 	}

@@ -183,7 +183,11 @@ func adminBody(w http.ResponseWriter, r *http.Request, v any) bool {
 		return false
 	}
 	if err := decodeStrict(b, v); err != nil {
-		adminRefuse(w, http.StatusBadRequest, opapi.CodeInvalid, "the body is not the route's JSON object")
+		message := "the body is not the route's JSON object"
+		if errors.Is(err, errKeys) {
+			message = keysMessage
+		}
+		adminRefuse(w, http.StatusBadRequest, opapi.CodeInvalid, message)
 		return false
 	}
 	return true

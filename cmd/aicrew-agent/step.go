@@ -79,6 +79,9 @@ func step(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io
 		fmt.Fprintln(stderr, "the body is not JSON")
 		return exitUsage
 	}
+	if ans, refused := agent.RefuseBody(op, raw); refused {
+		return printStep(stdout, ans)
+	}
 	if *repository != "" {
 		if op != "offer" && op != "claim" {
 			fmt.Fprintln(stderr, "--repository resolves the base of an offer or a claim only")
@@ -127,6 +130,11 @@ func step(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io
 		}
 		return stepFailed
 	}
+	return printStep(stdout, ans)
+}
+
+// printStep prints a step's answer and returns its exit code.
+func printStep(stdout io.Writer, ans agent.StepAnswer) int {
 	out, _ := json.MarshalIndent(ans, "", "  ")
 	fmt.Fprintln(stdout, string(out))
 	return stepExit(ans.Status)

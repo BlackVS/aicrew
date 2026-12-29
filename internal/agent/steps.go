@@ -122,6 +122,9 @@ type StepResult struct {
 	// sentence that names it (pausedNote).
 	WorkerPaused string `json:"worker_paused,omitempty"`
 	TaskID       string `json:"-"`
+	// op is the step that creates its attempt, offer or claim, or "":
+	// Operation is aimem's, a claim for both.
+	op string
 }
 
 // pendingStep is the durable record of a step in flight. It never holds a
@@ -433,7 +436,7 @@ func (d *Driver) drive(ctx context.Context, p *pendingStep, fresh bool) (StepRes
 // is kept for Recover, never waited on here.
 func (d *Driver) settle(ctx context.Context, p *pendingStep) (StepResult, error) {
 	res := StepResult{AttemptID: p.AttemptID, RequestKey: p.Step.RequestKey, Operation: p.Step.Operation, Report: *p.Report,
-		TaskID: p.Request.TaskID}
+		TaskID: p.Request.TaskID, op: creatingOp(p.Request.Path)}
 	set, err := d.Crew.SettleStep(ctx, d.Session.stepToken(), p.AttemptID, p.Step.RequestKey, *p.Report)
 	if err != nil {
 		return res, err
@@ -450,6 +453,17 @@ func (d *Driver) settle(ctx context.Context, p *pendingStep) (StepResult, error)
 		}
 	}
 	return res, nil
+}
+
+// creatingOp is the step that creates its attempt with the begin route path,
+// offer or claim, or "" for any other route.
+func creatingOp(path string) string {
+	for name, op := range stepOps {
+		if op.fromBody && path == attemptsPath+op.root {
+			return name
+		}
+	}
+	return ""
 }
 
 // contentOps are the operations whose body carries the task's complete

@@ -430,10 +430,13 @@ trusts a caller it is given, and a test enforces that.
   an unknown field or a value of another type gets the refusal for that. The
   other routes keep their one text for a malformed request. `aicrew-agent
   step` and `aicrew-agent escalate` send the body that the member's model
-  wrote, so a model can meet this refusal and corrects its body. The
-  exception is what `aicrew-agent` writes again to add to it, keeping the last
-  of a repeated field: the first level of an offer, and with `--repository`
-  the first level and the `repository` object of an offer or a claim.
+  wrote, so a model can meet this refusal and corrects its body.
+  `aicrew-agent` itself refuses such a body of a reservation step (`offer`,
+  `claim`, `accept`, `withdraw`, `work`, `release`, `finalize`), with the same
+  code and sentence and before it reads, fills, records or sends anything: it
+  writes some of these bodies again to add to them, which would hide a
+  repeat from aicrewd. It does not know the routes' fields, so a body that
+  also has an unknown field gets this sentence from it.
 - **Rate limits,** in memory per `aicrewd`: 10 challenges and 20 exchanges a
   minute per client address, and 6 handle refreshes a minute per session.
   An IPv4 client is one address; an IPv6 client is its /64, so cycling

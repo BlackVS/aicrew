@@ -129,3 +129,63 @@ func TestStepProcess(t *testing.T) {
 		t.Fatalf("a filled pin: %d %q", code, stderr)
 	}
 }
+
+// step refuses the body of a reservation step that names a field twice or
+// spells one in another way, with aicrewd's sentence in the usual answer,
+// before the forge or the hub is asked and before a launcher is looked for,
+// with --repository and --process as without them. A local step's body goes
+// to the launcher as it is.
+func TestStepRefusesAnOddBody(t *testing.T) {
+	home := shortHome(t)
+	savedPin, savedForge := readPin, newForge
+	t.Cleanup(func() { readPin, newForge = savedPin, savedForge })
+	readPin = func(string) (func(context.Context, string) (agent.HubPin, error), error) {
+		t.Error("the hub was asked for a process pin")
+		return nil, errors.New("asked")
+	}
+	newForge = func() agent.BaseAPI {
+		t.Error("a forge client was made")
+		return nil
+	}
+	odd := map[string]string{
+		"twice":                `{"task":{"task_id":"t-1"},"task":{"task_id":"t-2"}}`,
+		"twice, null last":     `{"task":{"task_id":"t-1"},"task":null}`,
+		"the same value twice": `{"expected_revision":3,"expected_revision":3}`,
+		"an escape":            `{"task":{},"t\u0061sk":{}}`,
+		"another case":         `{"Task":{"task_id":"t-1"}}`,
+		"in repository":        `{"repository":{"url":"https://git.example/a","url":"https://git.example/b"}}`,
+		"in process":           `{"process":{"repo":"a","repo":"b"}}`,
+	}
+	repository := []string{"--repository", "https://github.com/team/app"}
+	for _, args := range [][]string{{"offer"}, {"claim"}, {"accept"}, {"withdraw"}, {"work"}, {"release"}, {"finalize"},
+		append([]string{"offer"}, repository...), append([]string{"claim"}, repository...), {"offer", "--process"},
+		append([]string{"offer", "--process"}, repository...)} {
+		for name, body := range odd {
+			for _, stdin := range []bool{false, true} {
+				given, in := append(args[:len(args):len(args)], "--body", body), ""
+				if stdin {
+					given[len(given)-1], in = "-", body
+				}
+				code, stdout, stderr := runStep(home, in, given...)
+				var ans agent.StepAnswer
+				if code != stepRefused || json.Unmarshal([]byte(stdout), &ans) != nil || ans.OK || ans.Status != agent.StepRefused ||
+					ans.Error == nil || ans.Error.Code != "invalid_request" ||
+					ans.Error.Message != "The body names a field twice, or spells one in another way." || stderr != "" {
+					t.Errorf("%q, %s: exit %d, %s %s", args, name, code, stdout, stderr)
+				}
+			}
+		}
+	}
+	for _, op := range []string{"answer", "review", "stop"} {
+		if code, _, stderr := runStep(home, "", op, "--attempt", "a-1", "--body", `{"x":1,"x":2}`); code != stepFailed ||
+			!strings.Contains(stderr, "no launcher serves") {
+			t.Errorf("%s: exit %d %q, want the launcher asked", op, code, stderr)
+		}
+	}
+	// A body past the bound is cut on stdin, so it is no JSON, repeated
+	// field or not.
+	long := `{"x":1,"x":"` + strings.Repeat("a", 256<<10) + `"}`
+	if code, _, stderr := runStep(home, long, "offer", "--body", "-"); code != exitUsage || !strings.Contains(stderr, "not JSON") {
+		t.Errorf("a body past the bound: exit %d %q", code, stderr)
+	}
+}

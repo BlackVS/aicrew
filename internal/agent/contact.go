@@ -335,7 +335,7 @@ func (e *Engine) contact(c Contact) {
 		return
 	}
 	e.once("contact", func() {
-		e.Log.Warn("the last contact with aicrewd was not recorded; `aicrew-agent check` shows an older one, or none", "error", err.Error())
+		e.Log.Warn("the last contact with aicrewd was not recorded; `aicrew-agent check` does not show it", "error", err.Error())
 	})
 }
 

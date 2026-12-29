@@ -250,6 +250,9 @@ func TestContactOfALaunchersLife(t *testing.T) {
 	ctx := context.Background()
 	c.says(t, JoinNotInSession, entryNone)
 	e := c.engine(t)
+	// The wall clock alone: the process's running time, which Go keeps beside
+	// it, drifts from it by nanoseconds between the plan and the write.
+	e.Now = func() time.Time { return time.Now().Round(0) }
 	if err := e.Start(ctx); err != nil {
 		t.Fatal(err)
 	}

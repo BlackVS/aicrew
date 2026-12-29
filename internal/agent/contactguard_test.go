@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -183,7 +182,7 @@ func TestContactRemovedOnceItIsFree(t *testing.T) {
 	if err := putRecord(home, State{AgentID: "a1", TeamID: "t1", SessionID: "s1"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := saveContact(home, "s1", time.Time{}, time.Now, Contact{At: now, Outcome: contactEntered, Request: askEntry, Session: "s1", Due: now.Add(time.Minute)}); err != nil {
+	if err := saveContact(home, "s1", time.Time{}, time.Now, Contact{At: now, Outcome: contactEntered, Request: askEntry, Session: "s1", Due: now.Add(refreshFloor)}); err != nil {
 		t.Fatal(err)
 	}
 	pauses, renames := 0, 0
@@ -284,7 +283,7 @@ func TestContactDoesNotGoBack(t *testing.T) {
 				rawContact(t, home, tc.raw)
 			}
 			if !tc.there.IsZero() {
-				rawContact(t, home, fmt.Sprintf(`{"version":1,"at":%q,"outcome":"left","request":"leave"}`, tc.there.Format(time.RFC3339Nano)))
+				putContact(t, home, Contact{At: tc.there, Outcome: contactLeft, Request: askLeave, Session: "s0"})
 			}
 			err := saveContact(home, "", tc.own, func() time.Time { return now }, line)
 			if tc.written != (err == nil) || !tc.written && !errors.Is(err, errContactLater) {
@@ -474,7 +473,8 @@ func TestContactAtJoinsLimit(t *testing.T) {
 			}
 			for who, r := range map[string]*EntryReport{
 				"check": entryReport(home, testDoc(t, "a1", "t1"), e.Now()),
-				"join":  joinEntryReport(home, testDoc(t, "a1", "t1"), e.Now(), false, err),
+				"join": joinEntryReport(home, testDoc(t, "a1", "t1"), e.Now(), false,
+					func() (Contact, error) { return e.last, e.lastUnrecorded }),
 			} {
 				if r.Status != tc.status || r.Outcome != tc.outcome || r.Code != tc.code ||
 					strings.Contains(r.Line, "no entry recorded since") != (tc.entries == 0) {
@@ -502,18 +502,23 @@ func TestEntryReportTimesAreUTC(t *testing.T) {
 		}
 		return got.At + " " + got.Due
 	}
-	refused := joinEntryReport(t.TempDir(), doc, now, false, &Refusal{Code: "role_forbidden"})
+	contact := func(c Contact) func() (Contact, error) {
+		c.At = now
+		return func() (Contact, error) { return c, nil }
+	}
+	refused := joinEntryReport(t.TempDir(), doc, now.Add(time.Hour), false, contact(Contact{Outcome: contactRefused, Request: askEntry, Code: "role_forbidden"}))
 	if got := times(refused); got != "2026-12-27T12:00:00.123456789Z " {
 		t.Errorf("join's own refusal: %s", got)
 	}
-	if got := times(joinEntryReport(t.TempDir(), doc, now, true, nil)); got != "2026-12-27T12:00:00.123456789Z " {
+	if got := times(joinEntryReport(t.TempDir(), doc, now.Add(time.Hour), true, contact(Contact{Outcome: contactLeft, Request: askLeave, Session: "s1"}))); got != "2026-12-27T12:00:00.123456789Z " {
 		t.Errorf("join's own entry: %s", got)
 	}
 	home := t.TempDir()
 	if err := putRecord(home, State{AgentID: "a1", TeamID: "t1", SessionID: "s1"}); err != nil {
 		t.Fatal(err)
 	}
-	rawContact(t, home, `{"version":1,"at":"2026-12-27T14:00:00.5+02:00","outcome":"entered","request":"entry","session":"s1","due":"2026-12-27T14:10:00.25+02:00"}`)
+	putContact(t, home, Contact{At: now.Truncate(time.Second).Add(time.Second / 2), Outcome: contactEntered, Request: askEntry, Session: "s1",
+		Due: now.Truncate(time.Second).Add(10*time.Minute + time.Second/4)})
 	if got := times(entryReport(home, doc, now)); got != "2026-12-27T12:00:00.5Z 2026-12-27T12:10:00.25Z" {
 		t.Errorf("a recorded contact: %s", got)
 	}

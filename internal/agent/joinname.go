@@ -17,7 +17,7 @@ import (
 
 // The reasons a join reports when the hub name's step failed.
 const (
-	NameNotEnsured = "name_not_ensured" // no name: the registration was refused or not answered
+	NameNotEnsured = "name_not_ensured" // no name: the registration, or the projects' read before it, was refused, or not answered
 	SessionNotLeft = "session_not_left" // the name was ensured, the session join entered was not left
 )
 
@@ -47,7 +47,8 @@ type JoinHubName struct {
 	NextAction string `json:"next_action,omitempty"`
 	// Session is the session join entered, or the one the home records.
 	Session string `json:"session,omitempty"`
-	// Detail is why join entered no session, with the step (not_entered).
+	// Detail is why join entered no session, with the step (not_entered), or
+	// why it asked for no name in the session it entered (not_yet).
 	Detail string `json:"detail,omitempty"`
 }
 
@@ -106,9 +107,24 @@ func (j *joiner) ensureHubName(ctx context.Context) (*JoinHubName, *skillsFailur
 			"so repair that first, then rerun `"+joinRerun(home)+"`")
 	}
 	conv, err := j.skills.Open(ctx, home)
-	if j.entered, j.entryErr = false, err; err != nil {
+	if j.entered, j.contact = false, conv.Contact; err != nil {
 		var left *leaveFirst
+		var refused *projectsRefused
 		switch {
+		case errors.As(err, &refused):
+			// The entry was taken: as for a name that is refused, the step fails.
+			detail := "aicrewd refused the read of the team's projects after join's entry: " + refused.refusal.Code
+			if next := refused.refusal.NextAction; next != "" {
+				detail += " (" + strings.TrimSuffix(next, ".") + ")"
+			}
+			out := &JoinHubName{State: JoinNameNotYet, Code: oneLine(refused.refusal.Code, maxRecordText), Detail: oneLine(detail, 2*maxRecordText)}
+			step := rerun
+			if errors.As(err, &left) {
+				out.Session = left.session
+				step = "; the session " + left.session + " that join entered was not left; " + left.step(home)
+			}
+			fmt.Fprintln(j.deps.Out, "Hub name: "+joinNameLine(out))
+			return out, &skillsFailure{NameNotEnsured, "the hub name was not ensured: " + out.Detail + step}
 		case errors.As(err, &left):
 			return notEntered(left.session, oneLine(err.Error(), maxRecordText)+"; "+left.step(home))
 		case codeOf(err) == "session_active":
@@ -196,6 +212,9 @@ func joinNameLine(n *JoinHubName) string {
 	case JoinNameNotEntered:
 		return "not ensured: " + n.Detail
 	case JoinNameNone, JoinNameNotYet:
+		if n.Detail != "" {
+			return "not ensured: " + n.Detail
+		}
 		if n.Code == "" {
 			return "not ensured"
 		}

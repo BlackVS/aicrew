@@ -177,9 +177,9 @@ type joiner struct {
 	named        *HubNameRecord
 	namedSession string
 	// entered says that this run entered the team and left it again;
-	// entryErr is why it could not enter.
-	entered  bool
-	entryErr error
+	// contact is the last conversation's (Conversation.Contact).
+	entered bool
+	contact func() (Contact, error)
 }
 
 func blocked(o JoinOptions, reason, instruction string) JoinReport {
@@ -830,7 +830,7 @@ func (j *joiner) prepare(ctx context.Context, redeemed bool) (JoinReport, error)
 		rep.HubName = &JoinHubName{State: JoinNameWaiting}
 	}
 	// The last contact, after join's own entry if it made one.
-	crep.Entry = joinEntryReport(o.Home, &j.doc, time.Now(), j.entered, j.entryErr)
+	crep.Entry = joinEntryReport(o.Home, &j.doc, time.Now(), j.entered, j.contact)
 	rep.Check = &crep
 	switch {
 	case nameFail != nil:

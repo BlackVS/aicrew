@@ -150,6 +150,9 @@ func (o *joinOutput) serviceStep(st service.Status, err error) {
 	}
 }
 
+// runJoin is agent.Join; tests replace it.
+var runJoin = agent.Join
+
 // join is `aicrew-agent join`. It exits 0 when the home is ready (or ready
 // after a restart of an open client), 1 when blocked or failed, 2 on usage.
 // install, when not nil, installs the service of a ready home in turns
@@ -203,7 +206,7 @@ func join(ctx context.Context, args []string, terminal bool, stdout, stderr io.W
 	o.Terminal = terminal
 	o.Clients = splitList(*clients)
 	o.ExportBase = os.Getenv(agent.BaseEnv)
-	rep, err := agent.Join(ctx, o, deps)
+	rep, err := runJoin(ctx, o, deps)
 	switch {
 	case errors.Is(err, agent.ErrJoinUsage):
 		fmt.Fprintln(stderr, rep.Instruction)

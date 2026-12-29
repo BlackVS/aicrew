@@ -92,8 +92,12 @@ type skillsRun struct {
 	// blockAfter: the check blocks on something else after the install.
 	blockAfter bool
 	// open and ensure replace the conversation's opening and its ensure.
-	open   func(context.Context, string) (Conversation, error)
-	ensure func(context.Context) (HubNameRecord, bool)
+	open func(context.Context, string) (Conversation, error)
+	// last and unrecorded are join's last contact and its write's failure;
+	// without last, it is what openErr or the leave makes of it.
+	last       *Contact
+	unrecorded error
+	ensure     func(context.Context) (HubNameRecord, bool)
 }
 
 func (r *skillsRun) deps() SkillsDeps {
@@ -104,11 +108,12 @@ func (r *skillsRun) deps() SkillsDeps {
 				return r.open(ctx, home)
 			}
 			if r.openErr != nil {
-				return Conversation{}, r.openErr
+				return Conversation{Contact: r.contact}, r.openErr
 			}
 			r.opened++
 			c := Conversation{File: "/run/aimem/sess-1.json", SessionID: "sess-1", Projects: r.projects}
 			if !r.held {
+				c.Contact = r.contact
 				c.Close = func(context.Context) error { r.closed++; return r.closeErr }
 				c.Name = func(ctx context.Context) (HubNameRecord, bool) {
 					r.named++
@@ -131,6 +136,18 @@ func (r *skillsRun) deps() SkillsDeps {
 			return r.stdout, r.stderr, r.installErr
 		},
 	}
+}
+
+// contact is the conversation's last contact.
+func (r *skillsRun) contact() (Contact, error) {
+	switch {
+	case r.last != nil:
+		return *r.last, r.unrecorded
+	case r.openErr != nil:
+		c, _ := Contact{At: time.Now(), Request: askEntry}.failed(r.openErr, false)
+		return c, r.unrecorded
+	}
+	return Contact{At: time.Now(), Outcome: contactLeft, Request: askLeave, Session: "sess-1"}, r.unrecorded
 }
 
 // check blocks on the missing skill until an install succeeded.

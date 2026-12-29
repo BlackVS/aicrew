@@ -64,6 +64,10 @@ type Conversation struct {
 	// Name ensures the home's hub name with the conversation join opened
 	// (joinname.go); nil for one it found held.
 	Name func(context.Context) (HubNameRecord, bool)
+	// Contact is join's last contact with aicrewd for this conversation, and
+	// why the home's record does not have it, if so. It is there beside an
+	// error too, and nil where join asked aicrewd nothing.
+	Contact func() (Contact, error)
 }
 
 // SkillsDeps are join's collaborators for the install; tests replace them.
@@ -131,7 +135,7 @@ func (j *joiner) installSkills(ctx context.Context, crep CheckReport) (rep Skill
 	}
 	fmt.Fprintln(j.deps.Out, "Skills: installing them from the hub inside the team's conversation.")
 	conv, err := j.skills.Open(ctx, home)
-	if j.entered, j.entryErr = false, err; err != nil {
+	if j.entered, j.contact = false, conv.Contact; err != nil {
 		next := rerun
 		var left *leaveFirst
 		switch {
@@ -397,16 +401,17 @@ const joinEntryLimit = 60 * time.Second
 // the exception: the engine has dropped it with its token (unrecorded), and
 // the agent's next entry replaces it.
 func enterConversation(ctx context.Context, home, hub string, e *Engine, crew SessionReader) (Conversation, error) {
+	contact := func() (Contact, error) { return e.last, e.lastUnrecorded }
 	abandon := func(err error) (Conversation, error) {
 		if e.SessionID() == "" {
-			return Conversation{}, err
+			return Conversation{Contact: contact}, err
 		}
 		if lerr := joinLeave(e)(context.WithoutCancel(ctx)); lerr != nil {
-			return Conversation{}, &leaveFirst{session: e.SessionID(), starting: errors.Is(lerr, errTakenOver),
+			return Conversation{Contact: contact}, &leaveFirst{session: e.SessionID(), starting: errors.Is(lerr, errTakenOver),
 				err: fmt.Errorf("%w; the conversation %s join entered was not left either: %s", err, e.SessionID(),
 					tail(lerr.Error(), 200))}
 		}
-		return Conversation{}, err
+		return Conversation{Contact: contact}, err
 	}
 	// A fresh entry only, never the engine's Start: Start resumes a session
 	// recorded in the home, which would fence a member that recorded one
@@ -419,8 +424,12 @@ func enterConversation(ctx context.Context, home, hub string, e *Engine, crew Se
 	if err := e.bind(ctx); err != nil {
 		return abandon(err)
 	}
-	conv := Conversation{File: e.AimemFile(), SessionID: e.SessionID(), Close: joinLeave(e), Name: e.ensureName}
+	conv := Conversation{File: e.AimemFile(), SessionID: e.SessionID(), Close: joinLeave(e), Name: e.ensureName, Contact: contact}
 	if err := RecordTeam(ctx, home, hub, e.session, crew, e.stepToken()); err != nil {
+		var r *Refusal
+		if errors.As(err, &r) && !r.Retryable && r.Code != "invalid_token" {
+			return abandon(&projectsRefused{r})
+		}
 		return abandon(fmt.Errorf("the team's projects: %w", err))
 	}
 	team, _, err := LoadTeam(home)
@@ -440,6 +449,13 @@ func projectIDs(ps []TeamProject) []string {
 	}
 	return out
 }
+
+// projectsRefused is aicrewd's final refusal of the read of the team's
+// projects, once it had taken join's entry.
+type projectsRefused struct{ refusal *Refusal }
+
+func (p *projectsRefused) Error() string { return "the team's projects: " + p.refusal.Error() }
+func (p *projectsRefused) Unwrap() error { return p.refusal }
 
 // heldConversation is the conversation a session recorded in the home
 // stands for. join never enters beside it nor resumes it: either would

@@ -2340,11 +2340,13 @@ aicrew-agent service install|uninstall|start|stop|restart|status (--home HOME | 
 - **The verbs.** `install` writes and registers the service and starts it;
   rerun, it rewrites the definition from the current binary and `PATH`,
   which a running service takes at its next start (`restart` applies it
-  now). `start` does the same for an installed service. `stop` stops it until
-  the next login or `start`; `restart` is both. `uninstall` stops and
-  removes it. `status` says `running` (with the serve's process ID),
-  `stopped`, `not installed`, or `started by hand`. `--all` acts on every
-  home with a service, as listed in the user's registry
+  now). `start` does the same for an installed service. `stop` stops it and
+  registers it not to start at a login or a boot, so it stays stopped until a
+  person runs `start`, `restart` or `install`; when that could not be
+  confirmed, the command fails and says so. `restart` stops it and starts it
+  again. `uninstall` stops and removes it. `status` says `running` (with the
+  serve's process ID), `stopped`, `not installed`, or `started by hand`.
+  `--all` acts on every home with a service, as listed in the user's registry
   (`<user config directory>/aicrew/services.json`).
 - **One serve per home.** `serve` holds `state/serve.lock` for its whole
   life and records its process ID in `state/serve.pid`. A second `serve`
@@ -2728,6 +2730,12 @@ no secret; other sections belong to onboarding:
   or `leave`), the session, the refusal's code, and for a held session the
   time of the next contact. It never holds a token, a proof or a message's
   text.
+  - The reader takes only what a launcher of this version writes: a
+    combination of the fields in which a request can end (`Contact.valid`),
+    in exactly the bytes that this version writes for it (`Contact.file`).
+    Everything else is `unreadable`, with the path and never the content, and
+    the next write replaces it. A change that adds a field, or writes one
+    in another form, therefore raises the record's `version`.
   - Each write replaces the line, under the session record's lock and only
     while the home records no other launcher's session. The record does not go
     back in time: a line is not written over a later one, unless that one is
@@ -2736,7 +2744,12 @@ no secret; other sections belong to onboarding:
     the session, and its launcher reports it.
   - The write is tried 50 times, 20 ms apart, while the lock or the file is
     in use, and holds the lock in no pause. One that fails is logged once and
-    changes nothing else in the start.
+    changes nothing else in the start. join has no log: its report says when
+    its last contact is not in the record, for whatever reason, and takes
+    what aicrewd answered its entry, and when, from the contact itself. It
+    takes every other contact whose write failed from there too, and reads it
+    as `check` would read the line; where the record has another launcher's
+    line instead, it reads that one.
   - When a line that says anything but in session cannot be written, an older
     line that says in session is removed, under the same lock, by the same
     rules and within the same tries, so that `check` does not go on saying
@@ -2982,7 +2995,8 @@ member's user-level skills under it. It reports:
   it (`internal/agent/checkcontact.go`); check itself sends aicrewd no
   request. The
   `entry:` line, and `entry` with `--json` (`status`, `outcome`, `at`,
-  `request`, `session`, `code`, `cause`, `due`, `line`, `next_action`), say
+  `request`, `session`, `code`, `cause`, `due`, `line`, `next_action`, and in
+  join's report `unrecorded`, why the record does not have its contact), say
   it with times in UTC: whole seconds in the line, with their fractions in
   the JSON's fields. When nothing is blocked, the report's status follows
   it: `ready`, `entry_refused` (exit 1), `not_in_session` or `entry_unknown`

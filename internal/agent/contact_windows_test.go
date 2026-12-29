@@ -14,7 +14,7 @@ import (
 // the record's lock; this one is another program's and holds none.
 func TestContactReplacedUnderAnOpenReader(t *testing.T) {
 	home := t.TempDir()
-	if err := saveContact(home, "", time.Time{}, time.Now, Contact{At: time.Now(), Outcome: contactLeft, Request: askLeave}); err != nil {
+	if err := saveContact(home, "", time.Time{}, time.Now, Contact{At: time.Now(), Outcome: contactLeft, Request: askLeave, Session: "s0"}); err != nil {
 		t.Fatal(err)
 	}
 	reader, err := os.Open(contactPath(home))

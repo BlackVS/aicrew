@@ -193,7 +193,10 @@ func TestJoinReportsItsLastEntry(t *testing.T) {
 	r := &skillsRun{supports: true, projects: []string{"alpha"}}
 	r.open = func(context.Context, string) (Conversation, error) {
 		if r.opened++; r.opened > 1 {
-			return Conversation{}, &Refusal{Code: "role_forbidden"}
+			// As the real opening, with join's contact beside the refusal.
+			return Conversation{Contact: func() (Contact, error) {
+				return Contact{At: time.Now(), Outcome: contactRefused, Request: askEntry, Code: "role_forbidden"}, nil
+			}}, &Refusal{Code: "role_forbidden"}
 		}
 		return Conversation{SessionID: "sess-1", Projects: r.projects, Close: func(context.Context) error { return nil }}, nil
 	}

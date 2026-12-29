@@ -1456,8 +1456,10 @@ same is in `hub_name` (`state`, `detail`, `session`). Two failures after
 the entry stop the join with a reason, and the home stays joined:
 
 - `name_not_ensured`: no name, because the route refused it or did not
-  answer. A rerun of join enters anew and asks again; a repeat answers the
-  name a first registration committed.
+  answer, or because aicrewd finally refused the read of the team's projects,
+  which join makes between its entry and the name. A rerun of join enters
+  anew and asks again; a repeat answers the name a first registration
+  committed.
 - `session_not_left`: the name was ensured, and the session join entered
   was not left. The name, the key and the binding stay; the step is
   `aicrew-agent session leave --home HOME`, then a rerun.

@@ -95,6 +95,10 @@ type Engine struct {
 	recorded string
 	// contacted is the time of the last contact this engine recorded.
 	contacted time.Time
+	// last is this engine's last contact, and lastUnrecorded why the home's
+	// record does not have it; nil when it does.
+	last           Contact
+	lastUnrecorded error
 	// pendingHandle is an entry's handle until bind gives it to aimem.
 	pendingHandle string
 	// asking is the entry or resume under way, as the contact's record

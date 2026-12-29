@@ -13,8 +13,8 @@ import (
 const (
 	// JoinEntryRefused: aicrewd refused the member's last entry.
 	JoinEntryRefused = "entry_refused"
-	// JoinNotInSession: the member holds no session, and nothing has asked
-	// aicrewd since whether it can enter.
+	// JoinNotInSession: the member holds no session, and no entry is
+	// recorded since.
 	JoinNotInSession = "not_in_session"
 	// JoinEntryUnknown: the record does not say whether the member can enter.
 	JoinEntryUnknown = "entry_unknown"
@@ -49,6 +49,9 @@ type EntryReport struct {
 	Code    string     `json:"code,omitempty"`
 	Cause   string     `json:"cause,omitempty"`
 	Due     *time.Time `json:"due,omitempty"`
+	// Unrecorded is why the home's record does not have join's last contact;
+	// check may then say something else than this report.
+	Unrecorded string `json:"unrecorded,omitempty"`
 	// Line is the report as check prints it, NextAction included.
 	Line       string `json:"line"`
 	NextAction string `json:"next_action,omitempty"`
@@ -105,20 +108,32 @@ func entryReport(home string, doc *agentDoc, now time.Time) *EntryReport {
 }
 
 // joinEntryReport is entryReport for a join that asked aicrewd itself: made
-// says it entered the team and left again, and err is why it could not
-// enter. What aicrewd answered this join is said from the answer, also when
-// it could not be recorded.
-func joinEntryReport(home string, doc *agentDoc, now time.Time, made bool, err error) *EntryReport {
-	if made {
-		at := now.UTC()
-		return &EntryReport{Status: JoinReady, Outcome: entryMade, At: &at, Request: askEntry,
+// says it entered the team and left again, and contact is its last contact
+// (Conversation.Contact). What aicrewd answered this join's entry is said
+// from that contact, with its time, also when it could not be recorded.
+func joinEntryReport(home string, doc *agentDoc, now time.Time, made bool, contact func() (Contact, error)) *EntryReport {
+	var last Contact
+	var unrecorded error
+	if contact != nil {
+		last, unrecorded = contact()
+	}
+	var r *EntryReport
+	switch {
+	case made:
+		at := last.At.UTC()
+		r = &EntryReport{Status: JoinReady, Outcome: entryMade, At: &at, Request: askEntry,
 			Line: "join entered the team and left it again at " + utcText(at)}
+	case last.Outcome == contactRefused && last.Request == askEntry:
+		r = contactReport(last, now, "")
+	default:
+		r = entryReport(home, doc, now)
 	}
-	c, ok := Contact{At: now, Request: askEntry}.failed(err, false)
-	if ok && c.Outcome == contactRefused && !errors.As(err, new(*entryEnded)) {
-		return contactReport(c.bounded(), now, "")
+	if unrecorded != nil {
+		r.Unrecorded = oneLine(unrecorded.Error(), maxRecordText)
+		r.Line += "; join's last contact with aicrewd, at " + utcText(last.At) + ", was not recorded (" + r.Unrecorded +
+			"): `aicrew-agent check` does not show it"
 	}
-	return entryReport(home, doc, now)
+	return r
 }
 
 func utcText(t time.Time) string { return t.UTC().Format(time.RFC3339) }

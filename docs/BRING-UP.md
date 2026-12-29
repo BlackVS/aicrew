@@ -525,7 +525,10 @@ session the home records or when it cannot enter: a line `hub name: not
 ensured by this join:` before the section says why. Join ends `blocked`
 with:
 - `name_not_ensured`: aicrewd refused the name or did not answer, with the
-  refusal's code and next action. The rerun asks again.
+  refusal's code and next action. Or it took join's entry and refused the
+  read of the team's projects, so join asked for no name. The rerun asks
+  again. Until it succeeds, join installs no service in this home and leaves
+  one that is installed as it is.
 - `session_not_left`: the name is ensured, and the session join entered
   was not left. The line names `aicrew-agent session leave --home HOME`
   first.
@@ -761,7 +764,7 @@ status says what it means:
 | Status | What the last contact says | What to do | Exit |
 |---|---|---|---|
 | `ready` | the launcher is in session | nothing | 0 |
-| `not_in_session` | the member left, its session ended, or it never entered; nobody has asked since whether it can enter | start the member when it should run | 0 |
+| `not_in_session` | the member left, its session ended, or it never entered; no entry is recorded since | start the member when it should run | 0 |
 | `entry_unknown` | aicrewd did not answer, a cause on this host stopped the launcher, or no launcher has reported since the next contact was due | read the `entry:` line; a restart of the member's service asks again at once | 0 |
 | `entry_refused` | aicrewd refused the member's last entry, with the refusal's code | the line's step, by a person; the running service then enters by itself | 1 |
 
@@ -781,8 +784,13 @@ HOME`. A `service start` changes nothing where the service already runs. A
 launcher whose session another start of the same agent took over adds nothing
 either: `check` keeps the older line, or says that no launcher has reported.
 Where the launcher could not write its record, on a full disk for example,
-`check` says that no launcher has reported or that no entry is recorded, and
-the launcher's log has the reason.
+`check` says that no launcher has reported or that no entry is recorded, or
+it goes on showing an older line, although aicrewd was asked since; the
+launcher's log has the reason. When join's own last contact is not in the
+record, join's `entry:` line says so, with the reason: `check` may then say
+something else than join did. A record that this release's launcher would not
+have written, such as one edited by hand, is `entry_unknown`, and the line
+names its file.
 
 **A service whose member is not let in keeps running** and asks again by
 itself. Its one model call is the check of the model when it starts; no later

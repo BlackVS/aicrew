@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -92,25 +93,64 @@ func (c Contact) bounded() Contact {
 	return c
 }
 
-// valid reports whether c is a line a launcher of this version writes.
+// localCauses are the causes on this host that each request can end in.
+var localCauses = map[string][]string{
+	askEntry:   {causeProof, causeBinding, causeRequest},
+	askResume:  {causeProof, causeBinding, causeRequest},
+	askRefresh: {causeHandle, causeRequest},
+	askLeave:   {causeRequest},
+}
+
+// valid reports whether c is a line a launcher of this version writes: the
+// combinations that the engine's requests can end in, and no other. The
+// codes of aicrewd are an open list, so only those are excluded that the
+// launcher itself acts on: invalid_token is never recorded, and a session
+// answered context_stale is ended, or a refresh of it resumed.
 func (c Contact) valid() bool {
-	if c.Version != 1 || c.At.IsZero() || !slices.Contains([]string{askEntry, askResume, askRefresh, askLeave}, c.Request) {
+	if c.Version != 1 || c.At.IsZero() || localCauses[c.Request] == nil ||
+		c.Code != "" && !codeText.MatchString(c.Code) || c.Session != "" && !sessionText.MatchString(c.Session) {
 		return false
 	}
-	code, cause, due := c.Code != "", c.Cause != "", !c.Due.IsZero()
+	// Only an entry that made no session is about none.
+	entry, made := c.Request == askEntry, c.Outcome == contactEntered || c.Cause == causeBinding
+	if held := c.Session != ""; held == (entry && !made) {
+		return false
+	}
+	if c.inSession() == c.Due.IsZero() || (c.Outcome == contactLocal) != (c.Cause != "") || c.Code == "invalid_token" {
+		return false
+	}
+	code, stale := c.Code != "", c.Code == "context_stale"
 	switch c.Outcome {
-	case contactEntered, contactRefreshed:
-		return !code && !cause && due && c.Due.After(c.At) && !c.Due.After(c.At.Add(maxDue))
+	case contactEntered:
+		return !code && (entry || c.Request == askResume) && c.dueInBounds()
+	case contactRefreshed:
+		return !code && c.Request == askRefresh && c.dueInBounds()
 	case contactLeft:
-		return !code && !cause && !due
-	case contactEnded, contactRefused:
-		return code && !cause && !due
+		return !code && c.Request == askLeave
+	case contactEnded:
+		return stale && (c.Request == askResume || c.Request == askLeave)
+	case contactRefused:
+		return code && (entry || !stale)
 	case contactRetrying:
-		return !cause && !due
+		return !(stale && c.Request == askRefresh)
 	case contactLocal:
-		return !code && !due && slices.Contains([]string{causeProof, causeBinding, causeHandle, causeRequest}, c.Cause)
+		return !code && slices.Contains(localCauses[c.Request], c.Cause)
 	}
 	return false
+}
+
+// dueInBounds says that the next contact is planned as Engine.contact does.
+func (c Contact) dueInBounds() bool {
+	return !c.Due.Before(c.At.Add(refreshFloor)) && !c.Due.After(c.At.Add(maxDue))
+}
+
+// file is the record's file for c. The reader takes no other bytes for c, so
+// a field twice, an unknown one or another spelling of a value is no record.
+// A release that adds a field therefore raises the version.
+func (c Contact) file() ([]byte, error) {
+	c.At, c.Due = c.At.UTC(), c.Due.UTC()
+	raw, err := json.MarshalIndent(c, "", "  ")
+	return append(raw, '\n'), err
 }
 
 // A write is tried contactTries times, contactPause apart: about a second
@@ -168,7 +208,7 @@ func saveContact(home, known string, own time.Time, now func() time.Time, c Cont
 // stageContact writes c to a file of its own beside the record. The path is
 // that of the file it made, also when it could not be written.
 func stageContact(dir string, c Contact) (string, error) {
-	raw, err := json.MarshalIndent(c, "", "  ")
+	raw, err := c.file()
 	if err != nil {
 		return "", err
 	}
@@ -179,7 +219,7 @@ func stageContact(dir string, c Contact) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	_, werr := tmp.Write(append(raw, '\n'))
+	_, werr := tmp.Write(raw)
 	return tmp.Name(), errors.Join(werr, tmp.Close())
 }
 
@@ -246,8 +286,8 @@ func (c Contact) inSession() bool {
 func (c Contact) outOfSession() bool { return !c.inSession() && c.Outcome != contactLeft }
 
 // loadContact reads the record; ok is false when there is none. The caller
-// holds the session record's lock. A file that is not a record of this
-// version is an error that names the path and never the content.
+// holds the session record's lock. A file that no launcher of this version
+// writes is an error that names the path and never the content.
 func loadContact(home string) (c Contact, ok bool, err error) {
 	path := contactPath(home)
 	fi, err := os.Lstat(path)
@@ -262,7 +302,10 @@ func loadContact(home string) (c Contact, ok bool, err error) {
 	if err != nil || json.Unmarshal(raw, &c) != nil {
 		return Contact{}, false, notRecord
 	}
-	if c = c.bounded(); !c.valid() {
+	if !c.valid() {
+		return Contact{}, false, notRecord
+	}
+	if own, err := c.file(); err != nil || !bytes.Equal(raw, own) {
 		return Contact{}, false, notRecord
 	}
 	return c, true, nil
@@ -271,20 +314,20 @@ func loadContact(home string) (c Contact, ok bool, err error) {
 // contact records c, whose time is now. A write that fails is logged once
 // and changes nothing else.
 func (e *Engine) contact(c Contact) {
-	c.At = e.Now().UTC()
+	now := e.Now()
+	// The record has this host's clock alone: a time read by the process
+	// also counts its running time, and the two part when the clock is set.
+	c = c.bounded()
+	c.At = now.UTC().Round(0)
 	if c.inSession() {
-		// The plan is never in the past, nor past the record's bound: a
-		// host clock far from aicrewd's makes such a plan.
+		// The wait is the one Run takes. The plan is never in the past, nor
+		// past the record's bound: a host clock far from aicrewd's makes such
+		// a plan.
 		at, _ := e.next()
-		c.Due = at.UTC()
-		if first := c.At.Add(refreshFloor); c.Due.Before(first) {
-			c.Due = first
-		}
-		if last := c.At.Add(maxDue); c.Due.After(last) {
-			c.Due = last
-		}
+		c.Due = c.At.Add(min(max(at.Sub(now), refreshFloor), maxDue))
 	}
 	err := saveContact(e.Cfg.Home, e.recorded, e.contacted, e.Now, c)
+	e.last, e.lastUnrecorded = c, err
 	if err == nil {
 		e.contacted = c.At
 	}

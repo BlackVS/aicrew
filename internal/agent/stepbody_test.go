@@ -187,6 +187,24 @@ func TestOtherStepBodiesGoOn(t *testing.T) {
 	if sent := send("offer", stepBodies["offer"]); len(sent) != 1 || sent[0] != "aimem get_task task-1 " {
 		t.Errorf("an offer: sent %q", sent)
 	}
+	unknown := strings.TrimSuffix(stepBodies["claim"], "}") + `,"unknown":1}`
+	if sent := send("claim", unknown); len(sent) != 1 || sent[0] != attemptsPath+"/claim "+unknown {
+		t.Errorf("a claim with an unknown field: sent %q", sent)
+	}
+	if sent := send("offer", unknown); len(sent) != 1 || sent[0] != "aimem get_task task-1 " {
+		t.Errorf("an offer with an unknown field: sent %q", sent)
+	}
+	for _, op := range []string{"offer", "claim"} {
+		for _, body := range []string{``, `{}`, `null`, `{"unknown":1}`} {
+			ans := s.Do(context.Background(), StepCall{Op: op, Body: json.RawMessage(body)})
+			if ans.Status != StepRefused || ans.Error == nil || ans.Error.Message != "The body names no task." {
+				t.Errorf("%s %q: %+v", op, body, ans)
+			}
+			if sent := crew.take(); len(sent) != 0 {
+				t.Errorf("%s %q: sent %q", op, body, sent)
+			}
+		}
+	}
 	const odd = `{"x":1,"x":2}`
 	for op := range localOps {
 		if sent := send(op, odd); len(sent) != 1 || sent[0] != path(op)+odd {

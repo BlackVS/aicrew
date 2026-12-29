@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -79,6 +81,22 @@ func TestAnOfferWhoseKeysAreNotAllReadGoesNowhere(t *testing.T) {
 		if err != nil || json.Unmarshal(line, &ans) != nil || ans.OK || ans.Status != StepRefused || ans.Error.Code != "invalid_request" {
 			t.Errorf("%s, on the socket: %v %s", name, err, line)
 			continue
+		}
+		idle(name)
+	}
+	// A request past the size bound is not read to its end, with a repeated
+	// field or without one.
+	long := `"x":"` + strings.Repeat("a", maxStepRequest) + `",` + good[1:]
+	for name, body := range map[string]string{"past the bound": `{` + long, "past the bound, repeat": `{"task":{},` + long} {
+		conn := dialStep(t, srv)
+		conn.SetDeadline(time.Now().Add(hangGuard))
+		go io.WriteString(conn, `{"version":1,"op":"offer","body":`+body+"}\n")
+		// The launcher closes with a part of the request unread, so a system
+		// may reset the connection instead of handing over the answer.
+		var ans StepAnswer
+		if err := json.NewDecoder(conn).Decode(&ans); errors.Is(err, os.ErrDeadlineExceeded) || (err == nil &&
+			(ans.Status != StepRefused || ans.Error == nil || ans.Error.Message != "The request could not be read.")) {
+			t.Errorf("%s: %+v %v", name, ans, err)
 		}
 		idle(name)
 	}

@@ -159,7 +159,7 @@ jobs:
         run: bash scripts/ci-gate.sh race ${{ matrix.pkg }}
       - name: go test -race (${{ matrix.pkg }})
         if: steps.gate.outputs.run == 'true'
-        run: go test -race -count=1 -timeout 20m ./internal/${{ matrix.pkg }}/
+        run: go test -race -count=1 -timeout 25m ./internal/${{ matrix.pkg }}/
 
   go-build:
     runs-on: ubuntu-latest

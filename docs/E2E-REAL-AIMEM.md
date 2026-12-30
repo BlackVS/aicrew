@@ -332,6 +332,9 @@ run file, which is never copied to the artifacts.
   - **A proof replayed after its step settled** is refused.
   - **After a member resumes to a new generation,** its old proof is refused,
     and the new generation may not continue the old generation's offer.
+    Its recoveries only report that the outcome is unknown, and end the
+    record as not committed in one of the three orders that
+    `docs/E2E-PILOT-SIM.md` names for F5-resume.
     The resume ended that offer's proof, so aicrewd settles the offer not
     committed within 45 s and the worker's capacity is free.
   - **aicrewd's coordination answer delayed past aimem's 2 s call budget** is

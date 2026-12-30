@@ -374,6 +374,7 @@ trusts a caller it is given, and a test enforces that.
 | `POST /v1/crew/attempts/{id}/review`, `/confirm-delivery`, `/finalize` | `Authorization: Bearer` session token | Review the latest result, confirm its delivery, or begin finalizing it as `DONE`. |
 | `POST /v1/crew/attempts/{id}/work` | `Authorization: Bearer` session token | Begin, or supersede, the holder's work update: block, submit or resume. |
 | `POST /v1/crew/attempts/{id}/settle` | `Authorization: Bearer` session token | Settle a step through aimem's read scope. |
+| `POST /v1/crew/steps/end`, empty body or `{}`, with the begin's `Idempotency-Key` | `Authorization: Bearer` session token | What became of the step begun under that key ("Attempt steps", "The end of a step"). |
 | `POST /v1/crew/attempts/{id}/handoff`, JSON `{"handoff"}`; `GET` the same path | `Authorization: Bearer` session token | Replace, or read, the worker's handoff kept on its attempt ("The attempt's handoff"); the attempt's worker only. Reply: `attempt_id`, `updated_at`, and on a read `handoff`. |
 | `GET /v1/crew/inbox?limit=N` | `Authorization: Bearer` session token | Deliver the member's oldest unacknowledged messages, at most N (1 to 100, default 20) and at most 128 KiB of JSON (always at least one), and record the delivery of those returned ("Inbox, receipts and audit"). Reply: `messages`. |
 | `POST /v1/crew/inbox/ack`, JSON `{"ids"}`, with `Idempotency-Key` | `Authorization: Bearer` session token | Acknowledge messages delivered to the member. Reply: `acknowledged`, `already`. A message never delivered to it is `409 message_not_delivered`. |
@@ -597,6 +598,13 @@ begin needs an `Idempotency-Key`; settle does not.
     - **After a resume.** The same holds for a retry from the same agent's
       resumed session. The input is the step's intent, without the acting
       session and generation.
+    - **In a new session.** A begin key is its agent's in every session. An
+      offer or a claim sent again from a session that the agent entered
+      anew begins no second attempt: it is refused with `409
+      attempt_state`, whether the first one is pending or settled. The
+      agent learns what became of it with "The end of a step". A launcher
+      from before that route does not ask: after a lost reply and then a
+      new session, it keeps its record of the step until it is upgraded.
     - **The replacement proof** names the current generation. It is issued
       only while that session still acts the step by its fact kind's rule,
       checked in the replacement's transaction: otherwise `403
@@ -727,6 +735,36 @@ begin needs an `Idempotency-Key`; settle does not.
       the way out.
   - Without a configured read scope (`read_token_file`), every settle
     answers `202`: no report is ever trusted.
+- **The end of a step.** `POST /v1/crew/steps/end`, with an empty body or
+  `{}` and a begin's `Idempotency-Key`: the agent asks what became of the
+  step it began under that key, in any of its sessions. A client needs it
+  when the answer to a begin was lost and the begin's replay is refused.
+  - `{"state": "not_begun"}`: the agent began no step under the key. The
+    same transaction closes the key: every begin of that agent under it, in
+    any session, is refused with `409 key_closed` from then on, one that was
+    already on its way included. Asking again answers the same.
+  - `{"state": "pending", "attempt_id", "request_key", "operation"}`: the
+    step is not settled. The client settles it. A key of a work update that
+    a later one superseded is pending as long as the update is.
+  - `{"state": "settled", "attempt_id", "request_key", "operation",
+    "outcome", "worker_paused"?}`: the step settled, with the `outcome` and
+    the `worker_paused` that its settle answers.
+  - Only `not_begun` writes anything.
+  - aicrewd reads no receipt of another agent; an agent is answered only
+    about its own key. A step that another agent began under an equal key is
+    neither shown nor changed, and that agent's begins under it go on.
+  - Two steps of an agent can stand under one key in two ways. A store that
+    an earlier aicrewd wrote can hold an offer or a claim begun in two
+    sessions. And a client can use one key for two different begins, of two
+    operations or of one operation on two attempts: each begins its own
+    step. `aicrew-agent` makes a new key for each step. In both ways the
+    pending step is answered, else the newest that committed, else the
+    newest.
+  - A begin without a pending state and without a recorded outcome, which
+    no command makes, is `404 step_unknown`. No answer and no refusal
+    repeats the key.
+  - An aicrewd without this route answers `404` with the code `not_found`.
+    The client then keeps what it knows of the step.
 - **Refusals** use the envelope above. The step routes add these codes to
   the session API's:
   - `403 attempt_forbidden`: not the session's team, or not its role for
@@ -739,7 +777,8 @@ begin needs an `Idempotency-Key`; settle does not.
     roles", "The attempt's repository");
   - `409` for `agent_busy`, `attempt_state`, `offer_expired`,
     `offer_declined`, `offer_stale`, `instruction_mismatch`,
-    `delivery_unconfirmed`, `supersede_limit` and `step_settled`;
+    `delivery_unconfirmed`, `supersede_limit`, `step_settled` and
+    `key_closed` (begins only: "The end of a step");
   - `404 step_unknown`: no step of the attempt has that request key;
   - the retryable `503 outcome_unknown`, with `Retry-After`: the read scope
     did not answer, or showed a receipt that is not the step's.

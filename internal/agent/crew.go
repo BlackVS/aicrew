@@ -285,6 +285,41 @@ func (c *Crew) SettleStep(ctx context.Context, token, attemptID, requestKey stri
 	return set, nil
 }
 
+// EndStep asks for the end of the step begun under beginKey. An answer that
+// is none of the three in full is a *TransportError.
+func (c *Crew) EndStep(ctx context.Context, token, beginKey string) (StepEnd, error) {
+	var reply struct {
+		State        string `json:"state"`
+		AttemptID    string `json:"attempt_id"`
+		RequestKey   string `json:"request_key"`
+		Operation    string `json:"operation"`
+		Outcome      string `json:"outcome"`
+		WorkerPaused string `json:"worker_paused"`
+	}
+	if err := c.do(ctx, http.MethodPost, "/v1/crew/steps/end", "application/json", beginKey, token, []byte("{}"), &reply); err != nil {
+		return StepEnd{}, err
+	}
+	end := StepEnd{State: reply.State, AttemptID: reply.AttemptID, RequestKey: reply.RequestKey, Operation: reply.Operation,
+		Outcome: reply.Outcome}
+	if w := reply.WorkerPaused; w == pausedByTeam || w == pausedByMember {
+		end.WorkerPaused = w
+	}
+	named := attemptIDShape(end.AttemptID) && end.RequestKey != "" && end.Operation != ""
+	ok := false
+	switch end.State {
+	case stepNotBegun:
+		ok = end == StepEnd{State: stepNotBegun}
+	case stepStillPending:
+		ok = named && end.Outcome == ""
+	case stepHasSettled:
+		ok = named && (end.Outcome == "committed" || end.Outcome == "refused" || end.Outcome == "not_committed")
+	}
+	if !ok {
+		return StepEnd{}, &TransportError{Err: errors.New("the reply about the step's end is incomplete")}
+	}
+	return end, nil
+}
+
 // scrub keeps a transport error's kind without the request line; Go's URL
 // errors quote the URL, which carries no secret here, but nothing else is
 // needed.

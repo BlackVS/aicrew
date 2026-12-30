@@ -29,6 +29,11 @@ func (b blockedCrew) BeginStep(ctx context.Context, _, _, path string, _ []byte)
 	return Step{}, "", b.wait(ctx, path)
 }
 
+func (b blockedCrew) EndStep(ctx context.Context, _, _ string) (StepEnd, error) {
+	<-ctx.Done()
+	return StepEnd{}, ctx.Err()
+}
+
 func (b blockedCrew) SettleStep(ctx context.Context, _, _, _ string, _ StepReport) (Settlement, error) {
 	return Settlement{}, b.wait(ctx, "settle")
 }
@@ -51,6 +56,14 @@ func (b blockedCrew) GetTask(ctx context.Context, _, id string) (TaskDoc, error)
 
 func (b blockedCrew) Read(ctx context.Context, _, path string) (json.RawMessage, error) {
 	return nil, b.wait(ctx, path)
+}
+
+// readyTasks is a blockedCrew whose task reads are answered at once, even
+// after Close began: every task is READY and depends on nothing.
+type readyTasks struct{ blockedCrew }
+
+func (readyTasks) GetTask(context.Context, string, string) (TaskDoc, error) {
+	return TaskDoc{Revision: 3, Fields: map[string]json.RawMessage{"state": json.RawMessage(`"READY"`)}}, nil
 }
 
 // closeServer is a step server of its own home over a blockedCrew.
@@ -105,6 +118,34 @@ func dialStep(t *testing.T, srv *StepServer) net.Conn {
 	return conn
 }
 
+// askRead sends c on a connection of its own and returns once the server has
+// read the whole request: a pipe keeps nothing, so the write to it ends only
+// then. A Close that begins after that never meets c as an unread request.
+func askRead(t *testing.T, srv *StepServer, c StepCall) <-chan StepAnswer {
+	t.Helper()
+	peer, conn := net.Pipe()
+	t.Cleanup(func() { peer.Close() })
+	peer.SetDeadline(time.Now().Add(hangGuard))
+	srv.wg.Go(func() { srv.serve(conn) })
+	c.Version = 1
+	line, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peer.Write(append(line, '\n')); err != nil {
+		t.Fatalf("%s: the request was not read: %v", c.Op, err)
+	}
+	got := make(chan StepAnswer, 1)
+	go func() {
+		var ans StepAnswer
+		if err := json.NewDecoder(peer).Decode(&ans); err != nil {
+			ans = StepAnswer{Status: "no answer: " + err.Error()}
+		}
+		got <- ans
+	}()
+	return got
+}
+
 // Close returns while a peer still holds an unfinished request, whether it
 // sent a part of it or nothing, and the peer reads that nothing was done. A
 // part that the launcher had not read yet when it closed makes some systems
@@ -140,23 +181,14 @@ func TestCloseEndsAnUnfinishedRequest(t *testing.T) {
 // is a second caller that waits for the step lock.
 func TestCloseAnswersTheStepInProgress(t *testing.T) {
 	srv, crew := closeServer(t)
-	answers := make(chan StepAnswer, 2)
-	call := func(c StepCall) {
-		ans, err := CallStep(context.Background(), srv.home, c)
-		if err != nil {
-			ans = StepAnswer{Status: "no answer: " + err.Error()}
-		}
-		answers <- ans
-	}
-	go call(StepCall{Op: "work", AttemptID: "att-1", TaskID: "task-1", Body: json.RawMessage(`{"intent":"resume"}`)})
+	first := askRead(t, srv, StepCall{Op: "work", AttemptID: "att-1", TaskID: "task-1", Body: json.RawMessage(`{"intent":"resume"}`)})
 	if path := <-crew.asked; path != attemptsPath+"/att-1/work" {
 		t.Fatalf("aicrewd was asked %s", path)
 	}
-	go call(StepCall{Op: "attempts"})
-	waitFor(t, "the second caller to wait", func() bool { return srv.connected() == 2 })
+	second := askRead(t, srv, StepCall{Op: "attempts"})
 	closes(t, srv)
-	for range 2 {
-		if ans := <-answers; ans.Status != StepFailed || ans.Error == nil || ans.Error.Code != "unavailable" {
+	for _, got := range []<-chan StepAnswer{first, second} {
+		if ans := <-got; ans.Status != StepFailed || ans.Error == nil || ans.Error.Code != "unavailable" {
 			t.Fatalf("an interrupted caller's answer: %+v", ans)
 		}
 	}
@@ -190,36 +222,21 @@ func records(t *testing.T, srv *StepServer, want ...string) {
 
 // A reservation step that waits for the one before it when the launcher
 // closes is not begun: nothing of it is recorded or sent to aicrewd, and its
-// caller is told so, an offer too. The step in progress keeps its record.
+// caller is told so. The step in progress keeps its record. The offer's
+// dependencies are read here, so that it too comes as far as its begin; a
+// read that Close cuts is TestCloseBeginsNoStepItInterruptsBefore's.
 func TestCloseBeginsNoWaitingStep(t *testing.T) {
 	srv, crew := closeServer(t)
-	call := func(c StepCall) StepAnswer {
-		ans, err := CallStep(context.Background(), srv.home, c)
-		if err != nil {
-			return StepAnswer{Status: "no answer: " + err.Error()}
-		}
-		return ans
-	}
-	first := make(chan StepAnswer, 1)
-	go func() {
-		first <- call(StepCall{Op: "work", AttemptID: "att-1", TaskID: "task-1", Body: json.RawMessage(`{"intent":"resume"}`)})
-	}()
+	srv.driver.Aimem = readyTasks{crew}
+	first := askRead(t, srv, StepCall{Op: "work", AttemptID: "att-1", TaskID: "task-1", Body: json.RawMessage(`{"intent":"resume"}`)})
 	<-crew.asked
-	type answer struct {
-		op  string
-		ans StepAnswer
-	}
-	waiting := make(chan answer, len(stepBodies))
+	waiting := map[string]<-chan StepAnswer{}
 	for op, body := range stepBodies {
-		go func() {
-			waiting <- answer{op, call(StepCall{Op: op, AttemptID: "att-2", TaskID: "task-1", Body: json.RawMessage(body)})}
-		}()
+		waiting[op] = askRead(t, srv, StepCall{Op: op, AttemptID: "att-2", TaskID: "task-1", Body: json.RawMessage(body)})
 	}
-	waitFor(t, "every caller to be served", func() bool { return srv.connected() == 1+len(stepBodies) })
 	closes(t, srv)
-	for range stepBodies {
-		a := <-waiting
-		notBegunAnswer(t, a.op, a.ans)
+	for op, got := range waiting {
+		notBegunAnswer(t, op, <-got)
 	}
 	if ans := <-first; ans.Error == nil || ans.Error.Message == notBegun().Error.Message {
 		t.Errorf("the step in progress: %+v %+v", ans, ans.Error)
@@ -227,10 +244,7 @@ func TestCloseBeginsNoWaitingStep(t *testing.T) {
 	records(t, srv, attemptsPath+"/att-1/work")
 	close(crew.asked)
 	for what := range crew.asked {
-		// The offer's own read, whose context has ended.
-		if what != "get_task task-1" {
-			t.Errorf("a waiting step asked %q", what)
-		}
+		t.Errorf("a waiting step asked %q", what)
 	}
 }
 

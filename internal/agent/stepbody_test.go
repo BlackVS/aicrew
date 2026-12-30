@@ -42,6 +42,10 @@ func (c *silentCrew) BeginStep(_ context.Context, _, _, path string, body []byte
 	return Step{}, "", c.got(path, body)
 }
 
+func (c *silentCrew) EndStep(context.Context, string, string) (StepEnd, error) {
+	return StepEnd{}, &TransportError{Err: errors.New("no answer")}
+}
+
 func (c *silentCrew) SettleStep(context.Context, string, string, string, StepReport) (Settlement, error) {
 	return Settlement{}, c.got("settle", nil)
 }

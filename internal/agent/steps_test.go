@@ -498,7 +498,7 @@ func TestDriverRecovers(t *testing.T) {
 			}
 			beginKey, stepKey := pending[0].BeginKey, pending[0].Step.RequestKey
 			s.d.crash = nil
-			results, err := s.d.Recover(context.Background())
+			results, err := s.recovers(t)
 			if err != nil || len(results) != 1 || !results[0].Settled || results[0].Outcome != "committed" ||
 				results[0].RequestKey != stepKey {
 				t.Fatalf("recover: %+v %v", results, err)
@@ -527,7 +527,7 @@ func TestDriverRecovers(t *testing.T) {
 	if err := s.d.save(p); err != nil {
 		t.Fatal(err)
 	}
-	results, err := s.d.Recover(context.Background())
+	results, err := s.recovers(t)
 	if err != nil || len(results) != 1 || !results[0].Settled || results[0].Report.Outcome != "committed" {
 		t.Fatalf("recover a begin: %+v %v", results, err)
 	}
@@ -574,7 +574,7 @@ func TestDriverKeepsAPendingStep(t *testing.T) {
 		t.Fatalf("the pending record: %v %v", pending, err)
 	}
 	sends := len(s.mutations(t))
-	results, err := s.d.Recover(context.Background())
+	results, err := s.recovers(t)
 	if err != nil || len(results) != 1 || results[0].Settled || results[0].RequestKey != r.RequestKey {
 		t.Fatalf("recover: %+v %v", results, err)
 	}
@@ -730,7 +730,8 @@ func TestDriverRefusesMismatchedEvidence(t *testing.T) {
 }
 
 // A begin aicrewd refuses keeps no record: nothing began, and a restart must
-// not be held up by it. Recover finishes the other steps past a failing one.
+// not be held up by it. Recover ends the record of such a begin, and
+// finishes the other steps.
 func TestDriverDropsARefusedBegin(t *testing.T) {
 	s := setupSteps(t, store.RoleIndependent)
 	s.claimed(t)
@@ -742,7 +743,7 @@ func TestDriverDropsARefusedBegin(t *testing.T) {
 	if p, _ := s.d.Pending(); len(p) != 0 {
 		t.Fatalf("a refused begin kept a record: %v", p)
 	}
-	// A record whose begin fails for good sits beside one that recovers.
+	// A record whose begin is refused for good sits beside one that recovers.
 	bad := &pendingStep{BeginKey: "step-00000000000000000000000000000001",
 		Request: s.request(t, attemptsPath+"/claim", s.claimBody()), Phase: PhaseBegin}
 	if err := s.d.save(bad); err != nil {
@@ -751,12 +752,12 @@ func TestDriverDropsARefusedBegin(t *testing.T) {
 	s.setFault(t, "update", "3:task_conflict")
 	id := s.attemptOfTask(t)
 	s.work(t, id, "block", "waiting") // a refused update: recorded, pending
-	results, err := s.d.Recover(context.Background())
-	if !errors.As(err, &ref) || ref.Code != "task_busy" || len(results) != 1 {
-		t.Fatalf("recover past a failing step: %+v %v", results, err)
+	results, err := s.recovers(t)
+	if err != nil || len(results) != 2 || results[0].Outcome != stepNotBegun || results[1].Settled {
+		t.Fatalf("recover past a refused begin: %+v %v", results, err)
 	}
-	if p, _ := s.d.Pending(); len(p) != 2 {
-		t.Fatalf("records after recovery: %d, want the refused begin's and the pending update's", len(p))
+	if p, _ := s.d.Pending(); len(p) != 1 || p[0].BeginKey == bad.BeginKey {
+		t.Fatalf("records after recovery: %v, want the pending update's", p)
 	}
 }
 
@@ -792,7 +793,7 @@ func TestDriverKeepsALostBeginThroughARefusal(t *testing.T) {
 	}
 	token := s.e.token
 	s.e.token = "acs1_" + strings.Repeat("0", 43) // a token aicrewd refuses
-	_, err := s.d.Recover(ctx)
+	_, err := s.recovers(t)
 	var ref *Refusal
 	if !errors.As(err, &ref) || ref.Code != "invalid_token" {
 		t.Fatalf("recover with a lapsed token: %v", err)
@@ -801,42 +802,10 @@ func TestDriverKeepsALostBeginThroughARefusal(t *testing.T) {
 		t.Fatalf("the lost begin's record was dropped: %v", pending)
 	}
 	s.e.token = token
-	results, err := s.d.Recover(ctx)
+	results, err := s.recovers(t)
 	if err != nil || len(results) != 1 || !results[0].Settled || results[0].Outcome != "committed" {
 		t.Fatalf("recover the lost begin: %+v %v", results, err)
 	}
-}
-
-// A begin recorded before aicrewd refused a repeated field (server,
-// decodeStrict) is refused at each replay, and its record stays: nothing but
-// the file's removal ends it. The member's next step goes through.
-func TestDriverGoesOnPastARefusedOddBody(t *testing.T) {
-	ctx := context.Background()
-	s := setupSteps(t, store.RoleIndependent)
-	req := s.request(t, attemptsPath+"/claim", s.claimBody())
-	req.Body = append(json.RawMessage(`{"expected_revision":null,`), req.Body[1:]...)
-	odd := &pendingStep{BeginKey: "step-00000000000000000000000000000003", Request: req, Phase: PhaseBegin}
-	if err := s.d.save(odd); err != nil {
-		t.Fatal(err)
-	}
-	refused := func(when string) {
-		t.Helper()
-		results, err := s.d.Recover(ctx)
-		var ref *Refusal
-		if !errors.As(err, &ref) || ref.Code != "invalid_request" || !strings.Contains(ref.Message, "names a field twice") || len(results) != 0 {
-			t.Fatalf("recover %s: %+v %v", when, results, err)
-		}
-		if p, _ := s.d.Pending(); len(p) != 1 || p[0].BeginKey != odd.BeginKey {
-			t.Fatalf("the records %s: %v", when, p)
-		}
-	}
-	refused("first")
-	id := s.claimed(t)
-	body := map[string]string{"intent": "block", "detail": "waiting"}
-	if res, err := s.run(t, attemptsPath+"/"+id+"/work", body); err != nil || !res.Settled || res.Outcome != "committed" {
-		t.Fatalf("the next step: %+v %v", res, err)
-	}
-	refused("after the next step")
 }
 
 // The fake refuses a transfer that does not name the current hold at its
@@ -946,7 +915,7 @@ func TestDriverRecoversAcrossResume(t *testing.T) {
 
 			s.d.crash = nil
 			s.restart(t)
-			results, err := s.d.Recover(ctx)
+			results, err := s.recovers(t)
 			if err != nil || len(results) != 1 || !results[0].Settled || results[0].Outcome != "committed" ||
 				results[0].RequestKey != stepKey {
 				t.Fatalf("recover after the restart: %+v %v", results, err)

@@ -29,12 +29,19 @@ const opSupersedeUpdate = "attempt.supersede_update"
 // supersededKey reports whether key is a superseded alias of attempt's
 // pending update step.
 func (s *Store) supersededKey(ctx context.Context, attemptID, key string) (bool, error) {
-	var n int
+	var alias bool
 	err := s.snapshot(ctx, func(q querier) error {
-		return q.QueryRowContext(ctx, `SELECT COUNT(*) FROM superseded_updates WHERE attempt_id = ? AND request_key = ?`,
-			attemptID, key).Scan(&n)
+		var err error
+		alias, err = isSuperseded(ctx, q, attemptID, key)
+		return err
 	})
-	if err != nil {
+	return alias, err
+}
+
+func isSuperseded(ctx context.Context, q querier, attemptID, key string) (bool, error) {
+	var n int
+	if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM superseded_updates WHERE attempt_id = ? AND request_key = ?`,
+		attemptID, key).Scan(&n); err != nil {
 		return false, fmt.Errorf("read superseded keys: %w", err)
 	}
 	return n > 0, nil

@@ -335,6 +335,11 @@ H2	e2e/pilotsim/faults.sh	store_copy "$CYC/peek" && python3 "$SIM/cases.py" pinn
 H2	e2e/pilotsim/faults.sh	store_copy "$CYC/peek" || fail "no stable copy of aicrewd's store"
 H2	e2e/pilotsim/faults.sh	lost() { store_copy "$CYC/peek" && python3 "$SIM/cases.py" lost "$CYC/peek" "$TASK" "$1"; }
 H2	e2e/pilotsim/faults.sh	lost "$1" || return 1
+H2	e2e/pilotsim/faults.sh	doc hub /home/aimem hub-grant -set "SERVICE=$peer" -set "PROJECT=$PROJECT" -set HUB_URL=https://sim-aimem:8440 -set ADMIN_TOKEN_FILE=/home/aimem/admin.token -add "--hub-ca-file FILE" -set FILE=/sim/tls/ca.pem >/dev/null || fail "case $CYCLE: aimem identity team grant"
+H2	e2e/pilotsim/faults.sh	doc op $OPS_HOME team-setup -set "PROJECT=$PROJECT" > "$CYC/grant-back.txt" || fail "case $CYCLE: aicrew team setup"
+H2	e2e/pilotsim/faults.sh	python3 "$SIM/bringup.py" granted "$CYC/grant-back.txt" "$TEAM" || fail "case $CYCLE: the project's grant is not back ($CYC/grant-back.txt)"
+H2	e2e/pilotsim/faults.sh	identity team revoke --peer "$peer" --team-id "$TEAM_ID" --project "$PROJECT" > "$CYC/grant-revoke.txt" || fail "case $CYCLE: aimem identity team revoke"
+H2	e2e/pilotsim/faults.sh	python3 "$SIM/cases.py" not_asked "$CYC/facts.json" || fail "case F2-grant: without its fault, aicrewd was asked for the end of a step"
 H2	e2e/pilotsim/faults.sh	wait "$pid" || true
 H2	e2e/pilotsim/faults.sh	faulted F4-second "the independent member claims the offered task" || new_task F4-second-control
 H2	e2e/pilotsim/faults.sh	faulted F4-busy "the coordinator offers a second task to the worker, whose offer is open" || must coordinator withdraw busy-free '{}' --attempt "$offered" --task "$first"

@@ -3957,26 +3957,57 @@ the step with aimem's reason, and nothing is sent.
   - a step aimem has not answered begins again under the same key, for a
     replacement proof, then is sent;
   - a step aimem answered is settled;
-  - a first begin that aicrewd refuses (not retryably) keeps no record, but
-    a refusal during recovery keeps it, because a lost begin may have
-    committed.
+  - a first begin that aicrewd refuses (not retryably) keeps no record. A
+    refusal during recovery says nothing about an earlier begin whose answer
+    was lost, so the launcher asks aicrewd, by the begin key, what became of
+    the step (`docs/CREW-CONTRACT.md`, "The end of a step").
 
-  A record that aicrewd refuses at every recovery stays until its file is
-  removed; no command removes it. One such record is a step whose begin was
-  interrupted, or not yet answered by aimem, before an upgrade of aicrewd to
-  the version that refuses a body with a field named twice or spelled in
-  another case, when the step's body has one. The launcher logs `a recorded
-  step is not finished` at each start, `step recover` answers `failed` with the
-  code `invalid_request`, and `step pending` lists the record. The launcher
-  goes on with the member's later steps. If the record is a `submit` in the
-  phase `begun`, and a later submit of the same attempt is refused with
-  `attempt_state`, the launcher answers that it is submitting the attempt
-  already, which is then not true.
+  The launcher asks at most once for each record in each recovery, when
+  aicrewd refuses the begin of a record without a step, or the settle of a
+  record, and the refusal is final. A refused session token is not: it says
+  nothing about the step, and the record waits for the next recovery. By the
+  answer:
+  - the step never began: the record is removed, and `step recover` says so
+    with aicrewd's refusal (`refused`). aicrewd accepts no later begin under
+    that key, so a request still on its way begins nothing. Begin the step
+    again only if it is still wanted;
+  - the step settled: the record is removed, and the outcome is told as
+    after a settle;
+  - the step is pending: the launcher records the attempt and the request
+    key and settles it. If aicrewd takes no settle from this session either,
+    as after the member left the attempt's team, the record stays
+    (`pending`), and a recovery after aicrewd has settled the step ends it.
+
+  Otherwise the record is kept, `step recover` answers `failed` with the
+  refusal's code, and `next_action` says why:
+  - aicrewd could not be asked, or its answer was not complete: the next
+    recovery asks again;
+  - this aicrewd is older than the question: upgrade it, and the next
+    recovery asks again;
+  - aicrewd has the begin but no outcome of it, or answers about another
+    attempt or request than the recorded one. No command makes the first.
+    The second needs two faults together, and a store that an aicrewd from
+    before this question wrote: one key that began a step in each of two
+    sessions, and a refused settle of the first. Asking again does not
+    help while the cause lasts, and the record stays until a person removes
+    its file.
+
+  A kept record does not hold up the others, nor the member's later steps.
+  The launcher logs each record that a recovery ended or kept by its route
+  and task, with the outcome, the refusal's code, the error or `pending`,
+  and never by its begin key. When a record's file cannot be read,
+  replaced or removed, the error names the operation and the system's
+  reason, not the file, whose name is the key; `aicrew-agent step pending`
+  shows the member the whole record, its key included. While a record of a
+  `submit` that has begun is kept, a later submit of the same attempt that
+  is refused with `attempt_state` is answered as if the first were still in
+  flight.
 - **Answers.** `step` prints one JSON answer, whose fields are `ok`,
   `status`, `result`, and `error` with `code`, `message`, `retryable` and
   `next_action`. Its exit codes:
   - 0: `done`, committed or answered;
-  - 3: `refused`, by aicrewd or aimem, or settled as not committed;
+  - 3: `refused`, by aicrewd or aimem, settled as not committed, or found
+    by a recovery never to have begun;
   - 4: `pending`, recorded but not settled; run `step recover` later;
   - 1: `failed`, meaning no launcher, or aicrewd, aimem or the channel
     failed;

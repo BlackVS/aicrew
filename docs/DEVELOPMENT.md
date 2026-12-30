@@ -3964,7 +3964,9 @@ the step with aimem's reason, and nothing is sent.
 
   The launcher asks at most once for each record in each recovery, when
   aicrewd refuses the begin of a record without a step, or the settle of a
-  record, and the refusal is final. By the answer:
+  record, and the refusal is final. A refused session token is not: it says
+  nothing about the step, and the record waits for the next recovery. By the
+  answer:
   - the step never began: the record is removed, and `step recover` says so
     with aicrewd's refusal (`refused`). aicrewd accepts no later begin under
     that key, so a request still on its way begins nothing. Begin the step
@@ -3983,9 +3985,11 @@ the step with aimem's reason, and nothing is sent.
   - this aicrewd is older than the question: upgrade it, and the next
     recovery asks again;
   - aicrewd has the begin but no outcome of it, or answers about another
-    attempt or request than the recorded one. No command of the product
-    makes either. Asking again does not change it, and the record stays
-    until a person removes its file.
+    attempt or request than the recorded one. No command makes the first.
+    The second needs two faults together: one key that began a step in each
+    of two sessions, and a refused settle of the first. Asking again does not
+    help while the cause lasts, and the record stays until a person removes
+    its file.
 
   A kept record does not hold up the others, nor the member's later steps.
   The launcher logs each record that a recovery ended or kept by its route

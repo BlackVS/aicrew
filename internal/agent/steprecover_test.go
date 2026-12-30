@@ -457,3 +457,22 @@ func TestALateBeginAfterTheRecovery(t *testing.T) {
 		t.Fatalf("the late begin: %v, attempts %v", err, s.attemptIDs(t))
 	}
 }
+
+// The step that aicrewd named is recorded before its settle, so a settle
+// without a final answer leaves the next recovery only the settle to do.
+func TestRecoverRecordsTheNamedStepBeforeItsSettle(t *testing.T) {
+	s := setupSteps(t, store.RoleIndependent)
+	st, id := s.lost(t, s.recorded(t, lostKey))
+	crew := s.ending()
+	crew.begin = refusedForGood
+	crew.settle = &Refusal{Status: 503, Code: "outcome_unknown", Message: "The read scope did not answer.", Retryable: true}
+	s.recovery(t, StepFailed, 1, "outcome_unknown")
+	if p, err := s.d.Pending(); err != nil || p[0].AttemptID != id || p[0].Step == nil || p[0].Step.RequestKey != st.RequestKey {
+		t.Fatalf("the record: %+v %v", p[0], err)
+	}
+	crew.settle = nil
+	s.recovery(t, StepPending, 1)
+	if crew.asked != 1 {
+		t.Fatalf("asked %d times", crew.asked)
+	}
+}

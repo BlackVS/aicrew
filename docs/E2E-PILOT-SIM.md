@@ -137,7 +137,7 @@ makes it itself, or the script adds the case that does.
 | M1 | 3 min 45 s | nothing |
 | P1 | 8 min 31 s | nothing |
 | F1 | 8 min 25 s | nothing |
-| F2 | 6 min 43 s | nothing |
+| F2 | 6 min 43 s | an offer with a process pin; it makes one when the store has none |
 | F3 | 8 min 06 s | an offer with a process pin; it makes one when the store has none |
 | F4 | 3 min 21 s | an offer with a process pin; it makes one when the store has none |
 | F5 | 4 min 23 s | an offer with a process pin; it makes one when the store has none |
@@ -1828,7 +1828,7 @@ member.
 
 ### The direct steps
 
-F2-settle, F3-launcher, F4 and F5 take steps themselves, as b4's harness
+F2-grant, F2-settle, F3-launcher, F4 and F5 take steps themselves, as b4's harness
 does, rather than through a member's turn. The runner runs `aicrew-agent
 step` in a member's container, with the step's body on its standard input,
 and keeps its answer and exit as facts of the case. Both scripted members
@@ -1866,6 +1866,7 @@ with the scenario `submit_itself` and submits before its review, as where
 | F1-update-reply | | reply | the worker's next submit superseded the pending one; the receipt reconciled it; the task is in REVIEW |
 | F1-finalize-request | the same for the worker's finalize, after the coordinator's launcher confirmed the delivery | request | the finalize settled not committed; the attempt is still accepted, the task in REVIEW |
 | F1-finalize-reply | | reply | the worker finalized again; the receipt reconciled the finalize; the task is DONE |
+| F2-grant | `sim-px-crew` drops the reply to the coordinator's offer, and the hub's admin ends the project's grant before the recovery | grant | aicrewd refused the replayed begin; `step recover` asked it once what became of the step (`POST /v1/crew/steps/end`), heard that it is pending, and settled it; the offer was never sent, so its one attempt closed as not committed, and a second `step recover` left no step recorded |
 | F2-begin | `sim-px-crew` drops the reply to the offer's begin | begin | the coordinator saw the step fail, and `step recover` replayed the begin to the one attempt the lost reply began |
 | F2-settle | `sim-px-crew` drops the reply to the settle of `sim-indep`'s claim | settle | the claim saw its settle fail; `step recover` settled it, once: the attempt runs, with one committed claim and no step left recorded |
 | F3-launcher | `sim-indep`'s container is killed after aimem committed its claim, before the settle | launcher | aicrewd's reconciler settled the claim within 45 seconds, and the attempt runs; the restarted launcher has no step recorded |
@@ -1902,6 +1903,13 @@ container events from the kill on are kept in
 service's health after the start. `bash e2e/pilotsim/restart_test.sh`
 tests the helper with stand-ins, and CI runs it.
 
+F2-grant comes before F2's own task is filed, because a grant that ends
+blocks every open attempt of the project. The proxies log no bodies, so its
+check reads aicrewd's answer from what the launcher did next: it settles
+only after `pending`. At the end the hub's admin grants the project again
+by the document's line, and `aicrew team setup` must say that every project
+is granted; F2's other parts then offer and claim under that grant.
+
 F1, F2 and F3 end with the cycle's checks at the step done. For F1 these
 accept the attempt its lost claim closed and the steps its lost requests
 left not committed. F6 files a task for each verb and keeps its snapshots
@@ -1930,6 +1938,9 @@ Without its fault, a request case fails where the lost request's effect
 never comes; a reply case and F2-begin fail their checks, for want of the
 dropped reply and the recovery; F3's parts fail for want of a restart, and
 F6's when the attempt is never closed. Without their faults:
+- F2-grant's offer commits, so `step recover` has no step to finish: the
+  grant ends and comes back all the same, and the run fails if aicrewd was
+  asked for the end of a step;
 - F2-settle's claim sees no failed settle;
 - F3-launcher's claim is settled by its launcher, not by the reconciler;
 - F4-second and F4-race file a second task, so the claim or the race meets

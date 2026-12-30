@@ -75,7 +75,7 @@ hold_status() {
 }
 
 # ---- direct steps and aimem's gates ------------------------------------------------
-# The cases F2-settle, F3-launcher, F4 and F5 drive the members' steps
+# The cases F2-grant, F2-settle, F3-launcher, F4 and F5 drive the members' steps
 # themselves, as b4's harness does, with both scripted members held so that
 # no turn of theirs takes a step on the cases' tasks.
 
@@ -315,13 +315,61 @@ case_f1() {
 
 # ---- F2: a lost aicrewd reply ------------------------------------------------------
 
+# grant_back: the hub's admin grants the project to the team again, by the
+# document's line, and the operator's `aicrew team setup` reads the hub and
+# says that every project is granted.
+grant_back() {
+  doc hub /home/aimem hub-grant -set "SERVICE=$peer" -set "PROJECT=$PROJECT" -set HUB_URL=https://sim-aimem:8440 \
+    -set ADMIN_TOKEN_FILE=/home/aimem/admin.token -add "--hub-ca-file FILE" -set FILE=/sim/tls/ca.pem >/dev/null ||
+    fail "case $CYCLE: aimem identity team grant"
+  doc op $OPS_HOME team-setup -set "PROJECT=$PROJECT" > "$CYC/grant-back.txt" || fail "case $CYCLE: aicrew team setup"
+  python3 "$SIM/bringup.py" granted "$CYC/grant-back.txt" "$TEAM" ||
+    fail "case $CYCLE: the project's grant is not back ($CYC/grant-back.txt)"
+}
+# step_end: what sim-px-crew saw of the question about a lost begin (route
+# /v1/crew/steps/end) since F2-grant's fault: {"calls": N, "answer": STATE}.
+step_end() { px crew log | python3 "$SIM/cases.py" step_end "$CYC/facts.json" F2-grant grant-recover; }
+
+# F2-grant: sim-px-crew drops the reply to the coordinator's offer, and the
+# hub's admin ends the project's grant before the recovery. aicrewd refuses
+# the begin's replay for good, so `step recover` asks it what became of the
+# step, and settles the one attempt that the lost reply began; it was never
+# sent to aimem, so it closes as not committed and the record is gone. The
+# grant is then back, which F2's other parts need. The part comes before
+# F2's own task is filed: a grant that ends blocks every open attempt.
 # F2-begin: sim-px-crew drops the reply to the offer's begin; the step fails
 # for the coordinator, whose `step recover` replays the begin under its key
 # and reaches the one attempt the lost reply began.
 case_f2() {
+  local said
   case_start F2
   scenario "{$CASE_SCENARIO}"
+  pinned
   hold worker "case F2: the offer"
+  hold coordinator "case F2: the ended grant"
+  new_task F2-grant
+  BODY=$(step_body offer) || fail "case $CYCLE: the body of the offer step on task $TASK"
+  arm crew F2-grant drop_reply POST '^/v1/crew/attempts$'
+  mstep coordinator offer grant-offer "$BODY" --repository "$REPO_URL" --process
+  disarm
+  identity team revoke --peer "$peer" --team-id "$TEAM_ID" --project "$PROJECT" > "$CYC/grant-revoke.txt" ||
+    fail "case $CYCLE: aimem identity team revoke"
+  mstep coordinator recover grant-recover ""
+  if [ "$SKIP" != F2-grant ]; then
+    waitfor "aicrewd settling the never-sent offer not committed" 60 settled_as closed
+  fi
+  mstep coordinator recover grant-recover-again ""
+  mstep coordinator pending grant-pending ""
+  fact_of grant_end step_end
+  grant_back
+  said=$(json_field grant_end < "$CYC/facts.json") || fail "case $CYCLE: the fact grant_end"
+  ev observation task="$TASK" what="the question about the lost begin: $said"
+  if [ "$SKIP" = F2-grant ]; then
+    python3 "$SIM/cases.py" not_asked "$CYC/facts.json" || fail "case F2-grant: without its fault, aicrewd was asked for the end of a step"
+  fi
+  check_case F2-grant grant
+  close_task grant
+
   hold coordinator "case F2: the lost begin"
   file_task
   arm crew F2-begin drop_reply POST '^/v1/crew/attempts$'

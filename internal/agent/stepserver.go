@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/BlackVS/aicrew/internal/bodykeys"
 	"github.com/BlackVS/aicrew/internal/forge"
 	"github.com/BlackVS/aicrew/internal/privatefile"
 )
@@ -44,6 +45,10 @@ const maxStepRequest = 256 << 10
 // stepTimeout bounds one step's service: a begin, aimem's commands and a
 // settle.
 const stepTimeout = 10 * time.Minute
+
+// closingWrite bounds the write of an answer once the launcher closes: a peer
+// that reads its answer gets it, and one that does not cannot hold the exit.
+const closingWrite = 5 * time.Second
 
 // StepSocket is the step channel's socket in an agent home.
 func StepSocket(home string) string { return filepath.Join(home, "state", "step.sock") }
@@ -136,6 +141,12 @@ type StepServer struct {
 	// ctx ends at Close: a step it interrupts stays recorded.
 	ctx    context.Context
 	cancel context.CancelFunc
+	// conns are the accepted connections, and closing says that Close ends
+	// them: from then on limit gives none more time to send its request, and
+	// no reservation step begins. Only Close sets it, just before it ends ctx.
+	connsMu sync.Mutex
+	conns   map[net.Conn]bool
+	closing bool
 	// seen is what the forge poll last reported with its content, by pull
 	// request, and last what it last observed of each watched pull request,
 	// for the turn brief (forgewatch.go).
@@ -209,8 +220,16 @@ func (s *StepServer) RecoverPending() {
 
 // Close stops serving and removes its socket, unless a newer launcher of
 // the same home has replaced it since. A step in progress is interrupted
-// and stays recorded.
+// and stays recorded, and its caller is answered. A step of which nothing
+// was sent is not begun and not recorded, and a request that has not arrived
+// whole is not waited for.
 func (s *StepServer) Close() error {
+	s.connsMu.Lock()
+	s.closing = true
+	for conn := range s.conns {
+		s.end(conn)
+	}
+	s.connsMu.Unlock()
 	err := s.ln.Close()
 	s.cancel()
 	s.wg.Wait()
@@ -236,14 +255,60 @@ func (s *StepServer) accept() {
 	}
 }
 
+// track adds conn to the connections that Close ends.
+func (s *StepServer) track(conn net.Conn) {
+	s.connsMu.Lock()
+	defer s.connsMu.Unlock()
+	if s.conns == nil {
+		s.conns = map[net.Conn]bool{}
+	}
+	s.conns[conn] = true
+}
+
+func (s *StepServer) untrack(conn net.Conn) {
+	s.connsMu.Lock()
+	defer s.connsMu.Unlock()
+	delete(s.conns, conn)
+}
+
+// limit gives conn d for its request and its answer, or, once Close began,
+// what end leaves it. It is the one place that sets a connection's deadline:
+// Close holds the same lock, so no later deadline undoes its own.
+func (s *StepServer) limit(conn net.Conn, d time.Duration) {
+	s.connsMu.Lock()
+	defer s.connsMu.Unlock()
+	if s.closing {
+		s.end(conn)
+		return
+	}
+	conn.SetDeadline(time.Now().Add(d))
+}
+
+// end ends conn's read, one that waits included, and leaves its answer
+// closingWrite from now. s.connsMu is held.
+func (s *StepServer) end(conn net.Conn) {
+	conn.SetReadDeadline(time.Unix(1, 0))
+	conn.SetWriteDeadline(time.Now().Add(closingWrite))
+}
+
+func (s *StepServer) isClosing() bool {
+	s.connsMu.Lock()
+	defer s.connsMu.Unlock()
+	return s.closing
+}
+
 // serve answers one request on one connection.
 func (s *StepServer) serve(conn net.Conn) {
 	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(stepTimeout))
+	s.track(conn)
+	defer s.untrack(conn)
+	s.limit(conn, stepTimeout)
 	var call StepCall
 	line, err := bufio.NewReaderSize(io.LimitReader(conn, maxStepRequest+1), 64<<10).ReadBytes('\n')
 	var ans StepAnswer
 	switch {
+	case errors.Is(err, os.ErrDeadlineExceeded) && s.isClosing():
+		ans = notBegun()
 	case (err != nil && !errors.Is(err, io.EOF)) || len(line) > maxStepRequest:
 		ans = refuse("invalid_request", "The request could not be read.", "Send one JSON request line.")
 	case json.Unmarshal(line, &call) != nil || call.Version != 1:
@@ -255,7 +320,7 @@ func (s *StepServer) serve(conn net.Conn) {
 			Seconds int `json:"seconds"`
 		}
 		_ = json.Unmarshal(call.Body, &in)
-		conn.SetDeadline(time.Now().Add(wakeWait(in.Seconds) + time.Minute))
+		s.limit(conn, wakeWait(in.Seconds)+time.Minute)
 		ans = s.waitInbox(s.ctx, call)
 	case call.Op == automationOp:
 		// A script's host call runs beside the steps: its run may have been
@@ -269,11 +334,57 @@ func (s *StepServer) serve(conn net.Conn) {
 		s.mu.Unlock()
 	}
 	b, _ := json.Marshal(ans)
+	s.answering(conn)
 	conn.Write(append(b, '\n'))
+}
+
+// answering starts closingWrite anew for an answer that is written after
+// Close began: an interrupted step may take longer than that to return, and
+// its caller is still answered.
+func (s *StepServer) answering(conn net.Conn) {
+	s.connsMu.Lock()
+	defer s.connsMu.Unlock()
+	if s.closing {
+		s.end(conn)
+	}
+}
+
+// notBegun answers a request that Close came before: one that had not arrived
+// whole, or a reservation step of which nothing was sent yet. The automations
+// before a submit may have run in part; their point runs again.
+func notBegun() StepAnswer {
+	return StepAnswer{Status: StepFailed, Error: &StepError{Code: "unavailable", Retryable: true,
+		Message:    "The launcher is stopping: it did not begin the request, and nothing of it was recorded or sent.",
+		NextAction: "Send the request again once the launcher runs."}}
 }
 
 func refuse(code, message, next string) StepAnswer {
 	return StepAnswer{Status: StepRefused, Error: &StepError{Code: code, Message: message, NextAction: next}}
+}
+
+// RefuseBody refuses the body of the attempt step op, when it is a
+// reservation step, that names a field twice or spells one in another way
+// than aicrewd's routes do, at any depth: aicrewd's own rule and sentence
+// (bodykeys), before the body is read, filled, recorded or sent. What
+// aicrew-agent writes again to add to it would otherwise hide the repeat from
+// aicrewd. A body that the walk did not read to its end is refused too, with
+// aicrewd's plain sentence: only an absent body and one JSON value whose
+// every key was seen go on.
+func RefuseBody(op string, body []byte) (StepAnswer, bool) {
+	if _, ok := stepOps[op]; !ok || len(body) == 0 {
+		return StepAnswer{}, false
+	}
+	err := errors.New("not one JSON value")
+	if json.Valid(body) { // it bounds the nesting for the walk
+		err = bodykeys.Check(body)
+	}
+	switch {
+	case err == nil:
+		return StepAnswer{}, false
+	case errors.Is(err, bodykeys.ErrKeys):
+		return refuse("invalid_request", bodykeys.Message, "Correct the body: name each field once, spelled as the step's body has it."), true
+	}
+	return refuse("invalid_request", "The request is malformed.", "Pass one JSON object as the step's body."), true
 }
 
 func done(v any) StepAnswer {
@@ -431,6 +542,9 @@ func (s *StepServer) handle(ctx context.Context, call StepCall) StepAnswer {
 		return refuse("invalid_request", "Unknown step "+call.Op+".", "Use offer, accept, withdraw, claim, work, release, finalize, "+
 			"decline, review, answer, stop, confirm-stop, confirm-delivery, recover, pending, inbox, ack, capabilities, escalate or watch-pull.")
 	}
+	if ans, refused := RefuseBody(call.Op, call.Body); refused {
+		return ans
+	}
 	req := StepRequest{Body: bodyOrEmpty(call.Body), TaskID: call.TaskID}
 	if op.fromBody {
 		req.Path = attemptsPath + op.root
@@ -446,6 +560,10 @@ func (s *StepServer) handle(ctx context.Context, call StepCall) StepAnswer {
 		if call.Op == "offer" {
 			// Before anything is recorded or begun (1aad G1).
 			evidence, err := s.driver.Dependencies(ctx, req.TaskID)
+			if err != nil && s.isClosing() {
+				// The read was cut, which says nothing of the dependencies.
+				return notBegun()
+			}
 			var open *DependenciesOpen
 			var unready *TaskNotReady
 			if errors.As(err, &unready) {
@@ -472,6 +590,12 @@ func (s *StepServer) handle(ctx context.Context, call StepCall) StepAnswer {
 		// The last point before the submit (dispatch.go): its automations
 		// run in this step, before the submit is sent.
 		s.beforeSubmit(ctx, call.AttemptID)
+	}
+	if s.isClosing() {
+		// The step waited for the one before it, or its automations were
+		// cut. Recorded now, it would be done at the next start, after its
+		// caller was told that it failed.
+		return notBegun()
 	}
 	res, err := s.driver.Run(ctx, req)
 	if err != nil {
@@ -500,14 +624,11 @@ func (s *StepServer) handle(ctx context.Context, call StepCall) StepAnswer {
 		ans.Status = StepPending
 		ans.NextAction = "The step is pending: run `aicrew-agent step recover` after " + res.RetryAfter.String() + "."
 	}
-	if next, ok := notReadyNext[call.Op]; ok && res.Report.Outcome == "refused" && res.Report.Code == taskNotReady {
-		// aimem refused the claim: the task moved out of READY after the
-		// launcher read it, or the claimer never read it.
-		next = "aimem refused the step: the task is not READY. " + next
+	if note := notReadyNote(res); note != "" {
 		if ans.Status == StepPending {
-			next += " " + ans.NextAction
+			note += " " + ans.NextAction
 		}
-		ans.NextAction = next
+		ans.NextAction = note
 	}
 	return ans
 }
@@ -537,6 +658,18 @@ const taskNotReady = "task_not_ready"
 var notReadyNext = map[string]string{
 	"offer": "Triage it to READY with aimem's triage_task, then offer it again.",
 	"claim": "Only the coordinator may triage it; aicrewd tells the coordinator. Claim it again once it is READY.",
+}
+
+// notReadyNote is what the answer of an offer or a claim says when aimem
+// refused it as task_not_ready, or "": the task moved out of READY after the
+// launcher read it, or the claimer never read it. It names the task, since a
+// recovery answers for several steps at once.
+func notReadyNote(r StepResult) string {
+	next, ok := notReadyNext[r.op]
+	if !ok || r.Report.Outcome != "refused" || r.Report.Code != taskNotReady || (r.Settled && r.Outcome == "committed") {
+		return ""
+	}
+	return "aimem refused the step: the task " + r.TaskID + " is not READY. " + next
 }
 
 func bodyOrEmpty(b json.RawMessage) json.RawMessage {
@@ -589,31 +722,40 @@ func CallStep(ctx context.Context, home string, call StepCall) (StepAnswer, erro
 
 // recovered answers a recovery by its worst step: failed if one failed,
 // refused if one settled as not committed, pending if one is still pending,
-// and done only when every step committed.
-func recovered(results []StepResult, err error) (ans StepAnswer) {
-	ans = done(results)
-	defer func() {
-		// An offer recovered here is told of its worker's pause as one
-		// that settled at once is.
-		for _, r := range results {
-			if note := pausedNote(r); note != "" {
-				ans.NextAction = strings.TrimSpace(ans.NextAction + " " + note)
-			}
-		}
-	}()
-	if err != nil {
-		ans.OK, ans.Status, ans.Error = false, StepFailed, answerErr(err).Error
-		return ans
-	}
+// and done only when every step committed. Its next action says what each of
+// them needs, as the step's own answer would have.
+func recovered(results []StepResult, err error) StepAnswer {
+	ans := done(results)
+	var next, pauses []string
+	refused, pending := false, false
 	for _, r := range results {
+		note := notReadyNote(r)
 		switch {
 		case r.Settled && r.Outcome != "committed":
 			ans.OK, ans.Status = false, StepRefused
-			ans.NextAction = "A recovered step did not commit. Begin it again, or reconcile the attempt."
-		case !r.Settled && ans.Status == StepDone:
-			ans.Status = StepPending
-			ans.NextAction = "A recovered step is still pending: run `aicrew-agent step recover` later."
+			refused = refused || note == ""
+		case !r.Settled:
+			pending = true
+		}
+		if note != "" {
+			next = append(next, note)
+		}
+		if pause := pausedNote(r); pause != "" {
+			pauses = append(pauses, pause)
 		}
 	}
+	if refused {
+		next = append(next, "A recovered step did not commit. Begin it again, or reconcile the attempt.")
+	}
+	if pending {
+		next = append(next, "A recovered step is still pending: run `aicrew-agent step recover` later.")
+		if ans.Status == StepDone {
+			ans.Status = StepPending
+		}
+	}
+	if err != nil {
+		ans.OK, ans.Status, ans.Error = false, StepFailed, answerErr(err).Error
+	}
+	ans.NextAction = strings.Join(append(next, pauses...), " ")
 	return ans
 }

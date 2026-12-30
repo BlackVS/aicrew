@@ -455,7 +455,17 @@ func TestPointsDispatch(t *testing.T) {
 	}
 
 	// 7. The submit: before-submit runs in the work step, before the
-	// submit is sent.
+	// submit is sent. A submit that names a field twice is refused before
+	// that: nothing runs for it.
+	for _, odd := range []string{`{"intent":"block","intent":"submit","detail":"x"}`, `{"Intent":"submit","detail":"x"}`} {
+		if ans := s.call(t, &answers, StepCall{Op: "work", AttemptID: id, TaskID: "task-1", Body: json.RawMessage(odd)}); ans.Status != StepRefused ||
+			ans.Error == nil || ans.Error.Code != "invalid_request" {
+			t.Fatalf("the submit %s: %+v", odd, ans)
+		}
+		if sub := runsAt(dispatchRecords(t, s.cfg.Home), automation.PointBeforeSubmit); len(sub) != 0 {
+			t.Fatalf("a refused submit ran %+v", sub)
+		}
+	}
 	submit, _ := json.Marshal(map[string]string{"intent": "submit", "detail": "https://git.example.test/crew/project-t/pulls/4"})
 	s.call(t, &answers, StepCall{Op: "work", AttemptID: id, TaskID: "task-1", Body: submit})
 	recs = dispatchRecords(t, s.cfg.Home)

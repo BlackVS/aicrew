@@ -35,6 +35,9 @@ const stepUsage = `usage: aicrew-agent step OP [--home DIR] [--attempt ID] [--ta
   aimem process pin through this home's aimem installation. A body that
   names both keeps them; one that names only one of them is refused.`
 
+// maxStepBody bounds a step's body on stdin.
+const maxStepBody = 256 << 10
+
 // newForge is the forge client step reads with; tests replace it.
 var newForge = func() agent.BaseAPI { return forge.NewClient() }
 
@@ -70,14 +73,21 @@ func step(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io
 	raw := []byte(*body)
 	if *body == "-" {
 		var err error
-		if raw, err = io.ReadAll(io.LimitReader(stdin, 256<<10)); err != nil {
+		if raw, err = io.ReadAll(io.LimitReader(stdin, maxStepBody+1)); err != nil {
 			fmt.Fprintln(stderr, "read the body:", err)
+			return exitUsage
+		}
+		if len(raw) > maxStepBody { // cut here, it could be another body
+			fmt.Fprintln(stderr, "the body is longer than 256 KiB")
 			return exitUsage
 		}
 	}
 	if len(raw) > 0 && !json.Valid(raw) {
 		fmt.Fprintln(stderr, "the body is not JSON")
 		return exitUsage
+	}
+	if ans, refused := agent.RefuseBody(op, raw); refused {
+		return printStep(stdout, ans)
 	}
 	if *repository != "" {
 		if op != "offer" && op != "claim" {
@@ -127,6 +137,11 @@ func step(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io
 		}
 		return stepFailed
 	}
+	return printStep(stdout, ans)
+}
+
+// printStep prints a step's answer and returns its exit code.
+func printStep(stdout io.Writer, ans agent.StepAnswer) int {
 	out, _ := json.MarshalIndent(ans, "", "  ")
 	fmt.Fprintln(stdout, string(out))
 	return stepExit(ans.Status)

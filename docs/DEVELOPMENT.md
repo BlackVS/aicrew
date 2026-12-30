@@ -259,6 +259,8 @@ for its own documents.
   `aicrewd` configures it from the `aimem` section below.
 - `internal/agent`: the agent client's session engine: proof, entry or
   resume, aimem's binding, handle refresh and leave.
+- `internal/bodykeys`: the rule that a JSON body names each field once, in the
+  exact spelling, shared by `aicrewd`'s routes and `aicrew-agent step`.
 - `internal/tlstrust`: the TLS trust bindings (`ca_dns`, `spki_sha256`)
   shared by the verifier and the agent client.
 - `internal/filelock`: a waiting, exclusive operating-system file lock.
@@ -3901,13 +3903,24 @@ the step with aimem's reason, and nothing is sent.
   and the aimem task's `--task`. The local steps `decline`, `review`,
   `answer`, `stop`, `confirm-stop` and `confirm-delivery` need only
   `--attempt` and their body.
+  A reservation step whose body names a field twice, or spells one in another
+  way, is `refused` with the code `invalid_request` before anything is read,
+  recorded or sent (`docs/CREW-CONTRACT.md`, "A JSON body names each field
+  once"). A body on stdin has at most 256 KiB; `step` refuses a longer one and
+  exits 2.
   `pending` lists the recorded steps, and `recover` finishes them.
 - **Finding the launcher.** `--home` defaults to `AICREW_AGENT_HOME`, which
   `run` sets in its client's environment only, to the agent home's absolute
   path. The launcher listens on the Unix socket `state/step.sock` of that
   home. The socket exists only while `run` runs. Without it, `step` exits 1
   and says that no launcher serves the home. A client of another agent home
-  reaches only that home's launcher.
+  reaches only that home's launcher. When the launcher stops, it interrupts
+  the step in progress, which stays recorded, and answers its caller
+  `failed`. A reservation step of which nothing was sent yet, because it
+  waited for the one before it or was still being prepared, is not recorded,
+  and its answer says so. The launcher does not wait for a request that has
+  not arrived whole, nor longer than 5 seconds for a caller to read its
+  answer.
 - **Privacy.** The socket is reachable only through `state/`, which the
   launcher makes private before listening and then verifies:
   - on Unix, mode 0700, with the socket at 0600;
@@ -3955,10 +3968,10 @@ the step with aimem's reason, and nothing is sent.
   another case, when the step's body has one. The launcher logs `a recorded
   step is not finished` at each start, `step recover` answers `failed` with the
   code `invalid_request`, and `step pending` lists the record. The launcher
-  goes on with the member's later steps. If the record is a `submit`, and a
-  later submit of the same attempt is refused with `attempt_state`, the
-  launcher answers that it is submitting the attempt already, which is then
-  not true.
+  goes on with the member's later steps. If the record is a `submit` in the
+  phase `begun`, and a later submit of the same attempt is refused with
+  `attempt_state`, the launcher answers that it is submitting the attempt
+  already, which is then not true.
 - **Answers.** `step` prints one JSON answer, whose fields are `ok`,
   `status`, `result`, and `error` with `code`, `message`, `retryable` and
   `next_action`. Its exit codes:
@@ -3973,10 +3986,11 @@ the step with aimem's reason, and nothing is sent.
   committed offer has one while a pause holds its worker: it says that the
   worker or the team is paused and that the offer waits until the resume,
   unless a turn that still runs accepts it, and names the
-  withdraw command with both IDs. `step recover` says the same of an offer
-  that it finishes. An offer that `run` finishes in the
-  background prints nothing, so its pause is not told; `aicrew-agent
-  attempts` shows the offer as open.
+  withdraw command with both IDs. An offer or a claim that aimem refused
+  because the task is not READY names the task and who may triage it. `step
+  recover` says the same of an offer or a claim that it finishes. An offer
+  that `run` finishes in the background prints nothing, so its pause is not
+  told; `aicrew-agent attempts` shows the offer as open.
 
 ### Cloning with the member's credential: `aicrew-agent clone`
 

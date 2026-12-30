@@ -21,12 +21,13 @@ const (
 
 // endingCrew is the crew client with chosen refusals of a begin and a
 // settle, and a chosen answer about a step's end; nil leaves aicrewd's own.
-// It counts the questions.
+// It counts the questions and the settles.
 type endingCrew struct {
 	StepAPI
 	begin, settle *Refusal
 	end           func() (StepEnd, error)
 	asked         int
+	settles       int
 }
 
 func (c *endingCrew) BeginStep(ctx context.Context, key, token, path string, body []byte) (Step, string, error) {
@@ -37,6 +38,7 @@ func (c *endingCrew) BeginStep(ctx context.Context, key, token, path string, bod
 }
 
 func (c *endingCrew) SettleStep(ctx context.Context, token, attemptID, requestKey string, r StepReport) (Settlement, error) {
+	c.settles++
 	if c.settle != nil {
 		return Settlement{}, c.settle
 	}
@@ -218,10 +220,10 @@ func TestRecoverEndsARecord(t *testing.T) {
 func TestRecoverFollowsASettledAnswer(t *testing.T) {
 	t.Run("a paused worker", func(t *testing.T) {
 		s := setupSteps(t, store.RoleCoordinator)
+		client := s.d.Crew.(*Crew).client
+		client.Transport = canned{next: client.Transport,
+			body: `{"state":"settled","attempt_id":"a-1","request_key":"k-1","operation":"claim","outcome":"committed","worker_paused":"member"}`}
 		s.ending().begin = refusedForGood
-		s.d.Crew.(*endingCrew).end = func() (StepEnd, error) {
-			return StepEnd{State: stepHasSettled, AttemptID: "a-1", RequestKey: "k-1", Operation: "claim", Outcome: "committed", WorkerPaused: pausedByMember}, nil
-		}
 		s.recorded(t, lostKey)
 		s.recovery(t, StepDone, 0, pausedText("member", "a-1"))
 	})
@@ -295,6 +297,9 @@ func TestRecoverKeepsARecord(t *testing.T) {
 		"not begun, with a step":    {http: &canned{body: `{"state":"not_begun","attempt_id":"a-1"}`}, says: again},
 		"pending, no attempt":       {http: &canned{body: `{"state":"pending","request_key":"k-1","operation":"claim"}`}, says: again},
 		"pending, no request":       {http: &canned{body: `{"state":"pending","attempt_id":"a-1","operation":"claim"}`}, says: again},
+		"pending, no operation":     {http: &canned{body: `{"state":"pending","attempt_id":"a-1","request_key":"k-1"}`}, says: again},
+		"pending, with an outcome": {http: &canned{body: `{"state":"pending","attempt_id":"a-1","request_key":"k-1","operation":"claim","outcome":"committed"}`},
+			says: again},
 		"pending, an attempt that is a path": {http: &canned{body: `{"state":"pending","attempt_id":"a/../b","request_key":"k-1","operation":"claim"}`},
 			says: again},
 		"settled, no outcome": {http: &canned{body: `{"state":"settled","attempt_id":"a-1","request_key":"k-1","operation":"claim"}`}, says: again},
@@ -379,6 +384,9 @@ func TestRecoverAfterARefusedSettle(t *testing.T) {
 	crew.begin = &Refusal{Status: 404, Code: "not_found", Message: "No such attempt."}
 	crew.settle = crew.begin
 	s.recovery(t, StepPending, 1, "aicrewd settles it by itself")
+	if crew.settles != 1 {
+		t.Fatalf("settled %d times after the refusal", crew.settles)
+	}
 	s.settlesAt(t, clock, s.attemptIDs(t)[0], store.ProofLifetime+store.NoneFinalAfter)
 	s.recovery(t, StepRefused, 0, "did not commit")
 	if crew.asked != 2 {
@@ -474,5 +482,44 @@ func TestRecoverRecordsTheNamedStepBeforeItsSettle(t *testing.T) {
 	s.recovery(t, StepPending, 1)
 	if crew.asked != 1 {
 		t.Fatalf("asked %d times", crew.asked)
+	}
+}
+
+// heldCrew holds the first begin back until release is closed.
+type heldCrew struct {
+	*endingCrew
+	held, release chan struct{}
+}
+
+func (c heldCrew) BeginStep(ctx context.Context, key, token, path string, body []byte) (Step, string, error) {
+	close(c.held)
+	<-c.release
+	return c.StepAPI.BeginStep(ctx, key, token, path, body)
+}
+
+// The launcher's own submit takes no step lock (automation.go), so a
+// recovery can meet the record of a begin that is still on its way. If
+// aicrewd refuses the recovery's replay, the recovery ends the record, and
+// the begin that arrives afterwards begins nothing and leaves no record.
+func TestRecoverMeetsABeginOnItsWay(t *testing.T) {
+	s := setupSteps(t, store.RoleIndependent)
+	crew := s.ending()
+	own := *s.d
+	held := heldCrew{endingCrew: &endingCrew{StepAPI: crew.StepAPI}, held: make(chan struct{}), release: make(chan struct{})}
+	own.Crew = held
+	req := s.request(t, attemptsPath+"/claim", s.claimBody())
+	done := make(chan error, 1)
+	go func() {
+		_, err := own.Run(context.Background(), req)
+		done <- err
+	}()
+	<-held.held
+	crew.begin = refusedForGood
+	s.recovery(t, StepRefused, 0, "never began")
+	close(held.release)
+	err := <-done
+	var ref *Refusal
+	if !errors.As(err, &ref) || ref.Code != "key_closed" || s.recordCount(t) != 0 || len(s.attemptIDs(t)) != 0 {
+		t.Fatalf("the begin that was on its way: %v, %d records, attempts %v", err, s.recordCount(t), s.attemptIDs(t))
 	}
 }

@@ -142,8 +142,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pkg: [agent]
-        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] # TEMPORARY: ten measured runs, reverted by the next commit
+        pkg: [agent, server, store]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

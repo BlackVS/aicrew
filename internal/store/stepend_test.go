@@ -495,7 +495,8 @@ func TestEndStepSettled(t *testing.T) {
 	}
 }
 
-// One key that began two steps, in two sessions: the pending one answers,
+// One key that began two steps, in two sessions, which a store from before
+// keyFree can hold: the pending one answers,
 // else the newest that committed, else the newest.
 func TestEndStepTwoSessions(t *testing.T) {
 	ctx := context.Background()
@@ -749,20 +750,162 @@ func TestEndStepPendingAfterTeamLeft(t *testing.T) {
 	}
 }
 
-// A key under which only another agent began a step never answers with that
-// step, and leaves it as it is.
-func TestEndStepShowsNoOtherAgentsStep(t *testing.T) {
+// aicrewd reads no receipt of another agent: a key under which only another
+// agent began a step is unused for the one that asks. The other agent's step
+// is neither shown nor changed, and that agent's begin under another key
+// that the asking one closed commits too.
+func TestEndStepReadsNoOtherAgentsReceipt(t *testing.T) {
 	ctx := context.Background()
 	e := newClaimStopEnv(t)
 	_, st, err := e.s.BeginClaimWithToken(ctx, "step-1", e.indepTk, e.claimInput("task-1"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if end, err := e.s.EndStepWithToken(ctx, "step-1", e.leadTok); (err == nil && end.State != StepNotBegun) ||
-		end.Attempt.ID != "" || end.RequestKey != "" {
-		t.Fatalf("the coordinator's question about the member's key: %+v %v", end, err)
+	before := e.steps(t)
+	if end := e.end(t, "step-1", e.leadTok); end != (StepEnd{State: StepNotBegun}) {
+		t.Fatalf("the coordinator's question about its own key: %+v", end)
+	}
+	if after := e.steps(t); after != before {
+		t.Fatalf("the question changed a step:\n%s\nbefore:\n%s", after, before)
+	}
+	if end := e.end(t, "step-1", e.indepTk); end.State != StepPending || end.RequestKey != st.RequestKey {
+		t.Fatalf("the member's own step: %+v", end)
 	}
 	if _, again, err := e.s.BeginClaimWithToken(ctx, "step-1", e.indepTk, e.claimInput("task-1")); err != nil || again.RequestKey != st.RequestKey {
 		t.Fatalf("the member's own replay afterwards: %+v %v", again, err)
+	}
+	e.end(t, "step-2", e.indepTk)
+	if _, _, err := e.s.BeginOfferWithToken(ctx, "step-2", e.leadTok, e.offerInput(t, "task-2")); err != nil {
+		t.Fatalf("the coordinator's begin under a key that the member closed: %v", err)
+	}
+}
+
+// anew replaces token's session: the agent enters its team again.
+func (e claimStopEnv) anew(t *testing.T, token string) string {
+	t.Helper()
+	ctx := context.Background()
+	b, err := e.s.AuthenticateSessionToken(ctx, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.s.StopSession(ctx, operator(t), "stop-"+b.SessionID, b.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	a, err := e.s.GetAgent(ctx, b.AgentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, sec := e.p.enter("anew-"+b.SessionID, a, e.teamID)
+	return sec.Token.Reveal()
+}
+
+// steps are every step the store knows, settled or pending.
+func (e claimStopEnv) steps(t *testing.T) string {
+	t.Helper()
+	var out []string
+	for l := range strings.Lines(written(t, e.s)) {
+		if strings.HasPrefix(l, "attempt ") || strings.HasPrefix(l, "alias ") || strings.HasPrefix(l, "step ") {
+			out = append(out, strings.TrimSpace(l))
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+// A key that began a step begins no other one in the agent's next session,
+// while the step is pending and after it settled, whichever begin it is. The
+// offer and the claim are refused; the others find their own receipt.
+func TestBegunKeyBeginsNothingInANewSession(t *testing.T) {
+	eachBegin(t, func(t *testing.T, e claimStopEnv, tok string, begin func(string, string) (Attempt, Step, error)) {
+		a, st, err := begin("step-1", tok)
+		if err != nil {
+			t.Fatal(err)
+		}
+		creates := strings.HasSuffix(t.Name(), "/"+opOfferTask) || strings.HasSuffix(t.Name(), "/"+opClaimTask)
+		tok = e.anew(t, tok)
+		again := func(when string) {
+			t.Helper()
+			before := e.steps(t)
+			_, got, err := begin("step-1", tok)
+			if creates && !errors.Is(err, ErrAttemptState) || err == nil && got.RequestKey != st.RequestKey {
+				t.Fatalf("the key %s, in a new session: %+v %v", when, got, err)
+			}
+			if after := e.steps(t); after != before {
+				t.Fatalf("the key %s, in a new session, changed a step:\n%s\nbefore:\n%s", when, after, before)
+			}
+		}
+		again("while its step is pending")
+		if end := e.end(t, "step-1", tok); end.State != StepPending || end.RequestKey != st.RequestKey {
+			t.Fatalf("the step's end: %+v", end)
+		}
+		if st.CoordinationProof == "" {
+			return // an update settles by its receipt alone
+		}
+		e.settleNone(t, a)
+		tok = e.anew(t, tok)
+		again("after its step settled")
+	})
+}
+
+// The same key's begins of two sessions meet in both orders: one attempt
+// comes of them, never two.
+func TestOneKeyInTwoSessions(t *testing.T) {
+	for _, c := range beginCases()[:2] {
+		t.Run(c.op+", the new session first", func(t *testing.T) {
+			e, tok, begin := c.setup(t)
+			var st Step
+			var err error
+			// The old session's begin has found its session and not written.
+			e.s.afterTokenLookup = func() {
+				e.s.afterTokenLookup = nil
+				_, st, err = begin("step-1", e.anew(t, tok))
+			}
+			if _, _, old := begin("step-1", tok); !errors.Is(old, ErrTokenInvalid) || err != nil {
+				t.Fatalf("the old session's begin: %v, the new one's: %v", old, err)
+			}
+			e.oneAttempt(t, st, nil)
+		})
+		t.Run(c.op+", the old session first", func(t *testing.T) {
+			e, tok, begin := c.setup(t)
+			got := make(chan error, 1)
+			// The old session's begin holds the write lock: the session's
+			// end, the next entry and its begin all come after it.
+			e.s.beforeReceipt = func(string) error {
+				e.s.beforeReceipt = nil
+				go func() {
+					_, _, err := begin("step-1", e.anew(t, tok))
+					got <- err
+				}()
+				return nil
+			}
+			_, st, err := begin("step-1", tok)
+			if second := <-got; !errors.Is(second, ErrAttemptState) {
+				t.Fatalf("the new session's begin: %v, the old one's: %v", second, err)
+			}
+			e.oneAttempt(t, st, err)
+		})
+	}
+}
+
+// oneAttempt checks that one attempt exists. Its begin answered st, or
+// failed with err after it had committed, when its session ended meanwhile.
+func (e claimStopEnv) oneAttempt(t *testing.T, st Step, err error) {
+	t.Helper()
+	var n int
+	var key string
+	if qerr := e.s.db.QueryRow(`SELECT COUNT(*), MAX(pending_key) FROM attempts`).Scan(&n, &key); qerr != nil || n != 1 || key == "" ||
+		err == nil && key != st.RequestKey {
+		t.Fatalf("%d attempts, the last with key %q, want one with %q: %v", n, key, st.RequestKey, qerr)
+	}
+}
+
+// Two agents may begin under equal keys, each in its own session.
+func TestEqualKeysOfTwoAgents(t *testing.T) {
+	ctx := context.Background()
+	e := newClaimStopEnv(t)
+	if _, _, err := e.s.BeginClaimWithToken(ctx, "step-1", e.indepTk, e.claimInput("task-1")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.s.BeginOfferWithToken(ctx, "step-1", e.leadTok, e.offerInput(t, "task-2")); err != nil {
+		t.Fatalf("another agent's begin under an equal key: %v", err)
 	}
 }

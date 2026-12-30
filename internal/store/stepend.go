@@ -23,7 +23,7 @@ import (
 const opEndStep = "attempt.end_step"
 
 // beginOps are the operations that begin a step: run refuses each of them
-// under a key that its caller closed, and EndStepWithToken looks for their
+// under a key that is not free (keyFree), and EndStepWithToken looks for their
 // receipts.
 var beginOps = []string{opOfferTask, opClaimTask, opAcceptOffer, opReleaseOffer, opReleaseStopped, opUpdateWork,
 	opSupersedeUpdate, opFinalizeWork}
@@ -87,9 +87,10 @@ func (s *Store) EndStepWithToken(ctx context.Context, key, token string) (StepEn
 }
 
 // begunUnder finds the step that c began under key; began is false when
-// there is none. An offer's and a claim's receipts are kept per session, so
-// one key can have begun two steps, the second after the first had settled:
-// the pending one answers, else the newest that committed, else the newest.
+// there is none. A store from before keyFree looked into the agent's other
+// sessions can hold two steps under one key, the second begun after the first
+// had settled: the pending one answers, else the newest that committed, else
+// the newest.
 func begunUnder(ctx context.Context, tx *sql.Tx, c Caller, key string) (end StepEnd, began bool, err error) {
 	args := []any{c.kind.String(), c.id, key}
 	for _, op := range beginOps {
@@ -152,8 +153,12 @@ func stepAt(ctx context.Context, q querier, attemptID, requestKey string) (StepE
 	return end, err
 }
 
-// keyOpen refuses a begin under a key that c closed.
-func keyOpen(ctx context.Context, tx *sql.Tx, c Caller, cmd command) error {
+// keyFree refuses a begin under a key that c closed, or under which c began
+// an offer or a claim in another session. A begin key is its agent's in every
+// session: without this, a replay from the agent's next session would begin a
+// second attempt. The other begins' receipts are scoped by their attempt, so
+// run finds them from any session.
+func keyFree(ctx context.Context, tx *sql.Tx, c Caller, cmd command) error {
 	if !slices.Contains(beginOps, cmd.op) {
 		return nil
 	}
@@ -162,10 +167,21 @@ func keyOpen(ctx context.Context, tx *sql.Tx, c Caller, cmd command) error {
 		WHERE caller_kind = ? AND caller_id = ? AND operation = ? AND scope = '' AND key = ?`,
 		c.kind.String(), c.id, opEndStep, cmd.key).Scan(&one)
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return nil
-	case err != nil:
+	case err == nil:
+		return fmt.Errorf("%s: %w", cmd.op, ErrKeyClosed)
+	case !errors.Is(err, sql.ErrNoRows):
 		return fmt.Errorf("read the key's end: %w", err)
+	case cmd.op != opOfferTask && cmd.op != opClaimTask:
+		return nil
 	}
-	return fmt.Errorf("%s: %w", cmd.op, ErrKeyClosed)
+	err = tx.QueryRowContext(ctx, `SELECT 1 FROM receipts
+		WHERE caller_kind = ? AND caller_id = ? AND operation IN (?, ?) AND scope != ? AND key = ?`,
+		c.kind.String(), c.id, opOfferTask, opClaimTask, cmd.scope, cmd.key).Scan(&one)
+	switch {
+	case err == nil:
+		return fmt.Errorf("%s: its key began a step in another session of the agent: %w", cmd.op, ErrAttemptState)
+	case !errors.Is(err, sql.ErrNoRows):
+		return fmt.Errorf("read the key's other sessions: %w", err)
+	}
+	return nil
 }

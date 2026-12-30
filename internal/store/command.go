@@ -104,7 +104,7 @@ func (s *Store) run(ctx context.Context, c Caller, cmd command, out any) error {
 			return err
 		}
 	}
-	if err := keyOpen(ctx, tx, c, cmd); err != nil {
+	if err := keyFree(ctx, tx, c, cmd); err != nil {
 		return err
 	}
 	now := s.now()

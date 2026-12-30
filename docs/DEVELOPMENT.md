@@ -3986,8 +3986,9 @@ the step with aimem's reason, and nothing is sent.
     recovery asks again;
   - aicrewd has the begin but no outcome of it, or answers about another
     attempt or request than the recorded one. No command makes the first.
-    The second needs two faults together: one key that began a step in each
-    of two sessions, and a refused settle of the first. Asking again does not
+    The second needs two faults together, and a store that an aicrewd from
+    before this question wrote: one key that began a step in each of two
+    sessions, and a refused settle of the first. Asking again does not
     help while the cause lasts, and the record stays until a person removes
     its file.
 

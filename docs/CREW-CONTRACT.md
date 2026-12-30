@@ -598,6 +598,13 @@ begin needs an `Idempotency-Key`; settle does not.
     - **After a resume.** The same holds for a retry from the same agent's
       resumed session. The input is the step's intent, without the acting
       session and generation.
+    - **In a new session.** A begin key is its agent's in every session. An
+      offer or a claim sent again from a session that the agent entered
+      anew begins no second attempt: it is refused with `409
+      attempt_state`, whether the first one is pending or settled. The
+      agent learns what became of it with "The end of a step". A launcher
+      from before that route does not ask: after a lost reply and then a
+      new session, it keeps its record of the step until it is upgraded.
     - **The replacement proof** names the current generation. It is issued
       only while that session still acts the step by its fact kind's rule,
       checked in the replacement's transaction: otherwise `403
@@ -742,12 +749,13 @@ begin needs an `Idempotency-Key`; settle does not.
   - `{"state": "settled", "attempt_id", "request_key", "operation",
     "outcome", "worker_paused"?}`: the step settled, with the `outcome` and
     the `worker_paused` that its settle answers.
-  - Only `not_begun` writes anything. The answer says nothing about a step
-    that another agent began under the same key, and closing the key does
-    not touch it.
-  - An offer's and a claim's keys are kept per session, so one key can have
-    begun two steps in two sessions. The pending one is answered, else the
-    newest that committed, else the newest.
+  - Only `not_begun` writes anything.
+  - aicrewd reads no receipt of another agent; an agent is answered only
+    about its own key. A step that another agent began under an equal key is
+    neither shown nor changed, and that agent's begins under it go on.
+  - A store that an earlier aicrewd wrote can hold two steps of an agent
+    under one key, begun in two sessions. The pending one is answered, else
+    the newest that committed, else the newest.
   - A begin without a pending state and without a recorded outcome, which
     no command makes, is `404 step_unknown`. No answer and no refusal
     repeats the key.

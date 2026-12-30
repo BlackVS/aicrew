@@ -407,9 +407,10 @@ func TestRecoverOfALostBeginWithARefusedSettle(t *testing.T) {
 	}
 }
 
-// One key that began a step in each of two sessions, and a settle of the
-// first that is refused: the answer is about the second step, and the
-// record of the first is kept.
+// One key that began a step in each of two sessions, which only a store from
+// before begin keys held in every session can have, and a settle of the first
+// that is refused: the answer is about the second step, and the record of the
+// first is kept.
 func TestRecoverMeetsTheOtherSessionsStep(t *testing.T) {
 	s := setupSteps(t, store.RoleIndependent)
 	clock := freeze(s)
@@ -422,9 +423,11 @@ func TestRecoverMeetsTheOtherSessionsStep(t *testing.T) {
 	}
 	s.newSession(t)
 	s.settlesAt(t, clock, first, store.NoneFinalAfter)
-	if _, second := s.lost(t, p); second == first {
+	_, second := s.lost(t, &pendingStep{BeginKey: otherKey, Request: p.Request})
+	if second == first {
 		t.Fatal("the new session began no second attempt")
 	}
+	s.strings(t, `UPDATE receipts SET key = ? WHERE key = ? RETURNING key`, lostKey, otherKey)
 	s.ending().settle = refusedForGood
 	s.recovery(t, StepFailed, 1, "is kept", "Tell the operator")
 	if got, err := s.d.Pending(); err != nil || got[0].AttemptID != first {

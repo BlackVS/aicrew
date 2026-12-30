@@ -121,7 +121,8 @@ leaves two members held and a turn cost in the store.
 **What a case needs.** The table has every case in that order, with the
 time of a run of that case alone, from the start of the script to the end
 of its teardown (measured on 2026-12-28, R1 on 2026-12-29, on a host with 6 vCPU and 16 GB,
-with the images' layers cached). A case that needs an earlier one's work
+with the images' layers cached; F2 before its part F2-grant, which took
+44 seconds in a run on 2026-12-30). A case that needs an earlier one's work
 makes it itself, or the script adds the case that does.
 
 | Case | Alone | Needs beside the setup, the smoke check and the fixtures |
@@ -1866,7 +1867,7 @@ with the scenario `submit_itself` and submits before its review, as where
 | F1-update-reply | | reply | the worker's next submit superseded the pending one; the receipt reconciled it; the task is in REVIEW |
 | F1-finalize-request | the same for the worker's finalize, after the coordinator's launcher confirmed the delivery | request | the finalize settled not committed; the attempt is still accepted, the task in REVIEW |
 | F1-finalize-reply | | reply | the worker finalized again; the receipt reconciled the finalize; the task is DONE |
-| F2-grant | `sim-px-crew` drops the reply to the coordinator's offer, and the hub's admin ends the project's grant before the recovery | grant | aicrewd refused the replayed begin; `step recover` asked it once what became of the step (`POST /v1/crew/steps/end`), heard that it is pending, and settled it; the offer was never sent, so its one attempt closed as not committed, and a second `step recover` left no step recorded |
+| F2-grant | `sim-px-crew` drops the reply to the coordinator's offer, and the hub's admin ends the project's grant before the recovery | grant | aicrewd refused the replayed begin; `step recover` asked it once what became of the step (`POST /v1/crew/steps/end`), heard that it is pending (so while the offer's proof lives, 15 minutes), and settled it; the offer was never sent, so its one attempt closed as not committed, and a second `step recover` left no step recorded |
 | F2-begin | `sim-px-crew` drops the reply to the offer's begin | begin | the coordinator saw the step fail, and `step recover` replayed the begin to the one attempt the lost reply began |
 | F2-settle | `sim-px-crew` drops the reply to the settle of `sim-indep`'s claim | settle | the claim saw its settle fail; `step recover` settled it, once: the attempt runs, with one committed claim and no step left recorded |
 | F3-launcher | `sim-indep`'s container is killed after aimem committed its claim, before the settle | launcher | aicrewd's reconciler settled the claim within 45 seconds, and the attempt runs; the restarted launcher has no step recorded |
@@ -1906,9 +1907,13 @@ tests the helper with stand-ins, and CI runs it.
 F2-grant comes before F2's own task is filed, because a grant that ends
 blocks every open attempt of the project. The proxies log no bodies, so its
 check reads aicrewd's answer from what the launcher did next: it settles
-only after `pending`. At the end the hub's admin grants the project again
-by the document's line, and `aicrew team setup` must say that every project
-is granted; F2's other parts then offer and claim under that grant.
+only after `pending`. The first recovery answers `pending` while the
+offer's proof lives: 15 minutes (`ProofLifetime` in
+`internal/store/coordination.go`), against about 2 seconds from the lost
+reply to the recovery in a run on 2026-12-30. At the end the hub's admin
+grants the project again by the document's line, and `aicrew team setup`
+must say that every project is granted; F2's other parts then offer and
+claim under that grant.
 
 In F5-resume, aicrewd settles the offer 10 seconds after the old generation
 ended (`NoneFinalAfter` in `internal/store/steps.go`), whatever the
@@ -1927,6 +1932,8 @@ In each order the resumed launcher must have logged once that the task's
 recorded step ended, with the outcome `not_committed`, and no step may be
 left recorded. Any other answer fails. No order is chosen by time: the
 check takes the one that the answers show, and the run's report names it.
+The runs up to 2026-12-30 showed only the early order; the late one and the
+one at start were tried on made-up answers.
 
 F1, F2 and F3 end with the cycle's checks at the step done. For F1 these
 accept the attempt its lost claim closed and the steps its lost requests

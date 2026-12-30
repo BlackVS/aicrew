@@ -170,6 +170,44 @@ func TestEndStepToken(t *testing.T) {
 	dead("an expired token", e.indep.token)
 }
 
+// A control character in the key, which Go's HTTP client does not send, is
+// written to the connection as it is: the request is refused and closes no
+// key. The same bytes with a plain key are answered.
+func TestEndStepControlCharacterInTheKey(t *testing.T) {
+	e := setupCoordination(t)
+	db, err := sql.Open("sqlite", e.storePath+"?_pragma=busy_timeout(60000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	written := func() (n int) {
+		t.Helper()
+		if err := db.QueryRow(`SELECT (SELECT COUNT(*) FROM receipts) + (SELECT COUNT(*) FROM audit)`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	ask := func(key string) (int, string) {
+		t.Helper()
+		status, raw := e.head(t, fmt.Sprintf("POST %s HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer %s\r\nIdempotency-Key: %s\r\nContent-Length: 0\r\n\r\n",
+			EndStepPath, e.indep.token, key))
+		return status, string(raw)
+	}
+	before := written()
+	status, raw := ask("a\x01b")
+	by := "net/http, before the route"
+	if strings.Contains(raw, `"invalid_request"`) {
+		by = "the route's key check"
+	}
+	t.Logf("refused by %s: %d %q", by, status, raw)
+	if after := written(); status != http.StatusBadRequest || after != before {
+		t.Fatalf("a control character in the key: %d %q, %d rows written", status, raw, after-before)
+	}
+	if status, raw := ask("a-b"); status != http.StatusOK || !strings.Contains(raw, `"not_begun"`) || written() != before+2 {
+		t.Fatalf("the same request with a plain key: %d %q, %d rows written", status, raw, written()-before)
+	}
+}
+
 // A store that cannot answer is said so, as retryable, wherever it fails;
 // nothing is closed, and the begin commits afterwards.
 func TestEndStepStoreFails(t *testing.T) {

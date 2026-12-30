@@ -890,10 +890,9 @@ remove_indep() {
 # right_withdrawn NAME: the directions count one right, and the hub has taken
 # the withdrawal of every right to NAME. The count alone is there at once:
 # until aicrewd's call it stands beside "the hub may still let", and the hub
-# then answers a message with another refusal. L1 ends with a start of aicrewd,
-# which makes no such call for its first 60 s and then looks once a minute. So
-# 120 s hold: the call comes within 60 s of the removal, or, where that one
-# look misses, within 120 s of the start, which is before the removal.
+# then answers a message with another refusal. aicrewd looks for such a call at
+# least once a minute after the first minute of its start, which own_direction
+# has waited out, so 120 s hold.
 right_withdrawn() {
   directions mail-after.txt "coordinator -> all: on (default), applied: 1 right on the hub" &&
     ! grep -qE "^the hub may still let .* write to ${1//./\\.}([:;]|\$)" "$CYC/mail-after.txt"
@@ -964,10 +963,15 @@ one_probe() {
 # the team: its own direction to the coordinator, applied, and, once its
 # service has stopped, a note it has not read.
 OWN_WAY= OWN_NOTE="case R1: a note from before the removal"
+# L2 ends with a start of aicrewd, which gives the hub no right in its first
+# minute: the command then answers `applying`, and the right follows within
+# 120 s of that start.
 own_direction() {
   OWN_WAY="member:$INDEP_ID (independent) -> coordinator"
-  directions mail-own.txt "$OWN_WAY: on, applied: 1 right on the hub" mail-on -set MEMBER=independent ||
-    fail "case R1: aicrew team mail on for the independent member ($CYC/mail-own.txt)"
+  doc op /home/sessiond mail-on -set MEMBER=independent > "$CYC/mail-on.txt" ||
+    fail "case R1: aicrew team mail on for the independent member ($CYC/mail-on.txt)"
+  waitfor "the independent member's own direction, applied ($CYC/mail-own.txt)" 120 \
+    directions mail-own.txt "$OWN_WAY: on, applied: 1 right on the hub"
 }
 # state_indep FILE PY: aicrew team state; PY holds over the independent
 # member `m`, found by its agent ID, since another agent can have its label.

@@ -542,6 +542,82 @@ func TestEndStepTwoSessions(t *testing.T) {
 	asked("both committed", second, StepSettled, "committed")
 }
 
+// A client that uses one key for two different begins has two steps under it,
+// of two operations or of one operation on two attempts. The rule of
+// TestEndStepTwoSessions answers for them too.
+func TestEndStepOneKeyForTwoBegins(t *testing.T) {
+	ctx := context.Background()
+	asked := func(t *testing.T, e claimStopEnv, token, what string, want StepEnd) {
+		t.Helper()
+		got := e.reads(t, func() StepEnd { return e.end(t, "step-1", token) })
+		if got.State != want.State || got.Attempt.ID != want.Attempt.ID || got.RequestKey != want.RequestKey ||
+			got.Operation != want.Operation || got.Outcome != want.Outcome {
+			t.Fatalf("%s: %+v, want %+v", what, got, want)
+		}
+	}
+	for _, commits := range []bool{true, false} {
+		t.Run(fmt.Sprintf("a claim and its update, which commits: %v", commits), func(t *testing.T) {
+			e := newClaimStopEnv(t)
+			a, claim, err := e.s.BeginClaimWithToken(ctx, "step-1", e.indepTk, e.claimInput("task-1"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.reader.commit(claim.CoordinationProof, receiptFor(a, claim, "res-task-1", "1", 4))
+			a, set, err := e.settle(t, e.indepTk, a, claim, HintCommitted)
+			if err != nil || !set.Settled {
+				t.Fatalf("settle the claim: %+v %v", set, err)
+			}
+			a, update := e.beginWork(t, a, "step-1", IntentBlock, "waiting")
+			asked(t, e, e.indepTk, "the claim committed and the update is pending",
+				StepEnd{State: StepPending, Attempt: a, RequestKey: update.RequestKey, Operation: ReservationUpdate})
+			want := StepEnd{State: StepSettled, Attempt: a, RequestKey: update.RequestKey, Operation: ReservationUpdate, Outcome: "committed"}
+			if commits {
+				e.reader.commitUpdate(update.RequestKey, updateReceipt(a, update.RequestKey))
+			} else {
+				e.reader.setHold(heldAs(a, a.Fence, a.TaskRevision+1))
+				want.RequestKey, want.Operation = claim.RequestKey, ReservationClaim
+			}
+			if _, set, err := e.settleKey(t, a, update.RequestKey, HintUnknown); err != nil || !set.Settled || (set.Outcome == "committed") != commits {
+				t.Fatalf("settle the update: %+v %v", set, err)
+			}
+			asked(t, e, e.indepTk, "both settled", want)
+		})
+	}
+	t.Run("an accept of two attempts", func(t *testing.T) {
+		e := newClaimStopEnv(t)
+		accept := func(a Attempt) (Attempt, Step) {
+			t.Helper()
+			a, st, err := e.s.BeginAcceptWithToken(ctx, "step-1", e.workerTok, a.ID, testPin.InstructionDigest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return a, st
+		}
+		first, _ := accept(e.offered(t, "task-1"))
+		first = e.settleNone(t, first)
+		_, withdraw, err := e.s.BeginWithdrawWithToken(ctx, "withdraw-1", e.leadTok, first.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.reader.commit(withdraw.CoordinationProof, receiptFor(first, withdraw, "res-task-1", "2", 5))
+		if _, set, err := e.settle(t, e.leadTok, first, withdraw, HintCommitted); err != nil || !set.Settled {
+			t.Fatalf("settle the withdrawal: %+v %v", set, err)
+		}
+		// offered begins under one key of its own, so the second offer is a new one here.
+		second, offer, err := e.s.BeginOfferWithToken(ctx, "offer-2", e.leadTok, e.offerInput(t, "task-2"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.reader.commit(offer.CoordinationProof, receiptFor(second, offer, "res-task-2", "1", 4))
+		if _, set, err := e.settle(t, e.leadTok, second, offer, HintCommitted); err != nil || !set.Settled {
+			t.Fatalf("settle the second offer: %+v %v", set, err)
+		}
+		second, st := accept(second)
+		asked(t, e, e.workerTok, "the first did not commit and the second is pending",
+			StepEnd{State: StepPending, Attempt: second, RequestKey: st.RequestKey, Operation: st.Operation})
+	})
+}
+
 // A closed key is its agent's own: another agent begins under it, and each
 // is answered about itself.
 func TestClosedKeyIsTheAgentsOwn(t *testing.T) {

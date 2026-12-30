@@ -753,9 +753,13 @@ begin needs an `Idempotency-Key`; settle does not.
   - aicrewd reads no receipt of another agent; an agent is answered only
     about its own key. A step that another agent began under an equal key is
     neither shown nor changed, and that agent's begins under it go on.
-  - A store that an earlier aicrewd wrote can hold two steps of an agent
-    under one key, begun in two sessions. The pending one is answered, else
-    the newest that committed, else the newest.
+  - Two steps of an agent can stand under one key in two ways. A store that
+    an earlier aicrewd wrote can hold an offer or a claim begun in two
+    sessions. And a client can use one key for two different begins, of two
+    operations or of one operation on two attempts: each begins its own
+    step. `aicrew-agent` makes a new key for each step. In both ways the
+    pending step is answered, else the newest that committed, else the
+    newest.
   - A begin without a pending state and without a recorded outcome, which
     no command makes, is `404 step_unknown`. No answer and no refusal
     repeats the key.

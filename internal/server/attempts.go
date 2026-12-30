@@ -25,6 +25,8 @@ import (
 const (
 	AttemptsPath = "/v1/crew/attempts"
 	ClaimPath    = AttemptsPath + "/claim"
+	// EndStepPath asks for the end of a step by its begin's key.
+	EndStepPath = "/v1/crew/steps/end"
 
 	maxStepBody = 4 << 10
 	// maxReportBody is an automation run's report (forgeevents.go): up to
@@ -49,6 +51,7 @@ func (s *Server) registerAttempts() {
 	s.handle(http.MethodPost, AttemptsPath, s.offer)
 	s.handle(http.MethodGet, AttemptsPath, s.openAttempts)
 	s.handle(http.MethodPost, ClaimPath, s.claim)
+	s.handle(http.MethodPost, EndStepPath, s.endStep)
 	handlers := map[string]http.HandlerFunc{"accept": s.accept, "decline": s.decline, "withdraw": s.withdraw,
 		"settle": s.settle, "stop": s.requestStop, "confirm-stop": s.confirmStop, "release": s.releaseStopped,
 		"review": s.review, "confirm-delivery": s.confirmDelivery, "finalize": s.finalize, "work": s.work,
@@ -118,6 +121,7 @@ var attemptRefusals = []struct {
 	{store.ErrSupersedeLimit, "supersede_limit"},
 	{store.ErrOutcomeUnknown, "outcome_unknown"},
 	{store.ErrProjectNotGranted, "project_not_granted"},
+	{store.ErrKeyClosed, "key_closed"},
 }
 
 func attemptRefusal(err error) string {
@@ -542,6 +546,37 @@ func (s *Server) settle(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", strconv.Itoa(retrySeconds(set.RetryAfter)))
 		writeJSON(w, http.StatusAccepted, settleReply{Attempt: viewOf(a)})
 	}
+}
+
+type endStepReply struct {
+	State      store.StepEndState  `json:"state"`
+	AttemptID  string              `json:"attempt_id,omitempty"`
+	RequestKey string              `json:"request_key,omitempty"`
+	Operation  store.ReservationOp `json:"operation,omitempty"`
+	Outcome    string              `json:"outcome,omitempty"`
+	// WorkerPaused is settleReply's, for a committed offer.
+	WorkerPaused string `json:"worker_paused,omitempty"`
+}
+
+// endStep says what became of the step the member began under its
+// Idempotency-Key, and closes the key when it began none
+// (store.EndStepWithToken). The answer never repeats the key.
+func (s *Server) endStep(w http.ResponseWriter, r *http.Request) {
+	token, key, ok := s.stepRequest(w, r, true, nil)
+	if !ok {
+		return
+	}
+	end, err := s.store.EndStepWithToken(r.Context(), key, token)
+	if err != nil {
+		s.refuseSession(w, r, attemptRefusal(err), false, 0)
+		return
+	}
+	out := endStepReply{State: end.State, AttemptID: end.Attempt.ID, RequestKey: end.RequestKey, Operation: end.Operation,
+		Outcome: end.Outcome}
+	if end.State == store.StepSettled {
+		out.WorkerPaused = s.offerPaused(r.Context(), end.Attempt, store.Settlement{Settled: true, Outcome: end.Outcome})
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // retrySeconds is Retry-After in whole seconds, rounded up, at least one.

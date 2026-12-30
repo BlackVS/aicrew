@@ -721,7 +721,7 @@ func CallStep(ctx context.Context, home string, call StepCall) (StepAnswer, erro
 }
 
 // recovered answers a recovery by its worst step: failed if one failed,
-// refused if one settled as not committed, pending if one is still pending,
+// refused if one never began or settled as not committed, pending if one is still pending,
 // and done only when every step committed. Its next action says what each of
 // them needs, as the step's own answer would have.
 func recovered(results []StepResult, err error) StepAnswer {
@@ -729,7 +729,10 @@ func recovered(results []StepResult, err error) StepAnswer {
 	var next, pauses []string
 	refused, pending := false, false
 	for _, r := range results {
-		note := notReadyNote(r)
+		note := r.note
+		if note == "" {
+			note = notReadyNote(r)
+		}
 		switch {
 		case r.Settled && r.Outcome != "committed":
 			ans.OK, ans.Status = false, StepRefused

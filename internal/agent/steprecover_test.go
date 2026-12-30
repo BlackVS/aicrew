@@ -1,0 +1,459 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/BlackVS/aicrew/internal/store"
+)
+
+const (
+	lostKey  = "step-000000000000000000000000000000b1"
+	otherKey = "step-000000000000000000000000000000b2"
+)
+
+// endingCrew is the crew client with chosen refusals of a begin and a
+// settle, and a chosen answer about a step's end; nil leaves aicrewd's own.
+// It counts the questions.
+type endingCrew struct {
+	StepAPI
+	begin, settle *Refusal
+	end           func() (StepEnd, error)
+	asked         int
+}
+
+func (c *endingCrew) BeginStep(ctx context.Context, key, token, path string, body []byte) (Step, string, error) {
+	if c.begin != nil {
+		return Step{}, "", c.begin
+	}
+	return c.StepAPI.BeginStep(ctx, key, token, path, body)
+}
+
+func (c *endingCrew) SettleStep(ctx context.Context, token, attemptID, requestKey string, r StepReport) (Settlement, error) {
+	if c.settle != nil {
+		return Settlement{}, c.settle
+	}
+	return c.StepAPI.SettleStep(ctx, token, attemptID, requestKey, r)
+}
+
+func (c *endingCrew) EndStep(ctx context.Context, token, key string) (StepEnd, error) {
+	c.asked++
+	if c.end != nil {
+		return c.end()
+	}
+	return c.StepAPI.EndStep(ctx, token, key)
+}
+
+func (s *stepEnv) ending() *endingCrew {
+	c := &endingCrew{StepAPI: s.d.Crew}
+	s.d.Crew = c
+	return c
+}
+
+var refusedForGood = &Refusal{Status: 409, Code: "attempt_state", Message: "The attempt's state does not allow this step now."}
+
+// recorded saves the record of a claim of task-1 whose begin got no answer.
+func (s *stepEnv) recorded(t *testing.T, key string) *pendingStep {
+	t.Helper()
+	p := &pendingStep{BeginKey: key, Request: s.request(t, attemptsPath+"/claim", s.claimBody()), Phase: PhaseBegin}
+	if err := s.d.save(p); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// lost begins p's step, whose answer never reaches the record.
+func (s *stepEnv) lost(t *testing.T, p *pendingStep) (Step, string) {
+	t.Helper()
+	st, id, err := s.d.Crew.BeginStep(context.Background(), p.BeginKey, s.e.token, p.Request.Path, p.Request.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st, id
+}
+
+// sent makes aimem commit the claim that the lost answer allowed.
+func (s *stepEnv) sent(t *testing.T, st Step) {
+	t.Helper()
+	body, _ := json.Marshal(map[string]any{"expected_revision": st.ExpectedRevision, "holder": st.Holder, "coordination_proof": st.CoordinationProof})
+	if code, out, err := s.d.Aimem.Reservation(context.Background(), s.e.aimemFile, body, "claim", "--task", "task-1", "--key", st.RequestKey); err != nil || code != 0 {
+		t.Fatalf("the claim: %d %s %v", code, out, err)
+	}
+}
+
+func (s *stepEnv) reconciled(t *testing.T, id string) {
+	t.Helper()
+	if _, set, err := s.store.ReconcileStep(context.Background(), fileReader{root: s.root}, id); err != nil || !set.Settled {
+		t.Fatalf("reconcile: %+v %v", set, err)
+	}
+}
+
+// recovery is what `step recover` answers. The status is the command's exit
+// code: done 0, failed 1, refused 3, pending 4. Neither the answer nor the
+// log has a begin's key.
+func (s *stepEnv) recovery(t *testing.T, status string, records int, says ...string) StepAnswer {
+	t.Helper()
+	ans := recovered(s.d.Recover(context.Background()))
+	raw, _ := json.Marshal(ans)
+	if ans.Status != status || ans.OK != (status == StepDone || status == StepPending) || s.recordCount(t) != records {
+		t.Fatalf("the recovery: %s, %d records; want %s and %d", raw, s.recordCount(t), status, records)
+	}
+	text := ans.NextAction
+	if ans.Error != nil {
+		text += " " + ans.Error.Code + ": " + ans.Error.Message + " " + ans.Error.NextAction
+	}
+	for _, w := range says {
+		if !strings.Contains(text, w) {
+			t.Fatalf("the recovery does not say %q: %s", w, text)
+		}
+	}
+	for _, key := range []string{lostKey, otherKey} {
+		if strings.Contains(string(raw), key) || strings.Contains(s.logs.String(), key) {
+			t.Fatalf("a begin's key is shown: %s\n%s", raw, s.logs)
+		}
+	}
+	return ans
+}
+
+func (s *stepEnv) logged(t *testing.T, words ...string) {
+	t.Helper()
+	for _, w := range append(words, "route=/v1/crew/attempts/claim", "task=task-1") {
+		if !strings.Contains(s.logs.String(), w) {
+			t.Fatalf("the log does not say %q:\n%s", w, s.logs)
+		}
+	}
+}
+
+// A recorded step whose begin is refused for good ends as aicrewd says
+// that it ended, whatever became of the first begin's answer.
+func TestRecoverEndsARecord(t *testing.T) {
+	ctx := context.Background()
+	t.Run("never begun: a record from before aicrewd refused a repeated field", func(t *testing.T) {
+		s := setupSteps(t, store.RoleIndependent)
+		body, _ := json.Marshal(s.claimBody())
+		file := `{"version": 1, "begin_key": "` + lostKey + `", "request": {"path": "/v1/crew/attempts/claim", "body": {"expected_revision":null,` +
+			string(body[1:]) + `, "task_id": "task-1"}, "phase": "begin", "updated_at": "2026-12-01T10:00:00Z"}`
+		if err := os.MkdirAll(stepsDir(s.d.Home), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(stepsDir(s.d.Home), lostKey+".json"), []byte(file), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		crew := s.ending()
+		s.recovery(t, StepRefused, 0, "/v1/crew/attempts/claim of task task-1 never began", "invalid_request", "names a field twice", "Begin it again only if")
+		s.logged(t, "outcome=not_begun")
+		if crew.asked != 1 {
+			t.Fatalf("asked %d times", crew.asked)
+		}
+		s.recovery(t, StepDone, 0)
+		// The key is closed, and the member's next step goes through.
+		p := s.recorded(t, lostKey)
+		s.recovery(t, StepRefused, 0, "never began", "key_closed")
+		if _, _, err := s.d.Crew.BeginStep(ctx, lostKey, s.e.token, p.Request.Path, p.Request.Body); err == nil || !strings.Contains(err.Error(), "key_closed") {
+			t.Fatalf("a begin that arrives after the recovery: %v", err)
+		}
+		s.claimed(t)
+	})
+	t.Run("pending, then not committed", func(t *testing.T) {
+		s := setupSteps(t, store.RoleIndependent)
+		st, id := s.lost(t, s.recorded(t, lostKey))
+		s.newSession(t) // the replay is refused: the task has an open attempt
+		crew := s.ending()
+		s.recovery(t, StepPending, 1, "still pending")
+		p, err := s.d.Pending()
+		if err != nil || p[0].AttemptID != id || p[0].Step == nil || p[0].Step.RequestKey != st.RequestKey || p[0].Phase != PhaseSent {
+			t.Fatalf("the record: %+v %v", p[0], err)
+		}
+		s.recovery(t, StepPending, 1)
+		if crew.asked != 1 {
+			t.Fatalf("asked %d times", crew.asked)
+		}
+		s.endProofs(t)
+		s.recovery(t, StepRefused, 0, "did not commit")
+		s.logged(t, "outcome=not_committed")
+	})
+	t.Run("pending, and aimem committed it", func(t *testing.T) {
+		s := setupSteps(t, store.RoleIndependent)
+		st, id := s.lost(t, s.recorded(t, lostKey))
+		s.sent(t, st)
+		s.newSession(t)
+		s.recovery(t, StepDone, 0)
+		if a := s.attempt(t, id); a.State != store.AttemptRunning {
+			t.Fatalf("the attempt: %+v", a)
+		}
+		s.logged(t, "outcome=committed")
+	})
+	t.Run("settled, committed", func(t *testing.T) {
+		s := setupSteps(t, store.RoleIndependent)
+		st, id := s.lost(t, s.recorded(t, lostKey))
+		s.sent(t, st)
+		s.reconciled(t, id)
+		crew := s.ending()
+		ans := s.recovery(t, StepDone, 0)
+		if r := *new([]StepResult); json.Unmarshal(ans.Result, &r) != nil || len(r) != 1 || r[0].AttemptID != id || r[0].RequestKey != st.RequestKey || r[0].Outcome != "committed" {
+			t.Fatalf("the result: %s", ans.Result)
+		}
+		if crew.asked != 1 {
+			t.Fatalf("asked %d times", crew.asked)
+		}
+	})
+	t.Run("settled, not committed", func(t *testing.T) {
+		s := setupSteps(t, store.RoleIndependent)
+		_, id := s.lost(t, s.recorded(t, lostKey))
+		s.endProofs(t)
+		s.reconciled(t, id)
+		s.recovery(t, StepRefused, 0, "did not commit")
+	})
+}
+
+// A settled answer does what a settle's own answer does: a committed offer
+// says that its worker is paused, and a committed submit leaves its link.
+func TestRecoverFollowsASettledAnswer(t *testing.T) {
+	t.Run("a paused worker", func(t *testing.T) {
+		s := setupSteps(t, store.RoleCoordinator)
+		s.ending().begin = refusedForGood
+		s.d.Crew.(*endingCrew).end = func() (StepEnd, error) {
+			return StepEnd{State: stepHasSettled, AttemptID: "a-1", RequestKey: "k-1", Operation: "claim", Outcome: "committed", WorkerPaused: pausedByMember}, nil
+		}
+		s.recorded(t, lostKey)
+		s.recovery(t, StepDone, 0, pausedText("member", "a-1"))
+	})
+	t.Run("a submit's link", func(t *testing.T) {
+		s := setupSteps(t, store.RoleIndependent)
+		id := s.claimed(t)
+		p := &pendingStep{BeginKey: lostKey, Phase: PhaseBegin, Request: s.request(t, attemptsPath+"/"+id+"/work",
+			map[string]string{"intent": "submit", "detail": "https://forge.example/pull/7"})}
+		if err := s.d.save(p); err != nil {
+			t.Fatal(err)
+		}
+		crew := s.ending()
+		crew.begin = refusedForGood
+		crew.end = func() (StepEnd, error) {
+			return StepEnd{State: stepHasSettled, AttemptID: id, RequestKey: "k-1", Operation: "update", Outcome: "committed"}, nil
+		}
+		s.recovery(t, StepDone, 0)
+		if ref := s.d.submittedRef(id); ref != "https://forge.example/pull/7" {
+			t.Fatalf("the submitted link: %q", ref)
+		}
+	})
+}
+
+// canned answers every request about a step's end with body, and passes the
+// others on.
+type canned struct {
+	next http.RoundTripper
+	body string
+	path string // when set, the question goes to this path instead
+}
+
+func (c canned) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Path != "/v1/crew/steps/end" {
+		return c.next.RoundTrip(r)
+	}
+	if c.path != "" {
+		r = r.Clone(r.Context())
+		r.URL.Path = c.path
+		return c.next.RoundTrip(r)
+	}
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(c.body)), Request: r}, nil
+}
+
+// An answer that does not say how the step ended keeps the record and says
+// why, and the next recovery asks again.
+func TestRecoverKeepsARecord(t *testing.T) {
+	refusal := func(status int, code string) func() (StepEnd, error) {
+		return func() (StepEnd, error) { return StepEnd{}, &Refusal{Status: status, Code: code, Message: "No."} }
+	}
+	answer := func(e StepEnd) func() (StepEnd, error) { return func() (StepEnd, error) { return e, nil } }
+	const again = "`aicrew-agent step recover` asks again"
+	for name, c := range map[string]struct {
+		step bool // the record has a step, and its settle is refused
+		end  func() (StepEnd, error)
+		http *canned
+		says string
+	}{
+		"not begun, and the record has a step": {step: true, end: answer(StepEnd{State: stepNotBegun}), says: "Tell the operator"},
+		"another attempt":                      {step: true, end: answer(StepEnd{State: stepStillPending, AttemptID: "a-2", RequestKey: "k-1", Operation: "claim"}), says: "Tell the operator"},
+		"another request": {step: true, end: answer(StepEnd{State: stepHasSettled, AttemptID: "a-1", RequestKey: "k-2", Operation: "claim",
+			Outcome: "committed"}), says: "Tell the operator"},
+		"no such route":             {http: &canned{path: "/v1/crew/steps/unknown"}, says: "Upgrade aicrewd"},
+		"no such route, a step":     {step: true, http: &canned{path: "/v1/crew/steps/unknown"}, says: "Upgrade aicrewd"},
+		"no recorded outcome":       {end: refusal(404, "step_unknown"), says: "Tell the operator"},
+		"the store does not answer": {end: refusal(503, "identity_unavailable"), says: again},
+		"a dead token":              {end: refusal(401, "invalid_token"), says: again},
+		"no answer":                 {end: func() (StepEnd, error) { return StepEnd{}, &TransportError{Err: errors.New("no answer")} }, says: again},
+		"an empty answer":           {http: &canned{body: ``}, says: again},
+		"no state":                  {http: &canned{body: `{}`}, says: again},
+		"an unknown state":          {http: &canned{body: `{"state":"lost"}`}, says: again},
+		"not begun, with a step":    {http: &canned{body: `{"state":"not_begun","attempt_id":"a-1"}`}, says: again},
+		"pending, no attempt":       {http: &canned{body: `{"state":"pending","request_key":"k-1","operation":"claim"}`}, says: again},
+		"pending, no request":       {http: &canned{body: `{"state":"pending","attempt_id":"a-1","operation":"claim"}`}, says: again},
+		"pending, an attempt that is a path": {http: &canned{body: `{"state":"pending","attempt_id":"a/../b","request_key":"k-1","operation":"claim"}`},
+			says: again},
+		"settled, no outcome": {http: &canned{body: `{"state":"settled","attempt_id":"a-1","request_key":"k-1","operation":"claim"}`}, says: again},
+		"settled, an unknown outcome": {http: &canned{body: `{"state":"settled","attempt_id":"a-1","request_key":"k-1","operation":"claim","outcome":"maybe"}`},
+			says: again},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := setupSteps(t, store.RoleIndependent)
+			if c.http != nil {
+				client := s.d.Crew.(*Crew).client
+				c.http.next = client.Transport
+				client.Transport = *c.http
+			}
+			crew := s.ending()
+			crew.begin, crew.end = refusedForGood, c.end
+			p := s.recorded(t, lostKey)
+			if c.step {
+				crew.settle = &Refusal{Status: 404, Code: "not_found", Message: "No such attempt."}
+				p.AttemptID, p.Step, p.Phase = "a-1", &Step{Operation: "claim", RequestKey: "k-1"}, PhaseBegun
+				if err := s.d.save(p); err != nil {
+					t.Fatal(err)
+				}
+			}
+			code := crew.begin.Code
+			if c.step {
+				code = crew.settle.Code
+			}
+			for n := 1; n <= 2; n++ {
+				ans := s.recovery(t, StepFailed, 1, "/v1/crew/attempts/claim of task task-1 is kept", c.says)
+				if ans.Error.Code != code || crew.asked != n {
+					t.Fatalf("recovery %d: %+v, asked %d times", n, ans.Error, crew.asked)
+				}
+			}
+			s.logged(t, "code="+code)
+		})
+	}
+	t.Run("a begin that may be repeated is not asked about", func(t *testing.T) {
+		s := setupSteps(t, store.RoleIndependent)
+		crew := s.ending()
+		crew.begin = &Refusal{Status: 503, Code: "hub_unavailable", Retryable: true}
+		s.recorded(t, lostKey)
+		s.recovery(t, StepFailed, 1)
+		crew.begin = &Refusal{Status: 401, Code: "invalid_token"}
+		s.recovery(t, StepFailed, 1)
+		if crew.asked != 0 {
+			t.Fatalf("asked %d times", crew.asked)
+		}
+	})
+	for state, end := range map[string]StepEnd{"not begun": {State: stepNotBegun},
+		"settled": {State: stepHasSettled, AttemptID: "a-1", RequestKey: "k-1", Operation: "claim", Outcome: "committed"}} {
+		t.Run(state+", and the record cannot be removed", func(t *testing.T) {
+			s := setupSteps(t, store.RoleIndependent)
+			crew := s.ending()
+			crew.begin = refusedForGood
+			path := s.d.recordPath(s.recorded(t, lostKey).BeginKey)
+			crew.end = func() (StepEnd, error) {
+				// A directory that is not empty: os.Remove refuses it everywhere.
+				return end, errors.Join(os.Remove(path), os.MkdirAll(filepath.Join(path, "held"), 0o700))
+			}
+			ans := recovered(s.d.Recover(context.Background()))
+			if ans.OK || ans.Status != StepFailed || !strings.Contains(ans.Error.Message, "record") || strings.Contains(ans.NextAction, "never began") ||
+				strings.Contains(s.logs.String(), "a recorded step ended") {
+				t.Fatalf("the recovery: %+v\n%s", ans, s.logs)
+			}
+		})
+	}
+}
+
+// A settle that aicrewd refuses for good, as after the member left the
+// attempt's team, does not hold the record for ever: aicrewd settles the
+// step by itself once its proof is over, and the next recovery ends the
+// record.
+func TestRecoverAfterARefusedSettle(t *testing.T) {
+	s := setupSteps(t, store.RoleIndependent)
+	clock := freeze(s)
+	s.d.crash = func(p string) bool { return p == "begun" }
+	if _, err := s.run(t, attemptsPath+"/claim", s.claimBody()); !errors.Is(err, errCrashed) {
+		t.Fatalf("the crash: %v", err)
+	}
+	s.d.crash = nil
+	crew := s.ending()
+	crew.begin = &Refusal{Status: 404, Code: "not_found", Message: "No such attempt."}
+	crew.settle = crew.begin
+	s.recovery(t, StepPending, 1, "aicrewd settles it by itself")
+	s.settlesAt(t, clock, s.attemptIDs(t)[0], store.ProofLifetime+store.NoneFinalAfter)
+	s.recovery(t, StepRefused, 0, "did not commit")
+	if crew.asked != 2 {
+		t.Fatalf("asked %d times in two recoveries", crew.asked)
+	}
+}
+
+// The lost begin's settle is refused too: the step is pending all the same,
+// and aicrewd is not asked a second time.
+func TestRecoverOfALostBeginWithARefusedSettle(t *testing.T) {
+	s := setupSteps(t, store.RoleIndependent)
+	_, id := s.lost(t, s.recorded(t, lostKey))
+	crew := s.ending()
+	crew.begin, crew.settle = refusedForGood, refusedForGood
+	s.recovery(t, StepPending, 1, "aicrewd settles it by itself")
+	if p, err := s.d.Pending(); err != nil || p[0].AttemptID != id || crew.asked != 1 {
+		t.Fatalf("the record: %+v %v, asked %d times", p[0], err, crew.asked)
+	}
+}
+
+// One key that began a step in each of two sessions, and a settle of the
+// first that is refused: the answer is about the second step, and the
+// record of the first is kept.
+func TestRecoverMeetsTheOtherSessionsStep(t *testing.T) {
+	s := setupSteps(t, store.RoleIndependent)
+	clock := freeze(s)
+	p := s.recorded(t, lostKey)
+	st, first := s.lost(t, p)
+	p.AttemptID, p.Step, p.Phase, p.Report = first, &st, PhaseSent, &StepReport{Outcome: "unknown"}
+	st.CoordinationProof = ""
+	if err := s.d.save(p); err != nil {
+		t.Fatal(err)
+	}
+	s.newSession(t)
+	s.settlesAt(t, clock, first, store.NoneFinalAfter)
+	if _, second := s.lost(t, p); second == first {
+		t.Fatal("the new session began no second attempt")
+	}
+	s.ending().settle = refusedForGood
+	s.recovery(t, StepFailed, 1, "is kept", "Tell the operator")
+	if got, err := s.d.Pending(); err != nil || got[0].AttemptID != first {
+		t.Fatalf("the record: %+v %v", got[0], err)
+	}
+}
+
+// A kept record does not hold up the next one, and the recovery is answered
+// by the worst.
+func TestRecoverGoesOnAfterAKeptRecord(t *testing.T) {
+	s := setupSteps(t, store.RoleIndependent)
+	s.recorded(t, lostKey)
+	s.recorded(t, otherKey)
+	crew := s.ending()
+	crew.begin = refusedForGood
+	crew.end = func() (StepEnd, error) {
+		if crew.asked == 1 {
+			return StepEnd{}, &TransportError{Err: errors.New("no answer")}
+		}
+		return StepEnd{State: stepNotBegun}, nil
+	}
+	s.recovery(t, StepFailed, 1, "is kept", "never began")
+	s.recovery(t, StepRefused, 0, "never began")
+}
+
+// The recovery's answers wait for nothing: a begin whose answer is lost and
+// that arrives after the recovery asked begins nothing.
+func TestALateBeginAfterTheRecovery(t *testing.T) {
+	ctx := context.Background()
+	s := setupSteps(t, store.RoleIndependent)
+	p := s.recorded(t, lostKey)
+	real := s.d.Crew
+	s.ending().begin = refusedForGood
+	s.recovery(t, StepRefused, 0, "never began")
+	_, _, err := real.BeginStep(ctx, p.BeginKey, s.e.token, p.Request.Path, p.Request.Body)
+	var ref *Refusal
+	if !errors.As(err, &ref) || ref.Code != "key_closed" || ref.Retryable || len(s.attemptIDs(t)) != 0 {
+		t.Fatalf("the late begin: %v, attempts %v", err, s.attemptIDs(t))
+	}
+}

@@ -732,16 +732,24 @@ func (s *Store) stepOutcome(ctx context.Context, cur Attempt, key string) (Attem
 // ErrStepUnknown if a has no settled step with that key.
 func (s *Store) recordedOutcome(ctx context.Context, a Attempt, key string) (outcome, refusal string, err error) {
 	err = s.snapshot(ctx, func(q querier) error {
-		return q.QueryRowContext(ctx, `SELECT outcome, refusal FROM attempt_steps WHERE request_key = ? AND attempt_id = ?`, key, a.ID).
-			Scan(&outcome, &refusal)
+		_, outcome, refusal, err = readOutcome(ctx, q, a.ID, key)
+		return err
 	})
+	return outcome, refusal, err
+}
+
+// readOutcome reads the operation and the settled outcome of attemptID's
+// step with key, or ErrStepUnknown.
+func readOutcome(ctx context.Context, q querier, attemptID, key string) (op ReservationOp, outcome, refusal string, err error) {
+	err = q.QueryRowContext(ctx, `SELECT operation, outcome, refusal FROM attempt_steps WHERE request_key = ? AND attempt_id = ?`,
+		key, attemptID).Scan(&op, &outcome, &refusal)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return "", "", fmt.Errorf("attempt %s: step %s has no recorded outcome: %w", a.ID, key, ErrStepUnknown)
+		return "", "", "", fmt.Errorf("attempt %s: step %s has no recorded outcome: %w", attemptID, key, ErrStepUnknown)
 	case err != nil:
-		return "", "", fmt.Errorf("read step outcome: %w", err)
+		return "", "", "", fmt.Errorf("read step outcome: %w", err)
 	}
-	return outcome, refusal, nil
+	return op, outcome, refusal, nil
 }
 
 func (s *Store) reconcilePending(ctx context.Context, c Caller, port Reservations, a Attempt) (Attempt, error) {

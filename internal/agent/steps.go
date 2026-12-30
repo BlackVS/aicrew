@@ -125,6 +125,9 @@ type StepResult struct {
 	// op is the step that creates its attempt, offer or claim, or "":
 	// Operation is aimem's, a claim for both.
 	op string
+	// note is what a recovery says of a step that aicrewd was asked about
+	// (end), or "".
+	note string
 }
 
 // pendingStep is the durable record of a step in flight. It never holds a
@@ -150,7 +153,29 @@ type StepAPI interface {
 	// SettleStep reports a step and returns the settlement; a pending step
 	// is not an error.
 	SettleStep(ctx context.Context, token, attemptID string, requestKey string, report StepReport) (Settlement, error)
+	// EndStep asks what became of the step begun under beginKey, and closes
+	// the key when none was.
+	EndStep(ctx context.Context, token, beginKey string) (StepEnd, error)
 }
+
+// StepEnd is aicrewd's answer about the step begun under a key. A step that
+// was not begun has only its State; Outcome and WorkerPaused, Settlement's,
+// belong to a settled one.
+type StepEnd struct {
+	State        string
+	AttemptID    string
+	RequestKey   string
+	Operation    string
+	Outcome      string
+	WorkerPaused string
+}
+
+// The states of a StepEnd.
+const (
+	stepNotBegun     = "not_begun"
+	stepStillPending = "pending"
+	stepHasSettled   = "settled"
+)
 
 // Settlement is a settle's answer.
 type Settlement struct {
@@ -348,6 +373,7 @@ func (d *Driver) Recover(ctx context.Context) ([]StepResult, error) {
 	var first error
 	for _, p := range pending {
 		r, err := d.drive(ctx, p, false)
+		d.logRecovered(p, r, err)
 		if err != nil {
 			if first == nil {
 				first = err
@@ -357,6 +383,31 @@ func (d *Driver) Recover(ctx context.Context) ([]StepResult, error) {
 		out = append(out, r)
 	}
 	return out, first
+}
+
+// logRecovered says what a recovery did with a record. It names the step by
+// its route and task, never by its begin's key.
+func (d *Driver) logRecovered(p *pendingStep, r StepResult, err error) {
+	step := []any{"route", p.Request.Path, "task", p.Request.TaskID}
+	var ref *Refusal
+	switch {
+	case errors.As(err, &ref):
+		d.Log.Warn("a recorded step is kept", append(step, "code", ref.Code)...)
+	case err != nil:
+		d.Log.Warn("a recorded step is kept", append(step, "error", err.Error())...)
+	case r.Settled:
+		d.Log.Info("a recorded step ended", append(step, "outcome", r.Outcome)...)
+	}
+}
+
+// finalRefusal is aicrewd's refusal that a repeat would meet again, or nil.
+// A dead token is none: it refuses the session, not the step.
+func finalRefusal(err error) *Refusal {
+	var ref *Refusal
+	if errors.As(err, &ref) && !ref.Retryable && ref.Code != "invalid_token" {
+		return ref
+	}
+	return nil
 }
 
 // firstBeginRefused is aicrewd's refusal of a step's first begin, as
@@ -380,18 +431,21 @@ func (d *Driver) drive(ctx context.Context, p *pendingStep, fresh bool) (StepRes
 		st, attemptID, err := d.Crew.BeginStep(ctx, p.BeginKey, d.Session.stepToken(), p.Request.Path, p.Request.Body)
 		var ref *Refusal
 		switch {
-		case errors.As(err, &ref) && (ref.Code == "step_settled" || ref.Code == "attempt_state") && p.Step != nil:
-			// The step settled meanwhile: settle reports its outcome.
-			p.Phase, p.Report = PhaseSent, &StepReport{Outcome: "unknown"}
 		case errors.As(err, &ref) && !ref.Retryable && fresh:
 			// aicrewd refused the step's first begin: nothing began, so
 			// there is nothing to finish. A recovery's refusal proves nothing
 			// about an earlier begin whose reply was lost (it may have
-			// committed), so it never drops the record.
+			// committed), so a recovery asks aicrewd (end).
 			if derr := d.drop(p); derr != nil {
 				return StepResult{}, errors.Join(err, derr)
 			}
 			return StepResult{}, &firstBeginRefused{err}
+		case finalRefusal(err) != nil && p.Step == nil:
+			return d.end(ctx, p, finalRefusal(err))
+		case finalRefusal(err) != nil:
+			// The step is known, and may have settled meanwhile: its settle
+			// says where it stands.
+			p.Phase, p.Report = PhaseSent, &StepReport{Outcome: "unknown"}
 		case err != nil:
 			return StepResult{}, err
 		default:
@@ -429,18 +483,27 @@ func (d *Driver) drive(ctx context.Context, p *pendingStep, fresh bool) (StepRes
 			return StepResult{}, errCrashed
 		}
 	}
-	return d.settle(ctx, p)
+	set, err := d.Crew.SettleStep(ctx, d.Session.stepToken(), p.AttemptID, p.Step.RequestKey, *p.Report)
+	if ref := finalRefusal(err); ref != nil && !fresh {
+		return d.end(ctx, p, ref)
+	}
+	if err != nil {
+		return p.result(), err
+	}
+	return d.settled(p, set)
 }
 
-// settle reports the step. A settled step's record is dropped; a pending one
-// is kept for Recover, never waited on here.
-func (d *Driver) settle(ctx context.Context, p *pendingStep) (StepResult, error) {
-	res := StepResult{AttemptID: p.AttemptID, RequestKey: p.Step.RequestKey, Operation: p.Step.Operation, Report: *p.Report,
+// result names the recorded step, which must have its attempt's step and
+// report.
+func (p *pendingStep) result() StepResult {
+	return StepResult{AttemptID: p.AttemptID, RequestKey: p.Step.RequestKey, Operation: p.Step.Operation, Report: *p.Report,
 		TaskID: p.Request.TaskID, op: creatingOp(p.Request.Path)}
-	set, err := d.Crew.SettleStep(ctx, d.Session.stepToken(), p.AttemptID, p.Step.RequestKey, *p.Report)
-	if err != nil {
-		return res, err
-	}
+}
+
+// settled ends the record of a step that aicrewd says has settled. The
+// record of a pending one is kept for Recover, never waited on here.
+func (d *Driver) settled(p *pendingStep, set Settlement) (StepResult, error) {
+	res := p.result()
 	res.Settled, res.Outcome, res.RetryAfter, res.WorkerPaused = set.Settled, set.Outcome, set.RetryAfter, set.WorkerPaused
 	if set.Settled && set.Outcome == "committed" {
 		// What a later submit that meets this one compares its link with
@@ -453,6 +516,66 @@ func (d *Driver) settle(ctx context.Context, p *pendingStep) (StepResult, error)
 		}
 	}
 	return res, nil
+}
+
+// end asks aicrewd what became of a recorded step whose begin (the record
+// has no step) or settle (it has one) it refused for good with ref, and ends
+// the record where the answer allows it. Otherwise the record is kept: the
+// error is then ref, with what to do about the record. aicrewd is asked once
+// in a recovery.
+func (d *Driver) end(ctx context.Context, p *pendingStep, ref *Refusal) (StepResult, error) {
+	step := "The recorded step " + p.Request.Path + " of task " + p.Request.TaskID
+	kept := func(why string) (StepResult, error) {
+		r := *ref
+		r.NextAction = step + " is kept: " + why
+		return StepResult{}, &r
+	}
+	end, err := d.Crew.EndStep(ctx, d.Session.stepToken(), p.BeginKey)
+	var no *Refusal
+	switch {
+	case errors.As(err, &no) && no.Code == "not_found":
+		return kept("this aicrewd cannot say whether it began. Upgrade aicrewd, then run `aicrew-agent step recover`.")
+	case errors.As(err, &no) && no.Code == "step_unknown":
+		return kept("aicrewd has its begin and no outcome of it, and asking again will not change that. Tell the operator.")
+	case err != nil:
+		return kept("aicrewd could not be asked now whether it began. `aicrew-agent step recover` asks again.")
+	case p.Step != nil && (end.AttemptID != p.AttemptID || end.RequestKey != p.Step.RequestKey):
+		return kept("aicrewd's answer about it is not about the attempt and the request that this home recorded. Tell the operator.")
+	case end.State == stepNotBegun:
+		if err := d.drop(p); err != nil {
+			return StepResult{}, fmt.Errorf("drop the record of a step that never began: %w", err)
+		}
+		return StepResult{Settled: true, Outcome: stepNotBegun, TaskID: p.Request.TaskID,
+			note: step + " never began, and nothing of it is recorded. aicrewd refuses it now (" + ref.Code + "): " + ref.Message +
+				" Begin it again only if it is still wanted."}, nil
+	}
+	pending := func() (StepResult, error) {
+		res := p.result()
+		res.note = step + " began and is pending, and aicrewd takes no settle of it from this session. aicrewd settles it by itself " +
+			"once it sees in aimem how it ended; `aicrew-agent step recover` then ends the record."
+		return res, nil
+	}
+	if p.Step != nil && end.State == stepStillPending {
+		return pending()
+	}
+	if p.Step == nil {
+		p.AttemptID, p.Step = end.AttemptID, &Step{Operation: end.Operation, RequestKey: end.RequestKey}
+		p.Phase, p.Report = PhaseSent, &StepReport{Outcome: "unknown"}
+	}
+	if end.State == stepHasSettled {
+		return d.settled(p, Settlement{Settled: true, Outcome: end.Outcome, WorkerPaused: end.WorkerPaused})
+	}
+	if err := d.save(p); err != nil {
+		return StepResult{}, fmt.Errorf("record the step: %w", err)
+	}
+	set, err := d.Crew.SettleStep(ctx, d.Session.stepToken(), p.AttemptID, p.Step.RequestKey, *p.Report)
+	if finalRefusal(err) != nil {
+		return pending()
+	}
+	if err != nil {
+		return p.result(), err
+	}
+	return d.settled(p, set)
 }
 
 // creatingOp is the step that creates its attempt with the begin route path,

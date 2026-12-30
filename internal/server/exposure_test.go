@@ -48,7 +48,7 @@ var (
 		"BeginWithdrawWithToken": true, "SettleWithToken": true, "BeginClaimWithToken": true,
 		"RequestStopWithToken": true, "ConfirmStopWithToken": true, "BeginStopReleaseWithToken": true, "AnswerWithToken": true,
 		"ReviewWithToken": true, "ConfirmDeliveryWithToken": true, "BeginFinalizeWithToken": true,
-		"BeginWorkWithToken": true, "SupersedeWorkWithToken": true,
+		"BeginWorkWithToken": true, "SupersedeWorkWithToken": true, "EndStepWithToken": true,
 		// The member's inbox, as the token's session (pilot G1).
 		"ReadInboxWithToken": true, "AckWithToken": true, "PendingInboxWithToken": true, "PendingWithToken": true,
 		// The pause in force for the member whose session token the route

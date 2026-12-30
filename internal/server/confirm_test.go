@@ -17,7 +17,7 @@ import (
 // confirms the token's session. POST /v1/crew/token does so for the handle
 // refresh, whose form carries the token.
 var tokenRoutes = strings.Fields(`
-GET:/v1/crew/session POST:/v1/crew/session/leave POST:/v1/crew/team-name
+GET:/v1/crew/session POST:/v1/crew/session/leave POST:/v1/crew/steps/end POST:/v1/crew/team-name
 GET:/v1/crew/projects GET:/v1/crew/requirements GET:/v1/crew/capabilities POST:/v1/crew/capabilities
 GET:/v1/crew/inbox GET:/v1/crew/inbox/pending POST:/v1/crew/inbox/ack
 POST:/v1/crew/pause-obeyed POST:/v1/crew/holds POST:/v1/crew/turns GET:/v1/crew/turns/totals
@@ -89,8 +89,8 @@ func TestEveryTokenRouteConfirms(t *testing.T) {
 	if !slices.Equal(routes, listed) {
 		t.Fatalf("the member routes are\n%s\nthis test lists\n%s", strings.Join(routes, "\n"), strings.Join(listed, "\n"))
 	}
-	if len(tokenRoutes) != 36 {
-		t.Fatalf("%d token routes, want 36", len(tokenRoutes))
+	if len(tokenRoutes) != 37 {
+		t.Fatalf("%d token routes, want 37", len(tokenRoutes))
 	}
 	for _, route := range routes {
 		t.Run(route, func(t *testing.T) {

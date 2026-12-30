@@ -150,7 +150,7 @@ func TestEveryBodyRouteRefusesOddKeys(t *testing.T) {
 		AutomationsPath: "attempt_id", CapabilitiesPath: "capabilities", EscalationsPath: "category", HoldsPath: "kind",
 		InboxAckPath: "ids", PauseObeyedPath: "paused_at", PullsPath: "host", TeamNamePath: "client", TurnsPath: "id",
 
-		step("confirm-stop"): empty{}, step("decline"): empty{}, step("withdraw"): empty{}, LeavePath: empty{},
+		step("confirm-stop"): empty{}, step("decline"): empty{}, step("withdraw"): empty{}, LeavePath: empty{}, EndStepPath: empty{},
 		TokenPath: form{},
 
 		ChallengesPath:         whole{field: "agent_id", value: `"nobody"`, taken: "identity_link_required"},

@@ -702,9 +702,12 @@ case_f5() {
     fact_of launcher_after started sim-coordinator
     waitfor "sim-coordinator's step channel after its restart" 120 channel_up coordinator
     dc exec -T -u member sim-coordinator sh -c 'rm -f /home/member/gate/paused-reservation-claim'
-    observe resume_replay replay_claim coordinator ""
+    # First, within the 10 seconds after which aicrewd settles the offer.
     mstep coordinator recover resume-recover ""
+    observe resume_replay replay_claim coordinator ""
     waitfor "aicrewd settling the resumed coordinator's never-sent offer not committed" 45 settled_as closed
+    mstep coordinator recover resume-recover-again ""
+    mstep coordinator pending resume-pending ""
   else
     wait "$pid" || true
     dc exec -T -u member sim-coordinator sh -c 'rm -f /home/member/gate/captured-reservation-claim'

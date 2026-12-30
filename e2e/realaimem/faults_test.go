@@ -195,10 +195,22 @@ func (h *harness) settledNotCommitted(sc *scenario, what, id string, cond func(a
 }
 
 // recoverStep runs `aicrew-agent step recover` for mem.
-func (h *harness) recoverStep(sc *scenario, mem *member) StepAnswerLite {
+func (h *harness) recoverStep(sc *scenario, mem *member) (StepAnswerLite, int) {
 	sc.t.Helper()
-	ans, _ := h.step(sc, mem, "recover", "", "", nil)
-	return ans
+	return h.step(sc, mem, "recover", "", "", nil)
+}
+
+// recoveredOne reports whether a recovery exited code with status and
+// answered for one step only: attempt's, of which the member reported that it
+// does not know the outcome, settled as outcome, or not settled for "".
+func recoveredOne(ans StepAnswerLite, exit, code int, status, attempt, outcome string) bool {
+	var steps []stepResult
+	if json.Unmarshal(ans.Result, &steps) != nil || len(steps) != 1 {
+		return false
+	}
+	r := steps[0]
+	return exit == code && ans.Status == status && r.AttemptID == attempt && r.Report.Outcome == "unknown" &&
+		r.Settled == (outcome != "") && r.Outcome == outcome
 }
 
 // sessionFile is the member's current aimem team-session file.
@@ -449,22 +461,30 @@ func (h *harness) f5StaleSteps(t *testing.T) {
 		h.crashLauncher(coord)
 		body3 := h.captured(sc, gateName("reservation", "claim"))
 		h.restartLauncher(coord)
+		// The offer is the old generation's: the resumed coordinator may not
+		// begin it again, so its recovery only reports that it does not know
+		// the outcome, and aicrewd settles the never-sent offer itself,
+		// 10 s after the old generation ended: the recovery comes first.
+		a := h.attemptOf(sc, task3.ID)
+		rec, exit := h.recoverStep(sc, coord)
+		sc.check("F5: the new generation may not continue the old generation's offer",
+			recoveredOne(rec, exit, 4, "pending", a.ID, ""), exit, describe(rec), string(rec.Result))
 		code, refusal := h.replayClaim(sc, coord, task3, body3)
 		sc.checkCase("F5-resume", "F5: the old generation's proof is refused after the member resumed", code == 3 && refusal != "", code, refusal)
-		// The offer is the old generation's: the resumed coordinator may not
-		// continue it, and aicrewd settles the never-sent offer itself.
-		rec := h.recoverStep(sc, coord)
-		sc.check("F5: the new generation may not continue the old generation's offer", !rec.OK, describe(rec))
 		sc.check("aimem holds nothing for the old generation's offer", holdState(h.hold(sc, task3.ID)) != "held")
 		// The resume ended the old generation's proof (01a0f758-c827), so
 		// aicrewd's reconciler settles the never-sent offer not committed
 		// once the grace after that end has passed, well before the proof
 		// would have expired, and the worker's capacity is free again.
-		a := h.attemptOf(sc, task3.ID)
 		settled := h.waitAttempt(sc, a.ID, 45*time.Second, func(r attemptRow) bool { return r.PendingKey == "" && r.State == "closed" })
 		got := h.attempt(sc, a.ID)
 		sc.check("F5: aicrewd settles the resumed coordinator's never-sent offer not committed within 45 s",
 			settled && got.CloseReason == "claim not_committed", got)
+		rec, exit = h.recoverStep(sc, coord)
+		sc.check("F5: the resumed coordinator's next recovery ends the offer's record as not committed",
+			recoveredOne(rec, exit, 3, "refused", a.ID, "not_committed"), exit, describe(rec), string(rec.Result))
+		left, _ := h.step(sc, coord, "pending", "", "", nil)
+		sc.check("F5: the resumed coordinator has no recorded step left", string(left.Result) == "null", string(left.Result))
 		sc.check("aicrew: the worker's capacity is free after the resumed coordinator's offer", h.openWorkOf(sc, worker.agentID) == 0)
 	} else {
 		// The active-proof control: the member did not resume, so its

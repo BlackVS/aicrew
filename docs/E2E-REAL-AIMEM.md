@@ -331,7 +331,10 @@ run file, which is never copied to the artifacts.
     again commits.
   - **A proof replayed after its step settled** is refused.
   - **After a member resumes to a new generation,** its old proof is refused,
-    and the new generation may not continue the old generation's offer.
+    and the new generation may not continue the old generation's offer: its
+    `step recover` answers only `pending`, with the outcome reported as
+    unknown, and once aicrewd has settled the offer, the next one ends the
+    record as not committed.
     The resume ended that offer's proof, so aicrewd settles the offer not
     committed within 45 s and the worker's capacity is free.
   - **aicrewd's coordination answer delayed past aimem's 2 s call budget** is

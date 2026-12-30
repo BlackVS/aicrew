@@ -831,13 +831,28 @@ def f5_replay(d, q, ids, a, expect):
     expect(r.get("exit") == 3 and r.get("code"), "aimem did not refuse the settled step's proof replayed under a new key: %s" % r)
 
 
+def recovered_step(facts, name):
+    """What the recovery NAME answered: its exit, its status, and each step's attempt, report,
+    settled flag and outcome."""
+    code, ans = answer_of(facts, name)
+    return code, ans.get("status"), [(r.get("attempt_id"), (r.get("report") or {}).get("outcome"), r.get("settled"),
+                                      r.get("outcome")) for r in ans.get("result") or []]
+
+
 def f5_resume(d, q, ids, a, expect):
     facts = loadj(d, "facts.json", {}) or {}
     restarted(facts, "launcher", expect)
     r = facts.get("resume_replay") or {}
     expect(r.get("exit") == 3 and r.get("code"), "aimem did not refuse the old generation's proof: %s" % r)
-    _, rec = answer_of(facts, "resume-recover")
-    expect(not rec.get("ok"), "coordinator: the new generation continued the old generation's offer: %s" % rec)
+    # The new generation may not begin the step again, so its recovery only reports that it does not
+    # know the outcome: any other answer means that it continued the offer.
+    attempt = a["id"] if a else None
+    for name, want in (("resume-recover", (4, "pending", [(attempt, "unknown", False, None)])),
+                       ("resume-recover-again", (3, "refused", [(attempt, "unknown", True, "not_committed")]))):
+        got = recovered_step(facts, name)
+        expect(got == want, "coordinator: %s of the old generation's offer answered %s, not %s" % (name, got, want))
+    _, pending = answer_of(facts, "resume-pending")
+    expect(pending.get("ok") and pending.get("result") is None, "coordinator: a step is left recorded: %s" % pending)
     expect(holder_of(d)[0] != "held", "aimem holds the task for the old generation's offer")
     expect(a and a["state"] == "closed" and a["close_reason"] == "claim not_committed",
            "aicrewd: the never-sent offer is not settled not committed: %s" % (dict(a) if a else None))

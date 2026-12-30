@@ -134,7 +134,6 @@ func TestBegunStepInANewSession(t *testing.T) {
 	for _, c := range creatingCases() {
 		for _, early := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s/recovered while it is pending %v", c.name, early), func(t *testing.T) {
-				ctx := context.Background()
 				s := setupSteps(t, c.role)
 				clock := freeze(s)
 				expires := clock.now().Add(6 * 24 * time.Hour)
@@ -146,14 +145,14 @@ func TestBegunStepInANewSession(t *testing.T) {
 				first := s.attemptIDs(t)[0]
 				s.newSession(t)
 				if early {
-					results, err := s.d.Recover(ctx)
+					results, err := s.recovers(t)
 					if err != nil || len(results) != 1 || results[0].Settled || results[0].AttemptID != first || s.recordCount(t) != 1 || len(s.attemptIDs(t)) != 1 {
 						t.Fatalf("while it is pending: %+v %v, %d records, attempts %v", results, err, s.recordCount(t), s.attemptIDs(t))
 					}
 				}
 				// The first attempt ends NoneFinalAfter after its session did.
 				s.settlesAt(t, clock, first, store.NoneFinalAfter)
-				results, err := s.d.Recover(ctx)
+				results, err := s.recovers(t)
 				if err != nil || len(results) != 1 || !results[0].Settled || results[0].Outcome != "not_committed" || results[0].AttemptID != first ||
 					s.recordCount(t) != 0 || len(s.attemptIDs(t)) != 1 {
 					t.Fatalf("after it settled: %+v %v, %d records, attempts %v", results, err, s.recordCount(t), s.attemptIDs(t))
@@ -208,7 +207,7 @@ func TestUnansweredBeginInANewSession(t *testing.T) {
 						}
 						s.e, s.d.Session = e, e
 					}
-					results, err := s.d.Recover(ctx)
+					results, err := s.recovers(t)
 					if lost || c.name == "offer" && clock.now().After(expires) {
 						// aicrewd refuses the replay, for its key or for the
 						// offer's expiry, and says what became of the begin.
@@ -251,7 +250,7 @@ func TestUnansweredBeginInItsOwnSession(t *testing.T) {
 			}
 			s.restart(t) // resumes: a new generation of the same session
 			s.settlesAt(t, clock, s.attemptIDs(t)[0], store.NoneFinalAfter)
-			results, err := s.d.Recover(ctx)
+			results, err := s.recovers(t)
 			if err != nil || len(results) != 1 || !results[0].Settled || results[0].Outcome != "not_committed" || s.recordCount(t) != 0 || len(s.attemptIDs(t)) != 1 {
 				t.Fatalf("recover: %+v %v, %d records, attempts %v", results, err, s.recordCount(t), s.attemptIDs(t))
 			}
@@ -299,7 +298,7 @@ func TestAnOlderLaunchersLostBeginInANewSession(t *testing.T) {
 					s.settlesAt(t, clock, s.attemptIDs(t)[0], store.NoneFinalAfter)
 				}
 			}
-			results, err := s.d.Recover(ctx)
+			results, err := s.recovers(t)
 			if err != nil || len(results) != 1 || results[0].Outcome != "not_committed" || s.recordCount(t) != 0 || len(s.attemptIDs(t)) != 1 {
 				t.Fatalf("this release's recovery: %+v %v, attempts %v", results, err, s.attemptIDs(t))
 			}

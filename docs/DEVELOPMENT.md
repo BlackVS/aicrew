@@ -3994,10 +3994,14 @@ the step with aimem's reason, and nothing is sent.
 
   A kept record does not hold up the others, nor the member's later steps.
   The launcher logs each record that a recovery ended or kept by its route
-  and task, with the outcome or the refusal's code, and never by its begin
-  key. While a record of a `submit` that has begun is kept, a later submit of
-  the same attempt that is refused with `attempt_state` is answered as if
-  the first were still in flight.
+  and task, with the outcome, the refusal's code, the error or `pending`,
+  and never by its begin key. When a record's file cannot be read,
+  replaced or removed, the error names the operation and the system's
+  reason, not the file, whose name is the key; `aicrew-agent step pending`
+  shows the member the whole record, its key included. While a record of a
+  `submit` that has begun is kept, a later submit of the same attempt that
+  is refused with `attempt_state` is answered as if the first were still in
+  flight.
 - **Answers.** `step` prints one JSON answer, whose fields are `ok`,
   `status`, `result`, and `error` with `code`, `message`, `retryable` and
   `next_action`. Its exit codes:

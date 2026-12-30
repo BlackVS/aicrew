@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -97,12 +100,59 @@ func (s *stepEnv) reconciled(t *testing.T, id string) {
 	}
 }
 
+var recoveredLine = regexp.MustCompile(`(?m)msg="a recorded step (?:ended|is kept)" (route=\S+ task=\S+) (?:outcome|code|error|state)=\S`)
+
+// watched runs one recovery, which returns its answer, and checks what it
+// shows: one log line for each record it met, and no begin key in the log
+// or in the answer. Every recovery of the tests goes through it.
+func (s *stepEnv) watched(t *testing.T, recovery func() StepAnswer) StepAnswer {
+	t.Helper()
+	files, err := os.ReadDir(stepsDir(s.d.Home))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	want, got := map[string]int{}, map[string]int{}
+	records, _ := s.d.Pending() // none is met when one cannot be read
+	for _, p := range records {
+		task := p.Request.TaskID
+		if task == "" {
+			task = `""`
+		}
+		want["route="+p.Request.Path+" task="+task]++
+	}
+	before := len(s.logs.String())
+	ans := recovery()
+	log := s.logs.String()
+	for _, m := range recoveredLine.FindAllStringSubmatch(log[before:], -1) {
+		got[m[1]]++
+	}
+	if !maps.Equal(got, want) {
+		t.Fatalf("the recovery's log lines by step: %v, want one for each record: %v\n%s", got, want, log[before:])
+	}
+	raw, _ := json.Marshal(ans)
+	for _, f := range files {
+		if key := strings.TrimSuffix(f.Name(), ".json"); beginKeyShape.MatchString(key) && (strings.Contains(string(raw), key) || strings.Contains(log, key)) {
+			t.Fatalf("a begin's key is shown: %s\n%s", raw, log)
+		}
+	}
+	return ans
+}
+
+// recovers is the driver's recovery, watched.
+func (s *stepEnv) recovers(t *testing.T) (results []StepResult, err error) {
+	t.Helper()
+	s.watched(t, func() StepAnswer {
+		results, err = s.d.Recover(context.Background())
+		return recovered(results, err)
+	})
+	return results, err
+}
+
 // recovery is what `step recover` answers. The status is the command's exit
-// code: done 0, failed 1, refused 3, pending 4. Neither the answer nor the
-// log has a begin's key.
+// code: done 0, failed 1, refused 3, pending 4.
 func (s *stepEnv) recovery(t *testing.T, status string, records int, says ...string) StepAnswer {
 	t.Helper()
-	ans := recovered(s.d.Recover(context.Background()))
+	ans := recovered(s.recovers(t))
 	raw, _ := json.Marshal(ans)
 	if ans.Status != status || ans.OK != (status == StepDone || status == StepPending) || s.recordCount(t) != records {
 		t.Fatalf("the recovery: %s, %d records; want %s and %d", raw, s.recordCount(t), status, records)
@@ -114,11 +164,6 @@ func (s *stepEnv) recovery(t *testing.T, status string, records int, says ...str
 	for _, w := range says {
 		if !strings.Contains(text, w) {
 			t.Fatalf("the recovery does not say %q: %s", w, text)
-		}
-	}
-	for _, key := range []string{lostKey, otherKey} {
-		if strings.Contains(string(raw), key) || strings.Contains(s.logs.String(), key) {
-			t.Fatalf("a begin's key is shown: %s\n%s", raw, s.logs)
 		}
 	}
 	return ans
@@ -356,10 +401,9 @@ func TestRecoverKeepsARecord(t *testing.T) {
 			crew.begin = refusedForGood
 			path := s.d.recordPath(s.recorded(t, lostKey).BeginKey)
 			crew.end = func() (StepEnd, error) {
-				// A directory that is not empty: os.Remove refuses it everywhere.
-				return end, errors.Join(os.Remove(path), os.MkdirAll(filepath.Join(path, "held"), 0o700))
+				return end, barred(path)
 			}
-			ans := recovered(s.d.Recover(context.Background()))
+			ans := recovered(s.recovers(t))
 			if ans.OK || ans.Status != StepFailed || !strings.Contains(ans.Error.Message, "record") || strings.Contains(ans.NextAction, "never began") ||
 				strings.Contains(s.logs.String(), "a recorded step ended") {
 				t.Fatalf("the recovery: %+v\n%s", ans, s.logs)
@@ -525,4 +569,168 @@ func TestRecoverMeetsABeginOnItsWay(t *testing.T) {
 	if !errors.As(err, &ref) || ref.Code != "key_closed" || s.recordCount(t) != 0 || len(s.attemptIDs(t)) != 0 {
 		t.Fatalf("the begin that was on its way: %v, %d records, attempts %v", err, s.recordCount(t), s.attemptIDs(t))
 	}
+}
+
+// barred puts a directory that is not empty in the place of a record's file:
+// the file can then not be removed, replaced or read, on every system.
+func barred(path string) error {
+	return errors.Join(os.Remove(path), os.MkdirAll(filepath.Join(path, "held"), 0o700))
+}
+
+// A record's file is named by its begin key. An operation on it that fails is
+// told by what failed and the system's reason, without the key (the shared
+// check, watched), wherever its error comes out.
+func TestAFailedRecordFileShowsNoKey(t *testing.T) {
+	t.Run("a recovery that cannot replace the record", func(t *testing.T) {
+		s := setupSteps(t, store.RoleIndependent)
+		crew := s.ending()
+		crew.begin = refusedForGood
+		path := s.d.recordPath(s.recorded(t, lostKey).BeginKey)
+		crew.end = func() (StepEnd, error) {
+			return StepEnd{State: stepStillPending, AttemptID: "a-1", RequestKey: "k-1", Operation: "claim"}, barred(path)
+		}
+		ans := recovered(s.recovers(t))
+		if ans.Status != StepFailed || !strings.Contains(ans.Error.Message, "record the step: replace the record: ") {
+			t.Fatalf("the recovery: %+v", ans.Error)
+		}
+		s.logged(t, "replace the record: ")
+	})
+	for name, begin := range map[string]*Refusal{"its begin answered": nil, "its begin refused": refusedForGood} {
+		t.Run("a first run, "+name, func(t *testing.T) {
+			s := setupSteps(t, store.RoleIndependent)
+			crew := &barringCrew{StepAPI: s.d.Crew, begin: begin, path: s.d.recordPath}
+			s.d.Crew = crew
+			_, err := s.run(t, attemptsPath+"/claim", s.claimBody())
+			if err == nil || crew.key == "" {
+				t.Fatalf("the first run: %v, key %q", err, crew.key)
+			}
+			raw, _ := json.Marshal(answerErr(err))
+			want := "record the step: replace the record: "
+			if begin != nil {
+				want = "remove the record: "
+			}
+			if text := string(raw) + err.Error() + s.logs.String(); strings.Contains(text, crew.key) || !strings.Contains(err.Error(), want) {
+				t.Fatalf("the first run: %s", text)
+			}
+		})
+	}
+	for name, c := range map[string]struct {
+		spoil func(path string) error
+		says  string
+	}{
+		"a record that cannot be read": {barred, "read a step record in the home's state/steps: "},
+		"a file that is no step record": {func(path string) error { return os.WriteFile(path, []byte("{"), 0o600) },
+			"a file in the home's state/steps is not a step record"},
+		"a record under another key": {func(path string) error {
+			return os.Rename(path, filepath.Join(filepath.Dir(path), otherKey+".json"))
+		}, "a file in the home's state/steps is not a step record"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := setupStepsWith(t, crewOptions{role: store.RoleIndependent, steps: true, shortHome: true})
+			if err := c.spoil(s.d.recordPath(s.recorded(t, lostKey).BeginKey)); err != nil {
+				t.Fatal(err)
+			}
+			if ans := recovered(s.recovers(t)); ans.Status != StepFailed || !strings.Contains(ans.Error.Message, c.says) {
+				t.Fatalf("the recovery: %+v", ans.Error)
+			}
+			s.starts(t, "a recorded step is not finished")
+			if !strings.Contains(s.logs.String(), c.says) {
+				t.Fatalf("the launcher's start does not say %q:\n%s", c.says, s.logs)
+			}
+		})
+	}
+}
+
+// The error of a file operation loses its paths and keeps its cause.
+func TestRecordErrKeepsTheCause(t *testing.T) {
+	path := filepath.Join("home", lostKey+".json")
+	for name, err := range map[string]error{
+		"one path":            &fs.PathError{Op: "remove", Path: path, Err: fs.ErrPermission},
+		"two paths":           &os.LinkError{Op: "rename", Old: "home", New: path, Err: fs.ErrPermission},
+		"a write and a close": errors.Join(&fs.PathError{Op: "write", Path: path, Err: fs.ErrPermission}, &fs.PathError{Op: "close", Path: path, Err: fs.ErrClosed}),
+	} {
+		got := recordErr("replace the record", err)
+		if !errors.Is(got, fs.ErrPermission) || got.Error() != "replace the record: "+fs.ErrPermission.Error() {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
+// barringCrew bars a step's record while its begin is on its way, and
+// refuses the begin when it has a refusal.
+type barringCrew struct {
+	StepAPI
+	begin *Refusal
+	path  func(key string) string
+	key   string
+}
+
+func (c *barringCrew) BeginStep(ctx context.Context, key, token, path string, body []byte) (Step, string, error) {
+	c.key = key
+	if err := barred(c.path(key)); err != nil {
+		return Step{}, "", err
+	}
+	if c.begin != nil {
+		return Step{}, "", c.begin
+	}
+	return c.StepAPI.BeginStep(ctx, key, token, path, body)
+}
+
+// starts serves the step channel and recovers, as a launcher's own start
+// does, and waits until the log says so.
+func (s *stepEnv) starts(t *testing.T, says string) {
+	t.Helper()
+	srv := s.serve(t)
+	s.watchedStart(t, says, func() *StepServer {
+		srv.RecoverPending()
+		return srv
+	})
+}
+
+// watchedStart watches the recovery that start begins, until the log says
+// so. That recovery answers nobody: the log is its only trace.
+func (s *stepEnv) watchedStart(t *testing.T, says string, start func() *StepServer) {
+	t.Helper()
+	s.watched(t, func() StepAnswer {
+		before := len(s.logs.String())
+		srv := start()
+		waitFor(t, "the launcher's own recovery", func() bool { return strings.Contains(s.logs.String()[before:], says) })
+		srv.mu.Lock() // the recovery holds it to its end
+		defer srv.mu.Unlock()
+		return StepAnswer{}
+	})
+}
+
+// A record that stays because its step is pending has its line too, at a
+// recovery on request and at the launcher's start: row A7, whose settle
+// aicrewd refuses, and row A9, whose settle has no final answer yet.
+func TestAPendingRecordIsLogged(t *testing.T) {
+	line := func(t *testing.T, s *stepEnv, path string) {
+		t.Helper()
+		want := `level=INFO msg="a recorded step is kept" route=` + path + ` task=task-1 state=pending`
+		if n := strings.Count(s.logs.String(), want); n != 2 {
+			t.Fatalf("%d lines %q, want one for each of two recoveries:\n%s", n, want, s.logs)
+		}
+	}
+	t.Run("A7", func(t *testing.T) {
+		s := setupStepsWith(t, crewOptions{role: store.RoleIndependent, steps: true, shortHome: true})
+		s.lost(t, s.recorded(t, lostKey))
+		crew := s.ending()
+		crew.begin, crew.settle = refusedForGood, refusedForGood
+		s.recovery(t, StepPending, 1)
+		s.starts(t, "a recorded step is kept")
+		line(t, s, attemptsPath+"/claim")
+	})
+	t.Run("A9", func(t *testing.T) {
+		s := setupStepsWith(t, crewOptions{role: store.RoleIndependent, steps: true, shortHome: true})
+		id := s.claimed(t)
+		s.setFault(t, "update", "3:task_conflict")
+		path := attemptsPath + "/" + id + "/work"
+		if r, err := s.run(t, path, map[string]string{"intent": "block", "detail": "waiting"}); err != nil || r.Settled {
+			t.Fatalf("a refused update: %+v %v", r, err)
+		}
+		s.recovery(t, StepPending, 1)
+		s.starts(t, "a recorded step is kept")
+		line(t, s, path)
+	})
 }

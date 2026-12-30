@@ -498,7 +498,7 @@ func TestDriverRecovers(t *testing.T) {
 			}
 			beginKey, stepKey := pending[0].BeginKey, pending[0].Step.RequestKey
 			s.d.crash = nil
-			results, err := s.d.Recover(context.Background())
+			results, err := s.recovers(t)
 			if err != nil || len(results) != 1 || !results[0].Settled || results[0].Outcome != "committed" ||
 				results[0].RequestKey != stepKey {
 				t.Fatalf("recover: %+v %v", results, err)
@@ -527,7 +527,7 @@ func TestDriverRecovers(t *testing.T) {
 	if err := s.d.save(p); err != nil {
 		t.Fatal(err)
 	}
-	results, err := s.d.Recover(context.Background())
+	results, err := s.recovers(t)
 	if err != nil || len(results) != 1 || !results[0].Settled || results[0].Report.Outcome != "committed" {
 		t.Fatalf("recover a begin: %+v %v", results, err)
 	}
@@ -574,7 +574,7 @@ func TestDriverKeepsAPendingStep(t *testing.T) {
 		t.Fatalf("the pending record: %v %v", pending, err)
 	}
 	sends := len(s.mutations(t))
-	results, err := s.d.Recover(context.Background())
+	results, err := s.recovers(t)
 	if err != nil || len(results) != 1 || results[0].Settled || results[0].RequestKey != r.RequestKey {
 		t.Fatalf("recover: %+v %v", results, err)
 	}
@@ -752,7 +752,7 @@ func TestDriverDropsARefusedBegin(t *testing.T) {
 	s.setFault(t, "update", "3:task_conflict")
 	id := s.attemptOfTask(t)
 	s.work(t, id, "block", "waiting") // a refused update: recorded, pending
-	results, err := s.d.Recover(context.Background())
+	results, err := s.recovers(t)
 	if err != nil || len(results) != 2 || results[0].Outcome != stepNotBegun || results[1].Settled {
 		t.Fatalf("recover past a refused begin: %+v %v", results, err)
 	}
@@ -793,7 +793,7 @@ func TestDriverKeepsALostBeginThroughARefusal(t *testing.T) {
 	}
 	token := s.e.token
 	s.e.token = "acs1_" + strings.Repeat("0", 43) // a token aicrewd refuses
-	_, err := s.d.Recover(ctx)
+	_, err := s.recovers(t)
 	var ref *Refusal
 	if !errors.As(err, &ref) || ref.Code != "invalid_token" {
 		t.Fatalf("recover with a lapsed token: %v", err)
@@ -802,7 +802,7 @@ func TestDriverKeepsALostBeginThroughARefusal(t *testing.T) {
 		t.Fatalf("the lost begin's record was dropped: %v", pending)
 	}
 	s.e.token = token
-	results, err := s.d.Recover(ctx)
+	results, err := s.recovers(t)
 	if err != nil || len(results) != 1 || !results[0].Settled || results[0].Outcome != "committed" {
 		t.Fatalf("recover the lost begin: %+v %v", results, err)
 	}
@@ -915,7 +915,7 @@ func TestDriverRecoversAcrossResume(t *testing.T) {
 
 			s.d.crash = nil
 			s.restart(t)
-			results, err := s.d.Recover(ctx)
+			results, err := s.recovers(t)
 			if err != nil || len(results) != 1 || !results[0].Settled || results[0].Outcome != "committed" ||
 				results[0].RequestKey != stepKey {
 				t.Fatalf("recover after the restart: %+v %v", results, err)

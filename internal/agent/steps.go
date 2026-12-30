@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -287,40 +288,56 @@ func (d *Driver) recordPath(beginKey string) string {
 	return filepath.Join(stepsDir(d.Home), beginKey+".json")
 }
 
+// recordErr says which operation on the step records failed and the system's
+// reason, without a path: a record's file is named by its begin key, which no
+// log line and no answer shows. Every error of save, drop and Pending goes
+// through it.
+func recordErr(op string, err error) error {
+	var path *fs.PathError
+	var link *os.LinkError
+	switch {
+	case errors.As(err, &path):
+		err = path.Err
+	case errors.As(err, &link):
+		err = link.Err
+	}
+	return fmt.Errorf("%s: %w", op, err)
+}
+
 // save replaces a step's record atomically, readable by its owner only.
 func (d *Driver) save(p *pendingStep) error {
 	p.Version, p.UpdatedAt = 1, d.Now().UTC()
 	dir := stepsDir(d.Home)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
+		return recordErr("make the home's state/steps", err)
 	}
 	raw, err := json.MarshalIndent(p, "", "  ")
 	if err != nil {
-		return err
+		return recordErr("encode the record", err)
 	}
 	tmp, err := os.CreateTemp(dir, ".step-*.json")
 	if err != nil {
-		return err
+		return recordErr("write the record", err)
 	}
 	_, werr := tmp.Write(append(raw, '\n'))
 	cerr := tmp.Close()
 	if werr != nil || cerr != nil {
 		os.Remove(tmp.Name())
-		return errors.Join(werr, cerr)
+		return recordErr("write the record", errors.Join(werr, cerr))
 	}
 	if err := os.Rename(tmp.Name(), d.recordPath(p.BeginKey)); err != nil {
 		os.Remove(tmp.Name())
-		return err
+		return recordErr("replace the record", err)
 	}
 	return nil
 }
 
 func (d *Driver) drop(p *pendingStep) error {
 	err := os.Remove(d.recordPath(p.BeginKey))
-	if errors.Is(err, os.ErrNotExist) {
+	if err == nil || errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	return err
+	return recordErr("remove the record", err)
 }
 
 // Pending lists the recorded steps, oldest first.
@@ -330,7 +347,7 @@ func (d *Driver) Pending() ([]*pendingStep, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, recordErr("read the home's state/steps", err)
 	}
 	var out []*pendingStep
 	for _, e := range entries {
@@ -340,11 +357,11 @@ func (d *Driver) Pending() ([]*pendingStep, error) {
 		}
 		raw, err := os.ReadFile(filepath.Join(stepsDir(d.Home), e.Name()))
 		if err != nil {
-			return nil, err
+			return nil, recordErr("read a step record in the home's state/steps", err)
 		}
 		var p pendingStep
 		if err := json.Unmarshal(raw, &p); err != nil || p.Version != 1 || p.BeginKey != name {
-			return nil, fmt.Errorf("%s is not a step record", e.Name())
+			return nil, errors.New("a file in the home's state/steps is not a step record")
 		}
 		out = append(out, &p)
 	}
@@ -385,8 +402,9 @@ func (d *Driver) Recover(ctx context.Context) ([]StepResult, error) {
 	return out, first
 }
 
-// logRecovered says what a recovery did with a record. It names the step by
-// its route and task, never by its begin's key.
+// logRecovered says what a recovery did with a record, whatever that was:
+// a launcher's own recovery leaves no other trace. It names the step by its
+// route and task, never by its begin's key.
 func (d *Driver) logRecovered(p *pendingStep, r StepResult, err error) {
 	step := []any{"route", p.Request.Path, "task", p.Request.TaskID}
 	var ref *Refusal
@@ -397,6 +415,8 @@ func (d *Driver) logRecovered(p *pendingStep, r StepResult, err error) {
 		d.Log.Warn("a recorded step is kept", append(step, "error", err.Error())...)
 	case r.Settled:
 		d.Log.Info("a recorded step ended", append(step, "outcome", r.Outcome)...)
+	default:
+		d.Log.Info("a recorded step is kept", append(step, "state", stepStillPending)...)
 	}
 }
 

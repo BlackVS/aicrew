@@ -36,9 +36,19 @@ func (s *stepEnv) serve(t *testing.T) *StepServer {
 // call sends one call and keeps every answer's bytes, for the secret check.
 func (s *stepEnv) call(t *testing.T, answers *[]byte, c StepCall) StepAnswer {
 	t.Helper()
-	ans, err := CallStep(context.Background(), s.cfg.Home, c)
-	if err != nil {
-		t.Fatalf("%s: %v", c.Op, err)
+	send := func() StepAnswer {
+		t.Helper()
+		ans, err := CallStep(context.Background(), s.cfg.Home, c)
+		if err != nil {
+			t.Fatalf("%s: %v", c.Op, err)
+		}
+		return ans
+	}
+	var ans StepAnswer
+	if c.Op == "recover" {
+		ans = s.watched(t, send)
+	} else {
+		ans = send()
 	}
 	b, _ := json.Marshal(ans)
 	*answers = append(*answers, b...)
@@ -131,15 +141,17 @@ func TestStepChannelRecovers(t *testing.T) {
 	}
 	s.d.crash = nil
 	// The launcher's own start of the channel recovers.
-	srv := serveSteps(s.e)
-	if srv == nil {
-		t.Fatal("the launcher serves no step channel")
-	}
-	t.Cleanup(func() { srv.Close() })
-	waitFor(t, "the recorded claim to be recovered", func() bool {
-		p, err := s.d.Pending()
-		return err == nil && len(p) == 0
+	s.watchedStart(t, "a recorded step ended", func() *StepServer {
+		srv := serveSteps(s.e)
+		if srv == nil {
+			t.Fatal("the launcher serves no step channel")
+		}
+		t.Cleanup(func() { srv.Close() })
+		return srv
 	})
+	if n := s.recordCount(t); n != 0 {
+		t.Fatalf("%d records after the launcher's own recovery", n)
+	}
 	if h := loadFakeReservations(s.root).Holds; len(h) != 1 {
 		t.Fatalf("the recovered claim holds %d reservations", len(h))
 	}

@@ -134,7 +134,7 @@ func setupCrewWith(t *testing.T, o crewOptions) *crewEnv {
 	dir := t.TempDir()
 	certFile, keyFile, pin := writeCert(t, dir)
 	storePath := filepath.Join(dir, "aicrew.db")
-	st, err := store.Open(ctx, storePath)
+	st, err := openNewStore(ctx, storePath)
 	if err != nil {
 		t.Fatal(err)
 	}

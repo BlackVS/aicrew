@@ -157,9 +157,12 @@ jobs:
       - name: gate
         id: gate
         run: bash scripts/ci-gate.sh race ${{ matrix.pkg }}
+      # Through scripts/testtimes, so the log names the slowest tests.
+      # `shell: bash` sets pipefail: the step fails when go test does.
       - name: go test -race (${{ matrix.pkg }})
         if: steps.gate.outputs.run == 'true'
-        run: go test -race -count=1 -timeout 25m ./internal/${{ matrix.pkg }}/
+        shell: bash
+        run: go test -race -count=1 -timeout 25m -json ./internal/${{ matrix.pkg }}/ | go run ./scripts/testtimes -top 40
 
   go-build:
     runs-on: ubuntu-latest

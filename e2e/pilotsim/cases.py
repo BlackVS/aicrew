@@ -32,6 +32,8 @@ The direct steps of F2-grant, F2-settle, F3-launcher, F4 and F5 (faults.sh):
     cases.py pending_key TASK < STEPS              (the request key of a member's recorded step on TASK)
     cases.py step_end FACTS CASE RECOVERY < LOG    (F2-grant: the calls to /v1/crew/steps/end since CASE's fault, and the answer)
     cases.py not_asked FACTS                       (F2-grant: the fact grant_end has no such call)
+    cases.py ended_records TASK < LOG              (F5-resume: the outcomes of TASK's records that a recovery ended)
+    cases.py resume_order FACTS ATTEMPT            (F5-resume: early, late, at start or none)
     cases.py lose FACTS                            (F4-lost: the race's loser answers as a lost step)
     cases.py held DIR                              (the snapshot's task is held in aimem)
     cases.py said LOG MARK N TEXT                  (F8: N or more lines of LOG after line MARK have TEXT)
@@ -831,12 +833,37 @@ def f5_replay(d, q, ids, a, expect):
     expect(r.get("exit") == 3 and r.get("code"), "aimem did not refuse the settled step's proof replayed under a new key: %s" % r)
 
 
-def recovered_step(facts, name):
-    """What the recovery NAME answered: its exit, its status, and each step's attempt, report,
-    settled flag and outcome."""
-    code, ans = answer_of(facts, name)
-    return code, ans.get("status"), [(r.get("attempt_id"), (r.get("report") or {}).get("outcome"), r.get("settled"),
-                                      r.get("outcome")) for r in ans.get("result") or []]
+# The lawful orders of F5-resume: what the first recovery that the runner asks for answers, and the
+# next one after aicrewd settled the offer, as (exit, status, (report, settled, outcome) of the one step).
+# aicrewd settles the offer 10 seconds after the old generation ended (NoneFinalAfter), whatever the
+# launcher does meanwhile, so a slow host sees "late", or "at start": the launcher's own recovery at its
+# start ended the record.
+NOT_COMMITTED = (3, "refused", ("unknown", True, "not_committed"))
+RESUME_ORDERS = {
+    "early": ((4, "pending", ("unknown", False, None)), NOT_COMMITTED),
+    "late": (NOT_COMMITTED, (0, "done", None)),
+    "at start": ((0, "done", None), (0, "done", None)),
+}
+
+
+def resume_order(facts, attempt):
+    """Which lawful order the recoveries of ATTEMPT's offer took after the resume, or "none". In each
+    the resumed launcher logged once that the record ended, as not committed."""
+    seen = []
+    for name in ("resume-recover", "resume-recover-again"):
+        code, ans = answer_of(facts, name)
+        seen.append((code, ans.get("status"),
+                     [(r.get("attempt_id"), (r.get("report") or {}).get("outcome"), r.get("settled"), r.get("outcome"))
+                      for r in ans.get("result") or []]))
+    for order, wants in RESUME_ORDERS.items():
+        if seen == [(code, status, [(attempt,) + step] if step else []) for code, status, step in wants]:
+            return order if facts.get("resume_ended") == ["not_committed"] else "none"
+    return "none"
+
+
+def ended_records(log, task):
+    """The outcomes a launcher's log names for TASK's recorded steps that a recovery ended."""
+    return re.findall(r'msg="a recorded step ended" route=\S+ task=%s outcome=(\S+)' % re.escape(task), log)
 
 
 def f5_resume(d, q, ids, a, expect):
@@ -844,13 +871,11 @@ def f5_resume(d, q, ids, a, expect):
     restarted(facts, "launcher", expect)
     r = facts.get("resume_replay") or {}
     expect(r.get("exit") == 3 and r.get("code"), "aimem did not refuse the old generation's proof: %s" % r)
-    # The new generation may not begin the step again, so its recovery only reports that it does not
-    # know the outcome: any other answer means that it continued the offer.
-    attempt = a["id"] if a else None
-    for name, want in (("resume-recover", (4, "pending", [(attempt, "unknown", False, None)])),
-                       ("resume-recover-again", (3, "refused", [(attempt, "unknown", True, "not_committed")]))):
-        got = recovered_step(facts, name)
-        expect(got == want, "coordinator: %s of the old generation's offer answered %s, not %s" % (name, got, want))
+    # The new generation may not begin the step again, so it only reports that it does not know the
+    # outcome: an answer outside the lawful orders means that it continued the offer.
+    expect(resume_order(facts, a["id"] if a else None) != "none",
+           "coordinator: the recoveries of the old generation's offer took no lawful order: first %s, then %s, "
+           "and the launcher logged %s" % (facts.get("resume-recover"), facts.get("resume-recover-again"), facts.get("resume_ended")))
     _, pending = answer_of(facts, "resume-pending")
     expect(pending.get("ok") and pending.get("result") is None, "coordinator: a step is left recorded: %s" % pending)
     expect(holder_of(d)[0] != "held", "aimem holds the task for the old generation's offer")
@@ -1284,6 +1309,13 @@ def main(argv):
         with open(argv[1]) as f:
             facts = json.load(f)
         print(json.dumps(step_end(facts, [json.loads(l) for l in sys.stdin if l.strip()], argv[2], argv[3])))
+        return 0
+    if len(argv) == 2 and argv[0] == "ended_records":
+        print(json.dumps(ended_records(sys.stdin.read(), argv[1])))
+        return 0
+    if len(argv) == 3 and argv[0] == "resume_order":
+        with open(argv[1]) as f:
+            print(resume_order(json.load(f), argv[2]))
         return 0
     if len(argv) == 2 and argv[0] == "not_asked":
         with open(argv[1]) as f:

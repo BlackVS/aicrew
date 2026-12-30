@@ -1878,7 +1878,7 @@ with the scenario `submit_itself` and submits before its review, as where
 | F4-lost | (the check itself) | race | the race's check never takes a step lost before its commit for a refusal |
 | F5-stale | the coordinator's claim is held before it is sent while the hub's admin edits the task | stale | aimem refused the claim begun at the old revision (exit 3), and the offer begun again at the new revision holds the task; a plain edit of a held task is refused with 409 |
 | F5-replay | the proof of a settled offer, replayed under a new key | replay | aimem refuses it |
-| F5-resume | `sim-coordinator`'s container is killed under its offer, its claim held before it is sent | resume | the old generation's proof is refused; the new generation may not continue the offer: its `step recover` answers only `pending`, with the outcome reported as unknown; aicrewd settles the offer not committed within 45 seconds, and the worker is free again; the next `step recover` is refused as not committed, and no step is left recorded |
+| F5-resume | `sim-coordinator`'s container is killed under its offer, its claim held before it is sent | resume | the old generation's proof is refused; the new generation may not continue the offer; aicrewd settles it not committed within 45 seconds, and the worker is free again; the recoveries end the record in one of three lawful orders (below), and no step is left recorded |
 | F5-delay | `sim-px-peer` delays aicrewd's coordination answer by 3 seconds, past aimem's budget | delay | aimem refused the claim as retryable (exit 4), and the step's retry committed |
 | F6-release | the hub's admin recovers the running attempt's hold (`aimem reservation recover release`) | recovered | aicrewd closed the attempt as recovered by `recovery_release`, with the closing fence; the task is READY (the operator then cancels it, so that no turn offers it again) |
 | F6-cancel | the same with `recover cancel` | recovered | the same by `recovery_cancel`; the task is CANCELLED |
@@ -1909,6 +1909,24 @@ check reads aicrewd's answer from what the launcher did next: it settles
 only after `pending`. At the end the hub's admin grants the project again
 by the document's line, and `aicrew team setup` must say that every project
 is granted; F2's other parts then offer and claim under that grant.
+
+In F5-resume, aicrewd settles the offer 10 seconds after the old generation
+ended (`NoneFinalAfter` in `internal/store/steps.go`), whatever the
+resumed launcher does meanwhile. So the first `step recover` that the
+runner asks for meets the offer in one of three lawful orders:
+
+- early, before that settle: exit 4, `pending`, for this attempt, with the
+  outcome reported as unknown and not settled; the next recovery, after the
+  settle, exits 3, `refused`, `not_committed`;
+- late, after it: exit 3, `refused`, `not_committed` at once; the next
+  recovery finds no step;
+- at start: the recovery that the launcher runs at its own start came after
+  the settle and ended the record, so both of the runner's find no step.
+
+In each order the resumed launcher must have logged once that the task's
+recorded step ended, with the outcome `not_committed`, and no step may be
+left recorded. Any other answer fails. No order is chosen by time: the
+check takes the one that the answers show, and the run's report names it.
 
 F1, F2 and F3 end with the cycle's checks at the step done. For F1 these
 accept the attempt its lost claim closed and the steps its lost requests

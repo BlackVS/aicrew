@@ -591,6 +591,15 @@ case_o2() {
 
 # ---- F5: stale steps --------------------------------------------------------------------
 
+# ended_records SINCE: the outcomes that the coordinator's launcher has logged since SINCE for TASK's
+# recorded steps that a recovery ended, as JSON; record_ended SINCE: there is one.
+ended_records() { dc logs --no-color --no-log-prefix --since "$1" sim-coordinator 2>&1 | python3 "$SIM/cases.py" ended_records "$TASK"; }
+record_ended() {
+  local ended
+  ended=$(ended_records "$1") || return
+  [ "$ended" != "[]" ]
+}
+
 # edit_status TEXT: the hub's admin edits TASK's next action to TEXT, at its
 # current revision; the hub's HTTP status.
 edit_status() {
@@ -633,9 +642,12 @@ active_proof_control() {
 # coordinator's launcher dies under its offer and resumes under a new
 # generation: the old generation's proof is refused, the resumed member may
 # not continue the offer, and aicrewd settles it not committed within 45 s.
+# The launcher's recovery meets the offer before or after that settle, and
+# each order is lawful (cases.py, RESUME_ORDERS).
 # F5-delay: aicrewd's coordination answer delayed past aimem's 2 s budget:
 # aimem refuses the claim as retryable, and the step's retry commits.
 case_f5() {
+  local since said
   case_start F5
   pinned
   hold worker "case F5: stale steps"
@@ -702,12 +714,18 @@ case_f5() {
     fact_of launcher_after started sim-coordinator
     waitfor "sim-coordinator's step channel after its restart" 120 channel_up coordinator
     dc exec -T -u member sim-coordinator sh -c 'rm -f /home/member/gate/paused-reservation-claim'
-    # First, within the 10 seconds after which aicrewd settles the offer.
     mstep coordinator recover resume-recover ""
     observe resume_replay replay_claim coordinator ""
     waitfor "aicrewd settling the resumed coordinator's never-sent offer not committed" 45 settled_as closed
     mstep coordinator recover resume-recover-again ""
     mstep coordinator pending resume-pending ""
+    since=$(json_field launcher_after < "$CYC/facts.json") || fail "case $CYCLE: the fact launcher_after"
+    waitfor "the resumed launcher's line that the offer's record ended" 30 record_ended "$since"
+    fact_of resume_ended ended_records "$since"
+    id=$(attempt_of_task) || fail "case $CYCLE: the attempt of the resumed offer"
+    fact_of resume_order python3 "$SIM/cases.py" resume_order "$CYC/facts.json" "$id"
+    said=$(json_field resume_order < "$CYC/facts.json") || fail "case $CYCLE: the fact resume_order"
+    ev observation task="$TASK" what="the recoveries after the resume, by order: $said"
   else
     wait "$pid" || true
     dc exec -T -u member sim-coordinator sh -c 'rm -f /home/member/gate/captured-reservation-claim'

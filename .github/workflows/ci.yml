@@ -157,10 +157,18 @@ jobs:
       - name: gate
         id: gate
         run: bash scripts/ci-gate.sh race ${{ matrix.pkg }}
+      # internal/agent runs as two concurrent halves, each with its own
+      # limit of 20 minutes; the pattern splits its race time about evenly.
+      - name: go test -race (agent, in halves)
+        if: steps.gate.outputs.run == 'true' && matrix.pkg == 'agent'
+        env:
+          AGENT_HALF_FLAGS: -race
+          AGENT_HALF_PATTERN: ^Test[A-H]
+        run: bash scripts/test-agent-halves.sh
       # Through scripts/testtimes, so the log names the slowest tests.
       # `shell: bash` sets pipefail: the step fails when go test does.
       - name: go test -race (${{ matrix.pkg }})
-        if: steps.gate.outputs.run == 'true'
+        if: steps.gate.outputs.run == 'true' && matrix.pkg != 'agent'
         shell: bash
         run: go test -race -count=1 -timeout 25m -json ./internal/${{ matrix.pkg }}/ | go run ./scripts/testtimes -top 40
 

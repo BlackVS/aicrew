@@ -104,7 +104,9 @@ What runs where:
 - **On a pull request:** `repo-checks`, `go-lint`, `go-build`, every
   `release-build`, and `go-test` on Linux run in full.
   - A `go-race` job runs its package's tests only when the change touches
-    that package or a package of this module its tests import.
+    that package, a package of this module its tests import, or a script
+    that runs them (`scripts/testtimes`, and for the agent
+    `scripts/test-agent-halves.sh`).
   - `go-test (windows-latest)` runs only when the change touches
     `internal/agent`, `internal/service`, `scripts`, an installer
     (`boot.sh`, `boot.ps1`, `install-aicrewd.sh`), a `_windows.go` or
@@ -134,7 +136,7 @@ pattern (`-run`) and the other every other test (`-skip`, the same
 pattern), so every test, a new one included, runs in exactly one half.
 Each half has its own package variables and its own time limit, and
 `scripts/testtimes` prints each half's slowest tests; the step fails when
-either half fails, and names it. Linux, macOS and a local
+either half fails, and names it. `go-test` on Linux and macOS and a local
 `go test ./...` run the package as one process. Locally:
 
 ```sh
@@ -156,7 +158,8 @@ package took at most 241 s there, two fifths of them.
 The `go-race` jobs run the agent, server and store packages under the
 race detector, on Linux, one package per job in parallel, so that the
 `go-test` results do not wait for them and the race pass takes as long as
-its slowest package. Locally, all three at once:
+its slowest package. Each job's log ends with its slowest tests. Locally,
+all three at once:
 
 ```sh
 CGO_ENABLED=1 go test -race -count=1 ./internal/agent/ ./internal/server/ ./internal/store/
@@ -173,6 +176,21 @@ The test process keeps the default. A `GORACE` that already sets the
 option is kept. The agent package's race run measured:
 - before: 864 s in CI and 786 s in WSL;
 - after: 152 s in WSL.
+
+**The agent package's race run is kept short in two ways.**
+- **Its tests start from a copy of one new store.** A new store runs every
+  schema step, which took 957 ms under the race detector against 19 ms for a
+  copy (measured in WSL at 46 steps), and about 280 of the package's tests
+  start with one or more. `openNewStore` (`internal/agent/newstore_test.go`)
+  makes one new store in the test process and copies its file; a test that
+  needs a new store calls it, not `store.Open`. In CI the race run took
+  1,282 s before and 445 s after.
+- **Its CI job runs two halves at the same time,** with
+  `scripts/test-agent-halves.sh` as on Windows, but with `-race` and its own
+  pattern. Each half has a limit of 20 minutes, and the log says how many
+  tests each half ran and how many the package has. When the halves' times
+  drift apart, change the pattern in `ci.yml` (`AGENT_HALF_PATTERN`); every
+  test still runs in exactly one half.
 
 The end-to-end runs against a real aimem are not part of these checks:
 `scripts/e2e-real-aimem.sh` (`docs/E2E-REAL-AIMEM.md`). The

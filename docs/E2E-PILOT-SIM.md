@@ -106,8 +106,11 @@ scripts/pilot-sim.sh -cases R1,P2
 LIST is one or more names from the table below, with a comma alone between
 them. The run is the setup, the smoke check, the stubs' fixtures, the
 chosen cases and the check of the members' hub names. It leaves out the two
-cycles, and the check that every documented step was executed. Its last
-line names the cases and says that it was not the whole run.
+cycles, and the check that every documented step was executed. When the
+cases have passed, a line names them and says that it was not the whole run.
+That line is the summary of the cases and not the result: the teardown and
+the report come after it and can still end the run with exit 1. The result is
+the exit status.
 
 **The order** is always that of the whole run, whatever order LIST has, and
 the script says so when the two differ. Three places need it: E2 checks
@@ -1648,7 +1651,10 @@ says `not_in_session` with exit 0. After the removal:
 Then the operator brings the member back, with BRING-UP.md's line
 ("Bringing a removed member back"). What the return must keep is made before
 the removal: the member's own direction to the coordinator, applied, and a
-note that the member has not read. In between:
+note that the member has not read. The case waits until the table of
+directions shows the direction applied, since L2 has started aicrewd again
+less than a minute before and `aicrew team mail on` can answer `applying`. In
+between:
 - another agent, of another aimem user, joins under the member's label in a
   directory of its own, and the hub refuses it the name (`name_taken`);
 - a restore by that label is refused with both agent IDs;

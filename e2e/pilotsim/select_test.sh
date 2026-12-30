@@ -58,16 +58,22 @@ SKIPF=R1
 refused "with a skipped fault" "not with -upgrade" -cases R1
 SKIPF=
 
-# chosen LIST WANT [NOTE]: LIST gives the cases WANT and one note with NOTE,
-# or none.
+# chosen LIST WANT [NOTE...]: LIST gives the cases WANT and one line of notes
+# for each NOTE, in that order and with its text, and no other.
 chosen() {
-  local got notes rc=0
-  got=$(set -Eeuo pipefail; . "$here/select.sh"; choose "$1"; printf '%s|%s' "$CHOSEN" "$CHOSEN_NOTES") || rc=$?
+  local list=$1 want=$2 got notes note line rc=0 same=yes
+  got=$(set -Eeuo pipefail; . "$here/select.sh"; choose "$list"; printf '%s|%s' "$CHOSEN" "$CHOSEN_NOTES") || rc=$?
   notes=${got#*|} got=${got%%|*}
-  if [ "$rc" = 0 ] && [ "$got" = "$2" ] && { [ -z "${3:-}" ] && [ -z "$notes" ] || { [ -n "${3:-}" ] && [[ $notes == *"$3"* ]]; }; }; then
+  shift 2
+  [ "$(grep -c . <<<"$notes")" = $# ] || same=no
+  for note in "$@"; do
+    IFS= read -r line || same=no
+    [[ $line == *"$note"* ]] || same=no
+  done <<<"$notes"
+  if [ "$rc" = 0 ] && [ "$got" = "$want" ] && [ $same = yes ]; then
     ok
   else
-    bad "$1: exit $rc, cases '$got' (want '$2'), notes '$notes' (want '${3:-}')"
+    bad "$list: exit $rc, cases '$got' (want '$want'), notes '$notes' (want: $*)"
   fi
 }
 chosen R1 "R1"
@@ -79,7 +85,7 @@ chosen L2 "L2"
 chosen R1,L2,L1 "L1 L2 R1" "in the order"
 chosen F7 "F4 F7" "case F4 runs too"
 chosen F8,F7 "F4 F8 F7" "case F4 runs too"
-chosen F7,M1,U1 "U1 M1 F4 F7" "case F4 runs too"
+chosen F7,M1,U1 "U1 M1 F4 F7" "in the order of the whole run: U1 M1 F7" "case F4 runs too"
 chosen F7,R1 "F4 F7 R1" "case F4 runs too"
 chosen F4,F7 "F4 F7"
 chosen E1,F7 "E1 F7"

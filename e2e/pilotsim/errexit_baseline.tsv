@@ -275,7 +275,7 @@ H2	e2e/pilotsim/cases.sh	[ "$rc" = 1 ] && grep -qx 'status: entry_refused.*' "$C
 H2	e2e/pilotsim/cases.sh	at=$(indep_contact check-started.json 1 entry_refused refused role_forbidden) && [ "$at" != "$1" ]
 H7	e2e/pilotsim/cases.sh	dc logs --no-color --no-log-prefix --since "$1" sim-indep > "$log" 2>&1 && [ "$(grep -F 'the launcher asks again' "$log" | sed -n 's/.* wait=\([0-9a-z]*\)$/\1/p' | head -n 3 | tr '\n' ' ')" = "10s 20s 40s " ]
 H7	e2e/pilotsim/cases.sh	[ "$(grep -c 'msg="the turn model ' "$CYC/serve-refused.log")" = 1 ] && ! grep -q 'member.sh: serve exited' "$CYC/serve-refused.log"
-H2	e2e/pilotsim/cases.sh	directions mail-own.txt "$OWN_WAY: on, applied: 1 right on the hub" mail-on -set MEMBER=independent || fail "case R1: aicrew team mail on for the independent member ($CYC/mail-own.txt)"
+H2	e2e/pilotsim/cases.sh	doc op /home/sessiond mail-on -set MEMBER=independent > "$CYC/mail-on.txt" || fail "case R1: aicrew team mail on for the independent member ($CYC/mail-on.txt)"
 H2	e2e/pilotsim/cases.sh	op aicrew team state --team "$TEAM_ID" > "$CYC/$1" && python3 -c 'import json,sys m = [x for x in json.load(open(sys.argv[1]))["members"] if x["agent_id"] == sys.argv[2]] sys.exit(0 if len(m) == 1 and eval(sys.argv[3], {"m": m[0]}) else 1)' "$CYC/$1" "$INDEP_ID" "$2"
 H2	e2e/pilotsim/cases.sh	doc hub "$d" member-token -per other >/dev/null || fail "case R1: the other agent's aimem token"
 H2	e2e/pilotsim/cases.sh	invite_independent "$uid" other > "$CYC/invite-other.json" || fail "case R1: the other agent's invitation"

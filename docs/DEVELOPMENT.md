@@ -191,8 +191,13 @@ copy. The copies are right only while two new stores are the same file, which
 `TestEveryNewStoreIsTheSame` checks: a schema step must not write a time or a
 random value into a new store.
 
-In CI the race run of `internal/agent` took 1,282 s before the copies and
-445 s after. Its job also runs two halves at the same time, with
+One race run in CI before the copies and one after took, on runners of
+different speed:
+- `internal/agent`: 1,282 s and 445 s;
+- `internal/store`: 1,153 s and 237 s;
+- `internal/server`: 460 s and 219 s.
+
+The agent package's race job also runs two halves at the same time, with
 `scripts/test-agent-halves.sh` as on Windows, but with `-race` and its own
 pattern. Each half has a limit of 20 minutes, and the log says how many tests
 each half ran and how many the package has. When the halves' times drift

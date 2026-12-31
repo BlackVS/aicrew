@@ -45,12 +45,12 @@ const (
 // waitUnit is the interval's unit; tests shorten it.
 var waitUnit = time.Second
 
-// seenInUseTries and seenInUseBound bound one step on the seen set (its read,
-// its check and its replace) while another wait has the file open or is
-// replacing it: Windows only. The step ends only after at least that many
-// tries and at least that time, so a slow machine makes as many tries as the
-// number says. The most tries seen in ordinary contention was 13, so the
-// number makes a false end unlikely, not impossible. Tests change them.
+// seenInUseTries and seenInUseBound bound each of the two waits of a step on
+// the seen set, for a refusal and for a replace in flight: Windows only. A
+// wait ends only after at least that many tries and at least that time, so a
+// slow machine makes as many tries as the number says. The most tries seen in
+// ordinary contention was 13, so the number makes a false end unlikely, not
+// impossible. Tests change them.
 var (
 	seenInUseTries = 50
 	seenInUseBound = 2 * time.Second
@@ -247,31 +247,41 @@ func claimSeen(ctx context.Context, path, owner string) error {
 	})
 }
 
-// seenStep is the one budget of a step on the seen set. A run of the step is
-// one try, and so is each look of its reads that finds a replace in flight:
-// both draw on the same count and the same clock, so a step that meets both
-// ends after one bound, not after one inside the other.
+// seenBudget is what one wait may use: its tries, and its time from the
+// first of them.
+type seenBudget struct {
+	first time.Time
+	tries int
+}
+
+// use counts one try and reports whether the budget is spent with it.
+func (b *seenBudget) use() bool {
+	if b.tries++; b.tries == 1 {
+		b.first = time.Now()
+	}
+	return b.tries >= seenInUseTries && time.Since(b.first) >= seenInUseBound
+}
+
+// seenStep holds the two budgets of one step on the seen set. Neither is
+// renewed by the other, so a step that meets both waits ends after their sum:
+// a look inside a later run of the step does not begin a new wait.
 type seenStep struct {
-	began   time.Time
-	tries   int
-	refused error // the last refusal that was retried
+	refusals seenBudget // runs of the step that were refused
+	looks    seenBudget // looks that found a replace in flight
+	refused  error      // the last refusal
+	there    bool       // the last read of this step that got an answer found the set
 }
 
-func (st *seenStep) spent() bool {
-	return st.tries >= seenInUseTries && time.Since(st.began) >= seenInUseBound
-}
-
-// retryInUse runs op again, until its budget is spent, while it fails
-// because another wait has the seen set open (fileInUse: Windows only).
+// retryInUse runs op again, until the budget for refusals is spent, while it
+// fails because another wait has the seen set open (fileInUse: Windows only).
 // It stops early when ctx ends. op does its own reads and checks: a retry
 // repeats them, never only the step that was refused. It is the only retry
 // of a refusal, so a step that stays refused ends after one bound.
 func retryInUse(ctx context.Context, op func(*seenStep) error) error {
-	st := &seenStep{began: time.Now()}
+	st := &seenStep{}
 	for {
-		st.tries++
 		err := op(st)
-		if !seenInUse(err) || st.spent() {
+		if !seenInUse(err) || st.refusals.use() {
 			return err
 		}
 		st.refused = err
@@ -290,24 +300,25 @@ func retryInUse(ctx context.Context, op func(*seenStep) error) error {
 // when a read misses after each of two looks that found no replace in
 // flight: every look is followed by a read, so the answer always comes from
 // a read. A look that finds a replace waits for it, until the step's budget
-// is spent and one last read is made, so a temporary file a killed wait left
-// behind costs that bound. When refusals of the same step drew on the budget
-// before, the replace was not waited for in full: the step then ends with
-// the refusal, and the set is not taken for absent. Elsewhere a rename is
-// atomic, and a missing set is absent at once.
+// for looks is spent and one last read is made, so a temporary file a killed
+// wait left behind costs that bound once in a step. A later run of the step
+// makes its one look and does not wait again: a set still missing is absent,
+// unless this step found it after that wait. Then another wait is replacing
+// it now, and the run counts as refused. Elsewhere a rename is atomic, and a
+// missing set is absent at once.
 func readSeen(ctx context.Context, st *seenStep, path string) (seenFile, error) {
 	f := seenFile{Seen: []string{}}
 	b, err := os.ReadFile(path)
-	last := false
+	waited, last := 0, false
 	for quiet := 0; errors.Is(err, fs.ErrNotExist) && seenReplacing != nil && quiet < 2 && !last; b, err = os.ReadFile(path) {
 		if !seenReplacing(path) {
 			quiet++
 			continue
 		}
-		st.tries++
-		if last = st.spent(); last {
+		if last = st.looks.use(); last {
 			continue
 		}
+		waited++
 		select {
 		case <-ctx.Done():
 			return f, fmt.Errorf("the seen set %s: %w", path, ctx.Err())
@@ -315,11 +326,13 @@ func readSeen(ctx context.Context, st *seenStep, path string) (seenFile, error) 
 		}
 	}
 	if errors.Is(err, fs.ErrNotExist) {
-		if last && st.refused != nil {
+		if last && waited == 0 && st.there {
 			return f, st.refused
 		}
+		st.there = false
 		return f, nil
 	}
+	st.there = true
 	if err != nil {
 		return f, fmt.Errorf("the seen set %s: %w", path, err)
 	}

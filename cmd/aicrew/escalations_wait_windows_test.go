@@ -143,7 +143,7 @@ func TestSeenSetWriteWaitsForAReader(t *testing.T) {
 		t.Fatalf("the claim while another wait reads: %v", err)
 	}
 	waited(t, began, "the claim")
-	if got, err := readSeen(context.Background(), newStep(), seen); err != nil || got.Owner != "newest" {
+	if got, err := readSeen(context.Background(), &seenStep{}, seen); err != nil || got.Owner != "newest" {
 		t.Fatalf("owner %q, %v", got.Owner, err)
 	}
 }

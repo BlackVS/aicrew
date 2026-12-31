@@ -219,7 +219,7 @@ func TestWaitLeftBehindEndsAndTakesNothing(t *testing.T) {
 		return slices.Clone(open), nil
 	}
 	owner := func() string {
-		f, _ := readSeen(context.Background(), newStep(), seen)
+		f, _ := readSeen(context.Background(), &seenStep{}, seen)
 		return f.Owner
 	}
 	type result struct {
@@ -306,13 +306,9 @@ func TestWaitLeftBehindEndsAndTakesNothing(t *testing.T) {
 	}
 }
 
-// newStep is the budget of a step that begins now, as retryInUse gives it to
-// one: for a read of the seen set outside a step.
-func newStep() *seenStep { return &seenStep{began: time.Now()} }
-
 // readSeenIDs and writeSeenIDs are the seen set's IDs, without its owner.
 func readSeenIDs(path string) ([]string, error) {
-	f, err := readSeen(context.Background(), newStep(), path)
+	f, err := readSeen(context.Background(), &seenStep{}, path)
 	return f.Seen, err
 }
 

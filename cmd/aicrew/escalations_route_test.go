@@ -266,7 +266,7 @@ func TestSeenWritersDoNotMix(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	f, err := readSeen(context.Background(), newStep(), seen)
+	f, err := readSeen(context.Background(), &seenStep{}, seen)
 	if err != nil || f.Owner == "" || len(f.Seen) == 0 {
 		t.Fatalf("the seen set after overlapping writes: %+v %v", f.Owner, err)
 	}

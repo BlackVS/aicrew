@@ -331,7 +331,7 @@ func runCheck(ctx context.Context, o CheckOptions, doc *agentDoc, newHome bool) 
 	}
 	c.checkForgeCreds(ctx)
 	c.checkToolchains()
-	c.checkTurnBudget()
+	c.checkTurnLimits()
 
 	c.rep.Instructions = c.blockers
 	switch {
@@ -613,14 +613,18 @@ func approvalNotice(home string) string {
 		"approve the project MCP server aimem: the person who starts it so accepts both", startCommand("claude", ShellArg(home)))
 }
 
-// checkTurnBudget says that a turns home's turn budget is above the ceiling
-// and what is used in its place. It never blocks.
-func (c *checker) checkTurnBudget() {
+// checkTurnLimits says that a turns home's turns object could not be read, or
+// that its turn budget is above the ceiling, and what is used in its place.
+// It never blocks.
+func (c *checker) checkTurnLimits() {
 	if c.doc.wakeSettings().Mode != WakeTurns {
 		return
 	}
-	if s := c.doc.turnLimits().budgetNotice(); s != "" {
-		c.notice(s)
+	limits := c.doc.turnLimits()
+	for _, s := range []string{limits.unreadNotice(), limits.budgetNotice()} {
+		if s != "" {
+			c.notice(s)
+		}
 	}
 }
 

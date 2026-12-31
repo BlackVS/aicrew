@@ -41,6 +41,16 @@ type turnTotals struct {
 	AttemptUSD float64 `json:"attempt_usd"`
 }
 
+// countedCost is what a recorded turn counts: a cost that is not known is at
+// most the ceiling. A launcher that did not have the ceiling yet recorded a
+// larger budget in its place, which aicrewd refuses. A known cost stays.
+func countedCost(source string, usd float64) float64 {
+	if source == CostNotKnown {
+		return min(usd, maxTurnBudgetUSD)
+	}
+	return usd
+}
+
 // queueReport adds the turn's report to the state's backlog, dropping the
 // oldest beyond maxUnreported.
 func (l *TurnLoop) queueReport(st *turnState, rec TurnRecord) {
@@ -57,13 +67,15 @@ func (l *TurnLoop) queueReport(st *turnState, rec TurnRecord) {
 	}
 }
 
-// reportTurns sends the backlog in order until one is not recorded. A
+// reportTurns sends the backlog in order until one is not recorded, each at
+// what it counts (countedCost): an older launcher may have left it. A
 // report aicrewd refuses as malformed or for an attempt that is not the
 // member's is dropped and logged; any other failure, a session's refusal
 // among them, keeps it for the next turn.
 func (l *TurnLoop) reportTurns(ctx context.Context, st *turnState) {
 	for len(st.Unreported) > 0 {
 		r := st.Unreported[0]
+		r.CostUSD = countedCost(r.CostSource, r.CostUSD)
 		if err := l.Host.ReportTurn(ctx, r); err != nil {
 			var refusal *Refusal
 			if !errors.As(err, &refusal) || (refusal.Code != "invalid_request" && refusal.Code != "no_attempt") {

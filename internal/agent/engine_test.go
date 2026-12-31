@@ -90,6 +90,15 @@ type crewOptions struct {
 	// test that serves the step socket: a Unix socket's path is limited to
 	// about 104 bytes.
 	shortHome bool
+	// clock is the store's from its first record on, nil for the wall clock.
+	// A clock set later would find the session's token ended or not begun.
+	clock func() time.Time
+}
+
+// beforeMidnight is one fixed time, a second before today's midnight UTC.
+func beforeMidnight() func() time.Time {
+	at := time.Now().UTC().Truncate(24 * time.Hour).Add(24*time.Hour - time.Second)
+	return func() time.Time { return at }
 }
 
 // testRepository is the repository the hub binds to project-t, as the
@@ -145,6 +154,9 @@ func setupCrewWith(t *testing.T, o crewOptions) *crewEnv {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
+	if o.clock != nil {
+		st.SetClock(o.clock)
+	}
 	// Events are delivered as soon as aicrewd's loop looks, as before the
 	// event core: these tests time a member's wake, not the coalescing.
 	st.SetEventTiming(time.Nanosecond, time.Nanosecond)

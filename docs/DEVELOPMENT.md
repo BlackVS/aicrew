@@ -3588,6 +3588,18 @@ Messages that arrive during a turn wait for the next one.
   value changes, and `aicrew-agent check` has a notice that names the
   value and the ceiling. The attempt's and the day's budgets have no
   ceiling.
+- **A value that cannot be read** is one of the wrong kind (a budget or
+  `max_continuations` in quotes, a time or the model without them, `true`,
+  a list, an object) or a number the field cannot hold: `1e400`, or a
+  `max_continuations` that is not written as a whole number (`7.0`, `1e2`).
+  One such value, also when the same field is written again correctly,
+  leaves the defaults for all turn limits and the model. No turn waits for
+  it. The launcher's log warns at its start and when the object's text
+  changes and still cannot be read, and `aicrew-agent check` has a notice.
+  Both name every such field with the kind of its value, never the value.
+  A value that can be read and is out of its range (a timeout of `"1s"`, a
+  budget of -1) is replaced by that field's default alone, and nothing
+  says so. `allow` is read apart and changes none of this.
 - **Turns that leave their messages unacknowledged** (task 01a1fa19). A
   turn whose only cause is the member's unacknowledged messages (no
   continuation, and no attempt of the member in work) counts as a turn
@@ -3850,7 +3862,12 @@ aicrewd.
     client starts after the file is created. And a stream file that could
     not be created or read is `not_known`. The budget counted for
     `not_known` is the one the turn was started with. aicrewd gets the
-    report at that start, or before the next turn. Limits:
+    report at that start, or before the next turn. An older launcher could
+    record a `not_known` turn at a budget above the ceiling: such a record
+    counts as 10,000 USD in the home and on aicrewd, and its line in the log
+    stays. A report it left waiting is sent as 10,000 too, while the home
+    keeps the higher figure it had counted, so its budgets stop earlier and
+    never later. Limits:
     - On macOS nothing ends the client with its launcher, so it may go on
       and spend. The record then says "at least" the cost up to the last
       line the launcher copied, and nothing says how much came after.

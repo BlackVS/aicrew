@@ -77,7 +77,11 @@ func TestTurnBudgetIsRecordedOnBothSides(t *testing.T) {
 		t.Fatalf("the launcher's ceiling is %d and aicrewd's %d", maxTurnBudgetUSD, store.MaxTurnCostUSD)
 	}
 	ctx := context.Background()
-	s := setupStepsWith(t, crewOptions{role: store.RoleCoordinator, steps: true, shortHome: true})
+	// One time for the launcher and the store, a second before midnight UTC:
+	// a clock of either that went on would give the rows two days.
+	clock := beforeMidnight()
+	now := clock()
+	s := setupStepsWith(t, crewOptions{clock: clock, role: store.RoleCoordinator, steps: true, shortHome: true})
 	defer swapAccess(fakeAccess{})()
 	steps := serveSteps(s.d.Session.(*Engine))
 	if steps == nil {
@@ -94,7 +98,6 @@ func TestTurnBudgetIsRecordedOnBothSides(t *testing.T) {
 			if err := os.RemoveAll(turnStatePath(s.cfg.Home)); err != nil {
 				t.Fatal(err)
 			}
-			now := time.Now()
 			var given TurnSpec
 			l := &TurnLoop{Home: s.cfg.Home, Client: "claude", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 				Host: &pendingHost{steps, PendingMessage{ID: fmt.Sprintf("m%d", i), Seq: int64(i + 1), Kind: "message"}},

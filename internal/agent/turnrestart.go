@@ -35,6 +35,7 @@ func (l *TurnLoop) recoverTurn(ctx context.Context, st *turnState) error {
 			l.Log.Warn("record the interrupted turn", "error", err.Error())
 		}
 	}
+	rec.CostUSD = countedCost(rec.CostSource, rec.CostUSD)
 	l.Log.Warn("the launcher ended while a turn ran; the turn is counted now", "turn", rec.ID, "outcome", rec.Outcome,
 		"cost_usd", rec.CostUSD, "cost_source", rec.CostSource, "cost_note", rec.CostNote)
 	st.Running, st.RunningBudgetUSD, st.RunningNoStream = nil, 0, false

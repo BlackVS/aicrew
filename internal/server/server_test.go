@@ -29,6 +29,7 @@ import (
 
 	"github.com/BlackVS/aicrew/internal/optoken"
 	"github.com/BlackVS/aicrew/internal/store"
+	"github.com/BlackVS/aicrew/internal/storecopy"
 	"github.com/BlackVS/aicrew/internal/version"
 )
 
@@ -117,6 +118,11 @@ func operatorToken(t *testing.T) (path, token string) {
 	return path, token
 }
 
+// newStores opens a test's new store from a copy of one that this process
+// made: a store that runs every schema step takes about a second under the
+// race detector.
+var newStores = storecopy.New(store.Open)
+
 func start(t *testing.T, register func(*Server)) *running {
 	t.Helper()
 	return startWith(t, "aicrew-test", register)
@@ -126,7 +132,7 @@ func startWith(t *testing.T, serviceID string, register func(*Server)) *running 
 	t.Helper()
 	certFile, keyFile, pool := testCert(t)
 	storePath := filepath.Join(t.TempDir(), "aicrew.db")
-	st, err := store.Open(context.Background(), storePath)
+	st, err := newStores.Open(context.Background(), storePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -479,7 +485,7 @@ func TestGracefulShutdown(t *testing.T) {
 // A certificate and key that do not load stop the service at start.
 func TestNewRefusesBadKeyPair(t *testing.T) {
 	certFile, _, _ := testCert(t)
-	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "aicrew.db"))
+	st, err := newStores.Open(context.Background(), filepath.Join(t.TempDir(), "aicrew.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

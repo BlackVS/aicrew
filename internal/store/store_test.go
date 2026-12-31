@@ -10,12 +10,33 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/BlackVS/aicrew/internal/storecopy"
 )
 
+// newStores opens a new store from a copy of one that this process made: a
+// store that runs every schema step takes about a second under the race
+// detector.
+var newStores = storecopy.New(Open)
+
+// openTemp opens a new store for a test that needs one to work on. The
+// schema steps have already run in it.
 func openTemp(t *testing.T) (*Store, string) {
 	t.Helper()
+	return openTempWith(t, newStores.Open)
+}
+
+// openEmpty opens a new store with Open itself, which runs every schema
+// step: for a test of a schema step or a migration.
+func openEmpty(t *testing.T) (*Store, string) {
+	t.Helper()
+	return openTempWith(t, Open)
+}
+
+func openTempWith(t *testing.T, open func(context.Context, string) (*Store, error)) (*Store, string) {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "aicrew.db")
-	s, err := Open(context.Background(), path)
+	s, err := open(context.Background(), path)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -376,7 +397,7 @@ func TestOpenRejectsAmbiguousPath(t *testing.T) {
 
 func TestSchemaFromNewerBuildIsRefused(t *testing.T) {
 	ctx := context.Background()
-	s, path := openTemp(t)
+	s, path := openEmpty(t)
 	if _, err := s.db.Exec(`UPDATE schema_version SET version = 99`); err != nil {
 		t.Fatal(err)
 	}

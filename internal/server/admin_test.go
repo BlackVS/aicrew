@@ -293,7 +293,7 @@ func TestAdminTokenRotation(t *testing.T) {
 // says so without the content.
 func TestNewChecksOperatorToken(t *testing.T) {
 	certFile, keyFile, _ := testCert(t)
-	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "aicrew.db"))
+	st, err := newStores.Open(context.Background(), filepath.Join(t.TempDir(), "aicrew.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -640,7 +640,7 @@ func TestRouteInventory(t *testing.T) {
 // missing or readable by others, and says so without the content.
 func TestNewChecksRedemptionCredential(t *testing.T) {
 	certFile, keyFile, _ := testCert(t)
-	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "aicrew.db"))
+	st, err := newStores.Open(context.Background(), filepath.Join(t.TempDir(), "aicrew.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -131,7 +131,7 @@ func TestConfigReadToken(t *testing.T) {
 // wrong without the content; a good one gives the service the client.
 func TestNewChecksReadCredential(t *testing.T) {
 	certFile, keyFile, _ := testCert(t)
-	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "aicrew.db"))
+	st, err := newStores.Open(context.Background(), filepath.Join(t.TempDir(), "aicrew.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -408,7 +408,7 @@ func TestAnInterruptedStepDoesNotStarveARecoverableHold(t *testing.T) {
 // named by its key.
 func TestNewBindsOnePeerCredential(t *testing.T) {
 	certFile, keyFile, _ := testCert(t)
-	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "aicrew.db"))
+	st, err := newStores.Open(context.Background(), filepath.Join(t.TempDir(), "aicrew.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

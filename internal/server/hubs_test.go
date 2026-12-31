@@ -334,7 +334,7 @@ func TestOneNamedHubRoutesByHubID(t *testing.T) {
 	t.Cleanup(hub.Close)
 	sum := sha256.Sum256(hub.Certificate().RawSubjectPublicKeyInfo)
 	certFile, keyFile, _ := testCert(t)
-	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "aicrew.db"))
+	st, err := newStores.Open(context.Background(), filepath.Join(t.TempDir(), "aicrew.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

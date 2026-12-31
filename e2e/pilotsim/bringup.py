@@ -404,6 +404,12 @@ def render(d):
     if m is not None:
         resolved = " -> " + m["resolved"] if m.get("resolved") else ""
         out.append("turn model: %s%s (%s)" % (m.get("configured") or "(the client's default)", resolved, m.get("state")))
+    disk = d.get("home_disk")
+    if disk is not None:
+        out.append("home disk: %.1f GiB free of %.1f GiB (%d%%)" % (
+            disk["free_bytes"] / 2**30, disk["total_bytes"] / 2**30, disk["free_percent"]))
+    if d.get("host_load") is not None:
+        out.append("host load limit: threads: %d" % d["host_load"]["threads"])
     if d.get("entry") is not None:
         out.append("entry: %s" % d["entry"].get("line"))
     # hub_name.lines are the section's lines as the text prints them, the
@@ -462,8 +468,9 @@ def same(text, js, project, repository, host, account, required):
         if c.get("missing_skills"):
             errs.append("client %s misses the skills %r" % (c.get("name"), c["missing_skills"]))
     # The two are of different moments: a refresh of the session between them
-    # gives the last contact another time.
-    out, want = [[re.sub(r"^(entry: in session, last contact with aicrewd at )\S+$", r"\1TIME", l) for l in ls]
+    # gives the last contact another time, and the disk's free room changes.
+    out, want = [[re.sub(r"[\d.]+ GiB free of ([\d.]+ GiB) \(\d+%\)", r"FREE of \1",
+                         re.sub(r"^(entry: in session, last contact with aicrewd at )\S+$", r"\1TIME", l)) for l in ls]
                  for ls in (out, render(d))]
     if out != want:
         n = next((i for i, (a, b) in enumerate(zip(out, want)) if a != b), min(len(out), len(want)))

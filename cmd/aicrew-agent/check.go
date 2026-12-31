@@ -204,6 +204,12 @@ func printCheck(w io.Writer, rep agent.CheckReport) {
 		}
 		fmt.Fprintf(w, "%s (%s)\n", line, m.State)
 	}
+	if d := rep.Disk; d != nil {
+		fmt.Fprintf(w, "home disk: %s\n", d.Line())
+	}
+	if l := rep.Load; l != nil {
+		fmt.Fprintf(w, "host load limit: threads: %d\n", l.Threads)
+	}
 	if rep.Entry != nil {
 		fmt.Fprintf(w, "entry: %s\n", rep.Entry.Line)
 	}

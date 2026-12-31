@@ -688,6 +688,20 @@ class Same(Files):
         warn = "project other has no toolchain selected"
         self.assertEqual(self.check(changed("status: ready\n", "status: ready\nwarning: %s\n" % warn), json_with(warnings=[warn])), [])
 
+    # The host's two lines, as TestPrintHost has them. The free room of the
+    # text and of the JSON may differ, the disk's size and the limit may not.
+    def test_host_lines(self):
+        model = "turn model: (the client's default) -> aicrew-sim (available)\n"
+        js = json_with(home_disk={"free_bytes": 3 << 30, "total_bytes": 40 << 30, "free_percent": 7, "low": True},
+                       host_load={"threads": 4})
+        host = "home disk: 3.0 GiB free of 40.0 GiB (7%)\nhost load limit: threads: 4\n"
+        self.assertIn(host, "\n".join(bringup.render(js)) + "\n")
+        self.assertEqual(self.check(changed(model, model + host), js), [])
+        self.assertEqual(self.check(changed(model, model + host.replace("3.0 GiB free", "2.9 GiB free")), js), [])
+        self.assertTrue(self.check(changed(model, model + host.replace("of 40.0", "of 41.0")), js))
+        self.assertTrue(self.check(changed(model, model + host.replace("threads: 4", "threads: 5")), js))
+        self.assertTrue(self.check(CHECK_TEXT, js))
+
     # The hub name's section: the text cmd/aicrew-agent prints and the JSON of
     # the same home (internal/agent/checkhubname.go): bound, its key waiting
     # for the deny rule, and no record yet.

@@ -66,7 +66,8 @@ is also independent of the model and client, both of which may change.
                      guard.jsonl records the commands the command guard passed
                      without knowing the branch, and the wrapped scripts it
                      could not read (unjudged)
-  work/              temporary artifacts
+  work/              temporary artifacts; the launcher keeps the turns' temporary
+                     files in work/tmp (owner-only; DEVELOPMENT, "The member's host")
   repos/             clean clones, one per repository key
   worktrees/         one isolated worktree per attempt
 ```
@@ -108,6 +109,8 @@ other key as it finds it:
   individual credential in aimem's own storage.
 - `clients` are the clients the home is for (`claude`, `opencode`); the
   check wires and verifies each.
+- `host` is the operator's, and `join` never writes it: `{"threads": N}` is
+  the load limit of the member's runs (DEVELOPMENT, "The member's host").
 - `managed` holds each managed file's digest at its last managed write, and
   each client's managed MCP entry (`<file>#<parent>.<name>`) the same way.
 

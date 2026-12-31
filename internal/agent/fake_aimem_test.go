@@ -34,6 +34,10 @@ func TestMain(m *testing.M) {
 	if len(os.Args) == 3 && os.Args[1] == "sleep-helper" {
 		os.Exit(sleepHelperMain(os.Args[2]))
 	}
+	// A command of a turn that makes a temporary file (hostrules_test.go).
+	if len(os.Args) == 3 && os.Args[1] == "temp-helper" {
+		os.Exit(tempHelperMain(os.Args[2]))
+	}
 	// A git that does not return (TestBoundedCmdFailsTheTestByName).
 	if len(os.Args) == 2 && os.Args[1] == "never-returns" {
 		os.Exit(neverReturnsMain())

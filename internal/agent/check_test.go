@@ -135,6 +135,13 @@ func fakeCredential(mode, hub string) int {
 	return 0
 }
 
+// sameFolder reports whether a and b are one existing folder.
+func sameFolder(a, b string) bool {
+	fa, aerr := os.Stat(a)
+	fb, berr := os.Stat(b)
+	return aerr == nil && berr == nil && os.SameFile(fa, fb)
+}
+
 // providerGuard refuses to run a client stand-in whose model endpoint is not
 // the check's local sink, or that inherited the calling session's variables.
 func providerGuard() error {
@@ -145,7 +152,15 @@ func providerGuard() error {
 	if os.Getenv("ANTHROPIC_API_KEY") != "dummy-not-a-key" {
 		return errors.New("the API key is not the dummy")
 	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
 	for _, kv := range os.Environ() {
+		// check itself names the home's folder for temporary files.
+		if v, ok := strings.CutPrefix(kv, "CLAUDE_CODE_TMPDIR="); ok && sameFolder(v, filepath.Join(wd, "work", "tmp")) {
+			continue
+		}
 		if strings.HasPrefix(strings.ToUpper(kv), "CLAUDE") && !strings.HasPrefix(strings.ToUpper(kv), "CLAUDE_CONFIG_DIR=") {
 			return fmt.Errorf("inherited %s", kv[:strings.IndexByte(kv, '=')])
 		}
@@ -410,6 +425,7 @@ func setupCheck(t *testing.T, f fakeTools, tools ...string) *checkEnv {
 		}
 	}
 	unsetAimemVars(t)
+	setDisk(t, 50, 100, nil) // a test of another rule does not depend on this host's disk
 	t.Setenv("PATH", e.bin)
 	// The operator CLI is looked for beside aicrew-agent: here, the
 	// stand-ins' directory.

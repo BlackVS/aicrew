@@ -100,8 +100,13 @@ type CheckReport struct {
 	// Entry is the home's last contact with aicrewd as its launcher or join
 	// recorded it (checkcontact.go).
 	Entry *EntryReport `json:"entry,omitempty"`
+	// Disk is the disk that holds the home, absent when it could not be
+	// read, and Load the host's load limit (hostrules.go).
+	Disk *DiskReport `json:"home_disk,omitempty"`
+	Load *HostLoad   `json:"host_load,omitempty"`
 	// Warnings do not block, but are printed beside the status line: a
-	// worker's project without a toolchain (checktoolchain.go).
+	// worker's project without a toolchain (checktoolchain.go), and a home's
+	// disk that is nearly full.
 	Warnings []string `json:"warnings,omitempty"`
 	// facts are the warnings without the step that starts the member.
 	facts        []string
@@ -332,6 +337,7 @@ func runCheck(ctx context.Context, o CheckOptions, doc *agentDoc, newHome bool) 
 	c.checkForgeCreds(ctx)
 	c.checkToolchains()
 	c.checkTurnLimits()
+	c.checkHost()
 
 	c.rep.Instructions = c.blockers
 	switch {

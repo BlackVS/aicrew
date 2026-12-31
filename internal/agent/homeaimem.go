@@ -78,10 +78,11 @@ func HomeAimemEnv(env []string, home string) []string {
 
 // checkProbeEnv is the environment of a check probe: the home's installation,
 // no team session, since a probe joins none and an inherited session file
-// belongs to another installation, and this aicrew-agent first on PATH, as
-// a launched client has it (withSelfOnPath).
+// belongs to another installation, and, as a launched client has them, this
+// aicrew-agent first on PATH (withSelfOnPath) and the home's folder for
+// temporary files (hostrules.go).
 func checkProbeEnv(env []string, home string) []string {
-	return withSelfOnPath(withoutEnv(HomeAimemEnv(env, home), SessionEnv))
+	return readyTurnTemp(home).environ(withSelfOnPath(withoutEnv(HomeAimemEnv(env, home), SessionEnv)))
 }
 
 // claudeSettings is the home's managed .claude/settings.json: the home's

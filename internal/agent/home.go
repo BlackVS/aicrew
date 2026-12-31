@@ -355,6 +355,12 @@ Repository instructions live in each repository, not here.
    ` + "`/crew-review`" + ` and ` + "`/crew-escalate`" + `; for a worker ` + "`/crew-accept`" + ` and ` + "`/crew-submit`" + `; for an independent
    member ` + "`/crew-claim`" + `. In a home the turn loop runs (` + "`aicrew-agent serve`" + `), each
    turn starts with ` + "`/crew-turn`" + `.
+10. **This host.** The builds and tests you run at the same time use together
+   at most the number of threads this host's limit names: each turn's brief
+   says it, and in an interactive session ` + "`aicrew-agent session status`" + ` prints
+   it as ` + "`threads`" + ` under ` + "`host`" + `. Give a tool that takes a number that one or
+   less. ` + "`TMPDIR`, `TMP` and `TEMP`" + ` name this home's folder for temporary files:
+   let tools use them, and write no path under ` + "`/tmp`" + ` yourself.
 
 ` + managedNote
 

@@ -1246,6 +1246,9 @@ func (s *StepServer) commandEnv() []string {
 	if env == nil {
 		env = append(os.Environ(), gitEnv...)
 	}
+	if s.temps != nil {
+		env = s.temps.environ(env)
+	}
 	return withoutCredentialHelper(env)
 }
 

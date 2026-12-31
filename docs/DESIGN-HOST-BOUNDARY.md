@@ -72,8 +72,10 @@ the launcher reads back and acts on.
 | C2 | `H/logs/` and the per-turn logs | the launcher (`serve.go:763`) | `logs` 0755; per-turn 0700 and 0600 | 755; three files 600, one directory 700 |
 | C3 | `H/docs/HANDOFF.md` | the agent, and the launcher (its CURRENT ATTEMPT section: `internal/agent/handoff.go:294`) | 0600 after the launcher's write | 600 |
 
-`H/work/` is created by the layout (`home.go:28`) and is not read or written
-by the launcher. The automations the launcher runs come from the binary
+`H/work/` is created by the layout (`home.go:28`). When this was measured the
+launcher neither read nor wrote it; since then it makes `H/work/tmp` (0700)
+for the turns' temporary files and tries it with one small file before each
+turn (`hostrules.go`). The automations the launcher runs come from the binary
 (embedded defaults) and from the repository's `automations/` at the base
 branch's merged commit, read through git (`internal/agent/automationsources.go`),
 so they add no path beyond A1 and A6.

@@ -1029,18 +1029,10 @@ func sleepHelperMain(marker string) int {
 	return 0
 }
 
-// A run the launcher's exit cut (the 2d-a follow-up 2a39; DESIGN-TURNS
-// 12.4, at least once): after-push fires a declared command that takes its
-// time, Close cuts it, and the point keeps no edge, the home's log no end
-// record and aicrewd no report; the next launcher's first poll fires the
-// point again and the command runs to its end.
-func TestPointCutByShutdown(t *testing.T) {
-	ctx := context.Background()
-	a := setupAutomationSources(t)
-	dir := t.TempDir()
-	marker := filepath.ToSlash(filepath.Join(dir, "started"))
-	// The test binary on PATH as aicrew-agent, which the turn's allow list
-	// admits by name: a declared command is a bare command name.
+// selfAsAgent puts the test binary on PATH as aicrew-agent, which the turn's
+// allow list admits by name: a declared command is a bare command name.
+func selfAsAgent(t *testing.T) {
+	t.Helper()
 	bin := exetemp.Dir(t)
 	self, dst := selfPath(t), filepath.Join(bin, "aicrew-agent")
 	if runtime.GOOS == "windows" {
@@ -1054,6 +1046,19 @@ func TestPointCutByShutdown(t *testing.T) {
 		}
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// A run the launcher's exit cut (the 2d-a follow-up 2a39; DESIGN-TURNS
+// 12.4, at least once): after-push fires a declared command that takes its
+// time, Close cuts it, and the point keeps no edge, the home's log no end
+// record and aicrewd no report; the next launcher's first poll fires the
+// point again and the command runs to its end.
+func TestPointCutByShutdown(t *testing.T) {
+	ctx := context.Background()
+	a := setupAutomationSources(t)
+	dir := t.TempDir()
+	marker := filepath.ToSlash(filepath.Join(dir, "started"))
+	selfAsAgent(t)
 	manifest, _ := json.Marshal(map[string]any{"name": "delivery", "automations": []map[string]any{
 		{"name": "slow", "source": map[string]any{"command": []string{"aicrew-agent", "sleep-helper", marker}}, "point": "after-push"}}})
 	pin := a.commit(t, a.process, a.processBare, "main", map[string]string{"process/manifest.json": string(manifest)})

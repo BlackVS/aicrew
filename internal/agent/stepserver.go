@@ -154,10 +154,12 @@ type StepServer struct {
 	seen   map[string]pullSeen
 	last   []PullObservation
 	// runs are the live script runs by their token (automation.go), and
-	// env the environment their run() commands get: the client's.
+	// env the environment their run() commands get: the client's, with the
+	// temporary-file variables temps gives as each command starts.
 	runsMu sync.Mutex
 	runs   map[string]*liveRun
 	env    []string
+	temps  *turnTemps
 	// autos are the effective automation sets last read
 	// (automationsources.go), and points the extension points' state
 	// (dispatch.go).

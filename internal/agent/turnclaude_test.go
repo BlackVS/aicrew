@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -33,6 +34,12 @@ func fakeTurnMain() int {
 	if f, err := os.OpenFile(os.Getenv(fakeTurnEnv)+".calls", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
 		_, _ = f.WriteString("call\n") // how often the client was run
 		f.Close()
+	}
+	if log := os.Getenv(fakeTurnTempEnv); log != "" {
+		// The turn runs a command, as a client runs one of its tools.
+		if self, err := os.Executable(); err != nil || exec.Command(self, "temp-helper", log).Run() != nil {
+			return 9
+		}
 	}
 	if b, err := os.ReadFile(os.Getenv(fakeTurnStreamEnv)); err == nil {
 		os.Stdout.Write(b)

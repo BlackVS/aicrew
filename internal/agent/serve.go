@@ -164,6 +164,12 @@ type TurnLoop struct {
 	// turnsUnread is the text of the unreadable turns object the launcher
 	// last warned of, "" since one that was read.
 	turnsUnread string
+	// loadSaid is the note on the host's load limit last warned of, with
+	// the object's text.
+	loadSaid string
+	// temps readies the folder of the turns' temporary files before each
+	// turn: the launcher's (Engine.turnTemps), or the loop's own when nil.
+	temps *turnTemps
 	// settingsUnread records a stretch of turns whose toolchain settings
 	// could not be written because agent.json could not be read.
 	settingsUnread bool
@@ -200,8 +206,8 @@ func (l *TurnLoop) Loop(ctx context.Context) error {
 }
 
 // sayLimits warns of a turns object that could not be read, at the start and
-// when its text changes, and of a turn budget above the ceiling, at the start
-// and when the value changes.
+// when its text changes, of a turn budget above the ceiling, at the start and
+// when the value changes, and of a load limit that is not used, likewise.
 func (l *TurnLoop) sayLimits(limits TurnLimits) {
 	if s := limits.unreadNotice(); s != "" && limits.UnreadText != l.turnsUnread {
 		l.Log.Warn(s)
@@ -211,6 +217,20 @@ func (l *TurnLoop) sayLimits(limits TurnLimits) {
 		l.Log.Warn(s)
 	}
 	l.budgetAbove = limits.TurnBudgetAbove
+	said := limits.Load.Note + limits.Load.noted
+	if limits.Load.Note != "" && said != l.loadSaid {
+		l.Log.Warn(limits.Load.Note)
+	}
+	l.loadSaid = said
+}
+
+// turnEnv is the environment of a turn that starts now: Env, which the loop
+// has from its start, with the temporary-file variables as the folder is now.
+func (l *TurnLoop) turnEnv() []string {
+	if l.temps == nil {
+		l.temps = &turnTemps{home: l.Home, log: l.Log}
+	}
+	return l.temps.environ(l.Env)
 }
 
 // Tick decides whether the member is due a turn now and runs it.
@@ -521,7 +541,7 @@ func (l *TurnLoop) turn(ctx context.Context, st *turnState, status memberStatus,
 	}
 	out := l.brief(ctx, briefInput{red: red, status: status, attempt: attempt, trigger: trigger,
 		pending: pending, continuation: continuation, handoff: doc, unacked: unacked, held: held, deliveries: deliveryLines,
-		stuck: stuck, escalations: escalations})
+		stuck: stuck, escalations: escalations, load: limits.Load})
 	brief, carried, whole, delivered, stuckShown := out.text, out.ids, out.whole, out.delivered, out.stuckCarried
 	coordinator := status.Session.Role == "coordinator"
 	if coordinator {
@@ -547,7 +567,7 @@ func (l *TurnLoop) turn(ctx context.Context, st *turnState, status memberStatus,
 			l.Log.Warn("record the turn state", "error", err.Error())
 		}
 	}
-	res := l.Run(ctx, TurnSpec{Client: l.Client, Home: l.Home, Env: l.Env, Prompt: TurnPrompt(brief),
+	res := l.Run(ctx, TurnSpec{Client: l.Client, Home: l.Home, Env: l.turnEnv(), Prompt: TurnPrompt(brief),
 		Settings: l.settingsFile(status.Session.Role), Conversation: rec.Conversation, Model: limits.Model,
 		BudgetUSD: limits.TurnBudgetUSD, Timeout: limits.TurnTimeout, Transcript: transcript})
 	closeTranscript()
@@ -1031,7 +1051,7 @@ func ServeHome(ctx context.Context, e *Engine, client string, signals <-chan os.
 	if err != nil {
 		return err
 	}
-	if err := serveModel(ctx, client, home, clientEnviron(e, home), limits.Model, ModelProbeCeiling,
+	if err := serveModel(ctx, client, home, e.turnTemps().environ(clientEnviron(e, home)), limits.Model, ModelProbeCeiling,
 		e.Log); err != nil {
 		return err
 	}
@@ -1056,7 +1076,7 @@ func ServeHome(ctx context.Context, e *Engine, client string, signals <-chan os.
 	loopCtx, stopLoop := context.WithCancel(ctx)
 	defer stopLoop()
 	loop := &TurnLoop{Home: home, Client: client, Host: steps, Run: RunClaudeTurn, Log: e.Log, Now: time.Now,
-		Head: worktreeHead, Clean: worktreeClean, Env: clientEnviron(e, home)}
+		Head: worktreeHead, Clean: worktreeClean, Env: clientEnviron(e, home), temps: e.turnTemps()}
 	// The home's aimem service runs beside the turns. It ends after the
 	// turn loop, so that no turn loses it early, and while the session is
 	// left, so that its stop adds nothing to the leave's time.

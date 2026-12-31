@@ -219,7 +219,7 @@ func TestWaitLeftBehindEndsAndTakesNothing(t *testing.T) {
 		return slices.Clone(open), nil
 	}
 	owner := func() string {
-		f, _ := readSeen(context.Background(), seen)
+		f, _ := readSeen(context.Background(), &seenStep{}, seen)
 		return f.Owner
 	}
 	type result struct {
@@ -308,7 +308,7 @@ func TestWaitLeftBehindEndsAndTakesNothing(t *testing.T) {
 
 // readSeenIDs and writeSeenIDs are the seen set's IDs, without its owner.
 func readSeenIDs(path string) ([]string, error) {
-	f, err := readSeen(context.Background(), path)
+	f, err := readSeen(context.Background(), &seenStep{}, path)
 	return f.Seen, err
 }
 

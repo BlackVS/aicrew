@@ -69,7 +69,8 @@ func InsideLauncher(getenv func(string) string) bool {
 // clientEnviron is the environment of the client a launcher starts for
 // home, `run`'s or each `serve` turn's: this process's environment with the
 // session file, the home's aimem installation and HomeEnv, and this
-// aicrew-agent's directory first on PATH.
+// aicrew-agent's directory first on PATH. The temporary-file variables are
+// set when each process starts (turnTemps).
 func clientEnviron(e *Engine, home string) []string {
 	return withSelfOnPath(withEnv(HomeAimemEnv(ScopedEnv(os.Environ(), e.AimemFile()), home), HomeEnv, home))
 }
@@ -169,7 +170,7 @@ func serveSteps(e *Engine) *StepServer {
 	}
 	s.RecoverPending()
 	if home, err := filepath.Abs(e.Cfg.Home); err == nil {
-		s.env = clientEnviron(e, home)
+		s.env, s.temps = clientEnviron(e, home), e.turnTemps()
 	}
 	// A coordinator reconciles its open attempts first: the list is
 	// recorded before the client starts, so its first turn reads it.
@@ -259,7 +260,7 @@ func RunClient(ctx context.Context, e *Engine, c Client, stdio Stdio, signals <-
 	}
 	cmd := exec.Command(c.Path, c.Args...)
 	cmd.Dir = e.Cfg.Home
-	cmd.Env = withStopHookCap(clientEnviron(e, home))
+	cmd.Env = withStopHookCap(e.turnTemps().environ(clientEnviron(e, home)))
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdio.In, stdio.Out, stdio.Err
 	bindToLauncher(cmd)
 	// A stop that arrived after the startup ended keeps the client from

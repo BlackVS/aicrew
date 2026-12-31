@@ -103,6 +103,21 @@ func TestPrintTurnModel(t *testing.T) {
 	}
 }
 
+// check prints the home's disk and the host's load limit, each on one line.
+func TestPrintHost(t *testing.T) {
+	var out strings.Builder
+	printCheck(&out, agent.CheckReport{Disk: &agent.DiskReport{FreeBytes: 3 << 30, TotalBytes: 40 << 30, FreePercent: 7, Low: true},
+		Load: &agent.HostLoad{Threads: 4}})
+	if !strings.Contains(out.String(), "home disk: 3.0 GiB free of 40.0 GiB (7%)\nhost load limit: threads: 4\n") {
+		t.Errorf("%s", out.String())
+	}
+	out.Reset()
+	printCheck(&out, agent.CheckReport{})
+	if strings.Contains(out.String(), "disk") || strings.Contains(out.String(), "host") {
+		t.Errorf("a report without them: %s", out.String())
+	}
+}
+
 // The exit codes of check and join, and whether join goes on to the
 // service, for every status word: only a blocked home and a refused entry
 // fail, and only a blocked home gets no service.

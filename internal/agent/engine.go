@@ -110,6 +110,10 @@ type Engine struct {
 	// the engine's goroutine may resume or rebind the session. The engine's
 	// own goroutine reads them without it.
 	live sync.RWMutex
+	// temps readies the folder of the clients' temporary files
+	// (Engine.turnTemps).
+	temps     *turnTemps
+	tempsOnce sync.Once
 }
 
 // NewEngine assembles an engine for cfg. Aimem's lifecycle commands are

@@ -3118,6 +3118,8 @@ member's user-level skills under it. It reports:
     set `turns.model` to a model the provider serves;
   - `unknown`: a refused login, a limit, the ceiling or another failure, as
     a notice; the first turn reports it in its own way.
+- **The host:** the free room of the home's disk, the load limit, and a
+  folder for temporary files that is not in use ("The member's host").
 - **The instructions of a blocked report** are exact and pinned:
   - aimem's verifying boot script with `AIMEM_VERSION`, taken at the
     tested release's tag (`raw.githubusercontent.com/BlackVS/aimem/v<tested>/boot.sh`,
@@ -3465,8 +3467,9 @@ Messages that arrive during a turn wait for the next one.
   1. the first line: the member's attempt as aicrewd's session status gives
      it (`Attempt ID: state/phase.`), so a turn on a cancelled or stopped
      attempt knows at once, or `No open attempt.`;
-  2. who and where: role, team, agent, home, the attempt's task, branch,
-     base commit, worktree, repository and process pin;
+  2. who and where: role, team, agent, home, the host's load limit, the
+     attempt's task, branch, base commit, worktree, repository and process
+     pin;
   3. the frozen task: title, objective, acceptance criteria and non-goals
      from the attempt's **task snapshot**, `state/attempts/<attempt>/task.json`,
      which the launcher writes from the board at the attempt's first turn
@@ -3902,6 +3905,86 @@ aicrewd.
 a logged-in `claude` on PATH. It uses a disposable home and aicrewd in the
 test. A message gives one turn that reads the inbox and acknowledges it; a
 second gives another turn, a fresh conversation; idle ticks give no turn. `AICREW_SMOKE_KEEP=DIR` keeps the turns' logs.
+
+### The member's host
+
+Three rules belong to the host a member runs on. The launcher carries them
+out, for `serve` and for `run`. It sets variables and reports. It limits no
+process, and it deletes nothing it did not write.
+
+**Temporary files.** For each turn, each client `run` starts and each
+command the launcher runs for the member (an automation's `run()`, the
+team's declared commands), the launcher sets `TMPDIR`, `TMP`, `TEMP` and
+`CLAUDE_CODE_TMPDIR` to `HOME/work/tmp`. `check` starts its client probes
+the same way. All four are set on every system, because no reader knows them
+all: programs on Linux and macOS read `TMPDIR`, most on Windows read `TMP` or
+`TEMP`, Git Bash's `mktemp` reads `TMPDIR` alone, and Claude Code keeps its
+own files in `/tmp` on macOS unless `CLAUDE_CODE_TMPDIR` names another folder
+(https://code.claude.com/docs/en/env-vars). A value the launcher's own
+environment has, from the service's unit for example, is replaced for these
+processes only.
+
+- The launcher makes the folder when it is missing (0700) and writes one
+  small file to it, which it removes. `serve` does this again before each
+  turn, so a repair needs no restart. `check` does it too.
+- When the folder takes no files (it cannot be written, a file is in its
+  place), no turn waits for it. The turn runs with the launcher's own
+  `TMPDIR`, `TMP` and `TEMP`, and without `CLAUDE_CODE_TMPDIR`: that one
+  could name the folder of a session the launcher was started from. The
+  launcher's log says so once until it changes, and `check` has a notice.
+- **To keep these files on another disk,** put a link to an existing folder
+  in the place of `HOME/work/tmp` (on Windows, a junction). The launcher's log
+  and `check` then name that folder. The launcher makes no folder outside
+  the home: a link to a missing one counts as a folder that takes no files.
+- **To free the room,** a person may delete `HOME/work/tmp` whole while no turn
+  and no client of the member runs. The launcher never cleans it, and the
+  operating system does not clean it as it may clean `/tmp`. A build that was
+  killed leaves its files there.
+
+Not covered:
+- **A path written out,** such as `/tmp/x` in a script, and a program that
+  reads none of the four, such as Java on Linux.
+- **A run inside a container or a virtual machine** that needs a Linux
+  filesystem. Its files belong inside: a folder of the host mounted there
+  does not behave as one (file modes, locks, sockets), and the variables of
+  the host's process do not reach it.
+- **Build caches,** which are kept between runs and can grow larger than
+  everything else. They do not follow these variables. Go's is `GOCACHE`:
+  `go env GOCACHE` prints where it is, and `go env -w GOCACHE=DIR`, run as the
+  member's user, moves it to another disk.
+- **Long paths.** A Unix socket's path has at most 107 bytes on Linux and
+  103 on macOS, and a test that makes one in its temporary folder has that
+  much less room as `HOME/work/tmp` is long. Give a home a short path.
+
+**The home's disk.** `check` prints `home disk:` with the free room and the
+size of the disk that holds the home, as the member's user may use them: a
+quota, and what the system keeps for root, count as used. With less than 10
+percent free it adds a warning beside the status line. It never blocks. A
+disk that cannot be read is a notice. The disk of a linked `work/tmp` or of a
+build cache is not reported.
+
+**The load limit** is how many threads the member's builds and tests may use
+together. It is one field of the home's `agent.json`:
+
+```json
+{"host": {"threads": 4}}
+```
+
+- **The default** is half of the processors Go sees, and at least 1. A
+  container's processor quota counts, and so does `GOMAXPROCS` in the
+  launcher's environment. Two members on one host each have
+  their own limit, so divide the host's processors between them.
+- **Where the member reads it:** each turn's brief has the number `agent.json`
+  gives at that turn. In an interactive session, `session status` prints it
+  under `host`. `check` prints `host load limit:`.
+- **It is guidance.** Nothing stops a member that uses more, and the commands
+  the launcher runs itself are not told the number.
+- **A value that is not used:** 0, a negative number, one above the host's
+  processors, or one of the wrong kind (`"4"`, `4.0`, `true`, a list, an
+  object). The default is used, the launcher's log warns at its start and
+  once when the object's text changes, and `check` has a notice. `host` is
+  read in small letters only: another spelling is not seen, and `check` then
+  prints the default.
 
 ### Driving steps: `aicrew-agent step`
 

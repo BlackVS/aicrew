@@ -51,6 +51,9 @@ type TurnLimits struct {
 	// UnackedWait is the wait after a turn that left the member's messages
 	// unacknowledged; the next is four times it (unacked.go).
 	UnackedWait time.Duration
+	// Load is the host's load limit, from agent.json's "host" object
+	// (hostrules.go), which each turn's brief says.
+	Load HostLoad
 }
 
 // The design's defaults (3.1) and fixed rules (1.3, 1.7, 1.8).
@@ -100,13 +103,12 @@ type turnsDoc struct {
 	UnackedWait      string   `json:"unacked_wait"`
 }
 
-// unreadTurns names each field of turnsDoc that raw holds in a form the
+// unreadFields names each field of doc that raw holds in a form the
 // field cannot take, once each, with the kind of its value. It never names
 // the value, which can be as long as the file. Each field is read on its
 // own, since a read of them all reports only the first.
-func unreadTurns(raw json.RawMessage) string {
+func unreadFields(raw json.RawMessage, doc reflect.Type) string {
 	var bad []string
-	doc := reflect.TypeFor[turnsDoc]()
 	for i := range doc.NumField() {
 		f := doc.Field(i)
 		one := reflect.New(reflect.StructOf([]reflect.StructField{f}))
@@ -150,14 +152,14 @@ func jsonKind(value, number string) string {
 func (d agentDoc) turnLimits() TurnLimits {
 	l := TurnLimits{TurnTimeout: defaultTurnTimeout, TurnBudgetUSD: defaultTurnBudgetUSD,
 		AttemptBudgetUSD: defaultAttemptBudgetUSD, DailyBudgetUSD: defaultDailyBudgetUSD,
-		MaxContinuations: defaultMaxContinuations, UnackedWait: defaultUnackedWait}
+		MaxContinuations: defaultMaxContinuations, UnackedWait: defaultUnackedWait, Load: d.hostLoad()}
 	var t turnsDoc
 	raw, ok := d.top["turns"]
 	if !ok {
 		return l
 	}
 	if json.Unmarshal(raw, &t) != nil {
-		l.Unread, l.UnreadText = unreadTurns(raw), string(raw)
+		l.Unread, l.UnreadText = unreadFields(raw, reflect.TypeFor[turnsDoc]()), string(raw)
 		return l
 	}
 	if d, err := time.ParseDuration(t.TurnTimeout); err == nil && d >= time.Minute && d <= 6*time.Hour {

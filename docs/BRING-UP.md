@@ -60,6 +60,18 @@ set by the invitation, not by the host.
 | Reaches the forge | `aicrew-agent check --home HOME`, its forge table | `check`'s read-only "who am I" per credential |
 | The client, logged in | before join, the preflight's `login (claude):` line (step 6) shows a login is stored; after join, `aicrew-agent check --home HOME`, its `turn model:` line, shows it works | `claude auth status`; `check` in a `turns` home (one minimal model call, about $0.002) |
 
+Three rules of the host are the launcher's to carry out, and each can be
+changed ([DEVELOPMENT.md](DEVELOPMENT.md), "The member's host"):
+- **Temporary files** of every turn go to `HOME/work/tmp`. To keep them on
+  another disk, put a link to an existing folder there. A run inside a
+  container or a virtual machine keeps its files inside it. Build caches do
+  not follow: for Go, `go env -w GOCACHE=DIR` moves one.
+- **Free room.** `check` prints the home's disk and warns when less than 10
+  percent of it is free.
+- **The load limit** is `{"host": {"threads": N}}` in the home's `agent.json`,
+  and half of the host's processors without it. Two members on one host each
+  need their share. The next turn reads it.
+
 Two notes on these:
 - **A container is not enough by itself.** A container usually has no
   systemd user manager. In one, `aicrew-agent service install` cannot run

@@ -163,6 +163,7 @@ type briefInput struct {
 	trigger      string
 	pending      []PendingMessage
 	continuation bool
+	load         HostLoad
 	// handoff is a worker's session doc as the turn starts (handoff.go),
 	// nil for any other member or when it could not be read.
 	handoff *handoffDoc
@@ -295,6 +296,7 @@ func (l *TurnLoop) briefHead(b *strings.Builder, in briefInput) {
 	s := in.status.Session
 	fmt.Fprintf(b, "## Who and where\n\n- Role: %s; team %s; agent %s.\n- Home: %s.\n", orUnknown(s.Role), s.TeamID,
 		s.AgentID, l.Home)
+	b.WriteString(in.load.line())
 	a := in.attempt
 	if a == nil {
 		return

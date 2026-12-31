@@ -185,7 +185,7 @@ func TestRefusedInsideLauncher(t *testing.T) {
 // the role and the team's projects the launcher recorded (3a4b).
 func TestStatusInsideTheClientShowsRoleAndProjects(t *testing.T) {
 	home := t.TempDir()
-	cfg := `{"aicrew": {"url": "https://aicrew.example", "tls_trust_mode": "ca_dns", "tls_trust_value": "aicrew.example",
+	cfg := `{"host": {"threads": 1}, "aicrew": {"url": "https://aicrew.example", "tls_trust_mode": "ca_dns", "tls_trust_value": "aicrew.example",
 		"agent_id": "agent-1", "team_id": "team-1", "aimem_command": "aimem-not-installed-here", "aimem_hub": "main"}}`
 	if err := os.WriteFile(filepath.Join(home, "agent.json"), []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
@@ -198,7 +198,7 @@ func TestStatusInsideTheClientShowsRoleAndProjects(t *testing.T) {
 	var out, errb bytes.Buffer
 	if code := run(context.Background(), []string{"session", "status"}, &out, &errb, noEngine, launcherEnv(home)); code != exitOK ||
 		!strings.Contains(out.String(), `"role": "coordinator"`) || !strings.Contains(out.String(), `"team": null`) ||
-		!strings.Contains(out.String(), "not recorded yet") {
+		!strings.Contains(out.String(), "not recorded yet") || !strings.Contains(out.String(), `"threads": 1`) {
 		t.Fatalf("status before a team record: exit %d, %s %s", code, out.String(), errb.String())
 	}
 	var rec agent.TeamRecord

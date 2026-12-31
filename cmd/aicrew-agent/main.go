@@ -417,6 +417,12 @@ func status(ctx context.Context, cfg agent.Config, stdout io.Writer, log *slog.L
 	} else {
 		view["team_note"] = "not recorded yet: the launcher records the team's projects shortly after its session starts"
 	}
+	// The load limit as agent.json gives it now: the runs' most threads.
+	if load, lerr := agent.ReadHostLoad(cfg.Home); lerr != nil {
+		view["host_error"] = lerr.Error()
+	} else {
+		view["host"] = load
+	}
 	if err != nil {
 		view["aimem_error"] = err.Error()
 	} else if bound {

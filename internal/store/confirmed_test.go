@@ -715,7 +715,7 @@ func TestReplacedCoordinatorFencesOffersAsAnyChange(t *testing.T) {
 // upgrade lets no second launcher replace a member at work.
 func TestMigrationV46ConfirmsWhatIsThere(t *testing.T) {
 	ctx := context.Background()
-	s, path := openTemp(t)
+	s, path := openEmpty(t)
 	tm := mustTeam(t, s, "t1", "crew")
 	_, self := member(t, s, tm.ID, "builder", RoleWorker)
 	sess, err := s.StartSession(ctx, self, "start", tm.ID)

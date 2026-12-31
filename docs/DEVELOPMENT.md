@@ -177,20 +177,27 @@ option is kept. The agent package's race run measured:
 - before: 864 s in CI and 786 s in WSL;
 - after: 152 s in WSL.
 
-**The agent package's race run is kept short in two ways.**
-- **Its tests start from a copy of one new store.** A new store runs every
-  schema step, which took 957 ms under the race detector against 19 ms for a
-  copy (measured in WSL at 46 steps), and about 280 of the package's tests
-  start with one or more. `openNewStore` (`internal/agent/newstore_test.go`)
-  makes one new store in the test process and copies its file; a test that
-  needs a new store calls it, not `store.Open`. In CI the race run took
-  1,282 s before and 445 s after.
-- **Its CI job runs two halves at the same time,** with
-  `scripts/test-agent-halves.sh` as on Windows, but with `-race` and its own
-  pattern. Each half has a limit of 20 minutes, and the log says how many
-  tests each half ran and how many the package has. When the halves' times
-  drift apart, change the pattern in `ci.yml` (`AGENT_HALF_PATTERN`); every
-  test still runs in exactly one half.
+**The race runs are kept short: tests start from a copy of one new store.** A
+new store runs every schema step, which took 957 ms under the race detector
+against 19 ms for a copy (measured in WSL at 46 steps), and almost every test
+of `internal/store`, most of `internal/server`'s and about 280 of
+`internal/agent`'s start with one or more. `internal/storecopy` makes one new
+store in the test process and copies its file. In these three packages a test
+that needs a new store to work on calls `newStores.Open` (`openTemp` in
+`internal/store`), not `store.Open`. A test of a schema step, of a migration,
+of the store's lock or of the first open of an empty file keeps `store.Open`
+(`openEmpty` in `internal/store`), because the steps have already run in a
+copy. The copies are right only while two new stores are the same file, which
+`TestEveryNewStoreIsTheSame` checks: a schema step must not write a time or a
+random value into a new store.
+
+In CI the race run of `internal/agent` took 1,282 s before the copies and
+445 s after. Its job also runs two halves at the same time, with
+`scripts/test-agent-halves.sh` as on Windows, but with `-race` and its own
+pattern. Each half has a limit of 20 minutes, and the log says how many tests
+each half ran and how many the package has. When the halves' times drift
+apart, change the pattern in `ci.yml` (`AGENT_HALF_PATTERN`); every test still
+runs in exactly one half.
 
 The end-to-end runs against a real aimem are not part of these checks:
 `scripts/e2e-real-aimem.sh` (`docs/E2E-REAL-AIMEM.md`). The
@@ -291,6 +298,10 @@ for its own documents.
   test ends: the test then passes, logs who used it, and leaves the directory
   `aicrew-test-exe-*` in the system's temporary directory, where it may be
   deleted. A process that the test itself left running fails the test.
+- `internal/storecopy`: for tests only, opens a new store from a copy of one
+  that the test process made ("Checks" above). No command links it,
+  `internal/exetemp` or `internal/schematest`: `TestNoCommandLinksTestSupport`
+  checks that.
 - `internal/testport`: for tests only, picks the port of a service that a test
   starts, or one that a test wants nobody to listen on. The port is below the
   range from which the system gives ports to listeners on port 0 and to

@@ -19,7 +19,7 @@ import (
 func populatedStore(t *testing.T) (*Store, string) {
 	t.Helper()
 	ctx := context.Background()
-	s, path := openTemp(t)
+	s, path := openEmpty(t)
 	e := newExecTeam(t, s)
 	worker := func(label string) execTeam {
 		t.Helper()

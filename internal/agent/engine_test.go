@@ -27,6 +27,7 @@ import (
 	"github.com/BlackVS/aicrew/internal/optoken"
 	"github.com/BlackVS/aicrew/internal/server"
 	"github.com/BlackVS/aicrew/internal/store"
+	"github.com/BlackVS/aicrew/internal/storecopy"
 	"github.com/BlackVS/aicrew/internal/tlstrust"
 	"github.com/BlackVS/aicrew/internal/verifier"
 )
@@ -128,13 +129,18 @@ func (grantingHub) DisableTeamName(context.Context, string, string) (hubteams.Te
 
 func (grantingHub) WithdrawTeamNameRight(context.Context, string, string, string) error { return nil }
 
+// newStores opens a test's new store from a copy of one that this process
+// made: a store that runs every schema step takes about a second under the
+// race detector.
+var newStores = storecopy.New(store.Open)
+
 func setupCrewWith(t *testing.T, o crewOptions) *crewEnv {
 	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
 	certFile, keyFile, pin := writeCert(t, dir)
 	storePath := filepath.Join(dir, "aicrew.db")
-	st, err := openNewStore(ctx, storePath)
+	st, err := newStores.Open(ctx, storePath)
 	if err != nil {
 		t.Fatal(err)
 	}

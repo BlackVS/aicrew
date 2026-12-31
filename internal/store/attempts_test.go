@@ -926,7 +926,7 @@ func TestOfflineOfferHistoryRule(t *testing.T) {
 // order they started.
 func TestSessionOrdinalBackfill(t *testing.T) {
 	ctx := context.Background()
-	s, _ := openTemp(t)
+	s, _ := openEmpty(t)
 	tm := mustTeam(t, s, "t1", "crew", projectA)
 	_, lc := member(t, s, tm.ID, "lead", RoleCoordinator)
 	b, bc := member(t, s, tm.ID, "builder", RoleWorker)

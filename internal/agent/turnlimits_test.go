@@ -159,6 +159,13 @@ func TestTurnsObjectAsAWhole(t *testing.T) {
 			t.Errorf("%s: %v and %q, want %v", name, l.TurnBudgetUSD, l.Unread, c.want)
 		}
 	}
+	// A last null takes a number back to its default and leaves a text.
+	want := defaults
+	want.Model, want.TurnTimeout, want.UnackedWait = "haiku", 45*time.Minute, 45*time.Minute
+	if l := limitsOf(`{"max_continuations":3,"max_continuations":null,"model":"haiku","model":null,` +
+		`"turn_timeout":"45m","turn_timeout":null,"unacked_wait":"45m","unacked_wait":null}`); l != want {
+		t.Errorf("a last null in each: %+v, want %+v", l, want)
+	}
 }
 
 // What is said names the kind of a value and never the value, which can be

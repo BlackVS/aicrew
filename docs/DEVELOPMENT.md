@@ -3865,9 +3865,9 @@ aicrewd.
     report at that start, or before the next turn. An older launcher could
     record a `not_known` turn at a budget above the ceiling: such a record
     counts as 10,000 USD in the home and on aicrewd, and its line in the log
-    stays. A report it left waiting is sent as 10,000 too, while the home
-    keeps the higher figure it had counted, so its budgets stop earlier and
-    never later. Limits:
+    stays. A report it left waiting is sent as 10,000 too. The home keeps
+    the higher figure it had counted, on the day of the turn; aicrewd counts
+    the report on the day it arrives, as every late report. Limits:
     - On macOS nothing ends the client with its launcher, so it may go on
       and spend. The record then says "at least" the cost up to the last
       line the launcher copied, and nothing says how much came after.

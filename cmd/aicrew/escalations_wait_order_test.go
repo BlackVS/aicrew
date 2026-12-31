@@ -132,6 +132,15 @@ func withLook(t *testing.T, look func(string) bool) {
 	t.Cleanup(func() { seenReplacing = was })
 }
 
+// boundStep sets the budget of a step for the test: its least number of
+// tries and its least time.
+func boundStep(t *testing.T, tries int, bound time.Duration) {
+	t.Helper()
+	wasTries, wasBound := seenInUseTries, seenInUseBound
+	seenInUseTries, seenInUseBound = tries, bound
+	t.Cleanup(func() { seenInUseTries, seenInUseBound = wasTries, wasBound })
+}
+
 // playReplace ends a replace as writeSeen does: the content goes into the
 // temporary file, which is then renamed over the seen set.
 func playReplace(seen string, f seenFile) error {
@@ -185,7 +194,7 @@ func TestSeenSetReadWaitsForAReplaceInFlight(t *testing.T) {
 		}
 		return inFlight
 	})
-	got, err := readSeen(context.Background(), seen)
+	got, err := readSeen(context.Background(), newStep(), seen)
 	if err != nil || got.Owner != "newer" || !slices.Equal(got.Seen, []string{"ffffffff-0104"}) ||
 		!slices.Equal(looks, []bool{true, true, true}) {
 		t.Fatalf("read during the replace: %+v, %v, looks %v", got, err, looks)
@@ -245,7 +254,7 @@ func orderRun(t *testing.T, before *seenFile, reps []replace, contents []seenFil
 	})
 	fire(0)
 	from := len(states) - 1
-	got, err := readSeen(context.Background(), seen)
+	got, err := readSeen(context.Background(), newStep(), seen)
 	if err != nil {
 		t.Fatalf("replaces %v: %v", reps, err)
 	}
@@ -321,8 +330,7 @@ func TestSeenSetReadThreeReplacesIsTheLimit(t *testing.T) {
 // an absent one.
 func TestSeenSetReadAtTheBoundReadsOnceMore(t *testing.T) {
 	seen := filepath.Join(t.TempDir(), "seen.json")
-	seenInUseBound = 0 // the first look is already at the bound
-	t.Cleanup(func() { seenInUseBound = 2 * time.Second })
+	boundStep(t, 1, 0) // the first look is already at the bound
 	looks := 0
 	withLook(t, func(string) bool {
 		looks++
@@ -331,7 +339,7 @@ func TestSeenSetReadAtTheBoundReadsOnceMore(t *testing.T) {
 		}
 		return true // the look saw the replace, which then landed
 	})
-	got, err := readSeen(context.Background(), seen)
+	got, err := readSeen(context.Background(), newStep(), seen)
 	if err != nil || got.Owner != "b" || !slices.Equal(got.Seen, []string{"ffffffff-0108"}) || looks != 1 {
 		t.Fatalf("read at the bound after %d looks: %+v, %v", looks, got, err)
 	}
@@ -344,8 +352,7 @@ func TestSeenSetReadAtTheBoundReadsOnceMore(t *testing.T) {
 // pause on Windows, none elsewhere.
 func TestWaitAfterALeftTemporaryFile(t *testing.T) {
 	seen := leftTemp(t)
-	seenInUseBound = 300 * time.Millisecond
-	t.Cleanup(func() { seenInUseBound = 2 * time.Second })
+	boundStep(t, 10, 300*time.Millisecond)
 	synctest.Test(t, func(t *testing.T) {
 		list, _ := lister(openList(esc("ffffffff-0103", "who is told?")))
 		began := time.Now()
@@ -401,8 +408,8 @@ func TestWaitOnAReadThatStaysRefused(t *testing.T) {
 		var pe *fs.PathError
 		return errors.As(err, &pe) && pe.Op == "read" || inUse(err)
 	}
-	seenInUseBound = time.Second
-	t.Cleanup(func() { seenInUse, seenInUseBound = inUse, 2*time.Second })
+	boundStep(t, 50, time.Second)
+	t.Cleanup(func() { seenInUse = inUse })
 	synctest.Test(t, func(t *testing.T) {
 		list, _ := lister(openList())
 		var out, errb bytes.Buffer
@@ -424,4 +431,133 @@ func TestWaitOnAReadThatStaysRefused(t *testing.T) {
 // one bound: the bound itself, and at most the one pause in which it passed.
 func withinOneBound(took time.Duration) bool {
 	return took >= seenInUseBound && took <= seenInUseBound+seenInUsePause
+}
+
+// endless is a number of tries no bound of the tests below comes near: a step
+// that goes past it is let go, so it fails with its counts and does not hang.
+const endless = 5000
+
+// refuseFor makes the step's replaces fail as in use, each after took on the
+// bubble's clock, and counts them.
+func refuseFor(t *testing.T, took time.Duration) *int {
+	t.Helper()
+	renames := 0
+	rename, inUse := renameSeen, seenInUse
+	renameSeen = func(string, string) error {
+		renames++
+		time.Sleep(took)
+		if renames > endless {
+			return errors.New("the step has no end")
+		}
+		return errRefused
+	}
+	seenInUse = func(err error) bool { return errors.Is(err, errRefused) || inUse(err) }
+	t.Cleanup(func() { renameSeen, seenInUse = rename, inUse })
+	return &renames
+}
+
+// A step that stays refused is tried at least seenInUseTries times and for
+// at least seenInUseBound, whichever ends later, with the product's own
+// numbers. In the bubble a try takes exactly the time the row gives it, so a
+// slow machine is one row: with tries longer than the whole time bound the
+// least number is still made, and no more.
+func TestSeenStepTriesTheLeastNumberHoweverSlow(t *testing.T) {
+	for _, c := range []struct {
+		took  time.Duration
+		tries int
+	}{
+		{0, 201}, // the time ends last: 2 s in pauses of 10 ms, and the first try
+		{444 * time.Millisecond, 50},
+		{3 * time.Second, 50},
+	} {
+		t.Run(c.took.String(), func(t *testing.T) {
+			seen := filepath.Join(t.TempDir(), "seen.json")
+			if err := writeSeen(seen, seenFile{Owner: "older"}); err != nil {
+				t.Fatal(err)
+			}
+			renames := refuseFor(t, c.took)
+			synctest.Test(t, func(t *testing.T) {
+				began := time.Now()
+				err := claimSeen(context.Background(), seen, "newest")
+				took := time.Since(began)
+				want := time.Duration(c.tries)*c.took + time.Duration(c.tries-1)*seenInUsePause
+				if !errors.Is(err, errRefused) || *renames != c.tries || took != want {
+					t.Fatalf("%d tries in %v, %v; want %d in %v and the refusal", *renames, took, err, c.tries, want)
+				}
+			})
+		})
+	}
+}
+
+// The same for a set that is missing while a temporary file stays: the step
+// and its looks make the least number of tries together, then the set is
+// taken as absent and claimed.
+func TestSeenStepLooksTheLeastNumberHoweverSlow(t *testing.T) {
+	seen := leftTemp(t)
+	looks := 0
+	withLook(t, func(string) bool {
+		looks++
+		time.Sleep(3 * time.Second)
+		return looks <= endless
+	})
+	synctest.Test(t, func(t *testing.T) {
+		if err := claimSeen(context.Background(), seen, "newest"); err != nil || 1+looks != 50 {
+			t.Fatalf("the step and %d looks, %v; want 50 tries together and no error", looks, err)
+		}
+	})
+	if got := seenOwner(t, seen); got.Owner != "newest" {
+		t.Fatalf("the seen set: %+v", got)
+	}
+}
+
+// A step that meets both, a set missing beside a temporary file that stays
+// and a replace that is refused, has one budget for both: 50 tries in all,
+// not 50 looks in each of 50 tries. With refusals first, the looks get what
+// they left, and the step then ends with the refusal: a set whose replace
+// was not waited for in full is never taken for an absent one and replaced.
+func TestSeenStepHasOneBudgetForBothWaits(t *testing.T) {
+	for _, c := range []struct {
+		name                  string
+		refusedBefore         int // refused replaces while the set is there
+		wantRenames, wantLook int
+	}{
+		{"missing from the start", 0, 1, 49},
+		{"missing after ten refusals", 10, 10, 39},
+		{"missing at the last try", 49, 49, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			seen := leftTemp(t)
+			if c.refusedBefore > 0 {
+				if err := writeSeen(seen, seenFile{Owner: "older"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			renames, looks := refuseFor(t, 3*time.Second), 0
+			refuse := renameSeen
+			renameSeen = func(from, to string) error {
+				err := refuse(from, to)
+				if *renames == c.refusedBefore {
+					os.Remove(seen) // another wait's replace begins, and stays in flight
+				}
+				return err
+			}
+			withLook(t, func(string) bool {
+				looks++
+				time.Sleep(3 * time.Second)
+				return looks <= endless
+			})
+			synctest.Test(t, func(t *testing.T) {
+				began := time.Now()
+				err := claimSeen(context.Background(), seen, "newest")
+				took := time.Since(began)
+				if !errors.Is(err, errRefused) || *renames != c.wantRenames || looks != c.wantLook {
+					t.Fatalf("%d replaces and %d looks in %v, %v; want %d and %d, and the refusal",
+						*renames, looks, took, err, c.wantRenames, c.wantLook)
+				}
+				if most := 50 * (3*time.Second + seenInUsePause); took > most {
+					t.Fatalf("ended after %v; one bound is at most %v", took, most)
+				}
+			})
+		})
+	}
 }

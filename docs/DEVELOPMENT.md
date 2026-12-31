@@ -4402,6 +4402,24 @@ bin/aicrew escalations wait [--team TEAM] [--interval SECONDS] [--seen FILE]
     owner mark into the set as it starts. An older wait that finds another
     owner on its next read ends with exit 3, recording and printing
     nothing ("A wait left behind", under the architect directory).
+  - On Windows a wait can meet the set while another wait has it open or is
+    replacing it. Windows then refuses the step ("access denied" or a
+    sharing violation), or the set is missing for a moment beside the other
+    wait's temporary file (`<set>.<number>.tmp`). The step is tried again
+    every 10 ms, and it ends only after at least 50 tries and at least
+    2 seconds, whichever comes later. One count and one clock hold for the
+    whole step: each run of it, and each look that finds a temporary file, is
+    one try.
+    - A set that stays refused ends the wait with exit 1 and Windows' error.
+    - A temporary file that stays while the set is missing was left by a
+      killed wait: the set is then taken as absent. When refusals used a
+      part of the same step's tries, the step ends with the refusal instead,
+      so a set that is being replaced is not taken as absent.
+    - The most tries seen in ordinary contention was 13, so the 50 make a
+      false end unlikely, not impossible. When one try takes 444 ms, the
+      slowest seen, the step ends after about 23 seconds.
+    - Linux and macOS replace a file that is open, so nothing is retried
+      there.
   - The list answers at most 200 open escalations, newest first. With more
     open, the oldest are left out of each answer and are told only as
     newer ones are answered. An answer of 200 rows is taken as cut, so an

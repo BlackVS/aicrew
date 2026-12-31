@@ -37,8 +37,7 @@ func readOnlySeen(t *testing.T) string {
 // and the same error, once the bound has passed: not at once, and not never.
 func TestWaitOnASeenSetThatStaysDenied(t *testing.T) {
 	seen := readOnlySeen(t)
-	seenInUseBound = 300 * time.Millisecond
-	t.Cleanup(func() { seenInUseBound = 2 * time.Second })
+	boundStep(t, 10, 300*time.Millisecond)
 	synctest.Test(t, func(t *testing.T) {
 		list, _ := lister(openList())
 		var out, errb bytes.Buffer
@@ -65,9 +64,9 @@ func TestWaitOnASeenSetThatStaysDenied(t *testing.T) {
 // is ready, so a correct retry tries none.
 func TestWaitRetryEndsWithItsContext(t *testing.T) {
 	seen := readOnlySeen(t)
-	seenInUseBound = time.Minute
+	boundStep(t, 50, time.Minute)
 	inUse, rename := seenInUse, renameSeen
-	t.Cleanup(func() { seenInUse, renameSeen, seenInUseBound = inUse, rename, 2*time.Second })
+	t.Cleanup(func() { seenInUse, renameSeen = inUse, rename })
 	var cancel context.CancelFunc // the bubble's context, set below
 	var cancelled atomic.Bool
 	var after atomic.Int64
@@ -144,7 +143,7 @@ func TestSeenSetWriteWaitsForAReader(t *testing.T) {
 		t.Fatalf("the claim while another wait reads: %v", err)
 	}
 	waited(t, began, "the claim")
-	if got, err := readSeen(context.Background(), seen); err != nil || got.Owner != "newest" {
+	if got, err := readSeen(context.Background(), newStep(), seen); err != nil || got.Owner != "newest" {
 		t.Fatalf("owner %q, %v", got.Owner, err)
 	}
 }
@@ -187,8 +186,8 @@ func TestSeenSetReadWaitsForAWriter(t *testing.T) {
 				return
 			}
 			replaced.Add(1)
-			werr = retryInUse(ctx, func() error {
-				f, err := readSeen(ctx, seen)
+			werr = retryInUse(ctx, func(st *seenStep) error {
+				f, err := readSeen(ctx, st, seen)
 				if err != nil {
 					return err
 				}
@@ -206,8 +205,8 @@ func TestSeenSetReadWaitsForAWriter(t *testing.T) {
 			default:
 			}
 			var got seenFile
-			err := retryInUse(ctx, func() (err error) {
-				got, err = readSeen(ctx, seen)
+			err := retryInUse(ctx, func(st *seenStep) (err error) {
+				got, err = readSeen(ctx, st, seen)
 				return err
 			})
 			reads++

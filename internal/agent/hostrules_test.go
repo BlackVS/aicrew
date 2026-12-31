@@ -16,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/BlackVS/aicrew/internal/automation"
 )
 
 // fakeTurnTempEnv makes a fake turn run one command, which makes a temporary
@@ -420,6 +422,10 @@ func TestServeModelProbeHasTheTempFolder(t *testing.T) {
 }
 
 func TestStepCommandsHaveTheTempFolder(t *testing.T) {
+	own := t.TempDir() // the launcher's, which takes the files when the home's cannot
+	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(name, own)
+	}
 	s := setupSteps(t, "worker")
 	e := s.engine(t)
 	steps := serveSteps(e)
@@ -427,15 +433,49 @@ func TestStepCommandsHaveTheTempFolder(t *testing.T) {
 		t.Fatal("no step channel")
 	}
 	defer steps.Close()
-	dir := filepath.Join(absHome(e.Cfg.Home), "work", "tmp")
-	if got := tempVarsOf(t, steps.commandEnv()); !allNaming(got, dir) {
-		t.Errorf("a command sees %v, want %s", got, dir)
+	home := absHome(e.Cfg.Home)
+	dir, worktree := filepath.Join(home, "work", "tmp"), mkdir(t, filepath.Join(home, "worktrees", "att-1"))
+	// Each command is a process that makes a temporary file.
+	selfAsAgent(t)
+	args := func(log string) []string { return []string{"temp-helper", filepath.ToSlash(log)} }
+	commands := map[string]func(log string) error{
+		"run()": func(log string) error {
+			run := &liveRun{ctx: context.Background(), id: "run-x", attempt: "att-1", worktree: worktree,
+				allow: must(TurnAllowList(home, nil))}
+			out, err := steps.hostRun(context.Background(), run, "aicrew-agent", args(log))
+			if err == nil && out.Exit != 0 {
+				err = fmt.Errorf("exit %d: %s", out.Exit, out.Output)
+			}
+			return err
+		},
+		"a declared command": func(log string) error {
+			rep := automationReport{AttemptID: "att-1", Name: "check", Point: automation.PointAfterPush}
+			steps.runCommand(context.Background(), &rep, append([]string{"aicrew-agent"}, args(log)...))
+			if rep.Exit == nil || *rep.Exit != 0 {
+				return fmt.Errorf("%+v", rep)
+			}
+			return nil
+		},
 	}
+	see := func(state, want string, named bool) {
+		t.Helper()
+		for name, command := range commands {
+			log := filepath.Join(t.TempDir(), "seen.json")
+			if err := command(log); err != nil {
+				t.Errorf("%s, %s: %v", state, name, err)
+				continue
+			}
+			var seen tempSeen
+			raw, _ := os.ReadFile(log)
+			if json.Unmarshal(raw, &seen) != nil || filepath.Dir(seen.Made) != filepath.Clean(want) || allNaming(seen.Vars, dir) != named {
+				t.Errorf("%s, %s: it saw %s, want its file in %s", state, name, raw, want)
+			}
+		}
+	}
+	see("a usable folder", dir, true)
 	os.RemoveAll(dir)
 	os.WriteFile(dir, nil, 0o600)
-	if got := tempVarsOf(t, steps.commandEnv()); allNaming(got, dir) {
-		t.Errorf("a command sees %v, a file", got)
-	}
+	see("a file in its place", own, false)
 }
 
 // setDisk makes the home's disk have free of total bytes, or err.

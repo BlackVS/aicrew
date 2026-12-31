@@ -268,21 +268,27 @@ func TestTurnsUnreadIsSaidOncePerText(t *testing.T) {
 	said("a turn after the restart")
 }
 
-// check says it too, from the file as it is and not from a launcher, does not
-// block, and leaves a home without turns alone.
+// check says it too, does not block, and leaves a home without turns alone.
+// It reads the file: a launcher runs on the same home, and each time has read
+// the other text last.
 func TestCheckTurnsUnread(t *testing.T) {
 	const notice = "turns in agent.json could not be read: turn_budget_usd is a string, model is true or false" + unreadEnd
 	e := setupCheck(t, readyTools, "aimem", "claude")
 	e.installSkills(t, "1.26.1", "oh-code-review")
 	path := filepath.Join(e.home, "agent.json")
+	const unread, read = `{"turn_budget_usd":"20000","model":true}`, `{"turn_budget_usd":3,"model":"haiku"}`
+	launcher := newLoopEnv(t)
+	launcher.home, launcher.loop.Home = e.home, e.home
+	var logs bytes.Buffer
+	launcher.loop.Log = slog.New(slog.NewTextHandler(&logs, nil))
 	for _, c := range []struct {
 		name, mode, turns string
 		want              bool
 	}{
-		{"unread", WakeTurns, `{"turn_budget_usd":"20000","model":true}`, true},
-		{"repaired", WakeTurns, `{"turn_budget_usd":3,"model":"haiku"}`, false},
-		{"unread again", WakeTurns, `{"turn_budget_usd":"20000","model":true}`, true},
-		{"no turns", "stop-hook", `{"turn_budget_usd":"20000","model":true}`, false},
+		{"unread", WakeTurns, unread, true},
+		{"repaired", WakeTurns, read, false},
+		{"unread again", WakeTurns, unread, true},
+		{"no turns", "stop-hook", unread, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			doc := readJSON(t, path)
@@ -290,6 +296,15 @@ func TestCheckTurnsUnread(t *testing.T) {
 			raw, _ := json.Marshal(doc)
 			if err := os.WriteFile(path, raw, 0o600); err != nil {
 				t.Fatal(err)
+			}
+			other := unread
+			if c.turns == unread {
+				other = read
+			}
+			setTurns(t, e.home, other)
+			launcher.tick(t)
+			if got := unreadWarnings(t, &logs); (len(got) == 1) != (other == unread) {
+				t.Fatalf("the launcher warned %q of %s", got, other)
 			}
 			setTurns(t, e.home, c.turns)
 			if rep := e.check(t, "claude"); rep.Status == JoinBlocked || hasNotice(rep, notice) != c.want {

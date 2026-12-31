@@ -93,9 +93,15 @@ func linkDir(t *testing.T, target, at string) {
 	}
 }
 
-// denyFiles takes from everybody the right to make files in dir until the
-// test ends.
-func denyFiles(t *testing.T, dir string) (allow func()) {
+// The two things a folder can refuse to take.
+func makeFile(at string) error   { return os.WriteFile(at, nil, 0o600) }
+func makeFolder(at string) error { return os.Mkdir(at, 0o700) }
+
+// denyNew takes from everybody the right to make files and folders in dir
+// until the test ends. Some users make them all the same: root, and an
+// administrator of Windows with the right to restore files. So the test tries
+// what it needs refused, and is skipped when it is not.
+func denyNew(t *testing.T, dir string, try func(at string) error) (allow func()) {
 	t.Helper()
 	run := func(args ...string) {
 		if out, err := exec.Command("icacls", args...).CombinedOutput(); err != nil {
@@ -106,13 +112,17 @@ func denyFiles(t *testing.T, dir string) (allow func()) {
 		run(dir, "/deny", "*S-1-1-0:(WD,AD)")
 		allow = func() { run(dir, "/remove:d", "*S-1-1-0") }
 	} else {
-		if os.Getuid() == 0 {
-			t.Skip("root writes to every folder")
-		}
 		os.Chmod(dir, 0o500)
 		allow = func() { os.Chmod(dir, 0o700) }
 	}
 	t.Cleanup(allow)
+	at := filepath.Join(dir, "probe")
+	if try(at) == nil {
+		if err := os.Remove(at); err != nil {
+			t.Error(err)
+		}
+		t.Skip("this user makes it in spite of the denial")
+	}
 	return allow
 }
 
@@ -203,12 +213,12 @@ func TestTurnTempFolderStates(t *testing.T) {
 		}, false, "tmp is not a folder"},
 		{"tmp takes no files", func(t *testing.T, home string) string {
 			dir := mkdir(t, filepath.Join(home, "work", "tmp"))
-			denyFiles(t, dir)
+			denyNew(t, dir, makeFile)
 			return dir
 		}, false, "takes no temporary files"},
 		{"tmp cannot be made", func(t *testing.T, home string) string {
 			dir := mkdir(t, filepath.Join(home, "work"))
-			denyFiles(t, dir)
+			denyNew(t, dir, makeFolder)
 			return dir
 		}, false, "takes no temporary files"},
 		{"tmp leads outside", func(t *testing.T, home string) string {
@@ -322,7 +332,7 @@ func TestTurnTempFolderIsReadForEachTurn(t *testing.T) {
 	turn("the same", false, "")
 	os.Remove(dir)
 	turn("repaired", true, "level=INFO")
-	allow := denyFiles(t, dir)
+	allow := denyNew(t, dir, makeFile)
 	turn("not writable", false, "level=WARN")
 	turn("still not writable", false, "")
 	allow()

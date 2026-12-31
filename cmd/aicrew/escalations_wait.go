@@ -269,7 +269,7 @@ type seenStep struct {
 	refusals seenBudget // runs of the step that were refused
 	looks    seenBudget // looks that found a replace in flight
 	refused  error      // the last refusal
-	there    bool       // the last read of this step that got an answer found the set
+	there    bool       // this step has found the set, and no run has called it absent since
 }
 
 // retryInUse runs op again, until the budget for refusals is spent, while it
@@ -302,14 +302,15 @@ func retryInUse(ctx context.Context, op func(*seenStep) error) error {
 // a read. A look that finds a replace waits for it, until the step's budget
 // for looks is spent and one last read is made, so a temporary file a killed
 // wait left behind costs that bound once in a step. A later run of the step
-// makes its one look and does not wait again: a set still missing is absent,
-// unless this step found it after that wait. Then another wait is replacing
-// it now, and the run counts as refused. Elsewhere a rename is atomic, and a
-// missing set is absent at once.
+// makes its one look and does not wait again. A set that this step has found
+// is absent only to a run that made all the looks itself: to any other, which
+// had fewer or none left, another wait may be replacing it now, and the run
+// counts as refused. Elsewhere a rename is atomic, and a missing set is
+// absent at once.
 func readSeen(ctx context.Context, st *seenStep, path string) (seenFile, error) {
 	f := seenFile{Seen: []string{}}
 	b, err := os.ReadFile(path)
-	waited, last := 0, false
+	whole, last := st.looks.tries == 0, false // whole: this run has all the looks
 	for quiet := 0; errors.Is(err, fs.ErrNotExist) && seenReplacing != nil && quiet < 2 && !last; b, err = os.ReadFile(path) {
 		if !seenReplacing(path) {
 			quiet++
@@ -318,7 +319,6 @@ func readSeen(ctx context.Context, st *seenStep, path string) (seenFile, error) 
 		if last = st.looks.use(); last {
 			continue
 		}
-		waited++
 		select {
 		case <-ctx.Done():
 			return f, fmt.Errorf("the seen set %s: %w", path, ctx.Err())
@@ -326,7 +326,7 @@ func readSeen(ctx context.Context, st *seenStep, path string) (seenFile, error) 
 		}
 	}
 	if errors.Is(err, fs.ErrNotExist) {
-		if last && waited == 0 && st.there {
+		if last && !whole && st.there {
 			return f, st.refused
 		}
 		st.there = false

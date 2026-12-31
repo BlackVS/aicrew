@@ -627,3 +627,48 @@ func TestSeenStepKeepsASetReplacedAfterTheLooksAreSpent(t *testing.T) {
 		t.Fatalf("the seen set after the claim: %+v, want the other wait's escalations kept", got)
 	}
 }
+
+// The same when the set is found just before the looks are spent: the run
+// that meets the next replace has only a few looks left, or one, so it does
+// not take the set as absent either. The other wait's first replace lands in
+// a look near the end of the budget (201 looks on this clock), its second one
+// begins with the refusal of the claim and takes four looks.
+func TestSeenStepKeepsASetFoundNearTheEndOfTheLooks(t *testing.T) {
+	for _, found := range []int{150, 197, 198, 199, 200} {
+		t.Run(fmt.Sprint(found), func(t *testing.T) {
+			seen := leftTemp(t)
+			other := seenFile{Owner: "other", Seen: []string{"ffffffff-0111"}}
+			renames, looks := 0, 0
+			rename, inUse := renameSeen, seenInUse
+			t.Cleanup(func() { renameSeen, seenInUse = rename, inUse })
+			seenInUse = func(err error) bool { return errors.Is(err, errRefused) || inUse(err) }
+			renameSeen = func(from, to string) error {
+				if renames++; renames > 1 {
+					return os.Rename(from, to)
+				}
+				if err := os.Remove(seen); err != nil {
+					t.Error(err)
+				}
+				return errRefused
+			}
+			withLook(t, func(string) bool {
+				looks++
+				if looks == found || looks == found+4 {
+					if err := playReplace(seen, other); err != nil {
+						t.Error(err)
+					}
+				}
+				return looks <= endless
+			})
+			synctest.Test(t, func(t *testing.T) {
+				err := claimSeen(context.Background(), seen, "newest")
+				if err != nil || renames != 2 || looks != found+4 {
+					t.Errorf("%d replaces and %d looks, %v; want 2 and %d, and no error", renames, looks, err, found+4)
+				}
+			})
+			if got := seenOwner(t, seen); got.Owner != "newest" || !slices.Equal(got.Seen, other.Seen) {
+				t.Fatalf("the seen set after the claim: %+v, want the other wait's escalations kept", got)
+			}
+		})
+	}
+}

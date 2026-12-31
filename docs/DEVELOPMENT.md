@@ -4412,8 +4412,9 @@ bin/aicrew escalations wait [--team TEAM] [--interval SECONDS] [--seen FILE]
     - A set that stays refused ends the wait with exit 1 and Windows' error.
     - A temporary file that stays while the set is missing was left by a
       killed wait: the set is then taken as absent. A set that the same step
-      found after that, and that goes missing again, is being replaced: the
-      step is tried again as after a refusal.
+      has found, and that goes missing when some or all of the looks are
+      used, may be in another wait's replace when the looks end: the step is
+      then tried again as after a refusal.
     - The most tries seen in ordinary contention was 13, so the 50 make a
       false end unlikely, not impossible. When one try takes 444 ms, the
       slowest seen, one limit is reached after about 23 seconds, and a step

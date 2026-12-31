@@ -10,11 +10,11 @@
 # parent is the base, so HEAD^1..HEAD is the change the pull request makes
 # (the checkout needs fetch-depth 2). The race job runs when the change
 # touches a directory of a package the tested package or its tests import
-# from this module; the Windows job when it touches internal/agent,
-# internal/service, scripts, an installer, a _windows.go file, or the
-# bring-up document and its reader (docs/BRING-UP.md, e2e/docsteps), whose
-# step 8 PowerShell lines it runs. go.mod,
-# go.sum and this workflow run both.
+# from this module, or a script that runs that package's race tests; the
+# Windows job when it touches internal/agent, internal/service, scripts, an
+# installer, a _windows.go file, or the bring-up document and its reader
+# (docs/BRING-UP.md, e2e/docsteps), whose step 8 PowerShell lines it runs.
+# go.mod, go.sum and this workflow run both.
 set -euo pipefail
 
 kind=${1:?usage: ci-gate.sh race PKG | windows}
@@ -42,6 +42,14 @@ done <<<"$changed"
 case $kind in
   race)
     pkg=${2:?usage: ci-gate.sh race PKG}
+    while IFS= read -r f; do
+      case $f in
+        scripts/testtimes/*) decide true "$pkg" "$f changed" ;;
+        scripts/test-agent-halves.sh)
+          if [ "$pkg" = agent ]; then decide true "$pkg" "$f changed"; fi
+          ;;
+      esac
+    done <<<"$changed"
     root=$(go list -m -f '{{.Dir}}')
     mod=$(go list -m)
     dirs=$(go list -deps -test -f '{{if .Module}}{{if eq .Module.Path "'"$mod"'"}}{{.Dir}}{{end}}{{end}}' "./internal/$pkg/" |

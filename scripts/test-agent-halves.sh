@@ -1,31 +1,33 @@
 #!/usr/bin/env bash
 # Runs internal/agent's tests as two concurrent go test processes, for CI's
-# Windows leg (docs/DEVELOPMENT.md, "Checks"). One process runs the tests
-# whose names match PATTERN (-run), the other every other test (-skip, the
-# same pattern), so each test runs in exactly one half, a new one included,
-# with no list to keep. Each process has its own package variables and its
-# own 20-minute limit. Then each half's output passes through
-# scripts/testtimes, which prints its slowest tests, and the script fails
-# when either half failed or its report could not be written, naming it.
+# Windows leg and its race job (docs/DEVELOPMENT.md, "Checks"). One process
+# runs the tests whose names match PATTERN (-run), the other every other
+# test (-skip, the same pattern), so each test runs in exactly one half, a
+# new one included, with no list to keep. Each process has its own package
+# variables and its own 20-minute limit. Then each half's output passes
+# through scripts/testtimes, which prints its slowest tests, and the script
+# fails when either half failed or its report could not be written, naming it.
 #
 #   bash scripts/test-agent-halves.sh [PACKAGE]
 #
 # PACKAGE defaults to ./internal/agent/; AGENT_HALF_PATTERN overrides the
-# pattern (default '^Test[A-E]', which splits the time about evenly).
+# pattern (default '^Test[A-E]', which splits the time on Windows about
+# evenly). AGENT_HALF_FLAGS holds more flags for go test, such as -race.
 set -uo pipefail
 
 pkg=${1:-./internal/agent/}
 pattern=${AGENT_HALF_PATTERN:-'^Test[A-E]'}
+read -ra flags <<<"${AGENT_HALF_FLAGS:-}"
 out=$(mktemp -d) || exit
 trap 'rm -rf "$out"' EXIT
 
 # Build once, so the two halves do not compile the package side by side.
-go test -count=1 -run '^$' "$pkg" >/dev/null || exit
+go test ${flags[@]+"${flags[@]}"} -count=1 -run '^$' "$pkg" >/dev/null || exit
 
-listed=$(go test -list '.' "$pkg" | grep -c '^Test')
-go test -count=1 -timeout 20m -json -run "$pattern" "$pkg" >"$out/1" 2>&1 &
+listed=$(go test ${flags[@]+"${flags[@]}"} -list '.' "$pkg" | grep -c '^Test')
+go test ${flags[@]+"${flags[@]}"} -count=1 -timeout 20m -json -run "$pattern" "$pkg" >"$out/1" 2>&1 &
 p1=$!
-go test -count=1 -timeout 20m -json -skip "$pattern" "$pkg" >"$out/2" 2>&1 &
+go test ${flags[@]+"${flags[@]}"} -count=1 -timeout 20m -json -skip "$pattern" "$pkg" >"$out/2" 2>&1 &
 p2=$!
 wait "$p1"
 s1=$?

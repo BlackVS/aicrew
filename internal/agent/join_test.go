@@ -244,7 +244,7 @@ func setupJoin(t *testing.T) *joinEnv {
 	e := &joinEnv{path: filepath.Join(dir, "aicrew.db"), pin: pin, ver: &joinVerifier{hub: "hub-test", user: "user-1"},
 		home: filepath.Join(dir, "agents", "builder")}
 	foreignInstallation(t, e.home)
-	st, err := store.Open(ctx, e.path)
+	st, err := openNewStore(ctx, e.path)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -630,10 +630,16 @@ func TestAFailedRecordFileShowsNoKey(t *testing.T) {
 			if err := c.spoil(s.d.recordPath(s.recorded(t, lostKey).BeginKey)); err != nil {
 				t.Fatal(err)
 			}
-			if ans := recovered(s.recovers(t)); ans.Status != StepFailed || !strings.Contains(ans.Error.Message, c.says) {
+			ans := recovered(s.recovers(t))
+			if ans.Status != StepFailed || !strings.Contains(ans.Error.Message, c.says) {
 				t.Fatalf("the recovery: %+v", ans.Error)
 			}
 			s.starts(t, "a recorded step is not finished")
+			// The checks above look for the key in the file's name; under
+			// another name, the key inside the file is not shown either.
+			if raw, _ := json.Marshal(ans); strings.Contains(string(raw)+s.logs.String(), lostKey) {
+				t.Fatalf("the key inside the file is shown: %s\n%s", raw, s.logs)
+			}
 			if !strings.Contains(s.logs.String(), c.says) {
 				t.Fatalf("the launcher's start does not say %q:\n%s", c.says, s.logs)
 			}

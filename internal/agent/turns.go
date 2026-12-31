@@ -2,9 +2,11 @@ package agent
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"time"
@@ -32,6 +34,10 @@ type TurnLimits struct {
 	// TurnBudgetAbove is the configured turn budget when it is above
 	// maxTurnBudgetUSD, which is then used in its place, else 0.
 	TurnBudgetAbove float64
+	// Unread names what of the object could not be read, and UnreadText is
+	// the object's text then; both are "" for one that was read. Every
+	// other limit is then its default.
+	Unread, UnreadText string
 	// AttemptBudgetUSD and DailyBudgetUSD are checked before a turn: a
 	// spent budget gives no turn until the operator raises it or the day
 	// turns.
@@ -82,22 +88,76 @@ func ReadTurnLimits(home string) (TurnLimits, error) {
 	return doc.turnLimits(), nil
 }
 
-// turnLimits is the limits agent.json d names, with the defaults.
+// turnsDoc is what agent.json's "turns" object gives the turn limits. Its
+// "allow" is read apart (turnAllow).
+type turnsDoc struct {
+	TurnTimeout      string   `json:"turn_timeout"`
+	TurnBudgetUSD    *float64 `json:"turn_budget_usd"`
+	AttemptBudgetUSD *float64 `json:"attempt_budget_usd"`
+	DailyBudgetUSD   *float64 `json:"daily_budget_usd"`
+	MaxContinuations *int     `json:"max_continuations"`
+	Model            string   `json:"model"`
+	UnackedWait      string   `json:"unacked_wait"`
+}
+
+// unreadTurns names each field of turnsDoc that raw holds in a form the
+// field cannot take, once each, with the kind of its value. It never names
+// the value, which can be as long as the file. Each field is read on its
+// own, since a read of them all reports only the first.
+func unreadTurns(raw json.RawMessage) string {
+	var bad []string
+	doc := reflect.TypeFor[turnsDoc]()
+	for i := range doc.NumField() {
+		f := doc.Field(i)
+		one := reflect.New(reflect.StructOf([]reflect.StructField{f}))
+		var te *json.UnmarshalTypeError
+		switch err := json.Unmarshal(raw, one.Interface()); {
+		case !errors.As(err, &te):
+		case te.Field == "":
+			return "it is " + jsonKind(te.Value, "a number")
+		default:
+			number := "a number"
+			switch f.Type {
+			case reflect.TypeFor[*float64]():
+				number = "a number out of range"
+			case reflect.TypeFor[*int]():
+				number = "a number that is not whole or is out of range"
+			}
+			bad = append(bad, f.Tag.Get("json")+" is "+jsonKind(te.Value, number))
+		}
+	}
+	return strings.Join(bad, ", ")
+}
+
+// jsonKind says the kind of value encoding/json names in a type error:
+// number for one of its numbers, which it can name with the digits.
+func jsonKind(value, number string) string {
+	switch value {
+	case "string":
+		return "a string"
+	case "bool":
+		return "true or false"
+	case "object":
+		return "an object"
+	case "array":
+		return "a list"
+	}
+	return number
+}
+
+// turnLimits is the limits agent.json d names, with the defaults. One field
+// that cannot be read leaves the defaults for them all (Unread).
 func (d agentDoc) turnLimits() TurnLimits {
 	l := TurnLimits{TurnTimeout: defaultTurnTimeout, TurnBudgetUSD: defaultTurnBudgetUSD,
 		AttemptBudgetUSD: defaultAttemptBudgetUSD, DailyBudgetUSD: defaultDailyBudgetUSD,
 		MaxContinuations: defaultMaxContinuations, UnackedWait: defaultUnackedWait}
-	var t struct {
-		TurnTimeout      string   `json:"turn_timeout"`
-		TurnBudgetUSD    *float64 `json:"turn_budget_usd"`
-		AttemptBudgetUSD *float64 `json:"attempt_budget_usd"`
-		DailyBudgetUSD   *float64 `json:"daily_budget_usd"`
-		MaxContinuations *int     `json:"max_continuations"`
-		Model            string   `json:"model"`
-		UnackedWait      string   `json:"unacked_wait"`
-	}
+	var t turnsDoc
 	raw, ok := d.top["turns"]
-	if !ok || json.Unmarshal(raw, &t) != nil {
+	if !ok {
+		return l
+	}
+	if json.Unmarshal(raw, &t) != nil {
+		l.Unread, l.UnreadText = unreadTurns(raw), string(raw)
 		return l
 	}
 	if d, err := time.ParseDuration(t.TurnTimeout); err == nil && d >= time.Minute && d <= 6*time.Hour {
@@ -124,6 +184,16 @@ func (d agentDoc) turnLimits() TurnLimits {
 		l.Model = t.Model
 	}
 	return l
+}
+
+// unreadNotice says that the turns object could not be read and what is used
+// in its place, or is "".
+func (l TurnLimits) unreadNotice() string {
+	if l.Unread == "" {
+		return ""
+	}
+	return "turns in agent.json could not be read: " + l.Unread +
+		". The defaults are used for all turn limits and the model"
 }
 
 // budgetNotice says that the configured turn budget is above the ceiling, or
